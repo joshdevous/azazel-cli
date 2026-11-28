@@ -603,3 +603,62 @@ async fn a_due_cookie_is_renewed_only_by_a_request_that_passed_the_checks_and_is
     assert!(document.headers["set-cookie"].starts_with(&pair));
     assert_eq!(document.headers["cache-control"], "no-store");
 }
+
+/// `POST /api/account/password` as a page makes it.
+async fn change(h: &Hosted, token: &str, old: &str, new: &str) -> Answer {
+    let origin = format!("http://127.0.0.1:{}", h.port());
+    let bearer = format!("Bearer {token}");
+    let body = serde_json::json!({ "old": old, "new": new }).to_string();
+    request(
+        h.port(),
+        "POST",
+        "/api/account/password",
+        &[("X-Azazel", "1"), ("Origin", &origin), ("Authorization", &bearer)],
+        &body,
+    )
+    .await
+}
+
+async fn account_status(h: &Hosted, token: &str) -> u16 {
+    let bearer = format!("Bearer {token}");
+    request(h.port(), "GET", "/api/account", &[("Authorization", &bearer)], "")
+        .await
+        .status
+}
+
+#[tokio::test]
+async fn changing_the_password_over_http_keeps_the_callers_session_and_signs_the_others_out() {
+    let h = hosted(&["127.0.0.1"]).await;
+    let mine = login(&h, USER, PASSWORD, &[("X-Forwarded-For", "10.1.1.1")]).await;
+    let mine = mine.json()["token"].as_str().unwrap().to_string();
+    let other = login(&h, USER, PASSWORD, &[("X-Forwarded-For", "10.1.1.2")]).await;
+    let other = other.json()["token"].as_str().unwrap().to_string();
+    let done = change(&h, &mine, PASSWORD, "a new long password").await;
+    assert_eq!(done.status, 204, "{}", done.text());
+    assert_eq!(account_status(&h, &mine).await, 200);
+    assert_eq!(account_status(&h, &other).await, 401);
+    assert_eq!(login(&h, USER, PASSWORD, &[]).await.status, 401);
+    assert_eq!(login(&h, USER, "a new long password", &[]).await.status, 200);
+}
+
+#[tokio::test]
+async fn a_wrong_old_password_is_403_and_guessing_it_is_limited_with_a_retry_after() {
+    let h = hosted(&[]).await;
+    let token = token(&h).await;
+    let wrong = change(&h, &token, "not the password", "a new long password").await;
+    assert_eq!(wrong.status, 403, "{}", wrong.text());
+    for _ in 0..4 {
+        assert_eq!(
+            change(&h, &token, "not the password", "a new long password")
+                .await
+                .status,
+            403
+        );
+    }
+    let limited = change(&h, &token, PASSWORD, "a new long password").await;
+    assert_eq!(limited.status, 429, "{}", limited.text());
+    assert!(limited.headers.contains_key("retry-after"));
+    // Nothing changed: after the minute the old password still works.
+    h.clock.advance(Duration::from_secs(61));
+    assert_eq!(login(&h, USER, PASSWORD, &[]).await.status, 200);
+}
