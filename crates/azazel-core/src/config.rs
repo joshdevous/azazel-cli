@@ -1702,7 +1702,7 @@ pub fn concatenates(path: &[String]) -> bool {
 /// What a project's configuration may set only once the project is trusted, as `(table, key)`; no
 /// key means the whole table. Each of these names a program to run or widens permissions.
 /// `permissions.mode` joins them when it is `bypass`; see [`gated_settings`].
-const TRUST_GATED: [(&str, Option<&str>); 35] = [
+const TRUST_GATED: [(&str, Option<&str>); 30] = [
     ("hooks", None),
     // They choose which models, and so which providers and accounts, the work is sent to.
     ("roles", None),
@@ -1740,13 +1740,8 @@ const TRUST_GATED: [(&str, Option<&str>); 35] = [
     ("skills", Some("agent_write")),
     // A project must not open ports.
     ("remote", None),
-    // A project must not decide who reaches a server, or where its certificate is.
-    ("serve", Some("bind")),
-    ("serve", Some("trusted_proxies")),
-    ("serve", Some("public_url")),
-    ("serve", Some("tls_cert")),
-    ("serve", Some("tls_key")),
-    ("serve", Some("workspaces")),
+    // A project must not decide who reaches a server, where its certificate is, or where it works.
+    ("serve", None),
 ];
 
 /// Every trust-gated setting as the docs name it (`hooks`, `permissions.allow`), `permissions.mode`

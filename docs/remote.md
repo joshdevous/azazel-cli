@@ -216,7 +216,7 @@ page does goes through the routes below.
 
 | Route | Needs | What it does |
 |---|---|---|
-| `GET /health` | nothing | `{"ok": true, "version": …}`, for a container health check. |
+| `GET /health` | nothing | `{"ok": true, "version": …}`, for a container health check; only with an account (`azazel serve`), `404` on `azazel remote`. |
 | `GET /api/setup` | nothing | `{"accounts": true, "exists": <whether an account exists>, "version": …}`. |
 | `POST /api/login` | nothing | Body `{"user", "password", "totp"?, "bearer"?}`. Sets the cookie `azazel_session` (`HttpOnly; SameSite=Strict`, `Secure` over https); with `"bearer": true` answers with a `token` instead. A wrong user and a wrong password get the same `401`; `401` with `needs_totp` asks for the code; `409` means there is no account yet; `429` carries `Retry-After`. |
 | `GET /api/account` | a session | The user name, this session's id, and whether two-step sign-in is on. |

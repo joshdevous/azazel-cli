@@ -56,7 +56,7 @@ impl TrustedProxies {
         let mut client = peer;
         for hop in values("x-forwarded-for").iter().rev() {
             // A hop that is not an address ends the walk: nothing past it can be believed.
-            let Ok(ip) = hop.parse::<IpAddr>() else { break };
+            let Some(ip) = hop_address(hop) else { break };
             client = ip.to_canonical();
             if !self.contains(client) {
                 break;
@@ -64,6 +64,18 @@ impl TrustedProxies {
         }
         (client, https)
     }
+}
+
+/// The address in a hop of `X-Forwarded-For`, which proxies write with a port (`1.2.3.4:5678`) or
+/// in brackets (`[2001:db8::1]:443`).
+fn hop_address(hop: &str) -> Option<IpAddr> {
+    if let Ok(ip) = hop.parse::<IpAddr>() {
+        return Some(ip);
+    }
+    if let Ok(socket) = hop.parse::<std::net::SocketAddr>() {
+        return Some(socket.ip());
+    }
+    hop.strip_prefix('[')?.strip_suffix(']')?.parse().ok()
 }
 
 fn same_prefix(a: IpAddr, b: IpAddr, bits: u8) -> bool {
@@ -106,6 +118,19 @@ mod tests {
         // No proxy configured: nobody is believed.
         let none = TrustedProxies::default();
         assert_eq!(none.client(ip("172.18.0.2"), &forged), (ip("172.18.0.2"), false));
+    }
+
+    #[test]
+    fn a_hop_may_carry_a_port_or_brackets() {
+        let proxies = TrustedProxies::parse(&["172.18.0.0/16".into()]).unwrap();
+        for (hop, want) in [
+            ("198.51.100.7:51234", "198.51.100.7"),
+            ("[2001:db8::1]:443", "2001:db8::1"),
+            ("[2001:db8::1]", "2001:db8::1"),
+        ] {
+            let chain = headers(&[("x-forwarded-for", hop)]);
+            assert_eq!(proxies.client(ip("172.18.0.9"), &chain).0, ip(want), "{hop}");
+        }
     }
 
     #[test]

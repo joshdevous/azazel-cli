@@ -166,7 +166,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, mut req: Request<Incoming>) -
     // Behind a proxy of ours the client is whoever the proxy says; from anyone else it is the peer.
     let (peer, forwarded_https) = shared.proxies.client(peer, req.headers());
     let path = req.uri().path().to_string();
-    if path == "/health" && req.method() == Method::GET {
+    if path == "/health" && req.method() == Method::GET && shared.accounts.is_some() {
         return json_reply(200, json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }));
     }
     if !(path == "/api" || path.starts_with("/api/")) {
@@ -187,7 +187,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, mut req: Request<Incoming>) -
     if accounts
         && !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
         && header(&req, ORIGIN).is_none()
-        && header(&req, "authorization").is_none()
+        && !header(&req, "authorization").is_some_and(|v| v.starts_with("Bearer "))
     {
         return error(403, "a request must say where it comes from (`Origin`)");
     }

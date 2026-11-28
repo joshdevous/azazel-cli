@@ -468,3 +468,81 @@ async fn a_session_in_use_gets_its_cookie_again_with_the_new_lifetime() {
     let again = request(h.port(), "GET", "/api/account", &[("Cookie", &pair)], "").await;
     assert!(!again.headers.contains_key("set-cookie"));
 }
+
+#[tokio::test]
+async fn a_cookie_with_an_empty_or_junk_authorization_and_no_origin_is_refused() {
+    let h = hosted(&[]).await;
+    let token = token(&h).await;
+    let cookie = format!("azazel_session={token}");
+    for authorization in ["", "Basic abc", "Bearer", "bearer x"] {
+        let refused = request(
+            h.port(),
+            "DELETE",
+            "/api/account/sessions",
+            &[
+                ("X-Azazel", "1"),
+                ("Cookie", &cookie),
+                ("Authorization", authorization),
+            ],
+            "",
+        )
+        .await;
+        assert_eq!(refused.status, 403, "{authorization:?}");
+    }
+    assert_eq!(h.accounts.sessions().len(), 1);
+}
+
+#[tokio::test]
+async fn a_websocket_on_a_cookie_needs_an_origin_of_this_server() {
+    let h = hosted(&[]).await;
+    let token = token(&h).await;
+    let cookie = format!("azazel_session={token}");
+    for origin in [None, Some("https://evil.example")] {
+        let mut upgrade = format!("ws://127.0.0.1:{}/api/ws/s1", h.port())
+            .into_client_request()
+            .unwrap();
+        upgrade.headers_mut().insert("cookie", cookie.parse().unwrap());
+        if let Some(origin) = origin {
+            upgrade.headers_mut().insert("origin", origin.parse().unwrap());
+        }
+        let refused = tokio_tungstenite::connect_async(upgrade).await.unwrap_err();
+        assert!(
+            matches!(&refused, tokio_tungstenite::tungstenite::Error::Http(res) if res.status() == 403),
+            "{origin:?}: {refused:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_cookie_is_secure_behind_a_trusted_proxy_that_speaks_https() {
+    let h = hosted(&["127.0.0.1"]).await;
+    let origin = format!("http://127.0.0.1:{}", h.port());
+    let body = serde_json::json!({ "user": USER, "password": PASSWORD }).to_string();
+    let headers = |proto: &'static str| {
+        [
+            ("X-Azazel", "1"),
+            ("Origin", origin.as_str()),
+            ("X-Forwarded-Proto", proto),
+        ]
+    };
+    let secure = request(h.port(), "POST", "/api/login", &headers("https"), &body).await;
+    assert!(secure.headers["set-cookie"].contains("; Secure"));
+    let plain = request(h.port(), "POST", "/api/login", &headers("http"), &body).await;
+    assert!(!plain.headers["set-cookie"].contains("Secure"));
+    // From a peer that is not a proxy of ours the header means nothing.
+    let direct = hosted(&[]).await;
+    let origin = format!("http://127.0.0.1:{}", direct.port());
+    let forged = request(
+        direct.port(),
+        "POST",
+        "/api/login",
+        &[
+            ("X-Azazel", "1"),
+            ("Origin", &origin),
+            ("X-Forwarded-Proto", "https"),
+        ],
+        &body,
+    )
+    .await;
+    assert!(!forged.headers["set-cookie"].contains("Secure"));
+}
