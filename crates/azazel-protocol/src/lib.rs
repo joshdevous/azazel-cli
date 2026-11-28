@@ -442,6 +442,11 @@ pub enum Command {
         /// answers with `gap` and replays nothing: its `at`s are not those of that attach.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         epoch: Option<String>,
+        /// Set by a program that drives the session and has nobody behind it (a trigger or a
+        /// schedule): the connection is a client of the session, but it does not count as a
+        /// person watching, so the loop guard may still stop the run.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        automated: bool,
     },
     /// Background sessions only, attached or not: ends the session once the lead has finished
     /// what it is doing; with `now` the lead is stopped first. The connection closes when the

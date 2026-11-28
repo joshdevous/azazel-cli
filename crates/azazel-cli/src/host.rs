@@ -194,7 +194,10 @@ struct Host {
     pumps: HashMap<u64, tokio::task::JoinHandle<()>>,
     /// The connections that are clients of the session, and the process each said it is.
     attached: BTreeMap<u64, Option<u32>>,
-    /// `attached.len()` for the loop guard, which stops a run only while nobody is attached.
+    /// Which of them are programs (a trigger, a schedule) with nobody behind them.
+    automated: HashSet<u64>,
+    /// The attached clients that are people, for the loop guard, which stops a run only while
+    /// nobody is attached.
     attended: Arc<Attended>,
     pending: Vec<Pending>,
     live: Live,
@@ -299,6 +302,7 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
         pumps: HashMap::new(),
         attached: BTreeMap::new(),
         attended,
+        automated: HashSet::new(),
         pending: Vec::new(),
         live: Live::default(),
         run_start: None,
@@ -862,7 +866,8 @@ impl Host {
             browser.leave(&browser::holder_of(conn));
         }
         let was_attached = self.attached.remove(&conn).is_some();
-        self.attended.set(self.attached.len());
+        self.automated.remove(&conn);
+        self.sync_attended();
         if was_attached && self.attached.is_empty() {
             self.seen = self.log_len;
             self.settle();
@@ -880,8 +885,9 @@ impl Host {
                 replay,
                 since,
                 epoch,
+                automated,
             }) => {
-                return self.attach(conn, id, pid, replay, since, epoch.as_deref());
+                return self.attach(conn, id, pid, replay, since, epoch.as_deref(), automated);
             }
             Ok(Command::Stop { now }) => {
                 self.stopping = true;
@@ -1022,10 +1028,16 @@ impl Host {
         replay: Replay,
         since: Option<u64>,
         epoch: Option<&str>,
+        automated: bool,
     ) {
         let alone = self.attached.is_empty();
         self.attached.insert(conn, pid);
-        self.attended.set(self.attached.len());
+        if automated {
+            self.automated.insert(conn);
+        } else {
+            self.automated.remove(&conn);
+        }
+        self.sync_attended();
         self.settle();
         self.drop_closed();
         // The frame a client resumes after must still be in the log, where `since` says, and the
@@ -1079,6 +1091,11 @@ impl Host {
             }
             self.to(conn, pending.line.clone());
         }
+    }
+
+    /// Tells the loop guard how many attached clients are people.
+    fn sync_attended(&self) {
+        self.attended.set(self.attached.len() - self.automated.len());
     }
 
     /// Whether the log holds a frame whose line starts at byte `at`.

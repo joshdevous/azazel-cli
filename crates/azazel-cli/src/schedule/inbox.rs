@@ -808,6 +808,7 @@ async fn work(
             replay: Replay::None,
             since: None,
             epoch: None,
+            automated: true,
         })
         .await
         .map_err(|e| e.to_string())?;

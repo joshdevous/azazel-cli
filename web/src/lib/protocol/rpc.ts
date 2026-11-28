@@ -297,6 +297,12 @@ export type Request1 =
 			 * answers with `gap` and replays nothing: its `at`s are not those of that attach.
 			 */
 			epoch?: string | null;
+			/**
+			 * Set by a program that drives the session and has nobody behind it (a trigger or a
+			 * schedule): the connection is a client of the session, but it does not count as a
+			 * person watching, so the loop guard may still stop the run.
+			 */
+			automated?: boolean;
 	  }
 	| {
 			type: 'stop';

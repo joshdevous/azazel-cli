@@ -846,6 +846,7 @@ pub async fn line_client(client: Client) -> u8 {
             replay: Replay::Missed,
             since: None,
             epoch: None,
+            automated: false,
         })
         .await;
     let attached: Attached = match attached.map(serde_json::from_value) {

@@ -775,6 +775,7 @@ impl Remote {
                     replay: Replay::None,
                     since: None,
                     epoch: None,
+                    automated: false,
                 },
             )
             .await?;

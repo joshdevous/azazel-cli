@@ -164,6 +164,7 @@ async fn send(entry: &running::Entry, prompt: &str) -> Result<Fired, String> {
             replay: Replay::None,
             since: None,
             epoch: None,
+            automated: true,
         })
         .await
         .map_err(|e| e.to_string())?;

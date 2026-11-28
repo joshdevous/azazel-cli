@@ -1212,6 +1212,10 @@
                 "null"
               ],
               "description": "The `epoch` of the attach that `since` came from. A session with another epoch\nanswers with `gap` and replays nothing: its `at`s are not those of that attach."
+            },
+            "automated": {
+              "type": "boolean",
+              "description": "Set by a program that drives the session and has nobody behind it (a trigger or a\nschedule): the connection is a client of the session, but it does not count as a\nperson watching, so the loop guard may still stop the run."
             }
           },
           "required": [
