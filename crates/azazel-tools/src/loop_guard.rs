@@ -203,17 +203,17 @@ impl LoopGuard {
         if limits.same_call > 0
             && let Some(failures) = self.failures.get_mut(&key)
         {
+            if failures.any >= limits.same_call.saturating_mul(BACKSTOP as u32) {
+                return Verdict::Block(format!(
+                    "loop guard: this exact `{tool}` call has already failed {} times with no success in between, though its output differed each time (a time, a counter), so it was not run again. Find the cause and change the input or the approach. A file changed with `write` or `edit` (or another file tool) lets it run again.",
+                    failures.any
+                ));
+            }
             if failures.same >= limits.same_call {
                 failures.refused = true;
                 return Verdict::Block(format!(
                     "loop guard: this exact `{tool}` call has already failed {} times with the same result and no success in between, so it was not run again. It would fail the same way: find the cause and change the input or the approach. A change to a file in this directory, or another successful `shell` or `eval` command (a fix made through the shell), lets it run again.",
                     failures.same
-                ));
-            }
-            if failures.any >= limits.same_call.saturating_mul(BACKSTOP as u32) {
-                return Verdict::Block(format!(
-                    "loop guard: this exact `{tool}` call has already failed {} times with no success in between, though its output differed each time (a time, a counter), so it was not run again. Find the cause and change the input or the approach. A change to a file in this directory lets it run again.",
-                    failures.any
                 ));
             }
         }

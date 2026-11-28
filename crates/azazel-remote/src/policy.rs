@@ -360,12 +360,17 @@ pub fn check(access: Access, command: &Value, grants: Grants) -> Result<(), Stri
 /// server. The name was approved for what the policy knows it as; a custom command or a script
 /// command of the same name must not take its place. Whatever `only` the client sent is replaced.
 pub fn confine(command: &mut Value, grants: Grants) {
-    if command.get("type").and_then(Value::as_str) != Some("run_command") {
-        return;
-    }
     let Some(members) = command.as_object_mut() else {
         return;
     };
+    // A browser is a person: `automated` is for programs that drive a session, and would hide the
+    // person from the loop guard.
+    if members.get("type").and_then(Value::as_str) == Some("attach") {
+        members.remove("automated");
+    }
+    if members.get("type").and_then(Value::as_str) != Some("run_command") {
+        return;
+    }
     if grants.allow_bypass || grants.full_access {
         members.remove("only");
     } else {
@@ -674,6 +679,13 @@ mod tests {
         let mut other = json!({ "type": "prompt", "text": "hi" });
         confine(&mut other, bypass(false));
         assert_eq!(other, json!({ "type": "prompt", "text": "hi" }));
+    }
+
+    #[test]
+    fn a_browser_cannot_attach_as_automated() {
+        let mut sent = json!({ "type": "attach", "replay": "none", "automated": true });
+        confine(&mut sent, full());
+        assert_eq!(sent, json!({ "type": "attach", "replay": "none" }));
     }
 
     #[test]
