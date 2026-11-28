@@ -65,6 +65,13 @@ pub enum Verdict {
 
 type Key = (String, u64);
 
+/// What one call has failed with: see [`LoopGuard::failures`].
+struct Failures {
+    same: u32,
+    last: u64,
+    any: u32,
+}
+
 /// One call in the history: what was asked, and what came of it once it ended.
 struct Entry {
     key: Key,
@@ -90,10 +97,11 @@ pub struct LoopGuard {
     limits: LoopLimits,
     /// The calls made, newest last.
     history: VecDeque<Entry>,
-    /// How often each call has failed with the same result since it last succeeded, and a hash
-    /// of the result of its last failure. A failure that says something new (a poll that waits
-    /// for a service) is progress, not being stuck.
-    failures: HashMap<Key, (u32, u64)>,
+    /// How often each call has failed with the same result since it last succeeded, a hash of
+    /// the result of its last failure, and how often it has failed whatever the result. A failure
+    /// that says something new (a poll that waits for a service) is progress, not being stuck,
+    /// until the last count reaches `BACKSTOP` times the limit.
+    failures: HashMap<Key, Failures>,
     /// The tool that failed last and how many times in a row it has.
     streak: Option<(String, u32)>,
     web: u32,
@@ -159,17 +167,20 @@ impl LoopGuard {
         let key = key(tool, input);
         let limits = self.limits;
         if limits.same_call > 0
-            && self
-                .failures
-                .get(&key)
-                .is_some_and(|(failed, _)| *failed >= limits.same_call)
+            && let Some(failures) = self.failures.get(&key)
         {
-            return Verdict::Block(format!(
-                "loop guard: this exact `{tool}` call has already failed {} times with no success in between, so it was not \
- run again. It would fail the same way: find the cause and change the input or the \
- approach.",
-                limits.same_call
-            ));
+            if failures.same >= limits.same_call {
+                return Verdict::Block(format!(
+                    "loop guard: this exact `{tool}` call has already failed {} times with the same result and no success in between, so it was not run again. It would fail the same way: find the cause and change the input or the approach. A change to a file in this directory lets it run again.",
+                    failures.same
+                ));
+            }
+            if failures.any >= limits.same_call.saturating_mul(BACKSTOP as u32) {
+                return Verdict::Block(format!(
+                    "loop guard: this exact `{tool}` call has already failed {} times with no success in between, though its output differed each time (a time, a counter), so it was not run again. Find the cause and change the input or the approach. A change to a file in this directory lets it run again.",
+                    failures.any
+                ));
+            }
         }
         match kind {
             Kind::Web if limits.web_searches > 0 && self.web >= limits.web_searches => {
@@ -247,10 +258,15 @@ impl LoopGuard {
         }
         let mut notes = Vec::new();
         let seen = hash_text(result);
-        let (count, last) = self.failures.entry(key).or_insert((0, seen));
-        *count = if *last == seen { *count + 1 } else { 1 };
-        *last = seen;
-        let count = *count;
+        let entry = self.failures.entry(key).or_insert(Failures {
+            same: 0,
+            last: seen,
+            any: 0,
+        });
+        entry.same = if entry.last == seen { entry.same + 1 } else { 1 };
+        entry.last = seen;
+        entry.any += 1;
+        let count = entry.same;
         let limits = self.limits;
         if limits.same_call > 0 && count == limits.same_call {
             notes.push(format!(
@@ -271,7 +287,7 @@ impl LoopGuard {
         };
         if limits.same_tool > 0 && in_a_row.is_multiple_of(limits.same_tool) {
             notes.push(format!(
-                "[stuck] `{tool}` has failed {in_a_row} times in a row, with different input each time. \
+                "[stuck] `{tool}` has failed {in_a_row} times in a row. \
  Step back: what do these failures have in common?"
             ));
         }
@@ -573,6 +589,27 @@ mod tests {
             guard.before("shell", Kind::Other, &poll),
             Verdict::Block(_)
         ));
+    }
+
+    #[test]
+    fn a_failure_whose_output_differs_only_in_a_timing_is_refused_in_the_end() {
+        let mut guard = LoopGuard::new(limits());
+        let build = json!({ "command": "make" });
+        let mut refused_at = None;
+        for n in 0..20 {
+            match guard.before("shell", Kind::Other, &build) {
+                Verdict::Block(reason) => {
+                    assert!(reason.contains("output differed"), "{reason}");
+                    refused_at = Some(n);
+                    break;
+                }
+                _ => {
+                    guard.after("shell", Kind::Other, &build, true, &format!("failed in {n}ms"));
+                }
+            }
+        }
+        // 3 * BACKSTOP failures are allowed.
+        assert_eq!(refused_at, Some(12));
     }
 
     #[test]
