@@ -43,7 +43,8 @@ pub struct SkillEntry {
     /// Seconds since the Unix epoch.
     pub created: Option<i64>,
     /// Hash of the `SKILL.md` as `skill_write` last wrote it. A file that differs was changed by
-    /// someone else, so the entry no longer describes it.
+    /// someone else, so the entry no longer describes it. An agent's entry without one (from an
+    /// older version) is treated the same way, until the user pins the skill.
     pub sealed: Option<String>,
 }
 
@@ -203,8 +204,8 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
 }
 
 /// Counts one use of `skill` in `usage_file`. Skills that are not the user's own (built-in,
-/// package) are not counted. This never waits: when another change holds the lock the use is not
-/// counted. Any other failure is logged; counting never stops a skill from loading.
+/// package) are not counted. This never sleeps: it does not retry for the lock, so when another
+/// process holds it the use is not counted (it may wait briefly on the in-process mutex). Any other failure is logged; counting never stops a skill from loading.
 pub fn record_use(usage_file: &Path, skill: &Skill) {
     if path_for_skill(skill).is_none() {
         return;
@@ -263,7 +264,9 @@ impl SkillState {
             if !dir.is_dir() {
                 return false;
             }
-            let intact = entry.sealed.as_deref().is_none_or(|sealed| {
+            // An entry with no seal (written by an older version) cannot show the file is what an
+            // agent wrote, so it counts as changed until the user claims it.
+            let intact = entry.sealed.as_deref().is_some_and(|sealed| {
                 std::fs::read_to_string(dir.join("SKILL.md")).is_ok_and(|text| seal_of(&text) == sealed)
             });
             if !intact {
@@ -629,6 +632,25 @@ mod tests {
         let out = shown(&root);
         assert_eq!(out.matches("changed by hand").count(), 1, "{out}");
         assert!(out.contains("deploy [project] (changed by hand; `azazel skills pin deploy` claims it)"));
+    }
+
+    #[test]
+    fn an_agent_entry_without_a_seal_is_locked_until_the_user_claims_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = SkillRoot::new(tmp.path().join(".azazel").join("skills"), SkillSource::Project);
+        let state_file = path_for_root(&root).unwrap();
+        let lock = lock_in(tmp.path());
+        make(&root, "deploy", "deploy");
+        // As an older version wrote it: made by an agent, never sealed.
+        SkillState::update(&state_file, &lock, |s| {
+            s.set_created("deploy", CreatedBy::Agent, 1)
+        })
+        .unwrap();
+        let state = SkillState::load(&state_file);
+        assert!(state.changed_by_hand("deploy"));
+        assert!(state.lock("deploy", &SkillSource::Project).is_some());
+        SkillState::update(&state_file, &lock, |s| s.pin("deploy", true)).unwrap();
+        assert!(!SkillState::load(&state_file).agent_made("deploy"));
     }
 
     #[test]
