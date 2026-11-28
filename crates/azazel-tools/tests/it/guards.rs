@@ -693,6 +693,58 @@ async fn only_a_repeated_failure_or_a_cycle_ends_an_unattended_run_and_a_cap_doe
 }
 
 #[tokio::test]
+async fn two_refusals_in_one_reply_still_give_the_model_its_extra_turn() {
+    let bench = bench(GuardsExt {
+        stop: true,
+        ..guards()
+    });
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    for n in 0..3 {
+        bench.shell(&lead, &format!("a{n}"), "cargo test", 1).await;
+        bench.shell(&lead, &format!("b{n}"), "cargo build", 1).await;
+    }
+    // One reply with two calls, both refused.
+    for (id, command) in [("a3", "cargo test"), ("b3", "cargo build")] {
+        run_call(&bench, &lead, id, "shell", shell_call(command), exited(1))
+            .await
+            .unwrap_err();
+    }
+    assert_eq!(turn_starts(&bench, &lead).await, None);
+    // The next reply is refused too: now the run ends.
+    run_call(&bench, &lead, "a4", "shell", shell_call("cargo test"), exited(1))
+        .await
+        .unwrap_err();
+    assert!(turn_starts(&bench, &lead).await.is_some());
+}
+
+#[tokio::test]
+async fn a_client_that_attaches_after_the_second_refusal_keeps_the_run_going() {
+    let bench = bench(GuardsExt {
+        stop: true,
+        ..guards()
+    });
+    let attended = Arc::new(azazel_core::Attended::default());
+    bench.registry.services.insert(attended.clone());
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    for n in 0..3 {
+        bench.shell(&lead, &format!("f{n}"), "cargo test", 1).await;
+    }
+    for n in 3..5 {
+        run_call(&bench, &lead, &format!("f{n}"), "shell", shell_call("cargo test"), exited(1))
+            .await
+            .unwrap_err();
+        if n == 3 {
+            assert_eq!(turn_starts(&bench, &lead).await, None);
+        }
+    }
+    // Somebody attached while the model was answering: the run is theirs now.
+    attended.set(1);
+    assert_eq!(turn_starts(&bench, &lead).await, None);
+}
+
+#[tokio::test]
 async fn a_client_attached_to_the_session_is_never_stopped() {
     let bench = bench(GuardsExt {
         stop: true,
@@ -733,6 +785,10 @@ async fn a_client_attached_to_the_session_is_never_stopped() {
         )
         .await
         .unwrap_err();
+        // Each refusal is in a turn of its own.
+        if n == 6 {
+            assert_eq!(turn_starts(&bench, &lead).await, None);
+        }
     }
     assert!(turn_starts(&bench, &lead).await.is_some());
 }

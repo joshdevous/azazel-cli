@@ -410,13 +410,20 @@ struct Prompt {
     loops: HashMap<String, (PathBuf, LoopGuard)>,
     /// The calls the loop guard let through and has not seen end: `(agent id, call id)`.
     running: HashMap<(String, String), Running>,
-    /// How often the loop guard refused an agent a call where nobody was attached to see it. An
-    /// unattended run gives the model one more turn after the first.
-    refused: HashMap<String, u32>,
+    /// In how many turns the loop guard refused an agent a call where nobody was attached to see
+    /// it, and whether it has in the current one. An unattended run gives the model one more
+    /// turn after the first, however many calls of one reply were refused.
+    refused: HashMap<String, Refusals>,
     /// Agents the loop guard refused twice, and why; an unattended run ends at their next turn.
     tripped: HashMap<String, String>,
     /// The lead has been sent back by the done-check.
     asked: bool,
+}
+
+#[derive(Default)]
+struct Refusals {
+    turns: u32,
+    this_turn: bool,
 }
 
 /// A call the loop guard let through.
@@ -490,9 +497,12 @@ impl Guards {
                     .get::<Attended>()
                     .is_some_and(|attended| attended.count() > 0);
                 if self.stop && !attended {
-                    let refused = prompt.refused.entry(agent.id.clone()).or_insert(0);
-                    *refused += 1;
-                    if *refused == 1 {
+                    let refused = prompt.refused.entry(agent.id.clone()).or_default();
+                    if !refused.this_turn {
+                        refused.this_turn = true;
+                        refused.turns += 1;
+                    }
+                    if refused.turns == 1 {
                         reason.push_str(" Nobody is watching this run: the next refusal ends it.");
                     } else {
                         prompt
@@ -623,13 +633,23 @@ impl EventHandler for Guards {
                 self.call_ended(&agent.id, call_id, tool, output);
             }
             // An unattended run whose loop guard refused a call ends here, as it does for a
-            // spending limit: the run fails with the reason.
+            // spending limit: the run fails with the reason. Somebody who attached since is
+            // the judge of the refusals instead.
             Event::TurnStart { agent } => {
                 let mut prompt = locked(&self.prompt);
+                if let Some(refused) = prompt.refused.get_mut(&agent.id) {
+                    refused.this_turn = false;
+                }
                 if let Some(reason) = prompt.tripped.remove(&agent.id) {
-                    return Outcome::Block {
-                        reason: format!("Stopped: {reason}"),
-                    };
+                    let attended = ctx
+                        .services
+                        .get::<Attended>()
+                        .is_some_and(|attended| attended.count() > 0);
+                    if !attended {
+                        return Outcome::Block {
+                            reason: format!("Stopped: {reason}"),
+                        };
+                    }
                 }
             }
             Event::FileChanged { agent, path, .. } => {
