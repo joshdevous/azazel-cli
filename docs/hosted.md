@@ -56,7 +56,10 @@ does, changing the variables changes nothing. The password has 12 to 256 charact
 the server does not start and says which variables to set. Prefer `AZAZEL_ADMIN_PASSWORD_FILE`: an environment
 variable shows in `docker inspect` and to anything that can read the process's environment. Setting both the
 password and the file is refused. The three variables are not passed on to the sessions the server starts, so
-the commands an agent runs never see them.
+the commands an agent runs do not inherit them. That is not a wall: a session runs as the server's user, so
+it can read the files that user can read (and `/proc/<pid>/environ` of the server on Linux). Do not reuse
+this password anywhere else, and prefer `AZAZEL_ADMIN_PASSWORD_FILE` with a file that the server deletes
+after it starts or that is mounted read-only where only the server needs it.
 
 The account and its sessions are two files, `account.json` and `sessions.json`, under `<home>/serve/`, readable
 by their owner only (on Unix; Windows has no owner-only file mode, so protect the directory with its folder
@@ -75,9 +78,11 @@ the account routes in [remote](remote.md#routes).
 
 ## Limits on guessing
 
-- 5 sign-in attempts a minute per client address.
+- 5 sign-in attempts a minute per client address (an IPv6 client counts as its /64). Checking the old
+  password when you change it counts against the same limits as a sign-in.
 - After 10 failures in a row from one address, that address is turned away for 15 minutes. The account itself
   is never locked, so somebody guessing cannot keep you out.
+- At most 64 connections at once from one client address (a proxy of yours is not counted), and 1024 in all; an open WebSocket counts as a connection.
 - At most 4 passwords are checked at once, whoever asks, so a flood of guesses cannot use up the machine's memory.
 - A wrong user name and a wrong password get the same answer, and the password is checked either way.
 
