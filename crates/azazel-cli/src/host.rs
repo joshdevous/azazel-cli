@@ -1020,6 +1020,10 @@ impl Host {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the members of the attach command, one by one"
+    )]
     fn attach(
         &mut self,
         conn: u64,
