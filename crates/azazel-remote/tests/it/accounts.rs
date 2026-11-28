@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use azazel_remote::{Accounts, Clock, Login, Server};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-use crate::common::{Answer, Fake, close_code, connect, next_json, options, request};
+use crate::common::{Answer, Fake, close_code, connect, exchange, next_json, options, request};
 
 const USER: &str = "owner";
 const PASSWORD: &str = "correct horse battery";
@@ -42,6 +42,10 @@ impl Hosted {
 }
 
 async fn hosted(proxies: &[&str]) -> Hosted {
+    hosted_with(|options| options.trusted_proxies = proxies.iter().map(|p| p.to_string()).collect()).await
+}
+
+async fn hosted_with(change: impl FnOnce(&mut azazel_remote::Options)) -> Hosted {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(Moved(Mutex::new(
         SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
@@ -49,16 +53,12 @@ async fn hosted(proxies: &[&str]) -> Hosted {
     let accounts = Arc::new(Accounts::open(dir.path(), clock.clone(), Duration::from_secs(86_400)).unwrap());
     assert!(accounts.seed(USER, PASSWORD).unwrap());
     let (fake, _) = Fake::new();
-    let server = Server::start(
-        azazel_remote::Options {
-            login: Login::Accounts(accounts.clone()),
-            trusted_proxies: proxies.iter().map(|p| p.to_string()).collect(),
-            ..options()
-        },
-        fake,
-    )
-    .await
-    .unwrap();
+    let mut opts = azazel_remote::Options {
+        login: Login::Accounts(accounts.clone()),
+        ..options()
+    };
+    change(&mut opts);
+    let server = Server::start(opts, fake).await.unwrap();
     Hosted {
         server,
         clock,
@@ -301,4 +301,131 @@ async fn revoking_a_session_closes_its_open_socket() {
     )
     .await;
     assert_eq!(again.status, 401);
+}
+
+/// A self-signed certificate for `localhost` in two files of `dir`, and the client config that trusts it.
+fn certificate(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf, Arc<rustls::ClientConfig>) {
+    let signed = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let (cert, key) = (dir.join("cert.pem"), dir.join("key.pem"));
+    std::fs::write(&cert, signed.cert.pem()).unwrap();
+    std::fs::write(&key, signed.signing_key.serialize_pem()).unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(signed.cert.der().clone()).unwrap();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let client = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    (cert, key, Arc::new(client))
+}
+
+async fn https(
+    port: u16,
+    client: &Arc<rustls::ClientConfig>,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Answer {
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+    let stream = tokio_rustls::TlsConnector::from(client.clone())
+        .connect(name, tcp)
+        .await
+        .unwrap();
+    exchange(stream, port, method, path, headers, body).await
+}
+
+#[tokio::test]
+async fn over_tls_without_a_public_address_the_https_origin_of_the_server_is_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cert, key, client) = certificate(dir.path());
+    let config = azazel_remote::server_config(&cert, &key).unwrap();
+    let h = hosted_with(|options| options.tls = Some(config)).await;
+    let origin = format!("https://127.0.0.1:{}", h.port());
+    let body = serde_json::json!({ "user": USER, "password": PASSWORD }).to_string();
+    let headers = [("X-Azazel", "1"), ("Origin", origin.as_str())];
+    let signed = https(h.port(), &client, "POST", "/api/login", &headers, &body).await;
+    assert_eq!(signed.status, 200, "{}", signed.text());
+    let cookie = signed.headers["set-cookie"].clone();
+    assert!(cookie.contains("; Secure"), "{cookie}");
+    let pair = cookie.split(';').next().unwrap().to_string();
+    // A POST that rides on the cookie works with the https origin.
+    let mut with_cookie = headers.to_vec();
+    with_cookie.push(("Cookie", pair.as_str()));
+    let posted = https(h.port(), &client, "POST", "/api/folders", &with_cookie, "{}").await;
+    assert_eq!(posted.status, 200, "{}", posted.text());
+    // The plain-http origin is not this server's page.
+    let plain = format!("http://127.0.0.1:{}", h.port());
+    let wrong = [
+        ("X-Azazel", "1"),
+        ("Origin", plain.as_str()),
+        ("Cookie", pair.as_str()),
+    ];
+    assert_eq!(
+        https(h.port(), &client, "POST", "/api/folders", &wrong, "{}")
+            .await
+            .status,
+        403
+    );
+}
+
+#[tokio::test]
+async fn binding_beyond_loopback_needs_a_public_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let accounts = Arc::new(
+        Accounts::open(
+            dir.path(),
+            Arc::new(azazel_remote::SystemClock),
+            Duration::from_secs(60),
+        )
+        .unwrap(),
+    );
+    let (fake, _) = Fake::new();
+    let refused = Server::start(
+        azazel_remote::Options {
+            login: Login::Accounts(accounts),
+            bind: "0.0.0.0".parse().unwrap(),
+            ..options()
+        },
+        fake,
+    )
+    .await
+    .err()
+    .expect("a server on every address with no public_url");
+    assert!(refused.to_string().contains("public_url"), "{refused}");
+}
+
+#[tokio::test]
+async fn with_a_public_address_that_is_the_only_origin() {
+    let h = hosted_with(|options| options.public_url = Some("https://azazel.example.com:443".into())).await;
+    let body = serde_json::json!({ "user": USER, "password": PASSWORD }).to_string();
+    let local = format!("http://127.0.0.1:{}", h.port());
+    let refused = request(
+        h.port(),
+        "POST",
+        "/api/login",
+        &[("X-Azazel", "1"), ("Origin", &local)],
+        &body,
+    )
+    .await;
+    assert_eq!(refused.status, 403);
+    // The default port is left out by browsers, so it is left out of the address too.
+    let signed = request(
+        h.port(),
+        "POST",
+        "/api/login",
+        &[
+            ("X-Azazel", "1"),
+            ("Origin", "https://azazel.example.com"),
+            ("Host", "azazel.example.com"),
+        ],
+        &body,
+    )
+    .await;
+    assert_eq!(signed.status, 200, "{}", signed.text());
+    assert!(signed.headers["set-cookie"].contains("; Secure"));
+    // `/health` still answers on the local address.
+    assert_eq!(request(h.port(), "GET", "/health", &[], "").await.status, 200);
 }

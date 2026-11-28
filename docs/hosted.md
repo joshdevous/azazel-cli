@@ -32,6 +32,12 @@ A password must not cross a network in clear text. `azazel serve` refuses to lis
 - `[serve] public_url` starts with `https://`: a reverse proxy with HTTPS is in front of it.
 - `--insecure-http` is given, for a network you trust.
 
+Whatever the way, a bind beyond the loopback also needs `[serve] public_url`: the server checks the `Host` and
+`Origin` of requests against that name and refuses to start without one. With `public_url` set, it is the only
+origin a browser may use; the loopback hosts stay for `/health` and the person at the machine. Leave the port
+out of `public_url` when it is 443 (https) or 80 (http), as browsers do. With `tls_cert` and `tls_key` and no
+`public_url` on a loopback address, the server accepts the `https://` form of its own address.
+
 ### Behind a reverse proxy
 
 Set `public_url` to the address people use and `trusted_proxies` to the address or range of the proxy

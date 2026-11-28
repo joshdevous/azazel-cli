@@ -50,6 +50,11 @@ pub(crate) fn parse_public(url: &str) -> Result<Public, String> {
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
+    // A browser leaves the default port out of `Host` and `Origin`, so the address must too.
+    let host = host
+        .strip_suffix(if https { ":443" } else { ":80" })
+        .map(str::to_string)
+        .unwrap_or(host);
     if host.is_empty() || host.contains('@') || host.contains(char::is_whitespace) {
         return Err(bad());
     }
@@ -129,19 +134,32 @@ impl Shared {
         self.local_hosts().contains(&host) || self.public().is_some_and(|public| public.host == host)
     }
 
-    /// Whether a request to `host` came through an https address (the cookie is then `Secure`).
-    pub fn is_https_host(&self, host: &str) -> bool {
-        self.public()
-            .is_some_and(|public| public.https && public.host == host)
+    /// Whether the sign-in cookie of a request to `host` is `Secure`: the server speaks https
+    /// itself, a trusted proxy said the client did, or `host` is the https public address.
+    pub fn secure(&self, host: &str, forwarded_https: bool) -> bool {
+        self.tls
+            || forwarded_https
+            || self
+                .public()
+                .is_some_and(|public| public.https && public.host == host)
     }
 
-    /// Whether an `Origin` header is one of this server's own pages.
+    /// Whether an `Origin` header is one of this server's own pages. With accounts and a public
+    /// address, that address is the only page: the local ones are for `/health` and the person at
+    /// the machine, not for a browser.
     pub fn origin_ok(&self, origin: &str) -> bool {
         let origin = origin.trim().to_ascii_lowercase();
+        let public = self.public();
+        if self.accounts.is_some()
+            && let Some(public) = &public
+        {
+            return public.origin == origin;
+        }
+        let scheme = if self.tls { "https" } else { "http" };
         self.local_hosts()
             .iter()
-            .any(|host| origin == format!("http://{host}"))
-            || self.public().is_some_and(|public| public.origin == origin)
+            .any(|host| origin == format!("{scheme}://{host}"))
+            || public.is_some_and(|public| public.origin == origin)
     }
 
     /// Where the page of this server is: the tunnel when there is one.
@@ -228,6 +246,17 @@ impl Server {
             Login::Accounts(accounts) => Some(accounts),
             Login::Pairing => None,
         };
+        // Without a name for the server, the checks of `Host` and `Origin` could only compare the
+        // address the client typed with itself.
+        if accounts.is_some() && !options.bind.is_loopback() && public.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "binding {} needs `[serve] public_url` (the address people reach the server at, such as                      https://azazel.example.com), so that the `Host` and `Origin` of requests can be checked",
+                    options.bind
+                ),
+            ));
+        }
         let tries = if options.port == 0 { 1 } else { PORT_TRIES };
         let mut last = None;
         let mut bound = None;

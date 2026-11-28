@@ -198,24 +198,51 @@ impl Answer {
 
 /// One HTTP/1.1 request on a connection of its own. `Host` is the server's unless given.
 pub async fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Answer {
+    let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    exchange(stream, port, method, path, headers, body).await
+}
+
+/// Like [`request`], over a stream the caller opened (a TLS one, say).
+pub async fn exchange<S>(
+    mut stream: S,
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Answer
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     let mut head = format!(
-        "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
+        "{method} {path} HTTP/1.1
+Connection: close
+Content-Length: {}
+",
         body.len()
     );
     if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("host")) {
-        head.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+        head.push_str(&format!(
+            "Host: 127.0.0.1:{port}
+"
+        ));
     }
     for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
+        head.push_str(&format!(
+            "{name}: {value}
+"
+        ));
     }
-    head.push_str("\r\n");
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    head.push_str(
+        "
+",
+    );
     stream.write_all(head.as_bytes()).await.unwrap();
     stream.write_all(body.as_bytes()).await.unwrap();
     let mut raw = Vec::new();
-    tokio::time::timeout(WAIT, stream.read_to_end(&mut raw))
+    // A TLS peer that closes without a close_notify is an error only after everything was read.
+    let _ = tokio::time::timeout(WAIT, stream.read_to_end(&mut raw))
         .await
-        .unwrap()
         .unwrap();
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
     let head = String::from_utf8_lossy(&raw[..split]).into_owned();

@@ -280,7 +280,7 @@ struct PairBody {
 
 async fn pair(shared: &Arc<Shared>, peer: IpAddr, req: Request<Incoming>) -> Res {
     let host = header(&req, HOST).unwrap_or_default().to_ascii_lowercase();
-    let secure = shared.is_https_host(&host);
+    let secure = shared.secure(&host, false);
     let bytes = match body(req).await {
         Ok(bytes) => bytes,
         Err(res) => return *res,
@@ -584,7 +584,7 @@ async fn login(shared: &Arc<Shared>, client: IpAddr, forwarded_https: bool, req:
         return error(404, "no such route");
     };
     let host = header(&req, HOST).unwrap_or_default().to_ascii_lowercase();
-    let secure = shared.tls || forwarded_https || shared.is_https_host(&host);
+    let secure = shared.secure(&host, forwarded_https);
     let agent = header(&req, "user-agent").unwrap_or_default().to_string();
     let bytes = match body(req).await {
         Ok(bytes) => bytes,
