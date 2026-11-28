@@ -38,6 +38,8 @@ const VERIFYING: usize = 4;
 const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// Sign-ins the history keeps.
 const HISTORY: usize = 50;
+/// The shortest two-step secret taken (RFC 4226 asks for 128 bits).
+const MIN_TOTP_SECRET: usize = 16;
 pub const MIN_PASSWORD: usize = 12;
 pub const MAX_PASSWORD: usize = 256;
 
@@ -511,6 +513,11 @@ impl Accounts {
 
     /// Turns two-step sign-in on with `secret`, or off with `None`.
     pub fn set_totp(&self, secret: Option<&[u8]>) -> Result<(), AccountError> {
+        if secret.is_some_and(|secret| secret.len() < MIN_TOTP_SECRET) {
+            return Err(AccountError::Invalid(format!(
+                "the two-step secret needs at least {MIN_TOTP_SECRET} bytes"
+            )));
+        }
         let _state = self.lock();
         let _file = self.file_lock()?;
         let mut account = self
@@ -648,7 +655,15 @@ impl Accounts {
         let Some(totp) = account.totp.as_mut() else {
             return Ok(());
         };
-        let secret = STANDARD.decode(&totp.secret).unwrap_or_default();
+        // A secret that cannot be read must not turn into a code anyone can compute.
+        let secret = match STANDARD.decode(&totp.secret) {
+            Ok(secret) if !secret.is_empty() => secret,
+            _ => {
+                drop(file);
+                drop(state);
+                return Err(self.fail(from, agent, "the two-step secret is unreadable"));
+            }
+        };
         match totp::verify(&secret, code, self.clock.now(), totp.last_step) {
             Some(step) => {
                 totp.last_step = Some(step);
@@ -1035,6 +1050,28 @@ mod tests {
         ));
         clock.advance(Duration::from_secs(1));
         assert!(sign_in(&accounts, "owner", PASSWORD, guesser).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_two_step_secret_that_is_short_or_unreadable_never_lets_anyone_in() {
+        let (accounts, clock, dir) = store();
+        assert!(matches!(
+            accounts.set_totp(Some(b"short")),
+            Err(AccountError::Invalid(_))
+        ));
+        assert!(!accounts.has_totp());
+        // A damaged file: the secret is empty, so the code of an empty key would be guessable.
+        let path = dir.path().join("account.json");
+        let mut account: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        account["totp"] = serde_json::json!({ "secret": "", "last_step": null });
+        std::fs::write(&path, serde_json::to_vec(&account).unwrap()).unwrap();
+        let code = totp::code(b"", secs(clock.now()) / totp::STEP_SECS);
+        let attempt = accounts.sign_in("owner", PASSWORD, Some(&code), ME, "t").await;
+        assert_eq!(attempt.err().unwrap(), SignInError::Wrong);
+        account["totp"] = serde_json::json!({ "secret": "!!not base64!!", "last_step": null });
+        std::fs::write(&path, serde_json::to_vec(&account).unwrap()).unwrap();
+        let attempt = accounts.sign_in("owner", PASSWORD, Some("123456"), ME, "t").await;
+        assert_eq!(attempt.err().unwrap(), SignInError::Wrong);
     }
 
     #[tokio::test]
