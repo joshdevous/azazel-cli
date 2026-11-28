@@ -828,10 +828,10 @@ test('the page says when it cannot reach the computer, and Reconnect brings it b
 	await expect(banner).toBeVisible({ timeout: 60_000 });
 	const reconnect = page.getByRole('button', { name: 'Reconnect' });
 	await expect(reconnect).toBeVisible();
+	// The network comes back only now, so the click is what reconnects: the page's own retry is
+	// 12-18 s apart, far beyond the 3 s allowed here.
 	net.restore();
-	// The page may connect by itself the moment the network is back, taking the button with it;
-	// either way the banner must go.
-	await reconnect.click({ timeout: 5_000 }).catch(() => {});
-	await expect(banner).toBeHidden({ timeout: 30_000 });
+	await reconnect.click();
+	await expect(banner).toBeHidden({ timeout: 3_000 });
 	await expect(page.locator('[data-request="approval"]')).toBeVisible();
 });

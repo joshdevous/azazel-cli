@@ -114,7 +114,9 @@ question is shown at the terminal and in the browsers at once: the first answer 
 closes. A secret that an agent asks for is asked at the terminal only. A browser can send prompts, steer, queue a
 follow-up, stop the run and change the mode, model and thinking level of the shared session, and start or continue
 [background sessions](#starting-a-session-from-the-browser) beside it; other commands for the shared session answer that they
-are not available from a shared terminal session. A browser that reconnects resumes from the last frame it saw.
+are not available from a shared terminal session. A browser that reconnects resumes from the last frame it saw. When the connection keeps failing, the page shows a
+"Can't reach the computer." banner with a **Reconnect** button that tries again at once; the banner goes when the
+connection is back. Until then the page retries on its own, with a growing delay of up to 15 seconds.
 
 ## From a phone: Cloudflare
 

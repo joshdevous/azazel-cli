@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Session } from '$lib/session/session.svelte';
 import type { SocketLike, Timers } from '$lib/rpc/client';
 import type { AnyFrame } from '$lib/protocol';
@@ -39,6 +39,11 @@ class Sock implements SocketLike {
 }
 
 function harness(...attaches: object[]) {
+	return harnessWith(true, ...attaches);
+}
+
+/** `sync: false` leaves frames queued until the page's own tick, as in the browser. */
+function harnessWith(sync: boolean, ...attaches: object[]) {
 	const sockets: Sock[] = [];
 	const due: (() => void)[] = [];
 	const timers: Timers = {
@@ -50,7 +55,7 @@ function harness(...attaches: object[]) {
 	const session = new Session({
 		id: 's',
 		url: 'ws://x/api/ws/s',
-		sync: true,
+		sync,
 		timers,
 		factory: () => {
 			const s = new Sock({
@@ -90,7 +95,7 @@ describe('a Session after the connection drops', () => {
 			const first = h.sockets[0].last('prompt')!;
 			await h.reconnect();
 			const second = h.sockets[1];
-			const again = await vi_waitFor(() => second.last('prompt'));
+			const again = await waitFor(() => second.last('prompt'));
 			expect(again.request_id).toBe(first.request_id);
 			const replay = () => second.recv(echo(41, 'hello', again.request_id as string));
 			if (replayFirst) replay();
@@ -118,7 +123,7 @@ describe('a Session after the connection drops', () => {
 			expect(h.sockets[0].last('steer')).toBeDefined();
 			await h.reconnect();
 			if (steer) {
-				const again = await vi_waitFor(() => h.sockets[1].last('steer'));
+				const again = await waitFor(() => h.sockets[1].last('steer'));
 				h.sockets[1].answer(again.id, null);
 				expect(await sending).toBeUndefined();
 			} else {
@@ -144,6 +149,45 @@ describe('a Session after the connection drops', () => {
 		h.session.stop();
 	});
 
+	it('drops frames queued from the old log when the host has another epoch, even without sync', async () => {
+		const h = harnessWith(false, newer, { cursor: 0, epoch: 'e2' });
+		await h.open(0);
+		// Still queued: the page applies it on its next tick, which has not come.
+		h.sockets[0].recv({ type: 'agent_start', agent: 'lead', at: 45 });
+		expect(h.session.busy).toBe(false);
+		await h.reconnect();
+		expect(h.session.attached?.epoch).toBe('e2');
+		h.session.flush();
+		expect(h.session.busy).toBe(false);
+		expect(h.session.model.lastAt).toBeNull();
+		h.session.stop();
+	});
+
+	it('does not show a prompt again that the host says it had, after the page rebuilt from a snapshot', async () => {
+		const tail = [
+			{ entry_id: '1', message: { role: 'user', content: [{ type: 'text', text: 'hello' }] } }
+		];
+		const h = harness(newer, {
+			cursor: 60,
+			epoch: 'e1',
+			gap: true,
+			last_at: 55,
+			snapshot: { tail }
+		});
+		await h.open(0);
+		const sending = h.session.prompt('hello');
+		const first = h.sockets[0].last('prompt')!;
+		await h.reconnect();
+		const second = h.sockets[1];
+		const again = await waitFor(() => second.last('prompt'));
+		expect(again.request_id).toBe(first.request_id);
+		// The snapshot already holds the prompt; the host answers that it had it.
+		second.answer(again.id, { state: 'running', duplicate: true });
+		await sending;
+		expect(users(h.session)).toHaveLength(1);
+		h.session.stop();
+	});
+
 	it('lets the frame at the cursor of an older host through', async () => {
 		const h = harness({ cursor: 100 });
 		await h.open(0);
@@ -153,12 +197,10 @@ describe('a Session after the connection drops', () => {
 	});
 });
 
-/** Waits (real microtasks and timers) until `get` has a value. */
-async function vi_waitFor<T>(get: () => T | undefined): Promise<T> {
-	for (let i = 0; i < 100; i++) {
+/** Waits until `get` has a value. */
+const waitFor = <T>(get: () => T | undefined): Promise<T> =>
+	vi.waitFor(() => {
 		const v = get();
-		if (v !== undefined) return v;
-		await new Promise((r) => setTimeout(r, 20));
-	}
-	throw new Error('never happened');
-}
+		if (v === undefined) throw new Error('not yet');
+		return v;
+	});

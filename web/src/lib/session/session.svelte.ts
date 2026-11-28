@@ -193,13 +193,15 @@ export class Session {
 
 	private async onAttached(a: AttachedRemote, resync: boolean) {
 		const moved = this.attachedOnce && this.epoch !== (a.epoch ?? undefined);
+		// A page that had seen no numbered frame has nothing it could have missed.
+		const hadSince = this.model.lastAt !== null;
 		this.attached = a;
 		this.epoch = a.epoch ?? undefined;
 		this.browser.attached();
 		// A reconnect that resumes from `since` keeps the transcript; anything else rebuilds it.
 		if (resync) {
 			this.rebuild(a, moved);
-			if (this.attachedOnce)
+			if (this.attachedOnce && hadSince)
 				this.o.onToast?.({
 					id: 'resync',
 					level: 'info',
@@ -289,10 +291,10 @@ export class Session {
 	}
 	/** Resolves once the socket is attached, or false when it is not within `ms`. */
 	async whenOpen(ms = 10_000): Promise<boolean> {
-		const until = Date.now() + ms;
+		const until = performance.now() + ms;
 		while (this.status !== 'open') {
 			if (
-				Date.now() > until ||
+				performance.now() > until ||
 				this.stopped ||
 				this.status === 'ended' ||
 				this.status === 'missing' ||
@@ -489,9 +491,12 @@ export class Session {
 			return await this.client.send<T>(c);
 		}
 	}
-	/** Whether the host's replay already showed what this page sent as `id`; if not, the page shows it. */
-	private showLocally(id: string): boolean {
-		if (this.sent.get(id) === 'echoed') return false;
+	/**
+	 * Whether the page shows what it sent as `id` itself: not when the host's replay showed it, nor
+	 * when the host answers that it had the prompt before (after a rebuild the snapshot holds it).
+	 */
+	private showLocally(id: string, answer?: { duplicate?: boolean } | null): boolean {
+		if (answer?.duplicate || this.sent.get(id) === 'echoed') return false;
 		this.sent.set(id, 'local');
 		return true;
 	}
@@ -499,12 +504,12 @@ export class Session {
 	async prompt(text: string, images: Image[] = []) {
 		const via = this.busy ? 'steer' : 'prompt';
 		const request_id = newId();
-		await this.sendOnce(
+		const answer = await this.sendOnce<{ duplicate?: boolean } | null>(
 			this.busy
 				? { type: 'steer', text, images, request_id }
 				: { type: 'prompt', text, images, request_id }
 		);
-		if (!this.showLocally(request_id)) return;
+		if (!this.showLocally(request_id, answer)) return;
 		this.model = addLocalUser(
 			{ ...this.model, runs: { ...this.model.runs, lead: { busy: true } } },
 			text,
@@ -524,8 +529,13 @@ export class Session {
 	/** Always a new prompt, whatever the page believes about the run (edit and resend). */
 	async promptNow(text: string) {
 		const request_id = newId();
-		await this.sendOnce({ type: 'prompt', text, images: [], request_id });
-		if (!this.showLocally(request_id)) return;
+		const answer = await this.sendOnce<{ duplicate?: boolean } | null>({
+			type: 'prompt',
+			text,
+			images: [],
+			request_id
+		});
+		if (!this.showLocally(request_id, answer)) return;
 		this.model = addLocalUser(
 			{ ...this.model, runs: { ...this.model.runs, lead: { busy: true } } },
 			text,
