@@ -290,7 +290,13 @@ export class Stack {
 		} catch {
 			// Already gone.
 		}
-		rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+		// On Windows a process that was just killed can hold a file in it for a few seconds more. A
+		// scratch directory left in the temp folder is no reason to fail the test that used it.
+		try {
+			rmSync(this.dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+		} catch (e) {
+			console.warn(`could not remove ${this.dir}: ${e}`);
+		}
 	}
 }
 
