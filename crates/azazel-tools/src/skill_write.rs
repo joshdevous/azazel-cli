@@ -4,7 +4,7 @@
 //! and nobody pinned. Skills a person wrote, pinned ones, built-in and package ones are refused;
 //! nothing is deleted, an archived skill moves to `.azazel/skills/.archive/`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -127,27 +127,15 @@ impl SkillWriteTool {
         let text = skills::render_skill(&name, description, body)?;
         parse_skill(&file, &text, SkillSource::Project)?;
         // Waiting for the state lock sleeps, so the work runs off the async workers.
-        let (state, lock, dir) = (self.state_path(), self.lock.clone(), self.root.path.join(&name));
         let job = {
-            let (file, text, name) = (file.clone(), text.clone(), name.clone());
-            move || {
-                // The file and its entry change under one lock: nobody sees one without the other,
-                // and a state file that cannot be written leaves no skill behind.
-                let made = SkillState::update(&state, &lock, |state| {
-                    write_atomic(&file, text.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
-                    state.set_created(&name, CreatedBy::Agent, skill_state::now());
-                    state.seal(&name, &text);
-                    Ok::<(), String>(())
-                });
-                match made {
-                    Ok(Ok(())) => Ok(()),
-                    Ok(Err(why)) => Err(why),
-                    Err(e) => Err(e.to_string()),
-                }
-                .inspect_err(|_| {
-                    let _ = std::fs::remove_dir_all(&dir);
-                })
-            }
+            let (registry, state, lock) = (self.registry.clone(), self.state_path(), self.lock.clone());
+            let (dir, file, text, name) = (
+                self.root.path.join(&name),
+                file.clone(),
+                text.clone(),
+                name.clone(),
+            );
+            move || create_blocking(&registry, &state, &lock, &dir, &file, &text, &name)
         };
         tokio::task::spawn_blocking(job)
             .await
@@ -204,34 +192,10 @@ impl SkillWriteTool {
         }
         // The file and its seal change under one lock, after the lock rules are checked again on
         // the state as it is now: a pin or a change by hand since `unlocked` is honoured.
-        let (state, lock, source) = (self.state_path(), self.lock.clone(), skill.source.clone());
         let job = {
+            let (state, lock, source) = (self.state_path(), self.lock.clone(), skill.source.clone());
             let (file, text, patched, name) = (file.clone(), text.clone(), patched.clone(), name.clone());
-            move || {
-                let done = SkillState::update(&state, &lock, |state| {
-                    if let Some(why) = state.lock(&name, &source) {
-                        return Err(format!(
-                            "skill `{name}` is locked: {why}. Ask the user to change it."
-                        ));
-                    }
-                    if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
-                        return Err(format!("skill `{name}` changed since you read it; read it again"));
-                    }
-                    write_atomic(&file, patched.as_bytes())
-                        .map_err(|e| format!("{}: {e}", file.display()))?;
-                    state.seal(&name, &patched);
-                    Ok(())
-                });
-                match done {
-                    Ok(done) => done,
-                    Err(e) => {
-                        // The state could not be saved: the old file goes back so that it still
-                        // matches the old seal.
-                        let _ = write_atomic(&file, text.as_bytes());
-                        Err(e.to_string())
-                    }
-                }
-            }
+            move || patch_blocking(&state, &lock, &source, &name, &file, &text, &patched)
         };
         tokio::task::spawn_blocking(job)
             .await
@@ -261,6 +225,92 @@ impl SkillWriteTool {
             "archived skill `{name}` to {}; `azazel skills restore {name}` brings it back",
             moved.display()
         ))
+    }
+}
+
+/// Makes the skill `name` in `dir` and its state entry under the state lock. The name is claimed
+/// under the lock (`create_dir` fails when the folder is there), so two creates of one name
+/// cannot both win, and the folder is removed again only when this call made it: never on a lock
+/// timeout, a state file that is not valid or a name somebody else took.
+fn create_blocking(
+    registry: &SkillRegistry,
+    state: &Path,
+    lock: &Path,
+    dir: &Path,
+    file: &Path,
+    text: &str,
+    name: &str,
+) -> Result<(), String> {
+    let exists = format!("a skill named `{name}` exists already; patch it or pick another name");
+    let mut made_dir = false;
+    // The file and its entry change under one lock: nobody sees one without the other, and a state
+    // file that cannot be written leaves no skill behind.
+    let made = SkillState::update(state, lock, |state| {
+        if registry.get(name).is_some() {
+            return Err(exists.clone());
+        }
+        if let Some(parent) = dir.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::create_dir(dir).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => exists.clone(),
+            _ => format!("{}: {e}", dir.display()),
+        })?;
+        made_dir = true;
+        write_atomic(file, text.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+        state.set_created(name, CreatedBy::Agent, skill_state::now());
+        state.seal(name, text);
+        Ok::<(), String>(())
+    });
+    match made {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(why)) => Err(why),
+        Err(e) => Err(e.to_string()),
+    }
+    .inspect_err(|_| {
+        if made_dir {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    })
+}
+
+/// Writes `patched` over `file` (which `text` was read from) and seals it under the state lock,
+/// after the lock rules are checked again on the state as it is now: a pin or a change by hand
+/// since the caller looked is honoured. The old text goes back only when this call wrote the file
+/// and the state then could not be saved; a lock that timed out or a state file that is not valid
+/// never reached the write, and what is in the file is somebody else's.
+fn patch_blocking(
+    state: &Path,
+    lock: &Path,
+    source: &SkillSource,
+    name: &str,
+    file: &Path,
+    text: &str,
+    patched: &str,
+) -> Result<(), String> {
+    let mut wrote = false;
+    let done = SkillState::update(state, lock, |state| {
+        if let Some(why) = state.lock(name, source) {
+            return Err(format!(
+                "skill `{name}` is locked: {why}. Ask the user to change it."
+            ));
+        }
+        if std::fs::read_to_string(file).ok().as_deref() != Some(text) {
+            return Err(format!("skill `{name}` changed since you read it; read it again"));
+        }
+        wrote = true;
+        write_atomic(file, patched.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+        state.seal(name, patched);
+        Ok(())
+    });
+    match done {
+        Ok(done) => done,
+        Err(e) => {
+            if wrote {
+                let _ = write_atomic(file, text.as_bytes());
+            }
+            Err(e.to_string())
+        }
     }
 }
 
@@ -449,6 +499,71 @@ mod tests {
 
     fn create(name: &str) -> Value {
         json!({"action": "create", "name": name, "description": "Use when: shipping", "body": "1. build\n2. ship"})
+    }
+
+    const SKILL: &str = "---\nname: taken\ndescription: d\n---\n\nbody\n";
+
+    #[test]
+    fn a_failed_create_leaves_a_folder_it_did_not_make() {
+        let f = fixture();
+        let state = f.skills.with_file_name(skill_state::FILE);
+        let dir = f.skills.join("taken");
+        let file = dir.join("SKILL.md");
+        // Somebody else made the folder after the caller looked.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "theirs").unwrap();
+        let err = create_blocking(&f.registry, &state, &f.lock, &dir, &file, SKILL, "taken").unwrap_err();
+        assert!(err.contains("exists already"), "{err}");
+        assert!(dir.join("notes.txt").is_file());
+        // A state file that is not valid stops the update before the closure runs.
+        std::fs::write(&state, "{ not json").unwrap();
+        let err = create_blocking(&f.registry, &state, &f.lock, &dir, &file, SKILL, "taken").unwrap_err();
+        assert!(err.contains("not valid"), "{err}");
+        assert!(dir.join("notes.txt").is_file());
+    }
+
+    #[test]
+    fn a_failed_create_removes_the_folder_it_made() {
+        let f = fixture();
+        let state = f.skills.with_file_name(skill_state::FILE);
+        let dir = f.skills.join("fresh");
+        // The state file cannot be written: a directory sits where it goes.
+        std::fs::create_dir_all(&state).unwrap();
+        let done = create_blocking(
+            &f.registry,
+            &state,
+            &f.lock,
+            &dir,
+            &dir.join("SKILL.md"),
+            SKILL,
+            "fresh",
+        );
+        assert!(done.is_err());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_failed_patch_does_not_put_back_text_it_did_not_replace() {
+        let f = fixture();
+        let state = f.skills.with_file_name(skill_state::FILE);
+        let dir = f.skills.join("ship-it");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("SKILL.md");
+        // What somebody wrote after the caller read the file.
+        std::fs::write(&file, "theirs").unwrap();
+        std::fs::write(&state, "{ not json").unwrap();
+        let err = patch_blocking(
+            &state,
+            &f.lock,
+            &SkillSource::Project,
+            "ship-it",
+            &file,
+            "what the caller read",
+            "patched",
+        )
+        .unwrap_err();
+        assert!(err.contains("not valid"), "{err}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs");
     }
 
     #[tokio::test]
