@@ -732,9 +732,16 @@ async fn a_client_that_attaches_after_the_second_refusal_keeps_the_run_going() {
         bench.shell(&lead, &format!("f{n}"), "cargo test", 1).await;
     }
     for n in 3..5 {
-        run_call(&bench, &lead, &format!("f{n}"), "shell", shell_call("cargo test"), exited(1))
-            .await
-            .unwrap_err();
+        run_call(
+            &bench,
+            &lead,
+            &format!("f{n}"),
+            "shell",
+            shell_call("cargo test"),
+            exited(1),
+        )
+        .await
+        .unwrap_err();
         if n == 3 {
             assert_eq!(turn_starts(&bench, &lead).await, None);
         }

@@ -237,7 +237,7 @@ thinking = "low"
 | | `once` | `false` | Run at most one time per session |
 | | `wake` | `false` | With `async`: give the hook's output to the lead agent when it finishes |
 | `[guards]` | `done_check` | `true` | Send the lead back once when it stops on changed code and has run no build, test or linter since. See [guards](tools.md#guards) |
-| | `stuck_after` | `3` | A tool call that has failed this many times in a row in a prompt gets a note on its result, and the same call is refused after that; `0` is off. See [loop guard](tools.md#loop-guard) |
+| | `stuck_after` | `3` | A tool call that has failed this many times in a row in a prompt with the same result gets a note on its result, and the same call is refused after that until a file changes or another `shell` or `eval` call succeeds; `0` is off. See [loop guard](tools.md#loop-guard) |
 | | `tool_fail_after` | `5` | Add a note when one tool has failed this many times in a row in a prompt, whatever its input; `0` is off |
 | | `cycle_after` | `3` | Warn when the last calls went round the same two to four calls this many times, and refuse the call at twice as many; `0` is off |
 | | `max_web_per_turn` | `50` | Most `web_search`, `web_fetch` and `web_grep` calls in one prompt; `0` is no limit |

@@ -661,7 +661,12 @@ fn a_scheduled_run_that_loops_is_stopped_unless_a_client_is_attached() {
         .unwrap();
     let mut commands = client.stdin.take().unwrap();
     let frames = lines_of(client.stdout.take().unwrap());
-    writeln!(commands, "{}", json!({ "id": 1, "type": "attach", "replay": "none" })).unwrap();
+    writeln!(
+        commands,
+        "{}",
+        json!({ "id": 1, "type": "attach", "replay": "none" })
+    )
+    .unwrap();
     let seen = read_until(&frames, "it is not there", LIMIT);
     assert!(
         seen.iter().all(|line| !line.contains("Stopped: loop guard")),
