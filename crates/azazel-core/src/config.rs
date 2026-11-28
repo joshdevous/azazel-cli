@@ -456,10 +456,6 @@ config_table!(ServeConfig {
     /// The folder new projects are made in and cloned into, and where a browser may start sessions.
     /// `~` is the home directory.
     workspaces: String = "~/workspaces".to_string(),
-    /// Background sessions that may run at once.
-    max_sessions: u32 = 8,
-    /// Seconds a call to a connected machine waits for it to come back before it fails.
-    machine_wait_secs: u64 = 60,
     /// Hide secrets in the messages and tool results sent to a browser.
     redact: bool = true,
 });

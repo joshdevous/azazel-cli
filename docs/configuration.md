@@ -302,8 +302,6 @@ Hook events: `pre_tool_use`, `post_tool_use`, `post_tool_use_failure`, `user_pro
 | | `tls_key` | `""` | The PEM private key of `tls_cert` |
 | | `session_days` | `30` | Days a sign-in lasts after its last use |
 | | `workspaces` | `"~/workspaces"` | The folder where a browser may start sessions, with the folders inside it and the projects sessions have worked in; any other folder is refused. A project there that is not trusted is started only when the request says `trust: true`. `~` is the home directory |
-| | `max_sessions` | `8` | Background sessions that may run at once |
-| | `machine_wait_secs` | `60` | Seconds a call to a connected machine waits for it to come back before it fails |
 | | `redact` | `true` | Replace API keys and tokens in the messages and tool results sent to a browser |
 | `[telemetry]` | `exporter` | `"off"` | `off`, `otlp` or `langsmith`; see [trace export](#trace-export) |
 | | `endpoint` | `""` | Collector address; empty uses the exporter's default |
