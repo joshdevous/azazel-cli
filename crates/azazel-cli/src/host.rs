@@ -19,7 +19,7 @@
 //! entry stays, and `azazel attach` starts it again on the same session: a run that was cut
 //! short is then gone on with (`[session] resume_runs`).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
