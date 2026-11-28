@@ -1,6 +1,7 @@
 //! The tool abstraction and what a tool receives when it runs.
 
 use std::any::{Any, TypeId};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
@@ -359,6 +360,14 @@ pub struct Shaper(pub Arc<dyn ResultShaper>);
 pub trait ArtifactSink: Send + Sync {
     fn spill(&self, call_id: &str, text: &str) -> Option<String>;
 }
+
+/// A service: what takes secrets out of a tool's result before the model and the session file
+/// get it (`[tools] redact_output`), and out of what a summary keeps. It returns the text with
+/// each secret replaced by `[redacted:<kind>]`, or the text itself when it holds none.
+pub struct OutputRedactor(pub for<'a> fn(&'a str) -> Cow<'a, str>);
+
+/// The mark [`OutputRedactor`] leaves for each secret it hides.
+pub const REDACTED: &str = "[redacted:";
 
 /// Application services keyed by type, so tools can reach them without this crate knowing them.
 /// Trait-object services are registered behind a concrete wrapper type.

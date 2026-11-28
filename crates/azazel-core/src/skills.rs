@@ -201,6 +201,9 @@ pub struct SkillSet {
 pub fn discover(roots: &[SkillRoot]) -> SkillSet {
     let mut set = SkillSet::default();
     for root in roots {
+        // What an agent made asks for no permissions and runs no hooks, whatever its file says.
+        let state =
+            crate::skill_state::path_for_root(root).map(|path| crate::skill_state::SkillState::load(&path));
         let mut dirs: Vec<PathBuf> = if root.single {
             vec![root.path.clone()]
         } else {
@@ -222,8 +225,11 @@ pub fn discover(roots: &[SkillRoot]) -> SkillSet {
                     if let Some(allowed) = &root.model_invocable {
                         skill.model_invocable &= allowed.contains(&skill.name);
                     }
-                    if !root.hooks {
+                    if !root.hooks || state.as_ref().is_some_and(|s| s.agent_made(&skill.name)) {
                         skill.hooks = None;
+                    }
+                    if state.as_ref().is_some_and(|s| s.agent_made(&skill.name)) {
+                        skill.allowed_tools = None;
                     }
                     set.skills.insert(skill.name.clone(), skill);
                 }
@@ -277,23 +283,37 @@ pub fn archive(root: &SkillRoot, name: &str, now: i64) -> std::io::Result<PathBu
     Ok(target)
 }
 
-/// The newest archived directory of the skill folder `folder` in `root`, if any.
+/// Splits the name of an archived directory, `<folder>-<yyyymmdd>[-<n>]`, into the skill's folder
+/// and what orders archives of the same folder: the day, then the number (1 without a suffix).
+fn parse_archived(name: &str) -> Option<(String, (u32, u32))> {
+    let parts: Vec<&str> = name.split('-').collect();
+    let all_digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let cut = parts
+        .iter()
+        .rposition(|s| s.len() == 8 && all_digits(s))
+        .filter(|&i| i > 0 && parts[i + 1..].iter().all(|s| all_digits(s)) && parts.len() <= i + 2)?;
+    let day = parts[cut].parse().ok()?;
+    let n = match parts.get(cut + 1) {
+        Some(n) => n.parse().ok()?,
+        None => 1,
+    };
+    Some((parts[..cut].join("-"), (day, n)))
+}
+
+/// The newest archived directory of exactly the skill folder `folder` in `root`, if any. `api`
+/// never finds what was archived from `api-2`, and `-10` is newer than `-9`.
 pub fn find_archived(root: &SkillRoot, folder: &str) -> Option<PathBuf> {
-    let prefix = format!("{folder}-");
-    let mut found: Vec<PathBuf> = std::fs::read_dir(root.path.join(ARCHIVE_DIR))
+    std::fs::read_dir(root.path.join(ARCHIVE_DIR))
         .into_iter()
         .flatten()
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_prefix(&prefix))
-                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let (found, order) = parse_archived(&name)?;
+            (found == folder).then(|| (order, entry.path()))
         })
-        .collect();
-    found.sort();
-    found.pop()
+        .max()
+        .map(|(_, path)| path)
 }
 
 /// Moves an archived skill directory (`<folder>-<yyyymmdd>[-<n>]`) back into `root` under its
@@ -303,21 +323,13 @@ pub fn restore(root: &SkillRoot, archived: &Path) -> std::io::Result<PathBuf> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let parts: Vec<&str> = name.split('-').collect();
-    let is_day = |s: &&str| s.len() == 8 && s.chars().all(|c| c.is_ascii_digit());
-    let cut = parts.iter().rposition(is_day).filter(|&i| {
-        i > 0
-            && parts[i + 1..]
-                .iter()
-                .all(|s| s.chars().all(|c| c.is_ascii_digit()))
-    });
-    let Some(cut) = cut else {
+    let Some((folder, _)) = parse_archived(&name) else {
         return Err(io_error(
             std::io::ErrorKind::InvalidInput,
             format!("`{name}` is not an archived skill"),
         ));
     };
-    let target = root.path.join(parts[..cut].join("-"));
+    let target = root.path.join(folder);
     if target.exists() {
         return Err(io_error(
             std::io::ErrorKind::AlreadyExists,
@@ -572,6 +584,10 @@ pub struct SkillRegistry {
     /// The `skills` part of the system prompt as first rendered. It is part of the prompt prefix
     /// providers cache, so it stays as it was until the skills are reloaded on purpose.
     listed: Mutex<Option<Option<String>>>,
+    /// The bodies of skills a primary agent preloads, as first rendered, for the same reason.
+    preloaded: Mutex<BTreeMap<String, Option<String>>>,
+    /// Where uses are counted; outside the project.
+    usage_file: RwLock<Option<PathBuf>>,
 }
 
 impl SkillRegistry {
@@ -594,6 +610,29 @@ impl SkillRegistry {
     pub fn reload(&self) {
         self.refresh();
         *self.listed.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.preloaded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Counts uses of skills in `file`.
+    pub fn set_usage_file(&self, file: PathBuf) {
+        *self.usage_file.write().unwrap_or_else(PoisonError::into_inner) = Some(file);
+    }
+
+    /// The `# Skill:` block of the skill `name` for a primary agent's system prompt, as it was when
+    /// first asked for in this session: a patch made later shows from the next session.
+    pub fn preloaded(&self, name: &str) -> Option<String> {
+        self.preloaded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(name.to_string())
+            .or_insert_with(|| {
+                self.get(name)
+                    .map(|skill| format!("# Skill: {}\n{}", skill.name, skill.body.trim()))
+            })
+            .clone()
     }
 
     /// Reads every root again for `skill` and `get`, but leaves the system prompt's list as it
@@ -652,7 +691,9 @@ impl SkillRegistry {
     /// Notes that `skill` was used: counts it in the skill's state file, and tells the watchers
     /// when it is the first time in the session.
     pub fn mark_used(&self, skill: &Skill) {
-        crate::skill_state::record_use(skill);
+        if let Some(file) = &*self.usage_file.read().unwrap_or_else(PoisonError::into_inner) {
+            crate::skill_state::record_use(file, skill);
+        }
         {
             let mut invoked = self.invoked.lock().unwrap_or_else(PoisonError::into_inner);
             if invoked.contains(&skill.name) {
@@ -926,6 +967,21 @@ impl crate::ext::CommandHandler for SecurityCheck {
     }
 }
 
+struct NewSession;
+
+#[async_trait]
+impl EventHandler for NewSession {
+    async fn handle(&self, event: &mut Event, ctx: &ExtCtx) -> Outcome {
+        if let Event::SessionStart { source } = event
+            && *source != crate::ext::StartSource::Compact
+            && let Some(registry) = ctx.services.get::<SkillRegistry>()
+        {
+            registry.reload();
+        }
+        Outcome::Continue
+    }
+}
+
 /// The built-in skill behind `/security-check`.
 const SECURITY_CHECK_SKILL: &str = "dependency-audit";
 
@@ -934,6 +990,8 @@ const SECURITY_CHECK_SKILL: &str = "dependency-audit";
 pub struct SkillsExt {
     /// Lowest precedence first.
     pub roots: Vec<SkillRoot>,
+    /// Where uses of skills are counted: in the user's home, not in the project.
+    pub usage_file: Option<PathBuf>,
     /// Whether the project is trusted; `allowed-tools` of its own skills counts only when it is.
     pub trusted: bool,
 }
@@ -951,6 +1009,12 @@ impl crate::ext::Extension for SkillsExt {
         for root in &self.roots {
             registry.add_root(root.clone());
         }
+        if let Some(file) = &self.usage_file {
+            registry.set_usage_file(file.clone());
+        }
+        // A new or cleared session starts from the skills on disk; compaction keeps the prompt,
+        // and with it the list, as it was.
+        r.on(EventKind::SessionStart, Arc::new(NewSession));
         r.service(Arc::new(SkillGrants::new(self.trusted)));
         r.system_part("skills", Arc::new(SkillsPart(registry.clone())));
         r.tool(Arc::new(SkillTool::new(registry.clone())));
@@ -1065,6 +1129,83 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(archive(&root, "missing", 0).is_err());
         assert_eq!(discover(&[root]).skills["ship-it"].body, "newer");
+    }
+
+    #[test]
+    fn restore_finds_exactly_the_folder_and_the_newest_archive_by_number() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = SkillRoot::new(tmp.path().join("project"), SkillSource::Project);
+        let archive_dir = root.path.join(ARCHIVE_DIR);
+        for name in [
+            "api-20261128",
+            "api-20261128-2",
+            "api-20261128-9",
+            "api-20261128-10",
+            "api-2-20261129",
+        ] {
+            std::fs::create_dir_all(archive_dir.join(name)).unwrap();
+        }
+        assert_eq!(
+            find_archived(&root, "api"),
+            Some(archive_dir.join("api-20261128-10"))
+        );
+        assert_eq!(
+            find_archived(&root, "api-2"),
+            Some(archive_dir.join("api-2-20261129"))
+        );
+        assert_eq!(find_archived(&root, "ap"), None);
+        // A later day beats a higher number of an earlier one.
+        std::fs::create_dir_all(archive_dir.join("api-20261201")).unwrap();
+        assert_eq!(
+            find_archived(&root, "api"),
+            Some(archive_dir.join("api-20261201"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_session_relists_and_rereads_skills_but_a_compaction_does_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = SkillRoot::new(tmp.path().join("project"), SkillSource::Project);
+        write_skill(&root.path, "one", "name: one\ndescription: first", "old body");
+        let registry = Arc::new(SkillRegistry::default());
+        registry.add_root(root.clone());
+        registry.refresh();
+        assert!(registry.listing().unwrap().contains("one"));
+        assert_eq!(registry.preloaded("one").unwrap(), "# Skill: one\nold body");
+
+        write_skill(&root.path, "two", "name: two\ndescription: second", "x");
+        write_skill(&root.path, "one", "name: one\ndescription: first", "new body");
+        registry.refresh();
+        // Frozen within the session: neither the list nor the preloaded body moves.
+        assert!(!registry.listing().unwrap().contains("two"));
+        assert_eq!(registry.preloaded("one").unwrap(), "# Skill: one\nold body");
+
+        let services = Arc::new(Services::new());
+        services.insert(registry.clone());
+        let ctx = ExtCtx {
+            services,
+            cwd: PathBuf::from("."),
+            session_id: "s".into(),
+        };
+        NewSession
+            .handle(
+                &mut Event::SessionStart {
+                    source: crate::ext::StartSource::Compact,
+                },
+                &ctx,
+            )
+            .await;
+        assert!(!registry.listing().unwrap().contains("two"));
+        NewSession
+            .handle(
+                &mut Event::SessionStart {
+                    source: crate::ext::StartSource::Clear,
+                },
+                &ctx,
+            )
+            .await;
+        assert!(registry.listing().unwrap().contains("two"));
+        assert_eq!(registry.preloaded("one").unwrap(), "# Skill: one\nnew body");
     }
 
     #[test]

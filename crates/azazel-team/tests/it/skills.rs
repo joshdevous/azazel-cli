@@ -93,6 +93,7 @@ impl Bench {
         registry
             .load(&SkillsExt {
                 roots: vec![SkillRoot::new(skills, SkillSource::Project)],
+                usage_file: None,
                 trusted: true,
             })
             .unwrap();

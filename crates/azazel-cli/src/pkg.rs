@@ -4,7 +4,7 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 use azazel_core::packages::{Added, CODE_PROMPT, Contributions, Packages, registry, resolve};
-use azazel_core::skill_state::{self, SkillState};
+use azazel_core::skill_state::{self, SkillState, UsageEntry};
 use azazel_core::skills::{self, Skill, SkillRoot, discover, listing, standard_roots};
 use azazel_core::{Config, LoadOptions, Paths};
 
@@ -216,9 +216,9 @@ fn day(seconds: i64) -> String {
 }
 
 /// When a skill was last in use: its last use, else when it was made, else its file's age.
-fn last_active(skill: &Skill, state: &SkillState) -> Option<i64> {
+fn last_active(skill: &Skill, state: &SkillState, used: &UsageEntry) -> Option<i64> {
     let entry = state.entry(&skill.name);
-    entry.last_used.or(entry.created).or_else(|| {
+    used.last_used.or(entry.created).or_else(|| {
         let modified = std::fs::metadata(skill.dir.join("SKILL.md"))
             .ok()?
             .modified()
@@ -239,11 +239,14 @@ fn list_skills(store: &Packages, paths: &Paths, stale: bool) -> Result<String, S
     let set = discover(&standard_roots(paths, config.compat.claude, &store.load()));
     let now = skill_state::now();
     let limit = i64::from(config.skills.stale_days) * 86_400;
+    let usage = skill_state::usage(&paths.skill_usage_file());
     let mut out = String::new();
     for skill in set.skills.values() {
         let state = state_of(skill);
+        let used = usage.get(&skill.name).cloned().unwrap_or_default();
         let is_stale = state.as_ref().is_some_and(|state| {
-            config.skills.stale_days > 0 && last_active(skill, state).is_some_and(|at| now - at > limit)
+            config.skills.stale_days > 0
+                && last_active(skill, state, &used).is_some_and(|at| now - at > limit)
         });
         if stale && !is_stale {
             continue;
@@ -251,13 +254,13 @@ fn list_skills(store: &Packages, paths: &Paths, stale: bool) -> Result<String, S
         let mut text = listing(std::slice::from_ref(skill), &[]);
         if let Some(state) = &state {
             let entry = state.entry(&skill.name);
-            let last = entry.last_used.map_or("never".to_string(), day);
+            let last = used.last_used.map_or("never".to_string(), day);
             let pinned = if entry.pinned { ", pinned" } else { "" };
             let old = if is_stale { ", stale" } else { "" };
             let note = format!(
                 " ({}{pinned}{old}; {} uses, last used {last})",
                 entry.created_by.label(),
-                entry.uses
+                used.uses
             );
             text = text.replacen('\n', &format!("{note}\n"), 1);
         }
@@ -312,7 +315,7 @@ fn archive_skill(paths: &Paths, store: &Packages, name: &str) -> Result<String, 
     if SkillState::load(&state).entry(name).pinned {
         return Err(format!("`{name}` is pinned; `azazel skills unpin {name}` first"));
     }
-    let moved = skills::archive(&root, name, skill_state::now()).map_err(|e| e.to_string())?;
+    let moved = skill_state::archive(&root, name, skill_state::now()).map_err(|e| e.to_string())?;
     Ok(format!("archived {name} to {}", moved.display()))
 }
 
@@ -328,7 +331,7 @@ fn restore_skill(paths: &Paths, store: &Packages, name: &str) -> Result<String, 
     let Some((root, dir)) = found else {
         return Err(format!("nothing named `{name}` is archived"));
     };
-    let back = skills::restore(root, &dir).map_err(|e| e.to_string())?;
+    let back = skill_state::restore(root, &dir).map_err(|e| e.to_string())?;
     Ok(format!("restored {name} to {}", back.display()))
 }
 

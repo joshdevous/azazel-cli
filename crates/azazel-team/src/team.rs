@@ -465,12 +465,12 @@ impl ToolSource for MemberTools {
             if ORCHESTRATION_TOOLS.contains(&name) {
                 return name == "agent_send" || (self.can_spawn && !name.starts_with("worktree_"));
             }
-            if self.def.disallowed_tools.iter().any(|denied| denied == name) {
+            if self.def.disallows(name) {
                 return false;
             }
             let granted = |grants: &Option<Vec<Rule>>| match grants {
                 None => true,
-                Some(grants) => grants.iter().any(|grant| grant.matches_tool(name)),
+                Some(grants) => grants.iter().any(|grant| grant.lists_tool(name)),
             };
             granted(&self.def.tools) && granted(&self.grant)
         });
@@ -2168,5 +2168,75 @@ impl Team {
             member.patch = None;
         });
         Ok(format!("removed the worktree of `{id}`"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+    use azazel_agent::{Access, ToolCtx, ToolOutput};
+    use azazel_core::agents::{DefSource, parse_def};
+    use serde_json::json;
+
+    use super::*;
+
+    struct Named(&'static str);
+
+    #[async_trait]
+    impl Tool for Named {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            "stand-in"
+        }
+        fn schema(&self) -> Value {
+            json!({ "type": "object" })
+        }
+        fn access(&self, _: &Value) -> Access {
+            Access::Read
+        }
+        fn subjects(&self, _: &Value) -> Vec<String> {
+            Vec::new()
+        }
+        async fn call(&self, _: Value, _: &ToolCtx) -> ToolOutput {
+            ToolOutput::text("")
+        }
+    }
+
+    fn offered(frontmatter: &str) -> Vec<String> {
+        let registry = Arc::new(ToolRegistry::default());
+        for name in ["read", "write", "edit", "patch", "skill_write"] {
+            registry.add("test", Arc::new(Named(name)));
+        }
+        let text = format!("---\nname: a\ndescription: d\n{frontmatter}\n---\nbody\n");
+        let def = parse_def(std::path::Path::new("a.md"), &text, DefSource::Project).unwrap();
+        let member = MemberTools {
+            registry,
+            def: Arc::new(def),
+            grant: None,
+            can_spawn: false,
+            typed: None,
+        };
+        let info = AgentInfo {
+            id: "a".into(),
+            def: "a".into(),
+            parent: None,
+            depth: 1,
+            session_id: "s".into(),
+        };
+        let mut names: Vec<String> = member.tools(&info).iter().map(|t| t.name().to_string()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn disallowing_write_removes_skill_write_and_a_tools_list_never_adds_it() {
+        assert_eq!(offered("disallowed-tools: write"), ["edit", "patch", "read"]);
+        assert_eq!(
+            offered("tools: read, write, edit"),
+            ["edit", "patch", "read", "write"]
+        );
+        assert_eq!(offered("tools: read, skill_write"), ["read", "skill_write"]);
     }
 }

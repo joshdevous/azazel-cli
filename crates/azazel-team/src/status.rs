@@ -66,6 +66,12 @@ pub(crate) fn written_paths(tool: &str, input: &Value) -> Vec<String> {
             .and_then(Value::as_str)
             .map(|path| vec![path.to_string()])
             .unwrap_or_default(),
+        // The skill's file, as `skill_write` reports it; archiving moves it away.
+        "skill_write" if input.get("action").and_then(Value::as_str) != Some("archive") => input
+            .get("name")
+            .and_then(Value::as_str)
+            .map(|name| vec![format!(".azazel/skills/{}/SKILL.md", name.trim())])
+            .unwrap_or_default(),
         "patch" => {
             let text = input
                 .get("patch_text")

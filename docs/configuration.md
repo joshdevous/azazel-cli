@@ -434,7 +434,7 @@ Gated settings: `hooks`, `roles`, `profiles`, `providers`, `permissions.allow`, 
 is `bypass`, `lsp`, `debug.adapters`, `verify.commands`,
 `tools.shell`, `tools.format`, `tools.format_on_write`, `tools.check`, `tools.scan`, `tools.eval`, `browser.path`, `editor.command`,
 `voice.record_command`, `voice.stt_command`, `voice.play_command`, `advisor`, `telemetry`, `statusline.command`,
-`triggers.mode`, `triggers.github_authors`, `triggers.slack_users`, `triggers.slack_url`, `remote`.
+`triggers.mode`, `triggers.github_authors`, `triggers.slack_users`, `triggers.slack_url`, `remote`, `skills.agent_write`.
 
 The interactive UI asks once per project, before it starts: `Trust this project? Its config can run commands.
 [y/N]`. The answer is stored in `~/.azazel/trust.json`. In the UI, `/trust` shows the decision and what it

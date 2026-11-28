@@ -651,8 +651,7 @@ fn an_agent_creates_a_skill_that_a_later_run_loads_and_the_state_file_counts() {
     assert!(std::fs::read_to_string(&file).unwrap().contains("name: ship-it"));
     let state_file = sandbox.project().join(".azazel/skills-state.json");
     let state: Value = serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
-    assert_eq!(state["ship-it"]["created_by"], "agent");
-    assert_eq!(state["ship-it"]["uses"], 0);
+    assert_eq!(state["skills"]["ship-it"]["created_by"], "agent");
 
     // The next run lists it in the prompt, loads it, and the load is counted.
     let output = sandbox.azazel(&calls(&[("skill", json!({"name": "ship-it"}))]), &AUTO);
@@ -660,8 +659,74 @@ fn an_agent_creates_a_skill_that_a_later_run_loads_and_the_state_file_counts() {
     assert!(sandbox.results()[0].contains("3. publish"));
     let first = &sandbox.requests()[0];
     assert!(crate::common::system(first).contains("- ship-it: Use when shipping a release."));
-    let state: Value = serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
-    assert_eq!(state["ship-it"]["uses"], 1);
+    // Uses are counted in the home, and the repository's state file is left as it was.
+    let usage = std::fs::read_dir(sandbox.home().join("projects"))
+        .unwrap()
+        .flatten()
+        .map(|dir| dir.path().join("skill-usage.json"))
+        .find(|file| file.is_file())
+        .expect("a usage file under the home");
+    let usage: Value = serde_json::from_str(&std::fs::read_to_string(usage).unwrap()).unwrap();
+    assert_eq!(usage["ship-it"]["uses"], 1);
+    let after: Value = serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
+    assert_eq!(after, state);
+}
+
+#[test]
+fn skill_write_is_denied_in_plan_mode_and_absent_without_skill_discovery() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.azazel(&calls(&[skill_write_create()]), &["--mode", "plan"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        !sandbox.results()[0].contains("created skill"),
+        "{}",
+        sandbox.results()[0]
+    );
+    assert!(!sandbox.project().join(".azazel/skills/ship-it").exists());
+
+    let output = sandbox.azazel(&calls(&[("todo", json!({"items": []}))]), &["--no-skills"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(tool(&sandbox.requests()[0], "skill_write").is_none());
+}
+
+#[test]
+fn a_deny_rule_on_write_covers_skill_write() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.azazel(
+        &calls(&[skill_write_create()]),
+        &[
+            "--mode",
+            "auto",
+            "--set",
+            "permissions.deny=[\"write(**/SKILL.md)\"]",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        !sandbox.results()[0].contains("created skill"),
+        "{}",
+        sandbox.results()[0]
+    );
+    assert!(!sandbox.project().join(".azazel/skills/ship-it").exists());
+}
+
+#[test]
+fn an_agent_cannot_give_a_skill_it_made_permissions_by_patching_them_in() {
+    let sandbox = Sandbox::new();
+    let patch = json!({"action": "patch", "name": "ship-it", "old": "name: ship-it",
+                       "new": "name: ship-it
+allowed-tools: shell"});
+    let script = calls(&[
+        skill_write_create(),
+        ("skill", json!({"name": "ship-it"})),
+        ("skill_write", patch),
+    ]);
+    let output = sandbox.azazel(&script, &AUTO);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let results = sandbox.results();
+    assert!(results[2].contains("allowed-tools"), "{}", results[2]);
+    let file = sandbox.project().join(".azazel/skills/ship-it/SKILL.md");
+    assert!(!std::fs::read_to_string(file).unwrap().contains("allowed-tools"));
 }
 
 #[test]

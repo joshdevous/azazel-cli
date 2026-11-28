@@ -965,10 +965,13 @@ impl App {
         if !cli.skips(Discovery::Skills) || !skill_roots.is_empty() {
             registry.load(&SkillsExt {
                 roots: skill_roots,
+                usage_file: Some(paths.skill_usage_file()),
                 trusted,
             })?;
         }
-        if config.skills.agent_write {
+        // Without skill discovery the registry lacks the standard roots, so `skill_write` could not
+        // see the names it must not reuse.
+        if config.skills.agent_write && !cli.skips(Discovery::Skills) {
             registry.load(&azazel_tools::SkillWriteExt {
                 project_skills: paths.project_dir().join("skills"),
             })?;

@@ -104,8 +104,10 @@ With `skills.agent_write = true` (the default) agents have the `skill_write` too
 
 - A new skill can be loaded with `skill` at once. The skill list in the system prompt is fixed when a session starts, so that the provider's prompt cache stays valid; the new skill is listed from the next session.
 - A patch replaces one occurrence of `old`, and only after the agent loaded the skill with `skill` or read its file in this session, and when the file has not changed since.
-- Skills you wrote, skills you pinned, and built-in, package and other tools' skills are locked: `skill_write` refuses them. Only skills an agent made are open to it. Nothing is deleted: `archive` moves the skill to `.azazel/skills/.archive/<name>-<yyyymmdd>/`.
-- Who made a skill, whether it is pinned and how often it was used are kept in `.azazel/skills-state.json` (`~/.azazel/skills-state.json` for your own skills), never in the skill file. A skill missing from that file counts as written by you.
+- Skills you wrote, skills you pinned, and built-in, package and other tools' skills are locked: `skill_write` refuses them. Only skills an agent made are open to it. Nothing is deleted: `archive` moves the skill to `.azazel/skills/.archive/<folder>-<yyyymmdd>/`, where `<folder>` is the skill's folder name. A skill you write later under the same name is yours, not the agent's; `restore` refuses while a skill of that name exists.
+- An agent may write only `name`, `description`, `when_to_use` and `argument-hint` in the frontmatter of a skill. A skill an agent made never gets its `allowed-tools` or `hooks` honoured, whatever its file says, so an agent cannot give itself permissions or run commands. Move such a skill's file under your own name to use them.
+- The skill list and the bodies of skills a primary agent preloads (`skills:`) are fixed when a session starts (`/new`, `/clear`, start-up and resume), so a patch changes them from the next session.
+- Who made a skill and whether it is pinned are kept in `.azazel/skills-state.json` (`~/.azazel/skills-state.json` for your own skills), never in the skill file. A skill missing from that file counts as written by you. How often a skill was used is kept in your azazel home (`projects/<project>/skill-usage.json`), so reading a skill never changes the repository. `skills.agent_write` can be set only by your own configuration until a project is trusted.
 
 ```
 azazel skills list [--stale]       # who made each skill, uses, last use; --stale: unused for skills.stale_days

@@ -14,13 +14,8 @@ use super::{Call, PermissionState, Rule, Verdict};
 use crate::ext::{Event, EventBus, Outcome};
 use crate::ui::{ApprovalDecision, ApprovalRequest, Ui};
 
-/// A service: what takes secrets out of a tool's result before the model and the session file
-/// get it (`[tools] redact_output`). It returns the text with each secret replaced by
-/// `[redacted:<kind>]`, or the text itself when it holds none.
-pub struct OutputRedactor(pub for<'a> fn(&'a str) -> Cow<'a, str>);
-
-/// The mark [`OutputRedactor`] leaves for each secret it hides.
-const REDACTED: &str = "[redacted:";
+pub use azazel_agent::OutputRedactor;
+use azazel_agent::tool::REDACTED;
 
 pub struct PermissionGate {
     state: Arc<PermissionState>,
@@ -359,7 +354,7 @@ impl Gate for PermissionGate {
         // `write` and `edit` one `path`, `patch` its `files` (a deleted one is no longer there).
         let details = output.details.as_ref().filter(|_| !output.is_error);
         let changed: Vec<&str> = match (tool.name(), details) {
-            ("write" | "edit", Some(details)) => {
+            ("write" | "edit" | "skill_write", Some(details)) => {
                 details.get("path").and_then(Value::as_str).into_iter().collect()
             }
             ("patch", Some(details)) => details

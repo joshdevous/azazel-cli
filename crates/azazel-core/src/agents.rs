@@ -104,6 +104,16 @@ pub struct AgentDef {
     pub path: Option<PathBuf>,
 }
 
+impl AgentDef {
+    /// Whether `disallowed-tools` removes `tool`. `skill_write` changes files, so disallowing
+    /// `write` or `edit` removes it too.
+    pub fn disallows(&self, tool: &str) -> bool {
+        self.disallowed_tools.iter().any(|denied| {
+            denied == tool || (tool == "skill_write" && matches!(denied.as_str(), "write" | "edit"))
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidDef {
     pub path: PathBuf,
@@ -809,6 +819,13 @@ isolation: none
 ---
 System prompt body.
 ";
+
+    #[test]
+    fn disallowing_write_or_edit_removes_skill_write_too() {
+        let def = parse_def(Path::new("reviewer.md"), REVIEWER, DefSource::Builtin).unwrap();
+        assert!(def.disallows("write") && def.disallows("skill_write"));
+        assert!(!def.disallows("read") && !def.disallows("shell"));
+    }
 
     fn rule(text: &str) -> Rule {
         text.parse().unwrap()

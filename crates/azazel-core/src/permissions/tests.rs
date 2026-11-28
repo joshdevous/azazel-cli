@@ -369,6 +369,35 @@ fn a_patch_is_judged_file_by_file_as_a_write() {
 }
 
 #[test]
+fn rules_on_write_and_edit_cover_skill_write_but_tool_lists_do_not_offer_it() {
+    let f = fixture(
+        r#"
+        [permissions]
+        deny = ["write(**/SKILL.md)"]
+        "#,
+    );
+    f.state.set_mode(PermissionMode::Auto);
+    assert!(denied(&verdict(
+        &f,
+        "skill_write",
+        Access::Write,
+        ".azazel/skills/a/SKILL.md"
+    )));
+    // A plan-mode session may not write skills.
+    f.state.set_mode(PermissionMode::Plan);
+    assert!(denied(&verdict(
+        &f,
+        "skill_write",
+        Access::Write,
+        ".azazel/skills/a/other.md"
+    )));
+
+    let write: Rule = "write".parse().unwrap();
+    assert!(write.matches_tool("skill_write") && !write.lists_tool("skill_write"));
+    assert!(write.lists_tool("patch"));
+}
+
+#[test]
 fn suggested_rules_fit_the_call() {
     let f = fixture("");
     let suggestion = |tool: &str, access, subject: &str| match verdict(&f, tool, access, subject) {

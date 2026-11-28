@@ -1677,7 +1677,7 @@ pub fn concatenates(path: &[String]) -> bool {
 /// What a project's configuration may set only once the project is trusted, as `(table, key)`; no
 /// key means the whole table. Each of these names a program to run or widens permissions.
 /// `permissions.mode` joins them when it is `bypass`; see [`gated_settings`].
-const TRUST_GATED: [(&str, Option<&str>); 28] = [
+const TRUST_GATED: [(&str, Option<&str>); 29] = [
     ("hooks", None),
     // They choose which models, and so which providers and accounts, the work is sent to.
     ("roles", None),
@@ -1710,6 +1710,8 @@ const TRUST_GATED: [(&str, Option<&str>); 28] = [
     ("triggers", Some("github_authors")),
     ("triggers", Some("slack_users")),
     ("triggers", Some("slack_url")),
+    // Lets agents write skills into the user's home; a project must not turn it on.
+    ("skills", Some("agent_write")),
     // A project must not open ports.
     ("remote", None),
 ];
@@ -1905,6 +1907,21 @@ mod tests {
             trusted: true,
             ..LoadOptions::default()
         }
+    }
+
+    #[test]
+    fn a_project_cannot_turn_on_agent_skill_writes_before_it_is_trusted() {
+        assert!(is_trust_gated("skills.agent_write"));
+        assert!(!is_trust_gated("skills.stale_days"));
+        let f = fixture(
+            "[skills]\nagent_write = false\n",
+            "[skills]\nagent_write = true\n",
+            "",
+        );
+        let loaded = Config::load(&f.paths, &LoadOptions::default()).unwrap();
+        assert!(!loaded.config.skills.agent_write);
+        let loaded = Config::load(&f.paths, &trusted()).unwrap();
+        assert!(loaded.config.skills.agent_write);
     }
 
     #[test]

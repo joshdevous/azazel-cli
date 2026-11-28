@@ -44,6 +44,8 @@ Body: instructions in Markdown. Supporting files sit beside it (a `references/` 
 | `hooks` | Hooks active from the skill's first use until the session ends |
 | `allowed-tools` | Permission rules such as `read, shell(git diff:*)`: allowed without asking while an `inline` skill is in use, and the whole grant of the sub-agent of a `fork` skill |
 
+Agents can write project skills with the `skill_write` tool (`skills.agent_write`). `.azazel/skills-state.json` records who made each skill and whether it is pinned (a skill not listed there is the user's, and locked); an agent-made skill cannot carry `allowed-tools` or `hooks`. `azazel skills archive <name>` moves a skill to `skills/.archive/<folder>-<yyyymmdd>/` and `restore` brings it back.
+
 `$ARGUMENTS` in the body is replaced by the arguments. Files beside `SKILL.md` are read as `skill://<name>/<relative path>`. `/skills` lists valid skills and the parse error of each invalid one. Keep bodies under 500 lines and move detail into `references/`.
 
 ## Commands

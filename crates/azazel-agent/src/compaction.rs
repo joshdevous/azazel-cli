@@ -3,6 +3,8 @@
 
 use azazel_ai::{Block, Message, Role};
 
+use crate::tool::OutputRedactor;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CompactionSettings {
     pub enabled: bool,
@@ -337,10 +339,37 @@ fn names_in(text: &str, found: &mut Vec<(usize, String)>) {
     }
 }
 
+/// Longest name a summary keeps; a longer one is a token or a blob, not something to look up.
+const MAX_NAME_CHARS: usize = 200;
+
+/// A name as a summary may keep it: a URL without its credentials, query and fragment; `None`
+/// when it is too long or the redactor finds a secret in it.
+fn clean_name(name: &str, redact: Option<&OutputRedactor>) -> Option<String> {
+    let mut name = name.to_string();
+    if let Some((scheme, rest)) = name.split_once("://") {
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..end];
+        let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+        let tail = &rest[end..];
+        let tail = &tail[..tail.find(['?', '#']).unwrap_or(tail.len())];
+        name = format!("{scheme}://{host}{tail}");
+    }
+    if name.chars().count() > MAX_NAME_CHARS {
+        return None;
+    }
+    if redact.is_some_and(|redact| matches!((redact.0)(&name), std::borrow::Cow::Owned(_))) {
+        return None;
+    }
+    Some(name)
+}
+
 /// File paths, URLs, commit hashes (after the word "commit"), error codes such as `E0308` and
 /// backticked identifiers that `entries` mention, in order of first appearance, at most `max`.
-/// Found by scanning the text, with no model: a summary written by one drops them often.
-pub fn identifiers(entries: &[ContextEntry], max: usize) -> Vec<String> {
+/// Found by scanning the text, with no model: a summary written by one drops them often. What
+/// the user and the agent wrote and the calls the agent made come before what tools returned,
+/// so that a long output does not push the names the conversation is about out of the cap.
+/// Names are cleaned by [`clean_name`], since the summary goes into every later request.
+pub fn identifiers(entries: &[ContextEntry], max: usize, redact: Option<&OutputRedactor>) -> Vec<String> {
     fn strings(value: &serde_json::Value, out: &mut Vec<String>) {
         match value {
             serde_json::Value::String(s) => out.push(s.clone()),
@@ -349,11 +378,17 @@ pub fn identifiers(entries: &[ContextEntry], max: usize) -> Vec<String> {
             _ => {}
         }
     }
-    fn texts(block: &Block, out: &mut Vec<String>) {
+    /// The text of `block`, from tool results when `results` is set and from the rest otherwise.
+    fn texts(block: &Block, results: bool, out: &mut Vec<String>) {
         match block {
-            Block::Text { text } => out.push(text.clone()),
-            Block::ToolCall { input, .. } => strings(input, out),
-            Block::ToolResult { content, .. } => content.iter().for_each(|b| texts(b, out)),
+            Block::Text { text } if !results => out.push(text.clone()),
+            Block::ToolCall { input, .. } if !results => strings(input, out),
+            Block::ToolResult { content, .. } if results => {
+                content.iter().for_each(|b| match b {
+                    Block::Text { text } => out.push(text.clone()),
+                    other => texts(other, true, out),
+                });
+            }
             _ => {}
         }
     }
@@ -362,18 +397,27 @@ pub fn identifiers(entries: &[ContextEntry], max: usize) -> Vec<String> {
     if max == 0 {
         return names;
     }
-    for entry in entries {
-        let mut pieces = Vec::new();
-        entry.message.content.iter().for_each(|b| texts(b, &mut pieces));
-        for piece in pieces {
-            let mut found = Vec::new();
-            names_in(&piece, &mut found);
-            found.sort_by_key(|(at, _)| *at);
-            for (_, name) in found {
-                if seen.insert(name.clone()) {
-                    names.push(name);
-                    if names.len() >= max {
-                        return names;
+    for results in [false, true] {
+        for entry in entries {
+            let mut pieces = Vec::new();
+            entry
+                .message
+                .content
+                .iter()
+                .for_each(|b| texts(b, results, &mut pieces));
+            for piece in pieces {
+                let mut found = Vec::new();
+                names_in(&piece, &mut found);
+                found.sort_by_key(|(at, _)| *at);
+                for (_, name) in found {
+                    let Some(name) = clean_name(&name, redact) else {
+                        continue;
+                    };
+                    if seen.insert(name.clone()) {
+                        names.push(name);
+                        if names.len() >= max {
+                            return names;
+                        }
                     }
                 }
             }
@@ -382,36 +426,86 @@ pub fn identifiers(entries: &[ContextEntry], max: usize) -> Vec<String> {
     names
 }
 
+/// Whether `text` is something the harness put into the conversation as a user message (the turn
+/// limit, a stream rule's note) and not a word of the user's.
+fn is_harness_text(text: &str) -> bool {
+    text == crate::agent::TURN_LIMIT_TEXT || text.starts_with("<rule name=\"")
+}
+
+/// The user's messages a summary kept, read back from the summary message.
+fn kept_messages(summary: &Message) -> Vec<String> {
+    let text = summary.text();
+    let Some(start) = text.find(KEPT_PREFIX) else {
+        return Vec::new();
+    };
+    let rest = &text[start + KEPT_PREFIX.len()..];
+    let rest = &rest[..rest.find(RECALL_NOTE_PREFIX).unwrap_or(rest.len())];
+    rest.split(
+        "
+<user-message>
+",
+    )
+    .skip(1)
+    .map(|piece| {
+        piece
+            .strip_suffix(
+                "
+</user-message>",
+            )
+            .unwrap_or(piece)
+            .to_string()
+    })
+    .collect()
+}
+
 /// What goes after a summary of `span` so the summary keeps what it tends to lose: the names
-/// [`identifiers`] finds (at most `max_names`) and the last `keep_user` messages of the user,
-/// each cut at 2000 characters. Empty when there is nothing to add.
-pub fn kept_from_span(span: &[ContextEntry], keep_user: usize, max_names: usize) -> String {
+/// [`identifiers`] finds (at most `max_names`) and the last `keep_user` messages of the user, each
+/// cut at 2000 characters. The messages the `previous` summary kept count as the span's own
+/// earlier ones, so a short span does not wipe them. `notes` are the entries the harness added;
+/// they are not the user's words. Empty when there is nothing to add.
+pub fn kept_from_span(
+    span: &[ContextEntry],
+    previous: Option<&Message>,
+    keep_user: usize,
+    max_names: usize,
+    notes: &std::collections::HashSet<String>,
+    redact: Option<&OutputRedactor>,
+) -> String {
     let mut out = String::new();
-    let names = identifiers(span, max_names);
+    let names = identifiers(span, max_names, redact);
     if !names.is_empty() {
         out.push_str(NAMES_PREFIX);
         for name in names {
-            out.push_str(&format!("\n- {name}"));
+            out.push_str(&format!(
+                "
+- {name}"
+            ));
         }
     }
-    let mut messages: Vec<String> = span
-        .iter()
-        .filter(|e| e.message.role == Role::User && !e.summary)
-        .map(|e| e.message.text())
-        .filter(|text| !text.trim().is_empty())
-        .rev()
-        .take(keep_user)
+    let mut messages: Vec<String> = previous.map(kept_messages).unwrap_or_default();
+    messages.extend(
+        span.iter()
+            .filter(|e| e.message.role == Role::User && !e.summary && !notes.contains(&e.id))
+            .map(|e| e.message.text())
+            .filter(|text| !text.trim().is_empty() && !is_harness_text(text)),
+    );
+    let first = messages.len().saturating_sub(keep_user);
+    let messages: Vec<String> = messages
+        .into_iter()
+        .skip(first)
         .map(|text| match text.char_indices().nth(MAX_KEPT_CHARS) {
             Some((end, _)) => format!("{}…", &text[..end]),
             None => text,
         })
         .collect();
-    messages.reverse();
     if !messages.is_empty() {
         out.push_str(KEPT_PREFIX);
         for message in messages {
             out.push_str(&format!(
-                "\n<user-message>\n{}\n</user-message>",
+                "
+<user-message>
+{}
+</user-message>",
                 message.trim_end()
             ));
         }
@@ -716,6 +810,82 @@ mod tests {
         entry(i, Message::user(text))
     }
 
+    fn none() -> std::collections::HashSet<String> {
+        std::collections::HashSet::new()
+    }
+
+    fn redact_tokens(text: &str) -> std::borrow::Cow<'_, str> {
+        if text.contains("sk-") {
+            std::borrow::Cow::Owned(text.replace("sk-", "[redacted:key]"))
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        }
+    }
+
+    #[test]
+    fn names_are_cut_of_credentials_and_queries_and_long_or_secret_ones_are_dropped() {
+        let long = format!("src/{}.rs", "a".repeat(250));
+        let entries = [user(
+            0,
+            &format!(
+                "see https://bob:hunter2@example.com/docs/a?token=abc#frag and {long} and keys/sk-123.txt and src/ok.rs"
+            ),
+        )];
+        let redactor = OutputRedactor(redact_tokens);
+        assert_eq!(
+            identifiers(&entries, 80, Some(&redactor)),
+            ["https://example.com/docs/a", "src/ok.rs"]
+        );
+    }
+
+    #[test]
+    fn what_the_user_and_agent_wrote_is_named_before_what_tools_returned() {
+        let result = entry(
+            0,
+            Message::tool(vec![Block::ToolResult {
+                call_id: "c".into(),
+                content: vec![Block::text("noise/one.rs noise/two.rs")],
+                is_error: false,
+            }]),
+        );
+        let entries = [result, user(1, "work on mine/a.rs")];
+        assert_eq!(identifiers(&entries, 2, None), ["mine/a.rs", "noise/one.rs"]);
+    }
+
+    #[test]
+    fn a_second_summary_keeps_the_users_words_and_not_the_harness_notes() {
+        let first_span = [user(0, "build the thing"), user(1, "and use rust")];
+        let first = kept_from_span(&first_span, None, 2, 80, &none(), None);
+        let previous = summary_message(&format!("summary one{first}"));
+
+        // The new span has one real message, the turn-limit note, a rule note and a stop reason.
+        let span = [
+            user(2, "now add tests"),
+            user(3, crate::agent::TURN_LIMIT_TEXT),
+            user(
+                4,
+                "<rule name=\"x\" reason=\"matched\">
+stop
+</rule>",
+            ),
+            user(5, "run the tests first"),
+        ];
+        let notes: std::collections::HashSet<String> = ["e5".to_string()].into();
+        let kept = kept_from_span(&span, Some(&previous), 2, 80, &notes, None);
+        assert!(
+            kept.contains("and use rust") && kept.contains("now add tests"),
+            "{kept}"
+        );
+        assert!(
+            !kept.contains("build the thing") && !kept.contains("Turn limit"),
+            "{kept}"
+        );
+        assert!(
+            !kept.contains("rule name") && !kept.contains("run the tests first"),
+            "{kept}"
+        );
+    }
+
     #[test]
     fn identifiers_find_paths_hashes_urls_codes_and_backticked_names_in_order() {
         let entries = [
@@ -737,11 +907,11 @@ mod tests {
             ),
         ];
         assert_eq!(
-            identifiers(&entries, 80),
+            identifiers(&entries, 80, None),
             [
                 "src/lib.rs",
                 "crates/a/b.toml",
-                "https://example.com/x?y=1",
+                "https://example.com/x",
                 "E0308",
                 "1a2b3c4d5e",
                 "parse_skill",
@@ -756,9 +926,9 @@ mod tests {
             0,
             "Well, e.g. this is and/or that. Version v1.2 and deadbeef1234 are numbers. a.rs b.rs c.rs",
         )];
-        assert_eq!(identifiers(&entries, 80), ["a.rs", "b.rs", "c.rs"]);
-        assert_eq!(identifiers(&entries, 2), ["a.rs", "b.rs"]);
-        assert!(identifiers(&[user(0, "nothing to name here")], 80).is_empty());
+        assert_eq!(identifiers(&entries, 80, None), ["a.rs", "b.rs", "c.rs"]);
+        assert_eq!(identifiers(&entries, 2, None), ["a.rs", "b.rs"]);
+        assert!(identifiers(&[user(0, "nothing to name here")], 80, None).is_empty());
     }
 
     #[test]
@@ -770,13 +940,13 @@ mod tests {
             user(2, "second"),
             user(3, &long),
         ];
-        let kept = kept_from_span(&span, 2, 80);
+        let kept = kept_from_span(&span, None, 2, 80, &none(), None);
         assert!(kept.contains("Names from the summarised part:\n- a.rs"), "{kept}");
         assert!(!kept.contains("first request"));
         let second = kept.find("second").unwrap();
         let third = kept.find(&"x".repeat(2000)).unwrap();
         assert!(second < third && kept.contains('…') && !kept.contains("TAIL"));
-        assert_eq!(kept_from_span(&span, 0, 0), "");
+        assert_eq!(kept_from_span(&span, None, 0, 0, &none(), None), "");
 
         // The extra parts are not read back as the summary's own text.
         let message = summary_message(&format!("the summary{kept}"));

@@ -364,6 +364,7 @@ impl Agent {
                 limits: config.limits,
                 compaction: config.compaction,
                 entries: config.initial_messages,
+                notes: std::collections::HashSet::new(),
                 anchor: None,
                 compact_failures: 0,
                 hub: hub.clone(),
@@ -472,6 +473,9 @@ struct Core {
     limits: Limits,
     compaction: CompactionSettings,
     entries: Vec<ContextEntry>,
+    /// Ids of the entries the harness put in as user messages (the turn limit, a rule's note, a
+    /// stop hook's reason): a summary does not keep them as the user's words.
+    notes: std::collections::HashSet<String>,
     /// `(entries.len(), context tokens)` as of the last response that reported usage.
     anchor: Option<(usize, u64)>,
     /// Automatic summaries that failed in a row. From [`MAX_COMPACT_FAILURES`] on none is tried
@@ -673,7 +677,7 @@ impl Actor {
             }
             turn += 1;
             if !final_report && self.core.limits.max_turns.is_some_and(|max| turn > max) {
-                self.core.push(Message::user(TURN_LIMIT_TEXT));
+                self.core.push_note(TURN_LIMIT_TEXT);
                 final_report = true;
             }
             locked(&self.core.status).turn = turn;
@@ -755,7 +759,7 @@ impl Actor {
                     self.core.emit(AgentEvent::Rule {
                         name: rule_name(&note),
                     });
-                    self.core.push(Message::user(note));
+                    self.core.push_note(note);
                     self.core.emit(AgentEvent::TurnEnd);
                     continue;
                 }
@@ -817,7 +821,7 @@ impl Actor {
                     .drive(self.core.hooks.stop(&self.core.info, stop_hook_active))
                     .await;
                 if let Some(reason) = keep_going {
-                    self.core.push(Message::user(reason));
+                    self.core.push_note(reason);
                     stop_hook_active = true;
                     continue;
                 }
@@ -963,6 +967,14 @@ impl Actor {
 impl Core {
     fn emit(&self, event: AgentEvent) {
         self.hub.emit(event);
+    }
+
+    /// Adds a message the harness wrote, not the user.
+    fn push_note(&mut self, text: impl Into<String>) {
+        self.push(Message::user(text));
+        if let Some(entry) = self.entries.last() {
+            self.notes.insert(entry.id.clone());
+        }
     }
 
     fn push(&mut self, message: Message) {
@@ -1238,10 +1250,11 @@ impl Core {
             None => return Err(AiError::InvalidRequest("no model configured".to_string())),
         };
         let span = &self.entries[..cut];
-        let (previous, span) = match span.split_first() {
-            Some((first, rest)) if first.summary => (Some(compaction::summary_text(&first.message)), rest),
+        let (previous_message, span) = match span.split_first() {
+            Some((first, rest)) if first.summary => (Some(&first.message), rest),
             _ => (None, span),
         };
+        let previous = previous_message.map(compaction::summary_text);
         // Roughly three characters per token, leaving room for the prompt and the summary itself.
         let max_chars = (window.saturating_sub(8192).max(4096) * 3) as usize;
         let mut prompt = String::new();
@@ -1303,7 +1316,14 @@ impl Core {
         summary = format!(
             "{}{}",
             summary.trim_end(),
-            compaction::kept_from_span(span, self.compaction.keep_user_messages, compaction::MAX_NAMES)
+            compaction::kept_from_span(
+                span,
+                previous_message,
+                self.compaction.keep_user_messages,
+                compaction::MAX_NAMES,
+                &self.notes,
+                self.services.get::<crate::OutputRedactor>().as_deref(),
+            )
         );
         if let Some(last) = last_summarised.filter(|_| recall) {
             summary = format!("{}{}", summary.trim_end(), compaction::recall_note(&last));

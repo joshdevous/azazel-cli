@@ -195,12 +195,21 @@ impl MatchCtx<'_> {
 }
 
 impl Rule {
-    /// Whether this rule is about `tool`. A `patch` writes files the way `write` and `edit` do,
-    /// so their rules cover it too.
+    fn names(&self, tool: &str) -> bool {
+        self.tool == tool || glob(&self.tool, false).is_some_and(|g| g.is_match(tool))
+    }
+
+    /// Whether a `tools` list with this entry offers `tool`. A `patch` writes files the way `write`
+    /// and `edit` do, so their entries cover it too; `skill_write` is not offered by them, so an
+    /// agent limited to `write` does not gain a tool that changes what later sessions are told.
+    pub fn lists_tool(&self, tool: &str) -> bool {
+        self.names(tool) || (tool == "patch" && (self.names("write") || self.names("edit")))
+    }
+
+    /// Whether this rule is about `tool`: what `lists_tool` says, and `skill_write` writes files
+    /// too, so a rule on `write` or `edit` (a deny, an ask) covers it.
     pub fn matches_tool(&self, tool: &str) -> bool {
-        let named =
-            |name: &str| self.tool == name || glob(&self.tool, false).is_some_and(|g| g.is_match(name));
-        named(tool) || (tool == "patch" && (named("write") || named("edit")))
+        self.lists_tool(tool) || (tool == "skill_write" && (self.names("write") || self.names("edit")))
     }
 
     /// Whether this rule covers one subject of a call to `tool`. A rule without a pattern covers

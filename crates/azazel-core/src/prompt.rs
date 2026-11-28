@@ -154,8 +154,8 @@ impl SystemPartProvider for LeadIdentity {
         let mut text = def.body.trim().to_string();
         if let Some(skills) = self.services.get::<crate::skills::SkillRegistry>() {
             for name in &def.skills {
-                if let Some(skill) = skills.get(name) {
-                    text.push_str(&format!("\n\n# Skill: {}\n{}", skill.name, skill.body.trim()));
+                if let Some(block) = skills.preloaded(name) {
+                    text.push_str(&format!("\n\n{block}"));
                 }
             }
         }

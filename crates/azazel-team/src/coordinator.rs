@@ -162,11 +162,11 @@ impl ToolSource for LeadTools {
         if let Some(def) = self.lead.as_ref().and_then(|lead| lead.def()) {
             tools.retain(|tool| {
                 let name = tool.name();
-                !def.disallowed_tools.iter().any(|denied| denied == name)
+                !def.disallows(name)
                     && def
                         .tools
                         .as_ref()
-                        .is_none_or(|grants| grants.iter().any(|grant| grant.matches_tool(name)))
+                        .is_none_or(|grants| grants.iter().any(|grant| grant.lists_tool(name)))
             });
         }
         if self.coordinator.is_on() {

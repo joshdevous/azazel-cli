@@ -639,6 +639,10 @@ fn subjects(tool: &str, input: &Value, posix: bool) -> Vec<String> {
             .map(|command| analyze(command, posix).subjects())
             .unwrap_or_default(),
         "read" | "write" | "edit" => field("path").map(str::to_string).into_iter().collect(),
+        "skill_write" => field("name")
+            .map(|name| format!(".azazel/skills/{}/SKILL.md", name.trim()))
+            .into_iter()
+            .collect(),
         // The language, as `eval(luau)` rules see it; the tool's own `subjects` canonicalises aliases.
         "eval" => field("language")
             .map(|language| match language {

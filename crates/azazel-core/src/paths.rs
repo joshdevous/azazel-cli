@@ -91,6 +91,10 @@ impl Paths {
     pub fn global_memory_db(&self) -> PathBuf {
         self.home.join("memory.db")
     }
+    /// How often this project's skills were used: kept in the home, never in the repository.
+    pub fn skill_usage_file(&self) -> PathBuf {
+        self.project_data.join("skill-usage.json")
+    }
 
     /// `<project>/.azazel`.
     pub fn project_dir(&self) -> PathBuf {
