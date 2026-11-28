@@ -2,6 +2,7 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -305,12 +306,16 @@ fn page(req: &Request<Incoming>) -> Res {
     res
 }
 
+/// Seconds a client has to send the whole body of a request.
+const BODY_WAIT: Duration = Duration::from_secs(10);
+
 async fn body(req: Request<Incoming>) -> Result<Bytes, Box<Res>> {
-    Limited::new(req.into_body(), BODY_LIMIT)
-        .collect()
-        .await
-        .map(|collected| collected.to_bytes())
-        .map_err(|_| Box::new(error(413, "the request is too large")))
+    let read = tokio::time::timeout(BODY_WAIT, Limited::new(req.into_body(), BODY_LIMIT).collect());
+    match read.await {
+        Ok(Ok(collected)) => Ok(collected.to_bytes()),
+        Ok(Err(_)) => Err(Box::new(error(413, "the request is too large"))),
+        Err(_) => Err(Box::new(error(408, "the request body came too slowly"))),
+    }
 }
 
 #[derive(Deserialize)]

@@ -365,7 +365,11 @@ impl Server {
     }
 }
 
+/// Connections open at once, sockets included; one more is closed at once.
+pub(crate) const MAX_CONNECTIONS: usize = 1024;
+
 async fn accept(listener: TcpListener, shared: Arc<Shared>, acceptor: Option<tokio_rustls::TlsAcceptor>) {
+    let places = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let accepted = tokio::select! {
             _ = shared.cancel.cancelled() => return,
@@ -376,8 +380,12 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>, acceptor: Option<tok
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             continue;
         };
+        let Ok(place) = places.clone().try_acquire_owned() else {
+            continue;
+        };
         let (shared, acceptor) = (shared.clone(), acceptor.clone());
         tokio::spawn(async move {
+            let _place = place;
             let peer = peer.ip();
             match acceptor {
                 None => serve(stream, shared, peer).await,
