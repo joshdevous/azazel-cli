@@ -212,25 +212,129 @@ fn a_public_address_over_plain_http_is_refused_unless_asked_for() {
     let text = String::from_utf8_lossy(&refused.stderr);
     assert!(text.contains("--insecure-http"), "{text}");
 
-    // Behind a proxy that speaks https, or with the flag, it starts.
-    let mut allowed = sandbox.command(&["--bind", "0.0.0.0", "--insecure-http"]);
+    // With the flag it gets past that check and then asks for a public address: it stops before it
+    // binds, so no test opens a port on every interface.
+    let mut allowed = sandbox.command(&["--bind", "0.0.0.0", "--insecure-http", "--port", "0"]);
     allowed
         .env("AZAZEL_ADMIN_USER", USER)
         .env("AZAZEL_ADMIN_PASSWORD", PASSWORD);
-    let mut child = allowed
-        .args(["--port", "0"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let lines = lines_of(child.stdout.take().unwrap());
-    let line = lines.recv_timeout(LIMIT);
-    let _ = child.kill();
-    let _ = child.wait();
+    let needs = allowed.output().unwrap();
+    assert!(!needs.status.success());
+    let text = String::from_utf8_lossy(&needs.stderr);
     assert!(
-        line.is_ok_and(|line| line.starts_with("listening on http://0.0.0.0:")),
-        "--insecure-http did not start the server"
+        text.contains("public_url") && !text.contains("--insecure-http"),
+        "{text}"
     );
+}
+
+#[test]
+fn both_a_password_and_a_password_file_are_refused() {
+    let sandbox = Sandbox::new();
+    let file = sandbox.dir.path().join("password");
+    std::fs::write(&file, PASSWORD).unwrap();
+    let mut command = sandbox.command(&["--port", "0"]);
+    command
+        .env("AZAZEL_ADMIN_USER", USER)
+        .env("AZAZEL_ADMIN_PASSWORD", PASSWORD)
+        .env("AZAZEL_ADMIN_PASSWORD_FILE", &file);
+    let output = command.output().unwrap();
+    assert!(!output.status.success());
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("both set"), "{text}");
+}
+
+#[test]
+fn there_are_no_pairing_routes_on_the_real_server() {
+    let sandbox = Sandbox::new();
+    let server = sandbox.server(&[], USER, PASSWORD);
+    let origin = format!("http://127.0.0.1:{}", server.port);
+    let headers = [("X-Azazel", "1"), ("Origin", origin.as_str())];
+    for path in ["/api/pair", "/api/links"] {
+        assert_eq!(server.request("POST", path, &headers, "{}").0, 404, "{path}");
+    }
+}
+
+/// Revoking every session from the command line closes the socket a browser has open, and a
+/// session started by a request outside the workspaces is refused.
+#[tokio::test]
+async fn revoking_all_sessions_closes_an_open_socket_and_other_folders_are_refused() {
+    use futures::StreamExt;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::protocol::Message;
+
+    let sandbox = Sandbox::new();
+    std::fs::copy(
+        crate::common::script_fixture("web_session.json"),
+        sandbox.dir.path().join("script.json"),
+    )
+    .unwrap();
+    // A background session of the same home, for the socket to attach to.
+    let created = Command::new(assert_cmd::cargo::cargo_bin("azazel"))
+        .env("AZAZEL_HOME", sandbox.dir.path().join("home"))
+        .env("AZAZEL_MOCK_SCRIPT", sandbox.dir.path().join("script.json"))
+        .args(["--set", "session.auto_name=false", "--no-memory", "--cwd"])
+        .arg(sandbox.dir.path().join("project"))
+        .args(["--mode", "auto", "bg", "create hello"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let id = String::from_utf8(created.stdout).unwrap().trim().to_string();
+
+    let server = sandbox.server(&[], USER, PASSWORD);
+    let token = server.login(USER, PASSWORD).1.unwrap();
+    let origin = format!("http://127.0.0.1:{}", server.port);
+    let elsewhere = sandbox.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let (status, body) = server.request(
+        "POST",
+        "/api/sessions",
+        &[
+            ("X-Azazel", "1"),
+            ("Origin", &origin),
+            ("Authorization", &format!("Bearer {token}")),
+        ],
+        &serde_json::json!({ "cwd": elsewhere, "trust": true }).to_string(),
+    );
+    assert_eq!(status, 403, "{body}");
+
+    let mut upgrade = format!("ws://127.0.0.1:{}/api/ws/{id}", server.port)
+        .into_client_request()
+        .unwrap();
+    upgrade.headers_mut().insert("origin", origin.parse().unwrap());
+    upgrade
+        .headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(upgrade).await.unwrap();
+    let hello = tokio::time::timeout(LIMIT, socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(matches!(hello, Message::Text(_)), "{hello:?}");
+
+    let revoked = sandbox.run(&["sessions", "--revoke-all"], "");
+    assert!(revoked.status.success());
+    let code = tokio::time::timeout(LIMIT, async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Close(Some(frame)))) => return u16::from(frame.code),
+                Some(Ok(_)) => {}
+                other => panic!("expected a close, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the socket was never closed");
+    assert_eq!(code, 4401);
+    let _ = std::process::Command::new(assert_cmd::cargo::cargo_bin("azazel"))
+        .env("AZAZEL_HOME", sandbox.dir.path().join("home"))
+        .args(["stop", &id])
+        .output();
 }
 
 #[test]
