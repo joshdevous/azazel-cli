@@ -328,8 +328,7 @@ async fn files_their_checker_found_clean_need_no_other_check() {
     assert_eq!(bench.lead_stops().await, None);
 }
 
-const STUCK: &str = "times in a row in this turn. Running it again will fail the same way: form a new \
-                     hypothesis about the cause and test that before trying this again.";
+const STUCK: &str = "times in this turn with no success in between. Running it again will fail the same way: form a new hypothesis about the cause and test that before trying this again.";
 
 #[tokio::test]
 async fn the_third_failure_of_the_same_command_carries_a_note_and_so_does_every_third_after_it() {
@@ -574,4 +573,244 @@ exit code: 0",
     // A check that starts after the edit counts, failing or not.
     bench.shell(&lead, "c2", "cargo test", 1).await;
     assert_eq!(state(), Some(true));
+}
+/// What the bus says of a call of `tool` by `who`; when it lets it through, the call ends with
+/// `output` and the result is what the agent is told.
+async fn run_call(
+    bench: &Bench,
+    who: &AgentInfo,
+    call_id: &str,
+    tool: &str,
+    input: serde_json::Value,
+    output: ToolOutput,
+) -> Result<String, String> {
+    let (_, outcome) = bench
+        .emit(Event::ToolCall {
+            agent: who.clone(),
+            call_id: call_id.into(),
+            tool: tool.into(),
+            input,
+            skip_prompt: false,
+        })
+        .await;
+    if let Outcome::Block { reason } = outcome {
+        return Err(reason);
+    }
+    let (event, _) = bench
+        .emit(Event::ToolResult {
+            agent: who.clone(),
+            call_id: call_id.into(),
+            tool: tool.into(),
+            output,
+        })
+        .await;
+    match event {
+        Event::ToolResult { output, .. } => Ok(output.text_content()),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn exited(code: i64) -> ToolOutput {
+    ToolOutput {
+        content: vec![Block::text(format!("out\nexit code: {code}"))],
+        is_error: false,
+        details: Some(json!({ "exit_code": code, "timed_out": false })),
+    }
+}
+
+/// A turn of `who` starts: `Some(reason)` when the run ends there.
+async fn turn_starts(bench: &Bench, who: &AgentInfo) -> Option<String> {
+    match bench.emit(Event::TurnStart { agent: who.clone() }).await.1 {
+        Outcome::Block { reason } => Some(reason),
+        Outcome::Continue => None,
+    }
+}
+
+fn shell_call(command: &str) -> serde_json::Value {
+    json!({ "command": command })
+}
+
+#[tokio::test]
+async fn only_a_repeated_failure_or_a_cycle_ends_an_unattended_run_and_a_cap_does_not() {
+    let bench = bench(GuardsExt {
+        stop: true,
+        done_check: false,
+        limits: LoopLimits {
+            web_searches: 1,
+            spawns: 1,
+            ..guards().limits
+        },
+        ..guards()
+    });
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    let ok = || ToolOutput::text("found");
+    run_call(&bench, &lead, "w1", "web_search", json!({ "q": 1 }), ok())
+        .await
+        .unwrap();
+    let refused = run_call(&bench, &lead, "w2", "web_search", json!({ "q": 2 }), ok()).await;
+    assert!(refused.unwrap_err().contains("max_web_per_turn"));
+    let two = json!({ "agents": [{ "agent": "a", "prompt": "p" }, { "agent": "b", "prompt": "p" }] });
+    let refused = run_call(&bench, &lead, "t1", "task", two, ok()).await;
+    assert!(refused.unwrap_err().contains("max_spawns_per_turn"));
+    // Two caps were hit and the run goes on.
+    assert_eq!(turn_starts(&bench, &lead).await, None);
+
+    // The same failing call refused is what ends it.
+    for n in 0..3 {
+        bench.shell(&lead, &format!("f{n}"), "cargo test", 1).await;
+    }
+    let refused = run_call(&bench, &lead, "f3", "shell", shell_call("cargo test"), exited(1)).await;
+    assert!(refused.is_err());
+    let reason = turn_starts(&bench, &lead).await.expect("the run ends");
+    assert!(reason.starts_with("Stopped: loop guard:"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_refusal_in_a_run_that_is_not_unattended_only_refuses_the_call() {
+    let bench = bench(guards());
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    for n in 0..3 {
+        bench.shell(&lead, &format!("f{n}"), "cargo test", 1).await;
+    }
+    let refused = run_call(&bench, &lead, "f3", "shell", shell_call("cargo test"), exited(1)).await;
+    assert!(refused.unwrap_err().contains("loop guard"));
+    assert_eq!(turn_starts(&bench, &lead).await, None);
+}
+
+#[tokio::test]
+async fn a_retry_of_a_shell_command_with_another_timeout_or_directory_is_a_new_call() {
+    let bench = bench(guards());
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    let shell = |timeout: i64, cwd: &str, description: &str| json!({ "command": "cargo test", "timeout_secs": timeout, "cwd": cwd, "description": description });
+    for n in 0..3 {
+        let described = format!("try {n}");
+        run_call(
+            &bench,
+            &lead,
+            &format!("a{n}"),
+            "shell",
+            shell(10, "a", &described),
+            exited(1),
+        )
+        .await
+        .unwrap();
+    }
+    // The description is only a label: still the same call, and refused.
+    let same = run_call(
+        &bench,
+        &lead,
+        "a3",
+        "shell",
+        shell(10, "a", "another label"),
+        exited(1),
+    )
+    .await;
+    assert!(same.unwrap_err().contains("loop guard"));
+    // A longer time allowed, or another directory, may well end differently.
+    run_call(&bench, &lead, "b1", "shell", shell(60, "a", "x"), exited(1))
+        .await
+        .unwrap();
+    run_call(&bench, &lead, "b2", "shell", shell(10, "b", "x"), exited(1))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn another_agents_edit_is_progress_for_every_agent() {
+    let bench = bench(guards());
+    let (lead, coder) = (agent("lead", 0), agent("coder-1", 1));
+    bench.prompt().await;
+    for n in 0..3 {
+        bench.shell(&lead, &format!("f{n}"), "cargo test", 1).await;
+    }
+    let refused = run_call(&bench, &lead, "f3", "shell", shell_call("cargo test"), exited(1)).await;
+    assert!(refused.is_err());
+    // A sub-agent changes a file: the lead's test may pass now.
+    bench.changed(&coder, "src/fix.rs").await;
+    let run = run_call(&bench, &lead, "f4", "shell", shell_call("cargo test"), exited(1)).await;
+    assert_eq!(run.unwrap(), "out\nexit code: 1");
+}
+
+#[tokio::test]
+async fn polling_that_returns_something_new_is_no_cycle_and_a_pty_exit_code_is_no_failure() {
+    let bench = bench(guards());
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    for round in 0..8 {
+        for id in ["j1", "j2"] {
+            let polled = run_call(
+                &bench,
+                &lead,
+                &format!("{id}-{round}"),
+                "job",
+                json!({ "action": "output", "id": id }),
+                ToolOutput::text(format!("{id} printed line {round}")),
+            )
+            .await
+            .unwrap();
+            assert!(!polled.contains("[loop]"), "{polled}");
+        }
+    }
+    // Reading a program that ended with a code reports that code; the read itself worked.
+    let pty_read = || ToolOutput {
+        content: vec![Block::text("done")],
+        is_error: false,
+        details: Some(json!({ "pty_id": "p1", "state": "exited", "exit_code": 3 })),
+    };
+    let same = json!({ "action": "read", "id": "p1" });
+    for n in 0..5 {
+        let read = run_call(&bench, &lead, &format!("q{n}"), "pty", same.clone(), pty_read()).await;
+        assert_eq!(read.unwrap(), "done", "read {n}");
+    }
+}
+
+#[tokio::test]
+async fn one_task_call_counts_as_many_spawns_as_agents_and_a_denied_call_counts_as_none() {
+    let bench = bench(GuardsExt {
+        limits: LoopLimits {
+            web_searches: 1,
+            spawns: 10,
+            ..guards().limits
+        },
+        ..guards()
+    });
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    // Web calls the permission prompt denied never end: the cap is still unused.
+    for n in 0..3 {
+        let (_, outcome) = bench
+            .emit(Event::ToolCall {
+                agent: lead.clone(),
+                call_id: format!("d{n}"),
+                tool: "web_search".into(),
+                input: json!({ "q": n }),
+                skip_prompt: false,
+            })
+            .await;
+        assert_eq!(outcome, Outcome::Continue);
+    }
+    let agents = |count: usize| json!({ "agents": (0..count).map(|n| json!({ "agent": format!("a{n}"), "prompt": "p" })).collect::<Vec<_>>() });
+    run_call(
+        &bench,
+        &lead,
+        "t1",
+        "task",
+        agents(10),
+        ToolOutput::text("started"),
+    )
+    .await
+    .unwrap();
+    let more = run_call(
+        &bench,
+        &lead,
+        "t2",
+        "task",
+        agents(1),
+        ToolOutput::text("started"),
+    )
+    .await;
+    assert!(more.unwrap_err().contains("max_spawns_per_turn"));
 }

@@ -367,7 +367,7 @@ settings! {
         "guards.max_web_per_turn": Number, "Web calls per prompt", "Most web_search, web_fetch and web_grep calls in one prompt; 0 is no limit.";
         "guards.max_spawns_per_turn": Number, "Sub-agents per prompt", "Most sub-agents (task) started in one prompt; 0 is no limit.";
         "guards.stop_unattended": Switch, "Stop unattended runs",
-            "End a print-mode, background, schedule or trigger run as failed when the loop guard refuses a call.";
+            "End a print-mode, goal, MCP-served, schedule or trigger run as failed when the loop guard refuses a repeated failure or a cycle.";
         "guards.runaway": Switch, "Stop runaway replies",
             "Stop a reply that repeats one block of text three times in a row, and ask again.";
     }

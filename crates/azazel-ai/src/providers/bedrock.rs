@@ -224,14 +224,16 @@ fn converse_input(
     model: &ModelInfo,
     req: &Request,
 ) -> Result<ConverseInput, AiError> {
-    // A one-off request is never continued, so a cache write would never be read.
-    let claude = is_claude(&model.id) && !req.one_off;
+    let claude = is_claude(&model.id);
+    // A one-off request is never continued, so a cache write would never be read. Only the cache
+    // points go: thinking and the output limit are part of what was asked.
+    let cache = claude && !req.one_off;
 
     let mut system = Vec::new();
     for part in req.system.iter().filter(|part| !part.text.is_empty()) {
         system.push(SystemContentBlock::Text(part.text.clone()));
         // What precedes the boundary stays the same from request to request.
-        if part.cache_boundary && claude {
+        if part.cache_boundary && cache {
             system.push(SystemContentBlock::CachePoint(cache_point()?));
         }
     }
@@ -249,7 +251,7 @@ fn converse_input(
                 .map_err(invalid)?;
             tools.push(Tool::ToolSpec(spec));
         }
-        if claude {
+        if cache {
             tools.push(Tool::CachePoint(cache_point()?));
         }
         Some(
@@ -1323,7 +1325,15 @@ mod tests {
         assert!(matches!(marked.system[1], SystemContentBlock::CachePoint(_)));
 
         request.one_off = true;
+        request.thinking = ThinkingLevel::Medium;
         let plain = converse_input(&config(), &id, &request).unwrap();
+        // What the request asked for stays: thinking, its request members and the room for the answer.
+        let Some(Document::Object(additional)) = &plain.additional else {
+            panic!("{:?}", plain.additional);
+        };
+        assert!(additional.contains_key("thinking"));
+        assert!(plain.inference.max_tokens.unwrap() > 10_000);
+        assert_eq!(plain.inference.temperature, None);
         assert!(
             plain
                 .system

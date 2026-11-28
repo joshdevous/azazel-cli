@@ -1030,6 +1030,11 @@ pub struct Cli {
     #[arg(long, global = true, hide = true)]
     pub never_push: bool,
 
+    /// Nobody watches this run: the loop guard ends it when it refuses a call (set for runs a
+    /// schedule or trigger starts; print mode, `azazel goal` and `mcp serve` set it themselves)
+    #[arg(long, global = true, hide = true)]
+    pub unattended: bool,
+
     /// With -p: a file for the prompt; text is added to it as an @path mention is, an image is
     /// attached. Repeat for more, up to 100
     #[arg(short = 'f', long = "file", value_name = "PATH", requires = "print")]
@@ -1371,6 +1376,7 @@ impl Cli {
             (self.coordinator, "--coordinator"),
             (self.trust, "--trust"),
             (self.never_push, "--never-push"),
+            (self.unattended, "--unattended"),
             (self.debug, "--debug"),
         ];
         args.extend(

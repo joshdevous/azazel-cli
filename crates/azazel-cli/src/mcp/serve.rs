@@ -147,6 +147,8 @@ impl Host for Server {
             }
             cli.resume_latest = false;
             cli.fork = None;
+            // A client is another program: nobody reads the run as it goes.
+            cli.unattended = true;
             cli.session = session;
         })
         .await;

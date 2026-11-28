@@ -277,7 +277,7 @@ tool_fail_after = 5     # note on a tool that failed this often in a row; 0 is o
 cycle_after = 3         # warn on a cycle of calls this many rounds long; 0 is off
 max_web_per_turn = 50   # web calls per prompt; 0 is no limit
 max_spawns_per_turn = 50  # sub-agents per prompt; 0 is no limit
-stop_unattended = true  # end a print or background run when the loop guard refuses a call
+stop_unattended = true  # end an unattended run when the loop guard refuses a repeated failure or a cycle
 runaway = true          # stop a reply that repeats itself
 ```
 
@@ -314,21 +314,21 @@ The loop guard watches the calls of every tool, for the lead and for each agent 
 
 | What it sees | What happens |
 |---|---|
-| The same call (same tool, same input; for `shell`, the same command) fails `stuck_after` times in a row | A `[stuck]` note on the result. The next try of that exact call is refused with a reason that names the loop guard, and nothing runs |
-| One tool fails `tool_fail_after` times in a row with different input each time | A `[stuck]` note on the result, again at every multiple |
-| The last calls go round the same two to four calls `cycle_after` times | A `[loop]` warning on that call's result; at twice as many rounds the call is refused |
-| More than `max_web_per_turn` web calls or `max_spawns_per_turn` sub-agents in one prompt | The call is refused |
+| The same call (same tool, same input; for `shell`, the same command, directory, time allowed and background flag, whatever its description) fails `stuck_after` times with no success of it in between | A `[stuck]` note on the result. The next try of that exact call is refused with a reason that names the loop guard, and nothing runs |
+| One tool fails `tool_fail_after` times one after another, with different input each time | A `[stuck]` note on the result, again at every multiple |
+| The last calls go round the same two to four calls `cycle_after` times, each giving the same result as the round before | A `[loop]` warning on that call's result; at twice as many rounds the call is refused |
+| More than `max_web_per_turn` web calls or `max_spawns_per_turn` sub-agents in one prompt (a `task` call counts as many as the agents it lists) | The call is refused, and the agent carries on with something else |
 
-A call that succeeds ends the run of failures of that call. A successful `write`, `edit`, `shell` or any other call that changes something clears the failures and the cycle history, since real progress was made; the caps count the whole prompt. Calls that succeed again and again, such as reading one file twice, are never a failure. A new prompt starts every count again.
+A call that succeeds ends the run of failures of that call. Progress clears the failures and the cycle history of every agent: a successful call that changes something, and a file changed by any agent, since another agent's edit may be what fixes your test. Polling that returns something new each time (`job output` of a running job) is not a cycle. Only `shell` and `eval` count a non-zero exit code as a failure; `pty read` reports the code of a program it watches, and that is data. The caps count calls that ran, over the whole prompt. Calls that succeed again and again, such as reading one file twice, are never a failure. A new prompt starts every count again.
 
-In print mode (`-p`) and in a background session, which is what schedules and triggers run as, a refused call also ends the run as failed with `Stopped: …`: print mode exits with code 1, and a background session fails and notifies as any failed run. `stop_unattended = false` keeps those runs going. An interactive session is never stopped: the model sees the refusal and the user decides.
+In a run nobody watches, a refusal for a repeated failure or a cycle also ends the run as failed with `Stopped: …`: that is `-p` print mode (exit code 1), `azazel goal`, the prompts of `azazel mcp serve`, and the background sessions that schedules and triggers start. A refusal by a web or sub-agent cap does not stop the run. `stop_unattended = false` keeps those runs going. A refusal for a sub-agent ends that sub-agent with the reason, and the lead carries on. Interactive clients are never stopped: the TUI, ACP, `azazel rpc`, the `azazel remote` page and a session you attach to (`/bg`) show the model the refusal, and a person decides.
 
 ### Stuck
 
 A `shell` command that ends with an exit code other than 0, is killed or times out has failed. When an agent's same command fails `stuck_after` times in a row within one prompt, the result of that call ends with:
 
 ```
-[stuck] this command has failed 3 times in a row in this turn. Running it again will fail the same way: form a new hypothesis about the cause and test that before trying this again.
+[stuck] this call has failed 3 times in this turn with no success in between. Running it again will fail the same way: form a new hypothesis about the cause and test that before trying this again.
 ```
 
 - Commands are compared without their white space and without what only shapes their output: a trailing `2>&1`, a last `| tail ...` or `| head ...`.

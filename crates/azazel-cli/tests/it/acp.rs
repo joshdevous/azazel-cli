@@ -507,6 +507,47 @@ async fn a_question_is_a_choice_and_the_task_list_is_the_plan() {
 }
 
 #[tokio::test]
+async fn an_acp_session_whose_call_the_loop_guard_refused_is_not_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = project(dir.path());
+    let read = |id: &str| json!({ "reply": { "tool_calls": [{ "id": id, "name": "read", "input": { "path": "missing.txt" } }] } });
+    let script = json!({
+        "lead": [
+            read("c1"), read("c2"), read("c3"), read("c4"),
+            { "reply": { "text": "It is not there." } }
+        ],
+        "smol": [{ "reply": { "text": "Missing" } }]
+    });
+    with_agent(dir.path(), &script, Seen::default(), async move |agent| {
+        agent
+            .send_request(acp::InitializeRequest::new(ProtocolVersion::V1))
+            .block_task()
+            .await?;
+        let session = agent
+            .send_request(acp::NewSessionRequest::new(cwd))
+            .block_task()
+            .await?;
+        let done = agent
+            .send_request(acp::PromptRequest::new(session.session_id, vec![text("read it")]))
+            .block_task()
+            .await?;
+        assert_eq!(done.stop_reason, acp::StopReason::EndTurn);
+        Ok(())
+    })
+    .await;
+    // A person answers an editor: the fourth call was refused and the model was asked again.
+    let requests: Vec<Value> = std::fs::read_to_string(dir.path().join("requests.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|request| request["model"] == "lead")
+        .collect();
+    assert_eq!(requests.len(), 5);
+    let last = requests[4]["request"]["messages"].to_string();
+    assert!(last.contains("loop guard:"), "{last}");
+}
+
+#[tokio::test]
 async fn a_named_prompt_sent_again_is_answered_as_the_first_and_starts_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = project(dir.path());

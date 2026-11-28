@@ -9,11 +9,11 @@ GitHub are its section here.
 
 - `azazel remote` page: when the connection to your computer keeps failing, a banner says so with a Reconnect button that retries at once. Before the banner the page retries with a growing delay of up to 15 seconds; after it, every 15 seconds give or take a fifth. A page that went quiet is probed with the new `ping` command, and a connection that never completes its handshake is replaced.
 - `azazel rpc`: the `ping` command; `request_id` on `steer` and `follow_up` (input sent again with the same one is taken once) and on the `user_input` frame; `epoch` on `attach` and its response, and `last_at` in the response; the `gap` frame of a shared terminal.
-- A loop guard notices when an agent repeats a failing call, keeps failing with one tool or goes round in a cycle, and caps web calls and sub-agent starts per prompt. In print mode and background sessions (so schedules and triggers) it stops the run as failed (`[guards]`: `stuck_after` now covers every tool, plus `tool_fail_after`, `cycle_after`, `max_web_per_turn`, `max_spawns_per_turn` and `stop_unattended`).
+- A loop guard notices when an agent repeats a failing call, keeps failing with one tool or goes round in a cycle, and caps web calls and sub-agent starts per prompt. In runs nobody watches (`-p`, `azazel goal`, `azazel mcp serve`, schedules and triggers) a refused repeated failure or cycle stops the run as failed; interactive clients are never stopped (`[guards]`: `stuck_after` now covers every tool, plus `tool_fail_after`, `cycle_after`, `max_web_per_turn`, `max_spawns_per_turn` and `stop_unattended`).
 
 ### Changed
 
-- One-off requests (session names, routing ratings, quick judgements) no longer pay for a prompt-cache write.
+- One-off requests (session names, routing ratings, quick judgements) no longer ask Anthropic, Bedrock Claude or OpenRouter Anthropic models to write a prompt-cache entry that is never read again.
 
 ### Fixed
 

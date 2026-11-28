@@ -1021,7 +1021,7 @@ impl App {
                 web_searches: config.guards.max_web_per_turn,
                 spawns: config.guards.max_spawns_per_turn,
             },
-            stop: config.guards.stop_unattended && (cli.print || cli.background()),
+            stop: config.guards.stop_unattended && cli.unattended,
             runaway: config.guards.runaway,
             verify: config.verify.commands.clone(),
         })?;

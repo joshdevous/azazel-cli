@@ -33,7 +33,8 @@ pub fn build_body(provider: &ProviderConfig, model: &ModelInfo, req: &Request) -
     let mut body = Map::new();
     body.insert("model".into(), json!(model.id));
     let mut messages = messages(req);
-    if openrouter && model.id.starts_with("anthropic/") {
+    // A one-off request is never continued, so the mark would only be paid for.
+    if openrouter && model.id.starts_with("anthropic/") && !req.one_off {
         mark_cache_breakpoint(&mut messages);
     }
     // After the mark: the cached prefix ends with the conversation, whatever the notes say.

@@ -143,7 +143,7 @@ async fn start_host(
     let id = detach::new_id(home);
     let mut args: Vec<OsString> = schedule.args.iter().map(OsString::from).collect();
     args.extend(scheduler.home_args.iter().map(OsString::from));
-    args.extend(["--cwd".into(), schedule.cwd.clone().into()]);
+    args.extend(["--cwd".into(), schedule.cwd.clone().into(), "--unattended".into()]);
     match session_file {
         Some(file) => args.extend(["--session".into(), file.into()]),
         None => args.extend(["--name".into(), format!("schedule {}", schedule.id).into()]),

@@ -781,7 +781,12 @@ async fn work(
         .collect();
     args.extend(scheduler.home_args.iter().map(OsString::from));
     args.extend([OsString::from("--cwd"), created.cwd.clone().into()]);
-    args.extend(["--mode".into(), mode.as_str().into(), "--never-push".into()]);
+    args.extend([
+        "--mode".into(),
+        mode.as_str().into(),
+        "--never-push".into(),
+        "--unattended".into(),
+    ]);
     args.extend([
         "--name".into(),
         format!("trigger {}: {}", schedule.id, item.place).into(),

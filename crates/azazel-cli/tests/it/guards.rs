@@ -229,8 +229,8 @@ fn the_third_failure_of_one_command_tells_the_agent_to_think_again() {
     assert!(results[3].ends_with("exit code: 3"), "{results:?}");
     assert_eq!(
         results[4],
-        "[stuck] this call has failed 3 times in a row in this turn. Running it again will fail the \
-         same way: form a new hypothesis about the cause and test that before trying this again."
+        "[stuck] this call has failed 3 times in this turn with no success in between. Running it again \
+         will fail the same way: form a new hypothesis about the cause and test that before trying this again."
     );
 
     // Off with `stuck_after = 0`.

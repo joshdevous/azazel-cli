@@ -306,6 +306,9 @@ async fn run(cli: Cli, extensions: Vec<Box<dyn Extension>>) -> u8 {
     if open_picker {
         cli.command = None;
     }
+    // Print mode and `azazel goal` are run for nobody to watch. ACP, RPC and the sessions of
+    // `azazel remote` and `/bg` also have no terminal, but a person answers them.
+    cli.unattended |= (cli.print && cli.command.is_none()) || matches!(cli.command, Some(Sub::Goal { .. }));
     let cli = cli;
     let paths = match discover_paths(&cli) {
         Ok(paths) => paths,

@@ -242,7 +242,7 @@ thinking = "low"
 | | `cycle_after` | `3` | Warn when the last calls went round the same two to four calls this many times, and refuse the call at twice as many; `0` is off |
 | | `max_web_per_turn` | `50` | Most `web_search`, `web_fetch` and `web_grep` calls in one prompt; `0` is no limit |
 | | `max_spawns_per_turn` | `50` | Most sub-agents (`task`) started in one prompt; `0` is no limit |
-| | `stop_unattended` | `true` | In print mode and background sessions (schedules and triggers run as these), a call the loop guard refuses ends the run as failed |
+| | `stop_unattended` | `true` | In a run nobody watches (`-p`, `azazel goal`, `azazel mcp serve`, schedule and trigger runs), a call the loop guard refuses for a repeated failure or a cycle ends the run as failed; interactive clients (TUI, ACP, RPC, the remote page) are never stopped |
 | | `runaway` | `true` | Stop a reply that repeats a block of 200 characters or more three times in a row, and ask again |
 | `[schedule]` | `register` | `true` | Hand [schedules](background-and-remote.md#schedules) to the system's scheduler (Task Scheduler, cron, launchd). Off, they run only when `azazel schedule run --due` is called |
 | | `poll_secs` | `60` | Seconds between two looks at the CI runs for a [`ci-failure` trigger](background-and-remote.md#triggers) |

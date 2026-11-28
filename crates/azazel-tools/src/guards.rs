@@ -15,7 +15,7 @@ use azazel_core::{
     Event, EventHandler, EventKind, ExtCtx, ExtError, Extension, Level, Outcome, Registrar, RegistryHandle,
     StartSource, Ui,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::check::Checks;
 use crate::format::words;
@@ -327,13 +327,15 @@ fn writes(ctx: &ExtCtx, agent: &AgentInfo, tool: &str, input: &Value) -> bool {
         .is_some_and(|tool| !matches!(tool.access(input), Access::Read))
 }
 
-/// Whether a result is a failure: the call returned an error, or it was a command that could
-/// not be run, was killed or timed out, or ended with a code other than 0.
-fn failed(is_error: bool, details: Option<&Value>) -> bool {
+/// Whether a result is a failure: the call returned an error, or it was a `shell` or `eval`
+/// command that could not be run, was killed or timed out, or ended with a code other than 0.
+/// Other tools report an exit code too (`pty` reads the one of a program the agent watches), and
+/// for them it is data, not a failed call.
+fn failed(tool: &str, is_error: bool, details: Option<&Value>) -> bool {
     let code = details
         .and_then(|details| details.get("exit_code"))
         .and_then(Value::as_i64);
-    is_error || code.is_some_and(|code| code != 0)
+    is_error || (matches!(tool, "shell" | "eval") && code.is_some_and(|code| code != 0))
 }
 
 fn is_prose(path: &Path) -> bool {
@@ -460,10 +462,17 @@ impl Guards {
     ) -> Outcome {
         let kind = Kind::of(tool, writes(ctx, agent, tool, input));
         // The same command is the same call, however it is spaced and whatever shapes its output.
-        let input = match (tool, input.get("command").and_then(Value::as_str)) {
-            ("shell", Some(command)) => json!({ "command": normalise(command) }),
-            _ => input.clone(),
-        };
+        // What changes what runs (the directory, the time allowed, running it in the background)
+        // is part of the call; only the description is not.
+        let mut input = input.clone();
+        if tool == "shell"
+            && let Some(fields) = input.as_object_mut()
+        {
+            fields.remove("description");
+            if let Some(command) = fields.get("command").and_then(Value::as_str).map(normalise) {
+                fields.insert("command".into(), Value::String(command));
+            }
+        }
         let mut prompt = locked(&self.prompt);
         let guard = prompt
             .loops
@@ -481,6 +490,8 @@ impl Guards {
                 }
                 return Outcome::Block { reason };
             }
+            // A cap is no sign of being stuck: the agent is told and carries on without it.
+            Verdict::Cap(reason) => return Outcome::Block { reason },
         };
         prompt.running.insert(
             (agent.id.clone(), call_id.to_string()),
@@ -495,11 +506,12 @@ impl Guards {
         let Some(running) = prompt.running.remove(&(agent.to_string(), call_id.to_string())) else {
             return;
         };
-        let failed = failed(output.is_error, output.details.as_ref());
+        let failed = failed(tool, output.is_error, output.details.as_ref());
+        let result = output.text_content();
         let note = prompt
             .loops
             .get_mut(agent)
-            .and_then(|guard| guard.after(tool, running.kind, &running.input, failed));
+            .and_then(|guard| guard.after(tool, running.kind, &running.input, failed, &result));
         for text in running.warning.into_iter().chain(note) {
             output.content.push(Block::text(text));
         }
@@ -565,7 +577,10 @@ impl EventHandler for Guards {
                 input,
                 ..
             } => {
-                if tool == "shell"
+                let outcome = self.call_starts(agent, call_id, tool, input, ctx);
+                // A refused call never ends, so nothing would take its entry out again.
+                if matches!(outcome, Outcome::Continue)
+                    && tool == "shell"
                     && let Some(command) = input.get("command").and_then(Value::as_str)
                 {
                     let edits = self.verified.edits();
@@ -573,7 +588,7 @@ impl EventHandler for Guards {
                         .calls
                         .insert((agent.id.clone(), call_id.clone()), (normalise(command), edits));
                 }
-                return self.call_starts(agent, call_id, tool, input, ctx);
+                return outcome;
             }
             Event::ToolResult {
                 agent,
@@ -604,11 +619,16 @@ impl EventHandler for Guards {
                     };
                 }
             }
-            Event::FileChanged { path, .. } if !is_prose(path) => {
-                self.verified.edited();
+            Event::FileChanged { path, .. } => {
                 let mut prompt = locked(&self.prompt);
-                if !prompt.unverified.contains(path) {
-                    prompt.unverified.push(path.clone());
+                // Another agent's edit is progress for every agent: what failed before may work
+                // now, whoever made the change.
+                prompt.loops.values_mut().for_each(LoopGuard::progress);
+                if !is_prose(path) {
+                    self.verified.edited();
+                    if !prompt.unverified.contains(path) {
+                        prompt.unverified.push(path.clone());
+                    }
                 }
             }
             Event::Stop { agent, .. } if agent.depth == 0 => {
@@ -634,8 +654,8 @@ pub struct GuardsExt {
     /// `guards.stuck_after`, `tool_fail_after`, `cycle_after`, `max_web_per_turn` and
     /// `max_spawns_per_turn`.
     pub limits: LoopLimits,
-    /// A refusal by the loop guard ends the run: `guards.stop_unattended` in a run nobody
-    /// watches (print mode, a background session).
+    /// A refusal for a repeated failure or a cycle ends the run: `guards.stop_unattended` in a
+    /// run nobody watches (print mode, a schedule or trigger run), never in one a person answers.
     pub stop: bool,
     /// `guards.runaway`.
     pub runaway: bool,
@@ -788,13 +808,19 @@ mod tests {
     #[test]
     fn a_shell_result_fails_by_its_exit_code_or_when_the_command_did_not_end() {
         let details = |code: Value| serde_json::json!({ "exit_code": code, "timed_out": false });
-        assert!(!failed(false, Some(&details(0.into()))));
-        assert!(failed(false, Some(&details(1.into()))));
-        assert!(failed(false, Some(&details((-1).into()))));
+        assert!(!failed("shell", false, Some(&details(0.into()))));
+        assert!(failed("shell", false, Some(&details(1.into()))));
+        assert!(failed("eval", false, Some(&details((-1).into()))));
         // Killed or timed out: no code, and the tool says so.
-        assert!(failed(true, Some(&details(Value::Null))));
+        assert!(failed("shell", true, Some(&details(Value::Null))));
         // Moved to the background: still running.
-        assert!(!failed(false, Some(&serde_json::json!({ "job_id": "job-1" }))));
-        assert!(!failed(false, None));
+        assert!(!failed(
+            "shell",
+            false,
+            Some(&serde_json::json!({ "job_id": "job-1" }))
+        ));
+        assert!(!failed("shell", false, None));
+        // A program a `pty` read watched ended with a code: that is its result, not a failed read.
+        assert!(!failed("pty", false, Some(&details(3.into()))));
     }
 }

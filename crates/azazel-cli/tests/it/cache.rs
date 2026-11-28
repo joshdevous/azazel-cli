@@ -230,9 +230,14 @@ fn what_changes_between_requests_follows_the_conversation_and_the_system_prompt_
     assert_eq!(tails[2].len(), 1, "{:?}", tails[2]);
 }
 
-/// The system prompt and the tool list are the biggest part of every request, so their size is
-/// what a user pays for on each one. This snapshot changes on purpose whenever either does: that
-/// is the point at which the cost of the change gets reviewed. The wording is not what is held.
+/// The system prompt and the tool list are the biggest part of every request, and a provider
+/// caches them only while they stay the same. A second prompt of a session sends both again
+/// byte for byte, and the snapshot holds their structure: which parts the system prompt has and
+/// which tools are offered, in order. A part or a tool that is added or dropped changes the
+/// snapshot on purpose, so that the cost of the change gets reviewed. Neither the wording nor the
+/// sizes are held: those differ with the machine (the shell and the OS are named in the
+/// descriptions), and a tool that is there only when a program is installed (`ast_grep`) is left
+/// out for the same reason.
 #[test]
 fn system_prompt_and_tools_are_stable() {
     let script = json!({ "lead": [reply("one", json!({})), reply("two", json!({}))] });
@@ -255,51 +260,30 @@ fn system_prompt_and_tools_are_stable() {
     );
     assert_eq!(requests[0]["tools"].to_string(), requests[1]["tools"].to_string());
 
-    let project = azazel_core::paths::canonical(&client.project())
-        .display()
-        .to_string();
-    let home = client.dir.path().join("home");
-    let home = azazel_core::paths::canonical(&home).display().to_string();
-    let mut shown = String::new();
-    for (name, text) in parts(&requests[0]["system"]) {
-        let text = text
-            .replace(&project, "<project>")
-            .replace(&home, "<home>")
-            .replace("<project>\\", "<project>/");
-        // Lines that name the machine, not the prompt.
-        let text: Vec<&str> = text
-            .lines()
-            .filter(|line| {
-                !["- OS:", "- Shell:", "Date:"]
-                    .iter()
-                    .any(|p| line.trim_start().starts_with(p))
-            })
-            .collect();
-        shown.push_str(&format!(
-            "## {name} ({} bytes)
-{}
-
+    let mut shown = String::from(
+        "# system prompt parts
 ",
-            text.iter().map(|l| l.len() + 1).sum::<usize>(),
-            text.join(
-                "
+    );
+    for (name, _) in parts(&requests[0]["system"]) {
+        shown.push_str(&format!(
+            "{name}
 "
-            )
         ));
     }
     shown.push_str(
-        "# tools
+        "
+# tools
 ",
     );
     for tool in requests[0]["tools"].as_array().unwrap() {
-        let schema = tool["schema"].to_string();
-        shown.push_str(&format!(
-            "{}: {} description bytes, {} schema bytes
-",
-            tool["name"].as_str().unwrap(),
-            tool["description"].as_str().unwrap_or_default().len(),
-            schema.len()
-        ));
+        let name = tool["name"].as_str().unwrap();
+        // Offered only when ast-grep is installed on the machine.
+        if name != azazel_tools::ast_grep::NAME {
+            shown.push_str(&format!(
+                "{name}
+"
+            ));
+        }
     }
     insta::assert_snapshot!(shown);
 }

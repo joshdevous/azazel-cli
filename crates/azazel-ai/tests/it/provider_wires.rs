@@ -336,6 +336,33 @@ async fn openrouter_gets_its_reasoning_object_routing_and_reports_the_price_itse
 }
 
 #[tokio::test]
+async fn a_one_off_request_to_an_anthropic_model_on_openrouter_gets_no_cache_mark() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(CHAT_STREAM, "text/event-stream"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = presets_with(&|_| None)
+        .into_iter()
+        .find(|p| p.id == "openrouter")
+        .unwrap();
+    config.base_url = server.uri();
+    config.oauth = None;
+    let provider = keyed(config, dir.path(), Some("or-key"));
+    let model = ModelInfo::unknown("openrouter", "anthropic/claude-mock");
+    let req = Request {
+        one_off: true,
+        ..request()
+    };
+    finish(&provider, &model, &req).await;
+    let body = body_of(&server, "/chat/completions").await;
+    assert_eq!(body["messages"], json!([{"role": "user", "content": "hi"}]));
+}
+
+#[tokio::test]
 async fn a_plain_chat_provider_sends_no_openrouter_members_and_is_priced_from_the_catalogue() {
     let server = MockServer::start().await;
     let stream = CHAT_STREAM.replace(",\"cost\":0.0125", "");
