@@ -625,55 +625,96 @@ fn a_ci_run_that_fails_while_a_session_is_open_runs_its_trigger() {
     );
 }
 
-/// Five identical failing reads, a second apart, then an answer.
-fn looping_script() -> Value {
+/// A run that starts by waiting for the file `gate.flag` in the project (so that a test decides
+/// when it goes on), then reads a missing file five times in a row and answers.
+fn looping_script(gated: bool) -> Value {
     let read = |id: &str| {
-        json!({ "delay_ms": 800, "reply": { "tool_calls": [
+        json!({ "reply": { "tool_calls": [
             { "id": id, "name": "read", "input": { "path": "missing.txt" } }
         ] } })
     };
-    json!({ "lead": [
-        read("c1"), read("c2"), read("c3"), read("c4"), read("c5"),
-        { "delay_ms": 800, "reply": { "text": "it is not there" } },
-    ] })
+    let mut steps = Vec::new();
+    if gated {
+        steps.push(json!({ "reply": { "tool_calls": [
+            { "id": "gate", "name": "shell",
+              "input": { "command": "until [ -f gate.flag ]; do sleep 0.1; done" } }
+        ] } }));
+    }
+    steps.extend(["c1", "c2", "c3", "c4", "c5"].map(read));
+    steps.push(said("it is not there"));
+    json!({ "lead": steps })
+}
+
+/// Kills the process when the test ends, also when it panics.
+struct KillOnDrop(std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 #[test]
 fn a_scheduled_run_that_loops_is_stopped_unless_a_client_is_attached() {
     // Nobody attached: the fifth identical failing read ends the run.
-    let sandbox = Sandbox::new(&looping_script());
+    let sandbox = Sandbox::new(&looping_script(false));
     let id = sandbox.add(&["--mode", "auto", "every", "10m", "look for the file"]);
     let host = sandbox.ok(&["schedule", "run", &id]).trim().to_string();
     sandbox.wait_for_state(&host, "idle");
     let logs = sandbox.ok(&["logs", &host]);
     assert!(logs.contains("Stopped: loop guard"), "{logs}");
 
-    // A client that attaches while it runs is a person watching: the run is not stopped.
-    let sandbox = Sandbox::new(&looping_script());
+    // A client that attaches while it runs is a person watching: the run is not stopped. The
+    // run waits for the file until the client has attached.
+    let sandbox = Sandbox::new(&looping_script(true));
     let id = sandbox.add(&["--mode", "auto", "every", "10m", "look for the file"]);
     let host = sandbox.ok(&["schedule", "run", &id]).trim().to_string();
     sandbox.wait_for_state(&host, "working");
-    let mut client = sandbox
-        .azazel(&["rpc", "--attach", &host])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut commands = client.stdin.take().unwrap();
-    let frames = lines_of(client.stdout.take().unwrap());
+    let mut client = KillOnDrop(
+        sandbox
+            .azazel(&["rpc", "--attach", &host])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut commands = client.0.stdin.take().unwrap();
+    let frames = lines_of(client.0.stdout.take().unwrap());
     writeln!(
         commands,
         "{}",
         json!({ "id": 1, "type": "attach", "replay": "none" })
     )
     .unwrap();
+    read_until(&frames, "\"type\":\"response\"", LIMIT);
+    std::fs::write(sandbox.path("project/gate.flag"), "").unwrap();
     let seen = read_until(&frames, "it is not there", LIMIT);
     assert!(
         seen.iter().all(|line| !line.contains("Stopped: loop guard")),
         "{seen:?}"
     );
     drop(commands);
-    let _ = client.wait();
+}
+
+#[test]
+fn a_prompt_sent_to_a_running_unattended_session_does_not_save_a_loop() {
+    // The schedule's own run has no client. `schedule run` of a second schedule that goes to the
+    // session attaches to send its prompt, as an automated client: no person is watching.
+    let sandbox = Sandbox::new(&looping_script(true));
+    let first = sandbox.add(&["--mode", "auto", "every", "10m", "look for the file"]);
+    let host = sandbox.ok(&["schedule", "run", &first]).trim().to_string();
+    let listed = sandbox.wait_for_state(&host, "working");
+    let session = listed["session_id"].as_str().unwrap().to_string();
+    let second = sandbox.add(&["--session", &session[..12], "every", "10m", "and look again"]);
+    assert_eq!(sandbox.ok(&["schedule", "run", &second]).trim(), host);
+    std::fs::write(sandbox.path("project/gate.flag"), "").unwrap();
+    sandbox.wait("the loop guard to stop the run", || {
+        sandbox
+            .ok(&["logs", &host])
+            .contains("Stopped: loop guard")
+            .then_some(())
+    });
 }
 
 #[test]
