@@ -89,8 +89,12 @@ pub fn path_for_skill(skill: &Skill) -> Option<PathBuf> {
     }
 }
 
+/// Hash of a skill file with CRLF line ends read as LF: a checkout that converts line endings is
+/// not a change by hand.
 fn seal_of(text: &str) -> String {
-    blake3::hash(text.as_bytes()).to_hex().to_string()
+    blake3::hash(text.replace("\r\n", "\n").as_bytes())
+        .to_hex()
+        .to_string()
 }
 
 /// Seconds since the Unix epoch.
@@ -599,6 +603,29 @@ mod tests {
         assert!(!state.agent_made("deploy") && !state.changed_by_hand("deploy"));
         let set = skills::discover(std::slice::from_ref(&root));
         assert!(set.skills["deploy"].allowed_tools.is_some());
+    }
+
+    #[test]
+    fn converting_line_endings_is_not_a_change_by_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = SkillRoot::new(tmp.path().join(".azazel").join("skills"), SkillSource::Project);
+        let state_file = path_for_root(&root).unwrap();
+        let lock = lock_in(tmp.path());
+        make(&root, "deploy", "deploy");
+        let file = root.path.join("deploy/SKILL.md");
+        let text = std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
+        SkillState::update(&state_file, &lock, |s| {
+            s.set_created("deploy", CreatedBy::Agent, 1);
+            s.seal("deploy", &text);
+        })
+        .unwrap();
+        std::fs::write(&file, text.replace('\n', "\r\n")).unwrap();
+        let state = SkillState::load(&state_file);
+        assert!(!state.changed_by_hand("deploy"));
+        assert!(state.lock("deploy", &SkillSource::Project).is_none());
+        // A real edit still counts.
+        std::fs::write(&file, format!("{}x", text.replace('\n', "\r\n"))).unwrap();
+        assert!(SkillState::load(&state_file).changed_by_hand("deploy"));
     }
 
     #[test]
