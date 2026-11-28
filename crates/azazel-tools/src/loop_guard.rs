@@ -75,6 +75,9 @@ struct Failures {
 /// One call in the history: what was asked, and what came of it once it ended.
 struct Entry {
     key: Key,
+    /// Whether the call reads what a job or a terminal has printed since: waiting for it is
+    /// the point, so a result that differs each time says it is going somewhere.
+    poll: bool,
     /// A hash of the result; `None` while the call runs. A call whose result is not known yet
     /// matches any result: it is judged on what was asked.
     result: Option<u64>,
@@ -144,6 +147,12 @@ fn started(input: &Value) -> u32 {
         .map_or(1, |agents| u32::try_from(agents.len()).unwrap_or(u32::MAX).max(1))
 }
 
+/// `job output` and `pty read`.
+fn is_poll(tool: &str, input: &Value) -> bool {
+    let action = input.get("action").and_then(Value::as_str);
+    matches!((tool, action), ("job", Some("output")) | ("pty", Some("read")))
+}
+
 fn key(tool: &str, input: &Value) -> Key {
     let mut hasher = DefaultHasher::new();
     hash_value(input, &mut hasher);
@@ -202,7 +211,12 @@ impl LoopGuard {
             _ => {}
         }
 
-        self.history.push_back(Entry { key, result: None });
+        let poll = is_poll(tool, input);
+        self.history.push_back(Entry {
+            key,
+            poll,
+            result: None,
+        });
         let verdict = self.cycle();
         if matches!(verdict, Verdict::Block(_)) {
             // The refused call did not happen: asking again meets the same cycle.
@@ -323,14 +337,30 @@ impl LoopGuard {
             }
             // The same calls with other results each round (a timestamp, a counter) are a cycle
             // all the same, once it has gone round often enough.
+            // A poll of a job or a terminal that prints something new each round (`shell sleep 30`,
+            // `job output`) is waiting, and does not count.
             let mut by_key = period;
-            while by_key <= last && calls[last - by_key].key == calls[last - by_key + period].key {
+            while by_key <= last {
+                let (older, newer) = (calls[last - by_key], calls[last - by_key + period]);
+                let waiting = older.poll && older.result.zip(newer.result).is_some_and(|(a, b)| a != b);
+                if older.key != newer.key || waiting {
+                    break;
+                }
                 by_key += 1;
             }
-            if length >= period * rounds * 2 || by_key >= period * rounds * BACKSTOP {
-                let length = length.max(by_key);
+            if length >= period * rounds * 2 {
                 return Verdict::Block(format!(
                     "loop guard: the last {length} calls went round the same {period} calls over and over without changing anything, so this one was not run. Do something different, or tell the user what is blocking you."
+                ));
+            }
+            if by_key >= period * rounds * BACKSTOP {
+                return Verdict::Block(format!(
+                    "loop guard: the last {by_key} calls went round the same {period} calls over and over, though each result differed (a time, a counter), so this one was not run. Do something different, or tell the user what is blocking you."
+                ));
+            }
+            if by_key == period * rounds * BACKSTOP / 2 && warn.is_none() {
+                warn = Some(format!(
+                    "[loop] the last {by_key} calls went round the same {period} calls over and over, though each result differed. Going on this way will be refused: change your approach."
                 ));
             }
             if length == period * rounds && warn.is_none() {
@@ -568,6 +598,58 @@ mod tests {
         }
         // Four times the three rounds that warn: the twelfth round is refused, not the sixth.
         assert_eq!(refused_at, Some(11));
+    }
+
+    #[test]
+    fn a_wait_and_poll_pair_is_never_a_cycle_but_other_calls_with_varying_results_warn_then_refuse() {
+        // `shell sleep 30` always answers alike; `job output` has something new each time.
+        let mut guard = LoopGuard::new(limits());
+        let (sleep, poll) = (
+            json!({ "command": "sleep 30" }),
+            json!({ "action": "output", "id": "j1" }),
+        );
+        for n in 0..40 {
+            assert_eq!(guard.before("shell", Kind::Other, &sleep), Verdict::Go, "round {n}");
+            guard.after("shell", Kind::Other, &sleep, false, "");
+            assert_eq!(guard.before("job", Kind::Other, &poll), Verdict::Go, "round {n}");
+            guard.after("job", Kind::Other, &poll, false, &format!("line {n}"));
+        }
+        // The same pair as `pty read`, too.
+        let mut guard = LoopGuard::new(limits());
+        let read = json!({ "action": "read", "id": "t1" });
+        for n in 0..40 {
+            assert_eq!(guard.before("shell", Kind::Other, &sleep), Verdict::Go);
+            guard.after("shell", Kind::Other, &sleep, false, "");
+            assert_eq!(guard.before("pty", Kind::Other, &read), Verdict::Go);
+            guard.after("pty", Kind::Other, &read, false, &format!("screen {n}"));
+        }
+        // Two other calls that differ each round warn at half the backstop and then are refused,
+        // with a message of their own.
+        let mut guard = LoopGuard::new(limits());
+        let (a, b) = (json!({ "path": "a" }), json!({ "path": "b" }));
+        let (mut warned_at, mut refused) = (None, None);
+        for n in 0..20 {
+            for input in [&a, &b] {
+                match guard.before("read", Kind::Other, input) {
+                    Verdict::Warn(text) => {
+                        assert!(text.contains("each result differed"), "{text}");
+                        warned_at.get_or_insert(n);
+                    }
+                    Verdict::Block(reason) => {
+                        refused = Some(reason);
+                        break;
+                    }
+                    _ => {}
+                }
+                guard.after("read", Kind::Other, input, false, &format!("time {n}"));
+            }
+            if refused.is_some() {
+                break;
+            }
+        }
+        // Warning in round 6 (twelve calls, half of 24), refusal in round 12.
+        assert_eq!(warned_at, Some(5));
+        assert!(refused.unwrap().contains("each result differed"));
     }
 
     #[test]
