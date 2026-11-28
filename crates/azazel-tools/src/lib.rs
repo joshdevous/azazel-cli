@@ -26,6 +26,7 @@ pub mod scan;
 pub mod schemes;
 pub mod search;
 pub mod shell;
+pub mod skill_write;
 pub mod util;
 pub mod web;
 pub mod write;
@@ -52,6 +53,7 @@ pub use read::ReadTool;
 pub use recall::SessionRecallTool;
 pub use search::{GlobTool, GrepTool};
 pub use shell::{Foreground, JobEntry, JobTool, Jobs, ShellTool, TaskEnd, TaskHandle};
+pub use skill_write::SkillWriteExt;
 pub use write::{EditTool, WriteTool};
 
 /// Registers the core tools (`session_recall` among them, `patch` unless `tools.patch` is off,

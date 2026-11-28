@@ -1299,6 +1299,12 @@ impl Core {
                 "the summariser returned no text".to_string(),
             ));
         }
+        // What a summary tends to lose is added from the text itself, not asked of the model.
+        summary = format!(
+            "{}{}",
+            summary.trim_end(),
+            compaction::kept_from_span(span, self.compaction.keep_user_messages, compaction::MAX_NAMES)
+        );
         if let Some(last) = last_summarised.filter(|_| recall) {
             summary = format!("{}{}", summary.trim_end(), compaction::recall_note(&last));
         }

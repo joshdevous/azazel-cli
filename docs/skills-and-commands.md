@@ -95,8 +95,25 @@ Each skill is `<root>/<directory>/SKILL.md`. The `compat` roots are read only wh
 | Command | Does |
 |---|---|
 | `/skills` | Lists every skill with its source and description, marks those that are `manual` (hidden from the model), `model only` or `disabled`, and shows each invalid `SKILL.md` with its error |
-| `azazel skills list` | The same list, from the command line |
+| `azazel skills list` | The same list, from the command line, with who made each skill and how often it was used |
 | `azazel skills add <source>` | Installs a package of skills; see [packages](packages.md) |
+
+### Skills agents write
+
+With `skills.agent_write = true` (the default) agents have the `skill_write` tool: it creates, patches and archives skills of this project (`.azazel/skills/<name>/SKILL.md`), and asks for approval like `write`. Permission rules name it as `skill_write`, with a path such as `skill_write(.azazel/skills/**)`.
+
+- A new skill can be loaded with `skill` at once. The skill list in the system prompt is fixed when a session starts, so that the provider's prompt cache stays valid; the new skill is listed from the next session.
+- A patch replaces one occurrence of `old`, and only after the agent loaded the skill with `skill` or read its file in this session, and when the file has not changed since.
+- Skills you wrote, skills you pinned, and built-in, package and other tools' skills are locked: `skill_write` refuses them. Only skills an agent made are open to it. Nothing is deleted: `archive` moves the skill to `.azazel/skills/.archive/<name>-<yyyymmdd>/`.
+- Who made a skill, whether it is pinned and how often it was used are kept in `.azazel/skills-state.json` (`~/.azazel/skills-state.json` for your own skills), never in the skill file. A skill missing from that file counts as written by you.
+
+```
+azazel skills list [--stale]       # who made each skill, uses, last use; --stale: unused for skills.stale_days
+azazel skills pin <name>           # agents may not change or archive it
+azazel skills unpin <name>
+azazel skills archive <name>       # a skill of this project or of your home
+azazel skills restore <name>       # the newest archived copy, unless a skill of that name is back
+```
 
 ### Built-in skills
 

@@ -1,0 +1,512 @@
+//! `skill_write`: an agent creates, patches and archives the project's skills, inside locks.
+//!
+//! What it may touch: skills in the project's own `.azazel/skills` that an agent or a review made
+//! and nobody pinned. Skills a person wrote, pinned ones, built-in and package ones are refused;
+//! nothing is deleted, an archived skill moves to `.azazel/skills/.archive/`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use azazel_agent::{Access, Tool, ToolCtx, ToolOutput};
+use azazel_core::skill_state::{self, CreatedBy, SkillState};
+use azazel_core::skills::{self, SkillRegistry, SkillRoot, SkillSource, parse_skill, valid_name};
+use azazel_core::{ExtError, Extension, FileTracker, Freshness, Registrar};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::util::{parse_input, write_atomic};
+
+pub const NAME: &str = "skill_write";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Action {
+    Create,
+    Patch,
+    Archive,
+}
+
+#[derive(Deserialize)]
+struct Input {
+    action: Action,
+    name: String,
+    description: Option<String>,
+    body: Option<String>,
+    old: Option<String>,
+    new: Option<String>,
+}
+
+pub struct SkillWriteTool {
+    tracker: Arc<FileTracker>,
+    registry: Arc<SkillRegistry>,
+    /// The project's `.azazel/skills`.
+    root: SkillRoot,
+}
+
+impl SkillWriteTool {
+    pub fn new(tracker: Arc<FileTracker>, registry: Arc<SkillRegistry>, project_skills: PathBuf) -> Self {
+        SkillWriteTool {
+            tracker,
+            registry,
+            root: SkillRoot::new(project_skills, SkillSource::Project),
+        }
+    }
+
+    fn state_path(&self) -> PathBuf {
+        self.root.path.with_file_name(skill_state::FILE)
+    }
+
+    /// The file `SKILL.md` of the skill `name`, whether it exists or not.
+    fn file(&self, name: &str) -> PathBuf {
+        self.root.path.join(name).join("SKILL.md")
+    }
+
+    /// The skill `name` when an agent may change it, else the reason it may not.
+    fn unlocked(&self, name: &str) -> Result<azazel_core::Skill, String> {
+        let skill = self
+            .registry
+            .get(name)
+            .ok_or_else(|| format!("no skill named `{name}`"))?;
+        if let Some(why) = SkillState::load(&self.state_path()).lock(name, &skill.source) {
+            return Err(format!(
+                "skill `{name}` is locked: {why}. Ask the user to change it."
+            ));
+        }
+        if skill.dir.parent() != Some(self.root.path.as_path()) {
+            return Err(format!(
+                "skill `{name}` is not in {}; agents change this project's skills only",
+                self.root.path.display()
+            ));
+        }
+        Ok(skill)
+    }
+
+    fn create(&self, input: &Input, ctx: &ToolCtx) -> Result<String, String> {
+        let name = input.name.trim();
+        if !valid_name(name) {
+            return Err(format!(
+                "`{name}` is not a skill name: use lowercase words joined by hyphens, at most {} characters",
+                skills::MAX_NAME_CHARS
+            ));
+        }
+        if self.registry.get(name).is_some() || self.root.path.join(name).exists() {
+            return Err(format!(
+                "a skill named `{name}` exists already; patch it or pick another name"
+            ));
+        }
+        let description = input.description.as_deref().unwrap_or_default().trim();
+        let body = input.body.as_deref().unwrap_or_default();
+        if description.is_empty() || body.trim().is_empty() {
+            return Err("`create` needs a `description` and a `body`".to_string());
+        }
+        let file = self.file(name);
+        let text = skills::render_skill(name, description, body)?;
+        parse_skill(&file, &text, SkillSource::Project)?;
+        SkillState::update(&self.state_path(), |state| {
+            state.set_created(name, CreatedBy::Agent, skill_state::now());
+        })
+        .map_err(|e| e.to_string())?;
+        write_atomic(&file, text.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+        self.tracker.record_write(&ctx.agent_id, &file, text.as_bytes());
+        self.registry.refresh();
+        Ok(format!(
+            "created skill `{name}` at {}. `skill` loads it now; the prompt lists it from the next session",
+            file.display()
+        ))
+    }
+
+    async fn patch(&self, input: &Input, ctx: &ToolCtx) -> Result<String, String> {
+        let name = input.name.trim();
+        let skill = self.unlocked(name)?;
+        let (Some(old), Some(new)) = (input.old.as_deref(), input.new.as_deref()) else {
+            return Err("`patch` needs `old` and `new`".to_string());
+        };
+        if old.is_empty() {
+            return Err("`old` must not be empty".to_string());
+        }
+        let file = skill.dir.join("SKILL.md");
+        let _held = self.tracker.lock(&file).await;
+        match self.tracker.check(&ctx.agent_id, &file) {
+            Freshness::Fresh => {}
+            Freshness::NeverRead => {
+                return Err(format!(
+                    "read skill `{name}` first (`skill` or `read` of {}); then patch it",
+                    file.display()
+                ));
+            }
+            Freshness::Changed => {
+                return Err(format!("skill `{name}` changed since you read it; read it again"));
+            }
+        }
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        match text.matches(old).count() {
+            0 => return Err("`old` is not in the skill file".to_string()),
+            1 => {}
+            n => {
+                return Err(format!(
+                    "`old` occurs {n} times; include more of the text around it"
+                ));
+            }
+        }
+        let patched = text.replacen(old, new, 1);
+        let valid = parse_skill(&file, &patched, SkillSource::Project)?;
+        if valid.name != name {
+            return Err("a patch must not rename the skill".to_string());
+        }
+        write_atomic(&file, patched.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+        self.tracker
+            .record_write(&ctx.agent_id, &file, patched.as_bytes());
+        self.registry.refresh();
+        Ok(format!(
+            "patched skill `{name}`; the prompt lists a new description from the next session"
+        ))
+    }
+
+    fn archive(&self, input: &Input) -> Result<String, String> {
+        let name = input.name.trim();
+        self.unlocked(name)?;
+        let moved = skills::archive(&self.root, name, skill_state::now()).map_err(|e| e.to_string())?;
+        self.registry.refresh();
+        Ok(format!(
+            "archived skill `{name}` to {}; `azazel skills restore {name}` brings it back",
+            moved.display()
+        ))
+    }
+}
+
+#[async_trait]
+impl Tool for SkillWriteTool {
+    fn name(&self) -> &str {
+        NAME
+    }
+
+    fn description(&self) -> &str {
+        "Create, patch or archive a project skill (`.azazel/skills/<name>/SKILL.md`). `create` needs `name`, \
+         `description` (when to use it) and `body` (the steps). `patch` replaces one occurrence of `old` with \
+         `new`, after the skill was loaded or read in this session. `archive` moves a skill out of use \
+         (nothing is deleted). Skills the user wrote or pinned, and built-in ones, cannot be changed. A new \
+         skill is loadable with `skill` at once and listed in the prompt from the next session."
+    }
+
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["create", "patch", "archive"]},
+                "name": {"type": "string", "description": "Lowercase words joined by hyphens"},
+                "description": {"type": "string", "description": "create: when to use the skill"},
+                "body": {"type": "string", "description": "create: the instructions, in Markdown"},
+                "old": {"type": "string", "description": "patch: the exact text to replace; it must occur once"},
+                "new": {"type": "string", "description": "patch: the replacement"}
+            },
+            "required": ["action", "name"]
+        })
+    }
+
+    fn access(&self, _: &Value) -> Access {
+        Access::Write
+    }
+
+    fn subjects(&self, input: &Value) -> Vec<String> {
+        input
+            .get("name")
+            .and_then(Value::as_str)
+            .map(|name| self.file(name.trim()).to_string_lossy().into_owned())
+            .into_iter()
+            .collect()
+    }
+
+    fn concurrency_safe(&self, _: &Value) -> bool {
+        false
+    }
+
+    async fn call(&self, input: Value, ctx: &ToolCtx) -> ToolOutput {
+        let input: Input = match parse_input(input) {
+            Ok(input) => input,
+            Err(error) => return error,
+        };
+        let done = match input.action {
+            Action::Create => self.create(&input, ctx),
+            Action::Patch => self.patch(&input, ctx).await,
+            Action::Archive => self.archive(&input),
+        };
+        match done {
+            Ok(text) => ToolOutput::text(text),
+            Err(why) => ToolOutput::error(why),
+        }
+    }
+}
+
+/// Registers `skill_write` for the project's skills directory. Loaded after the core tools,
+/// whose file tracker it shares.
+pub struct SkillWriteExt {
+    pub project_skills: PathBuf,
+}
+
+impl Extension for SkillWriteExt {
+    fn id(&self) -> &str {
+        "skill-write"
+    }
+
+    fn register(&self, r: &mut Registrar) -> Result<(), ExtError> {
+        let services = r.services().clone();
+        let tracker = services
+            .get::<FileTracker>()
+            .ok_or_else(|| ExtError("the file tracker service is missing".to_string()))?;
+        let registry = services
+            .get::<SkillRegistry>()
+            .ok_or_else(|| ExtError("the skill registry service is missing".to_string()))?;
+        r.tool(Arc::new(SkillWriteTool::new(
+            tracker,
+            registry,
+            self.project_skills.clone(),
+        )));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use azazel_agent::{AgentInfo, Services, UpdateSink};
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+
+    struct Fixture {
+        _tmp: tempfile::TempDir,
+        tool: SkillWriteTool,
+        tracker: Arc<FileTracker>,
+        registry: Arc<SkillRegistry>,
+        ctx: ToolCtx,
+        skills: PathBuf,
+    }
+
+    fn fixture() -> Fixture {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        let skills = project.join(".azazel").join("skills");
+        std::fs::create_dir_all(&skills).unwrap();
+        let registry = Arc::new(SkillRegistry::default());
+        registry.add_root(SkillRoot::new(skills.clone(), SkillSource::Project));
+        let tracker = Arc::new(FileTracker::new());
+        let agent = AgentInfo {
+            id: "lead".into(),
+            def: "lead".into(),
+            parent: None,
+            depth: 0,
+            session_id: "s".into(),
+        };
+        let ctx = ToolCtx {
+            agent_id: agent.id.clone(),
+            session_id: agent.session_id.clone(),
+            agent,
+            call_id: "c1".into(),
+            cwd: project,
+            cancel: CancellationToken::new(),
+            update: UpdateSink::default(),
+            services: Arc::new(Services::new()),
+        };
+        Fixture {
+            tool: SkillWriteTool::new(tracker.clone(), registry.clone(), skills.clone()),
+            _tmp: tmp,
+            tracker,
+            registry,
+            ctx,
+            skills,
+        }
+    }
+
+    impl Fixture {
+        async fn run(&self, input: Value) -> ToolOutput {
+            self.tool.call(input, &self.ctx).await
+        }
+
+        fn state(&self) -> SkillState {
+            SkillState::load(&self.skills.with_file_name(skill_state::FILE))
+        }
+
+        /// What `skill` does when it loads a skill: the agent has seen the file.
+        fn read(&self, name: &str) {
+            let file = self.skills.join(name).join("SKILL.md");
+            self.tracker.record("lead", &file, &std::fs::read(&file).unwrap());
+        }
+    }
+
+    fn create(name: &str) -> Value {
+        json!({"action": "create", "name": name, "description": "Use when: shipping", "body": "1. build\n2. ship"})
+    }
+
+    #[tokio::test]
+    async fn create_then_patch_after_reading() {
+        let f = fixture();
+        let out = f.run(create("ship-it")).await;
+        assert!(!out.is_error, "{}", out.text_content());
+        assert_eq!(f.state().entry("ship-it").created_by, CreatedBy::Agent);
+        // The description has a colon: the frontmatter must still parse.
+        let skill = f.registry.get("ship-it").unwrap();
+        assert_eq!(skill.description, "Use when: shipping");
+
+        // Writing it counts as seeing it, so a patch needs no further read.
+        let out = f
+            .run(json!({"action": "patch", "name": "ship-it", "old": "2. ship", "new": "2. tag\n3. ship"}))
+            .await;
+        assert!(!out.is_error, "{}", out.text_content());
+        assert!(f.registry.get("ship-it").unwrap().body.contains("3. ship"));
+    }
+
+    #[tokio::test]
+    async fn a_second_create_of_the_name_is_refused() {
+        let f = fixture();
+        f.run(create("ship-it")).await;
+        let out = f.run(create("ship-it")).await;
+        assert!(out.is_error && out.text_content().contains("exists already"));
+        let out = f.run(create("Bad Name")).await;
+        assert!(out.is_error && out.text_content().contains("not a skill name"));
+    }
+
+    #[tokio::test]
+    async fn patch_without_a_read_and_after_a_change_is_refused() {
+        let f = fixture();
+        f.run(create("ship-it")).await;
+        // A new agent has not read it.
+        let other = ToolCtx {
+            agent_id: "other".into(),
+            ..f.ctx.clone()
+        };
+        let patch = json!({"action": "patch", "name": "ship-it", "old": "1. build", "new": "1. test"});
+        let out = f.tool.call(patch.clone(), &other).await;
+        assert!(
+            out.is_error && out.text_content().contains("read skill"),
+            "{}",
+            out.text_content()
+        );
+
+        // The file changes under the lead after it saw it.
+        let file = f.skills.join("ship-it").join("SKILL.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, format!("{text}\nextra\n")).unwrap();
+        let out = f.run(patch.clone()).await;
+        assert!(out.is_error && out.text_content().contains("changed since"));
+        f.read("ship-it");
+        assert!(!f.run(patch).await.is_error);
+    }
+
+    #[tokio::test]
+    async fn patch_needs_exactly_one_match_and_keeps_the_skill_valid() {
+        let f = fixture();
+        f.run(create("ship-it")).await;
+        let out = f
+            .run(json!({"action": "patch", "name": "ship-it", "old": "nowhere", "new": "x"}))
+            .await;
+        assert!(out.is_error && out.text_content().contains("not in the skill file"));
+        let out = f
+            .run(json!({"action": "patch", "name": "ship-it", "old": "---", "new": "x"}))
+            .await;
+        assert!(out.is_error && out.text_content().contains("occurs 2 times"));
+        let out = f
+            .run(json!({"action": "patch", "name": "ship-it", "old": "name: ship-it", "new": "name: other"}))
+            .await;
+        assert!(out.is_error && out.text_content().contains("rename"));
+        assert!(f.registry.get("ship-it").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_skill_the_user_wrote_cannot_be_patched_or_archived() {
+        let f = fixture();
+        let dir = f.skills.join("mine");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: mine\ndescription: hand made\n---\nsteps\n",
+        )
+        .unwrap();
+        f.registry.refresh();
+        f.read("mine");
+        for input in [
+            json!({"action": "patch", "name": "mine", "old": "steps", "new": "other"}),
+            json!({"action": "archive", "name": "mine"}),
+        ] {
+            let out = f.run(input).await;
+            assert!(
+                out.is_error && out.text_content().contains("locked"),
+                "{}",
+                out.text_content()
+            );
+        }
+        assert!(dir.join("SKILL.md").exists());
+        assert!(
+            std::fs::read_to_string(dir.join("SKILL.md"))
+                .unwrap()
+                .contains("steps")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pinned_skill_cannot_be_archived_and_an_unpinned_one_moves_to_the_archive() {
+        let f = fixture();
+        f.run(create("ship-it")).await;
+        let state_file = f.skills.with_file_name(skill_state::FILE);
+        SkillState::update(&state_file, |s| s.pin("ship-it", true)).unwrap();
+        let out = f.run(json!({"action": "archive", "name": "ship-it"})).await;
+        assert!(out.is_error && out.text_content().contains("pinned"));
+        assert!(f.skills.join("ship-it").join("SKILL.md").exists());
+
+        SkillState::update(&state_file, |s| s.pin("ship-it", false)).unwrap();
+        let out = f.run(json!({"action": "archive", "name": "ship-it"})).await;
+        assert!(!out.is_error, "{}", out.text_content());
+        assert!(!f.skills.join("ship-it").exists());
+        assert!(f.skills.join(".archive").read_dir().unwrap().count() == 1);
+        assert!(f.registry.get("ship-it").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_skill_of_another_root_is_locked_whatever_the_state_file_says() {
+        let f = fixture();
+        let builtin = f._tmp.path().join("builtin").join("core");
+        std::fs::create_dir_all(&builtin).unwrap();
+        std::fs::write(
+            builtin.join("SKILL.md"),
+            "---\nname: core\ndescription: built in\n---\nx\n",
+        )
+        .unwrap();
+        f.registry.add_root(SkillRoot::new(
+            f._tmp.path().join("builtin"),
+            SkillSource::Builtin,
+        ));
+        SkillState::update(&f.skills.with_file_name(skill_state::FILE), |s| {
+            s.set_created("core", CreatedBy::Agent, 1)
+        })
+        .unwrap();
+        let out = f.run(json!({"action": "archive", "name": "core"})).await;
+        assert!(
+            out.is_error && out.text_content().contains("locked"),
+            "{}",
+            out.text_content()
+        );
+        assert!(builtin.join("SKILL.md").exists());
+    }
+
+    #[tokio::test]
+    async fn creating_leaves_the_prompt_listing_for_the_next_session() {
+        let f = fixture();
+        assert_eq!(f.registry.listing(), None);
+        f.run(create("ship-it")).await;
+        // Loadable now, listed next session: the listing is part of the cached prompt prefix.
+        assert!(f.registry.get("ship-it").is_some());
+        assert_eq!(f.registry.listing(), None);
+        f.registry.reload();
+        assert!(f.registry.listing().unwrap().contains("ship-it"));
+    }
+
+    #[test]
+    fn the_subject_is_the_skill_file_so_path_rules_match() {
+        let f = fixture();
+        let subjects = f.tool.subjects(&json!({"name": "ship-it"}));
+        assert_eq!(
+            subjects,
+            [f.skills.join("ship-it").join("SKILL.md").to_string_lossy()]
+        );
+        assert_eq!(f.tool.access(&json!({})), Access::Write);
+    }
+}

@@ -83,7 +83,9 @@ pub enum SubjectKind {
 pub fn subject_kind(tool: &str) -> SubjectKind {
     match tool {
         "shell" => SubjectKind::Command,
-        "read" | "write" | "edit" | "patch" | "glob" | "grep" | "lsp" | "ast_grep" => SubjectKind::Path,
+        "read" | "write" | "edit" | "patch" | "skill_write" | "glob" | "grep" | "lsp" | "ast_grep" => {
+            SubjectKind::Path
+        }
         "web_fetch" | "web_grep" | "browser" | "http" => SubjectKind::Domain,
         _ => SubjectKind::Other,
     }

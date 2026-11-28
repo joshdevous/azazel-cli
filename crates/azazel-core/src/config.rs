@@ -270,10 +270,20 @@ config_table!(CompactionConfig {
     /// Summarise once the context reaches this percentage of the window; 0 leaves it to
     /// `reserve_tokens`.
     auto_percent: u8 = 0,
+    /// The last this-many user messages of a summarised span are kept word for word after the
+    /// summary (each cut at 2000 characters); 0 keeps none.
+    keep_user_messages: usize = 2,
+});
+config_table!(SkillsConfig {
+    /// Offer agents `skill_write`, which creates, patches and archives the skills they made.
+    /// Skills you wrote, pinned skills and built-in ones are never changed by it.
+    agent_write: bool = true,
+    /// `azazel skills list --stale` shows skills nobody has used for this many days; 0 shows none.
+    stale_days: u32 = 60,
 });
 /// The tools `[tools] defer` names by default: every MCP tool, and built-in tools most sessions
 /// never call, together some 6k tokens of every request.
-pub const DEFAULT_DEFERRED: [&str; 13] = [
+pub const DEFAULT_DEFERRED: [&str; 14] = [
     "mcp__*",
     "browser",
     "screen",
@@ -287,6 +297,7 @@ pub const DEFAULT_DEFERRED: [&str; 13] = [
     "worktree_apply",
     "worktree_discard",
     "memory_forget",
+    "skill_write",
 ];
 
 /// The tools the model keeps full schemas for in code-first mode (`[tools] code_first`): the
@@ -875,6 +886,7 @@ impl From<&CompactionConfig> for CompactionSettings {
             micro_min_savings: c.micro_min_savings,
             login_max_tokens: c.login_max_tokens,
             auto_percent: c.auto_percent,
+            keep_user_messages: c.keep_user_messages,
         }
     }
 }
@@ -980,6 +992,7 @@ pub struct Config {
     pub advisor: AdvisorConfig,
     pub rules: RulesConfig,
     pub guards: GuardsConfig,
+    pub skills: SkillsConfig,
     pub schedule: ScheduleConfig,
     pub triggers: TriggersConfig,
     pub cache: CacheConfig,
@@ -1064,6 +1077,7 @@ impl Default for Config {
             advisor: AdvisorConfig::default(),
             rules: RulesConfig::default(),
             guards: GuardsConfig::default(),
+            skills: SkillsConfig::default(),
             schedule: ScheduleConfig::default(),
             triggers: TriggersConfig::default(),
             cache: CacheConfig::default(),
@@ -1081,7 +1095,7 @@ impl Default for Config {
 }
 
 /// Top-level tables; an `AZAZEL_<TABLE>__<KEY>` environment variable overrides a key in one of them.
-pub const TABLES: [&str; 44] = [
+pub const TABLES: [&str; 45] = [
     "roles",
     "providers",
     "models",
@@ -1126,6 +1140,7 @@ pub const TABLES: [&str; 44] = [
     "statusline",
     "usage",
     "accounts",
+    "skills",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

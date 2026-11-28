@@ -1030,6 +1030,7 @@ async fn old_tool_results_are_elided_once_the_context_passes_the_micro_threshold
             micro_min_savings: 0.0,
             login_max_tokens: 0,
             auto_percent: 0,
+            keep_user_messages: 2,
         },
         ..Setup::default()
     });
@@ -1082,6 +1083,7 @@ async fn history_rewrites(micro_min_savings: f64) -> usize {
             micro_min_savings,
             login_max_tokens: 0,
             auto_percent: 0,
+            keep_user_messages: 2,
         },
         ..Setup::default()
     });
@@ -1200,6 +1202,7 @@ async fn summarised_with(login: bool) -> bool {
             micro_min_savings: 0.0,
             login_max_tokens: 2000,
             auto_percent: 0,
+            keep_user_messages: 2,
         },
         login,
         ..Setup::default()
@@ -1232,6 +1235,7 @@ async fn full_compaction_summarises_the_old_span_and_keeps_the_recent_tail() {
             micro_min_savings: 0.0,
             login_max_tokens: 0,
             auto_percent: 0,
+            keep_user_messages: 2,
         },
         ..Setup::default()
     });
@@ -1266,12 +1270,16 @@ async fn full_compaction_summarises_the_old_span_and_keeps_the_recent_tail() {
     // Keeping ~500 tokens covers rounds 3-4; the cut backs up from tool m7 to its assistant m6.
     assert_eq!(
         *session.recorder.compactions.lock().unwrap(),
-        [("## Goal\nship it".to_string(), "m6".to_string(), before)]
+        [(
+            "## Goal\nship it\n\nYour last messages from the summarised part, word for word:\n<user-message>\ngo\n</user-message>".to_string(),
+            "m6".to_string(),
+            before
+        )]
     );
     let resumed = &requests[5];
     assert_eq!(
         resumed.messages[0].text(),
-        "Summary of the conversation so far:\n\n## Goal\nship it"
+        "Summary of the conversation so far:\n\n## Goal\nship it\n\nYour last messages from the summarised part, word for word:\n<user-message>\ngo\n</user-message>"
     );
     assert_eq!(
         resumed.messages.iter().map(|m| m.role).collect::<Vec<_>>(),
@@ -1304,6 +1312,7 @@ async fn with_the_recall_tool_elided_results_and_summaries_name_the_entries_that
             micro_min_savings: 0.0,
             login_max_tokens: 0,
             auto_percent: 0,
+            keep_user_messages: 2,
         },
         ..Setup::default()
     });
@@ -1350,6 +1359,7 @@ async fn with_the_recall_tool_elided_results_and_summaries_name_the_entries_that
             micro_min_savings: 0.0,
             login_max_tokens: 0,
             auto_percent: 0,
+            keep_user_messages: 2,
         },
         ..Setup::default()
     });
@@ -1370,7 +1380,10 @@ async fn with_the_recall_tool_elided_results_and_summaries_name_the_entries_that
     let (summary, first_kept, _) = &compactions[0];
     assert_eq!(first_kept, "m6");
     let (text, note) = summary.split_once("\n\n[").expect("a note after the summary");
-    assert_eq!(text, "## Goal\nship it [m3]");
+    assert_eq!(
+        text,
+        "## Goal\nship it [m3]\n\nYour last messages from the summarised part, word for word:\n<user-message>\ngo\n</user-message>"
+    );
     // m5 is the last entry before the cut.
     assert!(
         note.contains("up to entry m5") && note.contains("session_recall"),

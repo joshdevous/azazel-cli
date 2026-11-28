@@ -968,6 +968,11 @@ impl App {
                 trusted,
             })?;
         }
+        if config.skills.agent_write {
+            registry.load(&azazel_tools::SkillWriteExt {
+                project_skills: paths.project_dir().join("skills"),
+            })?;
+        }
         registry.load(&azazel_core::scripts::ScriptsExt {
             scripts: Arc::new(azazel_core::scripts::Scripts::new(paths.clone(), trusted)),
         })?;

@@ -665,6 +665,7 @@ Starting a program and evaluating an expression (which may call functions of the
 | Tool | Input | Behaviour |
 |---|---|---|
 | `skill` | `name`, `args?` | Loads a skill: returns its directory and its instructions with `$ARGUMENTS` filled in |
+| `skill_write` | `action` (`create`, `patch` or `archive`), `name`, `description?`, `body?`, `old?`, `new?` | Creates, patches or archives a skill of this project (`.azazel/skills/<name>/SKILL.md`). Counts as a write for permissions; rules name it `skill_write(<path>)`. A patch needs the skill to have been loaded or read in the session and one match of `old`. Skills you wrote, pinned skills and built-in ones are refused. Deferred; off with `skills.agent_write = false`. See [skills agents write](skills-and-commands.md#skills-agents-write) |
 
 A skill's `allowed-tools` limits the sub-agent of a `context: fork` skill to those tools, and for any other skill allows them without a prompt until the run ends. See [skills and commands](skills-and-commands.md).
 
@@ -782,7 +783,7 @@ On Claude 4.5 and later through Anthropic's own API, the tools `[tools] defer` n
 and the system prompt lists their names so it knows they are there. Finding a tool adds nothing to the tool
 list, so the cached prompt stays valid. The default list holds every MCP tool (`mcp__*`) and built-in tools
 most sessions never call (`browser`, `screen`, `debug`, `sprite_sheet`, `generate_*`, `schedule`, `pty`,
-`http`, `list_mcp_resources`, `worktree_apply`, `worktree_discard`, `memory_forget`). With more MCP tools
+`http`, `list_mcp_resources`, `worktree_apply`, `worktree_discard`, `memory_forget`, `skill_write`). With more MCP tools
 than `[mcp] defer_threshold`, every MCP tool is deferred this way and `tool_search` is not offered.
 
 On every other provider and model the tools are sent in full, as before; `defer = []` turns deferral off.

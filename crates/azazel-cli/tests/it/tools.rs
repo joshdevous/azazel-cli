@@ -627,6 +627,193 @@ fn what_a_loaded_skill_allows_needs_no_approval_while_the_run_lasts() {
     assert_eq!(results[3], refused);
 }
 
+const AUTO: [&str; 2] = ["--mode", "auto"];
+
+fn skill_write_create() -> (&'static str, Value) {
+    (
+        "skill_write",
+        json!({"action": "create", "name": "ship-it", "description": "Use when shipping a release.",
+               "body": "1. build\n2. tag\n3. publish"}),
+    )
+}
+
+#[test]
+fn an_agent_creates_a_skill_that_a_later_run_loads_and_the_state_file_counts() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.azazel(&calls(&[skill_write_create()]), &AUTO);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let created = &sandbox.results()[0];
+    assert!(
+        created.contains("created skill `ship-it`") && created.contains("next session"),
+        "{created}"
+    );
+    let file = sandbox.project().join(".azazel/skills/ship-it/SKILL.md");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("name: ship-it"));
+    let state_file = sandbox.project().join(".azazel/skills-state.json");
+    let state: Value = serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
+    assert_eq!(state["ship-it"]["created_by"], "agent");
+    assert_eq!(state["ship-it"]["uses"], 0);
+
+    // The next run lists it in the prompt, loads it, and the load is counted.
+    let output = sandbox.azazel(&calls(&[("skill", json!({"name": "ship-it"}))]), &AUTO);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(sandbox.results()[0].contains("3. publish"));
+    let first = &sandbox.requests()[0];
+    assert!(crate::common::system(first).contains("- ship-it: Use when shipping a release."));
+    let state: Value = serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
+    assert_eq!(state["ship-it"]["uses"], 1);
+}
+
+#[test]
+fn a_session_does_not_list_a_skill_it_created_so_its_prompt_prefix_stays_cached() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.azazel(&calls(&[skill_write_create()]), &AUTO);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let requests = sandbox.requests();
+    let (first, last) = (&requests[0], requests.last().unwrap());
+    assert_eq!(crate::common::system(first), crate::common::system(last));
+    assert!(!crate::common::system(last).contains("ship-it"));
+}
+
+#[test]
+fn skill_write_refuses_a_patch_before_the_skill_was_read_and_any_change_to_a_skill_the_user_wrote() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.azazel(&calls(&[skill_write_create()]), &AUTO);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let mine = sandbox.project().join(".azazel/skills/mine");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(
+        mine.join("SKILL.md"),
+        "---\nname: mine\ndescription: hand made\n---\nsteps\n",
+    )
+    .unwrap();
+
+    // A new run has read nothing; reading by `skill` then counts as reading.
+    let patch =
+        |name: &str, old: &str| json!({"action": "patch", "name": name, "old": old, "new": "changed"});
+    let script = calls(&[
+        ("skill_write", patch("ship-it", "1. build")),
+        ("skill", json!({"name": "ship-it"})),
+        ("skill_write", patch("ship-it", "1. build")),
+        ("skill", json!({"name": "mine"})),
+        ("skill_write", patch("mine", "steps")),
+        ("skill_write", json!({"action": "archive", "name": "mine"})),
+    ]);
+    let output = sandbox.azazel(&script, &AUTO);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let results = sandbox.results();
+    assert!(
+        results[0].contains("read skill `ship-it` first"),
+        "{}",
+        results[0]
+    );
+    assert!(results[2].contains("patched skill `ship-it`"), "{}", results[2]);
+    assert!(
+        results[4].contains("locked") && results[4].contains("written by the user"),
+        "{}",
+        results[4]
+    );
+    assert!(results[5].contains("locked"), "{}", results[5]);
+    let file = |name: &str| {
+        std::fs::read_to_string(sandbox.project().join(format!(".azazel/skills/{name}/SKILL.md"))).unwrap()
+    };
+    assert!(file("ship-it").contains("changed") && !file("ship-it").contains("1. build"));
+    assert!(file("mine").contains("steps"));
+}
+
+#[test]
+fn skill_write_asks_like_write_and_is_not_offered_when_agent_write_is_off() {
+    let sandbox = Sandbox::new();
+    // Under the default mode a write is not allowed without a say-so.
+    let output = sandbox.azazel(&calls(&[skill_write_create()]), &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(
+        sandbox.results()[0].starts_with("permission required for skill_write"),
+        "{}",
+        sandbox.results()[0]
+    );
+    assert!(!sandbox.project().join(".azazel/skills/ship-it").exists());
+    assert!(tool(&sandbox.requests()[0], "skill_write").is_some());
+
+    let output = sandbox.azazel(
+        &calls(&[("todo", json!({"items": []}))]),
+        &["--set", "skills.agent_write=false"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(tool(&sandbox.requests()[0], "skill_write").is_none());
+}
+
+fn skills_cli(sandbox: &Sandbox, args: &[&str]) -> Output {
+    Command::cargo_bin("azazel")
+        .unwrap()
+        .env("AZAZEL_HOME", sandbox.home())
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENAI_API_KEY")
+        .arg("--cwd")
+        .arg(sandbox.project())
+        .arg("skills")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn azazel_skills_lists_provenance_pins_archives_and_restores() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.azazel(&calls(&[skill_write_create()]), &AUTO);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let mine = sandbox.project().join(".azazel/skills/mine");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(
+        mine.join("SKILL.md"),
+        "---\nname: mine\ndescription: hand made\n---\nsteps\n",
+    )
+    .unwrap();
+    let say = |args: &[&str]| {
+        let out = skills_cli(&sandbox, args);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    let list = say(&["list"]);
+    assert!(
+        list.contains("ship-it [project] (agent; 0 uses, last used never)"),
+        "{list}"
+    );
+    assert!(
+        list.contains("mine [project] (user; 0 uses, last used never)"),
+        "{list}"
+    );
+    // Nothing is stale yet.
+    assert_eq!(say(&["list", "--stale"]).trim(), "no stale skills");
+
+    assert_eq!(say(&["pin", "ship-it"]).trim(), "pinned ship-it");
+    assert!(say(&["list"]).contains("(agent, pinned;"));
+    let refused = skills_cli(&sandbox, &["archive", "ship-it"]);
+    assert!(
+        !refused.status.success() && stderr(&refused).contains("is pinned"),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(say(&["unpin", "ship-it"]).trim(), "unpinned ship-it");
+
+    assert!(say(&["archive", "ship-it"]).starts_with("archived ship-it to "));
+    let skills = sandbox.project().join(".azazel/skills");
+    assert!(!skills.join("ship-it").exists());
+    assert_eq!(std::fs::read_dir(skills.join(".archive")).unwrap().count(), 1);
+    assert!(!say(&["list"]).contains("ship-it"));
+
+    assert!(say(&["restore", "ship-it"]).starts_with("restored ship-it to "));
+    assert!(skills.join("ship-it/SKILL.md").is_file());
+    assert!(say(&["list"]).contains("ship-it [project]"));
+    let none = skills_cli(&sandbox, &["restore", "ship-it"]);
+    assert!(
+        !none.status.success() && stderr(&none).contains("nothing named"),
+        "{}",
+        stderr(&none)
+    );
+}
+
 /// A command that asks for a name in a terminal and greets it.
 fn ask_for_a_name() -> &'static str {
     if azazel_core::process::Shell::resolve("").is_posix() {

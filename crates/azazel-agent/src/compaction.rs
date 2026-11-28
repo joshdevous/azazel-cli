@@ -27,6 +27,9 @@ pub struct CompactionSettings {
     /// Summarise once the context reaches this percentage of the window (0 to 100); 0 leaves it
     /// to `reserve_tokens`. Whichever comes first applies.
     pub auto_percent: u8,
+    /// The last this many user messages of a summarised span are kept word for word after the
+    /// summary; 0 keeps none.
+    pub keep_user_messages: usize,
 }
 
 impl CompactionSettings {
@@ -51,6 +54,7 @@ impl Default for CompactionSettings {
             micro_min_savings: 0.1,
             login_max_tokens: 300_000,
             auto_percent: 0,
+            keep_user_messages: 2,
         }
     }
 }
@@ -229,15 +233,210 @@ pub fn cut_point(entries: &[ContextEntry], keep_recent_tokens: u64, forced: bool
         .find(|&i| entries[i].message.role != Role::Tool && (i > 1 || !entries[0].summary))
 }
 
+/// Starts the list of names a summary keeps from the part it replaced.
+const NAMES_PREFIX: &str = "\n\nNames from the summarised part:";
+/// Starts the user's own messages a summary keeps from the part it replaced.
+const KEPT_PREFIX: &str = "\n\nYour last messages from the summarised part, word for word:";
+/// How many names a summary keeps.
+pub const MAX_NAMES: usize = 80;
+/// A kept user message is cut here.
+const MAX_KEPT_CHARS: usize = 2000;
+
+/// Extensions that make a bare word a file name (`Cargo.toml`); without one, prose such as
+/// `e.g.` or `v1.2` would count.
+const FILE_EXTENSIONS: [&str; 40] = [
+    "rs", "toml", "md", "json", "yaml", "yml", "lock", "txt", "ts", "tsx", "js", "jsx", "mjs", "svelte",
+    "css", "html", "py", "go", "java", "kt", "c", "h", "cpp", "hpp", "cs", "rb", "php", "sh", "ps1", "sql",
+    "luau", "lua", "xml", "ini", "cfg", "log", "csv", "swift", "zig", "env",
+];
+/// Words joined by a slash in running text that are not paths.
+const PROSE_SLASHES: [&str; 6] = ["and/or", "w/o", "i/o", "yes/no", "true/false", "on/off"];
+
+fn is_delimiter(c: char) -> bool {
+    c.is_whitespace() || "\"'`,;()[]{}<>|*!^$".contains(c)
+}
+
+fn path_like(token: &str) -> bool {
+    let valid = token
+        .chars()
+        .all(|c| c.is_alphanumeric() || "._-~/\\:@+".contains(c));
+    if !valid
+        || !token.chars().any(char::is_alphabetic)
+        || PROSE_SLASHES.contains(&token.to_ascii_lowercase().as_str())
+    {
+        return false;
+    }
+    if token.contains('/') || token.contains('\\') {
+        return token.len() >= 3 && !token.starts_with("//");
+    }
+    token.rsplit_once('.').is_some_and(|(stem, ext)| {
+        !stem.is_empty() && FILE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+    })
+}
+
+fn error_code(token: &str) -> bool {
+    let letters = token.chars().take_while(char::is_ascii_uppercase).count();
+    let digits = &token[letters..];
+    (1..=3).contains(&letters) && digits.len() == 4 && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+/// What a text names that a summary tends to lose, with where each begins.
+fn names_in(text: &str, found: &mut Vec<(usize, String)>) {
+    // Backticked identifiers; a run of two or more backticks is a code fence.
+    let mut at = 0;
+    while let Some(open) = text[at..].find('`') {
+        let open = at + open;
+        let run = text[open..].chars().take_while(|&c| c == '`').count();
+        if run > 1 {
+            at = open + run;
+            continue;
+        }
+        let Some(close) = text[open + 1..].find('`') else {
+            break;
+        };
+        let inner = &text[open + 1..open + 1 + close];
+        if (2..=80).contains(&inner.chars().count()) && !inner.chars().any(char::is_whitespace) {
+            found.push((open, inner.to_string()));
+        }
+        at = open + close + 2;
+    }
+
+    let mut tokens: Vec<(usize, &str)> = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        match (is_delimiter(c), start) {
+            (true, Some(s)) => {
+                tokens.push((s, &text[s..i]));
+                start = None;
+            }
+            (false, None) => start = Some(i),
+            _ => {}
+        }
+    }
+    let mut previous = "";
+    for (at, token) in tokens {
+        let mut t = token.trim_end_matches(['.', ':']).trim_start_matches([':', '=']);
+        // `src/a.rs:12:5` names the file.
+        while let Some((head, tail)) = t.rsplit_once(':') {
+            if head.is_empty() || tail.is_empty() || !tail.chars().all(|c| c.is_ascii_digit()) {
+                break;
+            }
+            t = head;
+        }
+        let is_url = t.starts_with("http://") || t.starts_with("https://");
+        if !is_url && let Some((_, value)) = t.split_once('=') {
+            t = value;
+        }
+        let hash = (7..=40).contains(&t.len())
+            && t.chars().all(|c| c.is_ascii_hexdigit())
+            && previous.to_ascii_lowercase().contains("commit");
+        if (is_url && t.len() > 8) || hash || error_code(t) || path_like(t) {
+            found.push((at, t.to_string()));
+        }
+        previous = token;
+    }
+}
+
+/// File paths, URLs, commit hashes (after the word "commit"), error codes such as `E0308` and
+/// backticked identifiers that `entries` mention, in order of first appearance, at most `max`.
+/// Found by scanning the text, with no model: a summary written by one drops them often.
+pub fn identifiers(entries: &[ContextEntry], max: usize) -> Vec<String> {
+    fn strings(value: &serde_json::Value, out: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(s) => out.push(s.clone()),
+            serde_json::Value::Array(items) => items.iter().for_each(|v| strings(v, out)),
+            serde_json::Value::Object(map) => map.values().for_each(|v| strings(v, out)),
+            _ => {}
+        }
+    }
+    fn texts(block: &Block, out: &mut Vec<String>) {
+        match block {
+            Block::Text { text } => out.push(text.clone()),
+            Block::ToolCall { input, .. } => strings(input, out),
+            Block::ToolResult { content, .. } => content.iter().for_each(|b| texts(b, out)),
+            _ => {}
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut names = Vec::new();
+    if max == 0 {
+        return names;
+    }
+    for entry in entries {
+        let mut pieces = Vec::new();
+        entry.message.content.iter().for_each(|b| texts(b, &mut pieces));
+        for piece in pieces {
+            let mut found = Vec::new();
+            names_in(&piece, &mut found);
+            found.sort_by_key(|(at, _)| *at);
+            for (_, name) in found {
+                if seen.insert(name.clone()) {
+                    names.push(name);
+                    if names.len() >= max {
+                        return names;
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+/// What goes after a summary of `span` so the summary keeps what it tends to lose: the names
+/// [`identifiers`] finds (at most `max_names`) and the last `keep_user` messages of the user,
+/// each cut at 2000 characters. Empty when there is nothing to add.
+pub fn kept_from_span(span: &[ContextEntry], keep_user: usize, max_names: usize) -> String {
+    let mut out = String::new();
+    let names = identifiers(span, max_names);
+    if !names.is_empty() {
+        out.push_str(NAMES_PREFIX);
+        for name in names {
+            out.push_str(&format!("\n- {name}"));
+        }
+    }
+    let mut messages: Vec<String> = span
+        .iter()
+        .filter(|e| e.message.role == Role::User && !e.summary)
+        .map(|e| e.message.text())
+        .filter(|text| !text.trim().is_empty())
+        .rev()
+        .take(keep_user)
+        .map(|text| match text.char_indices().nth(MAX_KEPT_CHARS) {
+            Some((end, _)) => format!("{}…", &text[..end]),
+            None => text,
+        })
+        .collect();
+    messages.reverse();
+    if !messages.is_empty() {
+        out.push_str(KEPT_PREFIX);
+        for message in messages {
+            out.push_str(&format!(
+                "\n<user-message>\n{}\n</user-message>",
+                message.trim_end()
+            ));
+        }
+    }
+    out
+}
+
 pub fn summary_message(summary: &str) -> Message {
     Message::user(format!("{SUMMARY_PREFIX}{summary}"))
 }
 
-/// The summary text of a summary entry, without the note about reading the originals again.
+/// The summary text of a summary entry, without the names and messages kept after it and the note
+/// about reading the originals again.
 pub fn summary_text(message: &Message) -> String {
     let text = message.text();
     let text = text.strip_prefix(SUMMARY_PREFIX).unwrap_or(&text);
-    let end = text.rfind(RECALL_NOTE_PREFIX).unwrap_or(text.len());
+    let end = [
+        text.rfind(RECALL_NOTE_PREFIX),
+        text.find(NAMES_PREFIX),
+        text.find(KEPT_PREFIX),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .unwrap_or(text.len());
     text[..end].to_string()
 }
 
@@ -511,5 +710,76 @@ mod tests {
             "User [e0]: fix the bug\n\nAssistant [e1]: looking\n\nAssistant called read [e1]: {}\n\n\
              Tool error [e2]: yyy"
         ));
+    }
+
+    fn user(i: usize, text: &str) -> ContextEntry {
+        entry(i, Message::user(text))
+    }
+
+    #[test]
+    fn identifiers_find_paths_hashes_urls_codes_and_backticked_names_in_order() {
+        let entries = [
+            user(
+                0,
+                "Fix src/lib.rs:12:5 and crates/a/b.toml, see https://example.com/x?y=1. The error was E0308.",
+            ),
+            entry(
+                1,
+                assistant(vec![
+                    Block::text("Reverted in commit 1a2b3c4d5e. Call `parse_skill` next, e.g. quickly."),
+                    Block::ToolCall {
+                        id: "c".into(),
+                        name: "read".into(),
+                        input: json!({"path": "Cargo.toml", "again": "src/lib.rs"}),
+                        signature: None,
+                    },
+                ]),
+            ),
+        ];
+        assert_eq!(
+            identifiers(&entries, 80),
+            [
+                "src/lib.rs",
+                "crates/a/b.toml",
+                "https://example.com/x?y=1",
+                "E0308",
+                "1a2b3c4d5e",
+                "parse_skill",
+                "Cargo.toml",
+            ]
+        );
+    }
+
+    #[test]
+    fn identifiers_leave_prose_and_hashes_without_a_commit_alone_and_respect_the_cap() {
+        let entries = [user(
+            0,
+            "Well, e.g. this is and/or that. Version v1.2 and deadbeef1234 are numbers. a.rs b.rs c.rs",
+        )];
+        assert_eq!(identifiers(&entries, 80), ["a.rs", "b.rs", "c.rs"]);
+        assert_eq!(identifiers(&entries, 2), ["a.rs", "b.rs"]);
+        assert!(identifiers(&[user(0, "nothing to name here")], 80).is_empty());
+    }
+
+    #[test]
+    fn a_summary_keeps_names_and_the_last_user_messages_word_for_word() {
+        let long = format!("{}{}", "x".repeat(2000), "TAIL");
+        let span = [
+            user(0, "first request mentioning a.rs"),
+            entry(1, assistant(vec![Block::text("done")])),
+            user(2, "second"),
+            user(3, &long),
+        ];
+        let kept = kept_from_span(&span, 2, 80);
+        assert!(kept.contains("Names from the summarised part:\n- a.rs"), "{kept}");
+        assert!(!kept.contains("first request"));
+        let second = kept.find("second").unwrap();
+        let third = kept.find(&"x".repeat(2000)).unwrap();
+        assert!(second < third && kept.contains('…') && !kept.contains("TAIL"));
+        assert_eq!(kept_from_span(&span, 0, 0), "");
+
+        // The extra parts are not read back as the summary's own text.
+        let message = summary_message(&format!("the summary{kept}"));
+        assert_eq!(summary_text(&message), "the summary");
     }
 }

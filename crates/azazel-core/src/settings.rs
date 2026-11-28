@@ -371,6 +371,12 @@ settings! {
         "guards.runaway": Switch, "Stop runaway replies",
             "Stop a reply that repeats one block of text three times in a row, and ask again.";
     }
+    Tools / "Skills" {
+        "skills.agent_write": Switch, "Agents write skills",
+            "Offer agents skill_write, which creates, patches and archives the skills they made. Skills you wrote, pinned ones and built-in ones are never changed.";
+        "skills.stale_days": Number, "Stale after (days)",
+            "azazel skills list --stale shows skills nobody has used for this many days; 0 shows none.";
+    }
     Tools / "Tools" {
         "tools.disabled": List, "Disabled tools", "Tool names withheld from every agent.";
         "tools.defer": List, "Deferred tools", "Tools kept out of the prompt until the model searches for them, on Claude 4.5 and later through Anthropic's API; a trailing * covers every name it starts.";
@@ -511,6 +517,8 @@ settings! {
         "compaction.auto_percent": Number, "Summarise at %",
             "Summarise once the context fills this percentage of the window (70 summarises at 70%); 0 leaves it to the reserve. Whichever comes first applies.";
         "compaction.keep_recent_tokens": Number, "Kept verbatim", "Roughly how many tokens of recent context are kept as they are.";
+        "compaction.keep_user_messages": Number, "User messages kept",
+            "The last this many of your messages in a summarised part are kept word for word after the summary; 0 keeps none.";
         "compaction.keep_tool_results": Number, "Tool results kept", "The newest tool results that are never elided.";
         "compaction.micro_threshold": Number, "Elide old results at",
             "The fraction of the window (0 to 1) at which old tool results are elided.";

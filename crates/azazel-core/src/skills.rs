@@ -89,7 +89,7 @@ pub struct InvalidSkill {
     pub error: String,
 }
 
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().count() <= MAX_NAME_CHARS
         && name.split('-').all(|part| {
@@ -151,6 +151,18 @@ pub fn parse_skill(file: &Path, text: &str, source: SkillSource) -> Result<Skill
         body: body.trim_start_matches(['\r', '\n']).to_string(),
         source,
     })
+}
+
+/// The text of a `SKILL.md` with `name` and `description` as frontmatter (quoted as YAML needs)
+/// and `body` after it.
+pub fn render_skill(name: &str, description: &str, body: &str) -> Result<String, String> {
+    #[derive(serde::Serialize)]
+    struct Front<'a> {
+        name: &'a str,
+        description: &'a str,
+    }
+    let yaml = serde_yaml_ng::to_string(&Front { name, description }).map_err(|e| e.to_string())?;
+    Ok(format!("---\n{yaml}---\n\n{}\n", body.trim()))
 }
 
 /// A directory whose sub-directories hold `SKILL.md` files, or (`single`) one such directory.
@@ -220,6 +232,100 @@ pub fn discover(roots: &[SkillRoot]) -> SkillSet {
         }
     }
     set
+}
+
+/// Where `archive` moves skills to, inside their root. A skill's directory is one level below
+/// the root, so the loader finds nothing in `.archive` (its folders hold no `SKILL.md` directly).
+pub const ARCHIVE_DIR: &str = ".archive";
+
+fn io_error(kind: std::io::ErrorKind, message: String) -> std::io::Error {
+    std::io::Error::new(kind, message)
+}
+
+/// Moves the skill `name` of `root` to `<root>/.archive/<folder>-<yyyymmdd>/` (`now` is seconds
+/// since the epoch, UTC) and returns the new place. Nothing is deleted.
+pub fn archive(root: &SkillRoot, name: &str, now: i64) -> std::io::Result<PathBuf> {
+    let skill = discover(std::slice::from_ref(root))
+        .skills
+        .remove(name)
+        .ok_or_else(|| {
+            io_error(
+                std::io::ErrorKind::NotFound,
+                format!("no skill named `{name}` in {}", root.path.display()),
+            )
+        })?;
+    let day = jiff::Timestamp::from_second(now)
+        .map_err(std::io::Error::other)?
+        .to_zoned(jiff::tz::TimeZone::UTC)
+        .strftime("%Y%m%d")
+        .to_string();
+    let folder = skill
+        .dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let archive = root.path.join(ARCHIVE_DIR);
+    std::fs::create_dir_all(&archive)?;
+    let mut target = archive.join(format!("{folder}-{day}"));
+    for n in 2.. {
+        if !target.exists() {
+            break;
+        }
+        target = archive.join(format!("{folder}-{day}-{n}"));
+    }
+    std::fs::rename(&skill.dir, &target)?;
+    Ok(target)
+}
+
+/// The newest archived directory of the skill folder `folder` in `root`, if any.
+pub fn find_archived(root: &SkillRoot, folder: &str) -> Option<PathBuf> {
+    let prefix = format!("{folder}-");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(root.path.join(ARCHIVE_DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix(&prefix))
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .collect();
+    found.sort();
+    found.pop()
+}
+
+/// Moves an archived skill directory (`<folder>-<yyyymmdd>[-<n>]`) back into `root` under its
+/// folder name. Refuses when a folder of that name is there already.
+pub fn restore(root: &SkillRoot, archived: &Path) -> std::io::Result<PathBuf> {
+    let name = archived
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let parts: Vec<&str> = name.split('-').collect();
+    let is_day = |s: &&str| s.len() == 8 && s.chars().all(|c| c.is_ascii_digit());
+    let cut = parts.iter().rposition(is_day).filter(|&i| {
+        i > 0
+            && parts[i + 1..]
+                .iter()
+                .all(|s| s.chars().all(|c| c.is_ascii_digit()))
+    });
+    let Some(cut) = cut else {
+        return Err(io_error(
+            std::io::ErrorKind::InvalidInput,
+            format!("`{name}` is not an archived skill"),
+        ));
+    };
+    let target = root.path.join(parts[..cut].join("-"));
+    if target.exists() {
+        return Err(io_error(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} exists already", target.display()),
+        ));
+    }
+    std::fs::rename(archived, &target)?;
+    Ok(target)
 }
 
 /// Skill roots, lowest precedence first: the built-in skills, then those of installed packages,
@@ -463,6 +569,9 @@ pub struct SkillRegistry {
     set: RwLock<SkillSet>,
     invoked: Mutex<Vec<String>>,
     watchers: RwLock<Vec<InvokeWatcher>>,
+    /// The `skills` part of the system prompt as first rendered. It is part of the prompt prefix
+    /// providers cache, so it stays as it was until the skills are reloaded on purpose.
+    listed: Mutex<Option<Option<String>>>,
 }
 
 impl SkillRegistry {
@@ -481,7 +590,16 @@ impl SkillRegistry {
         self.reload();
     }
 
+    /// Reads every root again and lists what it finds in the system prompt from the next request.
     pub fn reload(&self) {
+        self.refresh();
+        *self.listed.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Reads every root again for `skill` and `get`, but leaves the system prompt's list as it
+    /// is: a skill an agent writes shows in the list from the next session, so the cached prefix
+    /// of this one stays valid.
+    pub fn refresh(&self) {
         let roots = self.roots.read().unwrap_or_else(PoisonError::into_inner).clone();
         *self.set.write().unwrap_or_else(PoisonError::into_inner) = discover(&roots);
     }
@@ -531,8 +649,10 @@ impl SkillRegistry {
             .clear();
     }
 
-    /// Notes that `skill` was used; tells the watchers when it is the first time.
+    /// Notes that `skill` was used: counts it in the skill's state file, and tells the watchers
+    /// when it is the first time in the session.
     pub fn mark_used(&self, skill: &Skill) {
+        crate::skill_state::record_use(skill);
         {
             let mut invoked = self.invoked.lock().unwrap_or_else(PoisonError::into_inner);
             if invoked.contains(&skill.name) {
@@ -552,6 +672,14 @@ impl SkillRegistry {
 
     /// The `skills` part of the system prompt: one line per model-invocable skill, by name.
     pub fn listing(&self) -> Option<String> {
+        self.listed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(|| self.render_listing())
+            .clone()
+    }
+
+    fn render_listing(&self) -> Option<String> {
         let skills: Vec<Skill> = self.list().into_iter().filter(|s| s.model_invocable).collect();
         if skills.is_empty() {
             return None;
@@ -653,6 +781,15 @@ impl Tool for SkillTool {
             ));
         };
         self.registry.mark_used(&skill);
+        // Loading a skill is reading its file: `skill_write` may then patch it.
+        if crate::skill_state::path_for_skill(&skill).is_some()
+            && let Some(tracker) = ctx.services.get::<crate::FileTracker>()
+        {
+            let file = skill.dir.join("SKILL.md");
+            if let Ok(bytes) = std::fs::read(&file) {
+                tracker.record(&ctx.agent_id, &file, &bytes);
+            }
+        }
         let text = invocation_text(
             &skill,
             input.get("args").and_then(Value::as_str).unwrap_or_default(),
@@ -894,6 +1031,40 @@ mod tests {
         );
         assert!(review.dir.ends_with("my-review"));
         assert!(set.invalid.is_empty());
+    }
+
+    #[test]
+    fn archive_moves_a_skill_aside_the_loader_skips_it_and_restore_brings_it_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = SkillRoot::new(tmp.path().join("project"), SkillSource::Project);
+        write_skill(&root.path, "ship", "name: ship-it\ndescription: ship", "steps");
+        write_skill(&root.path, "keep", "name: keep\ndescription: stays", "x");
+
+        // 2026-11-28 UTC.
+        let moved = archive(&root, "ship-it", 1_795_824_000).unwrap();
+        assert!(moved.ends_with(".archive/ship-20261128") || moved.ends_with(".archive\\ship-20261128"));
+        assert!(moved.join("SKILL.md").is_file() && !root.path.join("ship").exists());
+        // `.archive` holds a SKILL.md one level down only, so nothing in it is a skill.
+        assert_eq!(
+            discover(std::slice::from_ref(&root))
+                .skills
+                .keys()
+                .collect::<Vec<_>>(),
+            ["keep"]
+        );
+
+        // The same skill archived again the same day gets its own folder.
+        write_skill(&root.path, "ship", "name: ship-it\ndescription: ship", "newer");
+        let second = archive(&root, "ship-it", 1_795_824_000).unwrap();
+        assert!(second.ends_with("ship-20261128-2"));
+        assert_eq!(find_archived(&root, "ship"), Some(second.clone()));
+
+        // Restoring refuses to overwrite a skill that is back in place.
+        assert_eq!(restore(&root, &second).unwrap(), root.path.join("ship"));
+        let err = restore(&root, &moved).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(archive(&root, "missing", 0).is_err());
+        assert_eq!(discover(&[root]).skills["ship-it"].body, "newer");
     }
 
     #[test]

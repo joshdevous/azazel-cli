@@ -41,10 +41,22 @@ pub enum PkgAction {
 pub enum SkillsAction {
     /// Install a package of skills, or offer one skill of a package to the model: <package>/<skill>
     Add { source: String },
-    /// Show every skill available in this project
-    List,
+    /// Show every skill available in this project, with who made it and how often it was used
+    List {
+        /// Only the user's own skills that nobody has used for `skills.stale_days`
+        #[arg(long)]
+        stale: bool,
+    },
     /// Uninstall the package of that name
     Remove { name: String },
+    /// Lock a skill: agents may not change or archive it
+    Pin { name: String },
+    /// Let agents change a skill they made again
+    Unpin { name: String },
+    /// Move a skill of this project or of your home to its `.archive` folder; nothing is deleted
+    Archive { name: String },
+    /// Move an archived skill back
+    Restore { name: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]

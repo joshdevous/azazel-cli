@@ -31,6 +31,7 @@ pub mod scripts;
 pub mod session;
 pub mod settings;
 pub mod side;
+pub mod skill_state;
 pub mod skills;
 pub mod slim;
 pub mod subagent;

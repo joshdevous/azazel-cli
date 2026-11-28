@@ -171,6 +171,7 @@ thinking = "low"
 | | `reserve_tokens` | `16384` | Summarise when the context is within this many tokens of the window |
 | | `auto_percent` | `0` | Summarise once the context fills this percentage of the window (`70` summarises at 70%); `0` leaves it to `reserve_tokens`. Whichever comes first applies, and on a subscription login the percentage is of `login_max_tokens` |
 | | `keep_recent_tokens` | `20000` | Roughly how much recent context is kept verbatim |
+| | `keep_user_messages` | `2` | The last this many of your messages in the part a summary replaces are kept word for word after it (each cut at 2000 characters); `0` keeps none. The summary also ends with the file paths, URLs, commit hashes, error codes and `backticked` names that part mentioned, found without a model |
 | | `keep_tool_results` | `8` | Newest tool results that are never elided |
 | | `micro_threshold` | `0.6` | Fraction of the window at which old tool results are elided |
 | | `micro_min_savings` | `0.1` | Old tool results are elided only once they add up to this fraction of the window, since each elision makes the provider cache the whole conversation again |
@@ -201,7 +202,7 @@ thinking = "low"
 | | `warn_cost_usd` | `0` | Spend at which a warning is shown once, and from which the cost in the [status line](tui.md#status-line) is in the warning colour; `0` is no warning |
 | | `max_turns` | `0` | Requests the lead may make per prompt; `0` is no limit. `--max-turns` sets it for one run |
 | `[tools]` | `disabled` | `[]` | Tool names withheld from every agent; see [tools](tools.md) |
-| | `defer` | `["mcp__*", "browser", "screen", "debug", "sprite_sheet", "generate_*", "schedule", "pty", "http", "list_mcp_resources", "worktree_apply", "worktree_discard", "memory_forget"]` | Tools kept out of the prompt until the model searches for them, on Claude 4.5 and later through Anthropic's API; a trailing `*` covers every name it starts; see [deferred tools](tools.md#deferred-tools) |
+| | `defer` | `["mcp__*", "browser", "screen", "debug", "sprite_sheet", "generate_*", "schedule", "pty", "http", "list_mcp_resources", "worktree_apply", "worktree_discard", "memory_forget", "skill_write"]` | Tools kept out of the prompt until the model searches for them, on Claude 4.5 and later through Anthropic's API; a trailing `*` covers every name it starts; see [deferred tools](tools.md#deferred-tools) |
 | | `code_first` | `false` | Give the model full schemas only for `read`, `edit`, `write`, `shell`, `eval`, `ask_user`, `todo` and `task` (and `patch`, `plan_submit`, `screen` and the goal and report tools where they apply); it calls every other tool from a Luau `eval` script. Needs `tools.eval.luau`; see [code-first mode](tools.md#code-first-mode) |
 | | `code_first_listing` | `"names"` | How `eval`'s description lists the tools `code_first` hides: `names` (by name, MCP tools counted per server; the model uses `tools.search` and `tools.describe` for arguments) or `signatures` (one-line signatures); see [code-first mode](tools.md#code-first-mode) |
 | | `max_result_bytes` | `50000` | Tool output beyond this is cut and saved as an artifact |
@@ -244,6 +245,8 @@ thinking = "low"
 | | `max_spawns_per_turn` | `50` | Most sub-agents (`task`) started in one prompt; `0` is no limit |
 | | `stop_unattended` | `true` | In a run nobody watches (`-p`, `azazel goal`, `azazel mcp serve`, schedule and trigger runs), a call the loop guard refuses for a repeated failure or a cycle ends the run as failed; the first refusal only warns; interactive clients (TUI, ACP, RPC, the remote page) and any session with a client attached are never stopped |
 | | `runaway` | `true` | Stop a reply that repeats a block of 200 characters or more three times in a row, and ask again |
+| `[skills]` | `agent_write` | `true` | Offer agents the `skill_write` tool, which creates, patches and archives the project skills they made; it asks for approval like `write`. Skills you wrote, pinned skills and built-in ones are never changed by it; see [skills](skills-and-commands.md#skills-agents-write) |
+| | `stale_days` | `60` | `azazel skills list --stale` shows your skills nobody has used for this many days; `0` shows none |
 | `[schedule]` | `register` | `true` | Hand [schedules](background-and-remote.md#schedules) to the system's scheduler (Task Scheduler, cron, launchd). Off, they run only when `azazel schedule run --due` is called |
 | | `poll_secs` | `60` | Seconds between two looks at the CI runs for a [`ci-failure` trigger](background-and-remote.md#triggers) |
 | | `loop_max` | `50` | Rounds after which [`/loop`](tui.md#loops) with an interval or a condition stops by itself; `0` is no limit |
@@ -577,7 +580,7 @@ unknown tier or profile) exits with status 2.
 | `azazel schedule` | `add`, `list`, `rm`, `pause`, `resume`, `run` | Run prompts at a time or when something happens; see [schedules](background-and-remote.md#schedules) |
 | `azazel mcp` | `list`, `add`, `remove`, `login`, `logout`, `approve`, `reject`, `serve`, `import` | Manage MCP servers, or serve azazel as one; see [MCP](mcp.md) |
 | `azazel pkg` | `add`, `list`, `update`, `remove` | Install and manage packages; see [packages](packages.md) |
-| `azazel skills` | `add`, `list`, `remove` | Install and list skills; see [packages](packages.md#azazel-skills) |
+| `azazel skills` | `add`, `list`, `remove`, `pin`, `unpin`, `archive`, `restore` | Install, list and lock skills, and move them to and from the archive; see [packages](packages.md#azazel-skills) and [skills agents write](skills-and-commands.md#skills-agents-write) |
 | `azazel browser` | `open` | Show the agents' browser profile in a window to sign in to sites: `azazel browser open [URL]`; see [signing in](web-and-browser.md#signing-in) |
 | `azazel lsp` | `list`, `install` | List the language servers and install the ones azazel can; see [installing servers](lsp.md#installing-servers) |
 | `azazel rules` | `list`, `test` | Show the rule files of the project and test one; see [rules](rules.md) |

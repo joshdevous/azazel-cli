@@ -150,6 +150,7 @@ azazel skills add github:acme/skill-pack
 azazel skills add design-styles/<style>      # offer one skill of a package to the model
 azazel skills list
 azazel skills remove taste
+azazel skills pin <name>                     # also: unpin, archive, restore; see skills and commands
 ```
 
 | Command | Does |
