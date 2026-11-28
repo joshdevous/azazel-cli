@@ -1276,6 +1276,9 @@ impl Sharing {
 fn options(config: &Config) -> Options {
     let remote = &config.remote;
     Options {
+        login: azazel_remote::Login::Pairing,
+        trusted_proxies: vec![],
+        tls: None,
         bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
         port: remote.port,
         public_url: Some(remote.public_url.clone()).filter(|url| !url.trim().is_empty()),

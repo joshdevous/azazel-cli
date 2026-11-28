@@ -589,7 +589,7 @@ impl Accounts {
     /// notes the step it was for so that it works once. The check and the note are one step, so
     /// that the same code sent twice at once is taken once.
     fn accept_code(&self, code: &str, from: IpAddr, agent: &str) -> Result<(), SignInError> {
-        let mut state = self.lock();
+        let state = self.lock();
         let failed = |e: io::Error| SignInError::Failed(e.to_string());
         let mut account = self
             .load_account()

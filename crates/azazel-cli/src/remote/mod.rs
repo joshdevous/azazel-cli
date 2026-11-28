@@ -17,7 +17,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use azazel_core::Paths;
 use azazel_core::config::{Config, RemoteAccess};
-use azazel_remote::{Access, Link, Options, Server};
+use azazel_remote::{Access, Link, Login, Options, Server};
 use azazel_tui::{GlyphLevel, Glyphs};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -91,6 +91,9 @@ pub async fn run(cli: &Cli, paths: &Paths, config: &Config, args: &RemoteArgs) -
         .clone()
         .or_else(|| Some(remote.public_url.clone()).filter(|url| !url.trim().is_empty()));
     let options = Options {
+        login: Login::Pairing,
+        trusted_proxies: vec![],
+        tls: None,
         bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port: args.port.unwrap_or(remote.port),
         public_url,
