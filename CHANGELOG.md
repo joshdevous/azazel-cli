@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-11-28
+
 ### Added
 
 - `azazel remote` page: when the connection to your computer keeps failing, a banner says so with a Reconnect button that retries at once. Before the banner the page retries with a growing delay of up to 15 seconds; after it, every 15 seconds give or take a fifth. A page that went quiet is probed with the new `ping` command, and a connection that never completes its handshake is replaced.
