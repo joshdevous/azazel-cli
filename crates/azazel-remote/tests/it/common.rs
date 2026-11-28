@@ -215,28 +215,16 @@ where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let mut head = format!(
-        "{method} {path} HTTP/1.1
-Connection: close
-Content-Length: {}
-",
+        "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
         body.len()
     );
     if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("host")) {
-        head.push_str(&format!(
-            "Host: 127.0.0.1:{port}
-"
-        ));
+        head.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
     }
     for (name, value) in headers {
-        head.push_str(&format!(
-            "{name}: {value}
-"
-        ));
+        head.push_str(&format!("{name}: {value}\r\n"));
     }
-    head.push_str(
-        "
-",
-    );
+    head.push_str("\r\n");
     stream.write_all(head.as_bytes()).await.unwrap();
     stream.write_all(body.as_bytes()).await.unwrap();
     let mut raw = Vec::new();
