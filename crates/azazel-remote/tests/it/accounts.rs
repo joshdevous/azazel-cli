@@ -1,0 +1,304 @@
+//! The server with `Login::Accounts`: signing in, what a wrong guess costs, where a request must say
+//! it comes from, and what revoking a session does to its sockets. The clock of the account store is
+//! the test's, so that the lockout is crossed without waiting for it.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use azazel_remote::{Accounts, Clock, Login, Server};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+use crate::common::{Answer, Fake, close_code, connect, next_json, options, request};
+
+const USER: &str = "owner";
+const PASSWORD: &str = "correct horse battery";
+
+/// A clock that moves only when the test says.
+struct Moved(Mutex<SystemTime>);
+
+impl Moved {
+    fn advance(&self, by: Duration) {
+        *self.0.lock().unwrap() += by;
+    }
+}
+
+impl Clock for Moved {
+    fn now(&self) -> SystemTime {
+        *self.0.lock().unwrap()
+    }
+}
+
+struct Hosted {
+    server: Server,
+    clock: Arc<Moved>,
+    accounts: Arc<Accounts>,
+    _dir: tempfile::TempDir,
+}
+
+impl Hosted {
+    fn port(&self) -> u16 {
+        self.server.port()
+    }
+}
+
+async fn hosted(proxies: &[&str]) -> Hosted {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(Moved(Mutex::new(
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+    )));
+    let accounts = Arc::new(Accounts::open(dir.path(), clock.clone(), Duration::from_secs(86_400)).unwrap());
+    assert!(accounts.seed(USER, PASSWORD).unwrap());
+    let (fake, _) = Fake::new();
+    let server = Server::start(
+        azazel_remote::Options {
+            login: Login::Accounts(accounts.clone()),
+            trusted_proxies: proxies.iter().map(|p| p.to_string()).collect(),
+            ..options()
+        },
+        fake,
+    )
+    .await
+    .unwrap();
+    Hosted {
+        server,
+        clock,
+        accounts,
+        _dir: dir,
+    }
+}
+
+/// A sign-in as a page makes it: with its origin.
+async fn login(h: &Hosted, user: &str, password: &str, extra: &[(&str, &str)]) -> Answer {
+    let origin = format!("http://127.0.0.1:{}", h.port());
+    let mut headers = vec![("X-Azazel", "1"), ("Origin", origin.as_str())];
+    headers.extend_from_slice(extra);
+    let body = serde_json::json!({ "user": user, "password": password, "bearer": true }).to_string();
+    request(h.port(), "POST", "/api/login", &headers, &body).await
+}
+
+async fn token(h: &Hosted) -> String {
+    let answer = login(h, USER, PASSWORD, &[]).await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    answer.json()["token"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn signing_in_gives_a_cookie_that_opens_the_api() {
+    let h = hosted(&[]).await;
+    let origin = format!("http://127.0.0.1:{}", h.port());
+    let body = serde_json::json!({ "user": USER, "password": PASSWORD }).to_string();
+    let answer = request(
+        h.port(),
+        "POST",
+        "/api/login",
+        &[("X-Azazel", "1"), ("Origin", &origin)],
+        &body,
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let cookie = &answer.headers["set-cookie"];
+    assert!(cookie.starts_with("azazel_session="), "{cookie}");
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"),
+        "{cookie}"
+    );
+    let pair = cookie.split(';').next().unwrap();
+    let me = request(h.port(), "GET", "/api/account", &[("Cookie", pair)], "").await;
+    assert_eq!(me.status, 200);
+    assert_eq!(me.json()["user"], USER);
+    let anonymous = request(h.port(), "GET", "/api/account", &[], "").await;
+    assert_eq!(anonymous.status, 401);
+}
+
+#[tokio::test]
+async fn a_wrong_user_and_a_wrong_password_get_the_same_answer() {
+    let h = hosted(&[]).await;
+    let wrong_user = login(&h, "somebody", PASSWORD, &[]).await;
+    let wrong_password = login(&h, USER, "not the password at all", &[]).await;
+    assert_eq!(wrong_user.status, 401);
+    assert_eq!(wrong_user.status, wrong_password.status);
+    assert_eq!(wrong_user.body, wrong_password.body);
+}
+
+#[tokio::test]
+async fn ten_failures_in_a_row_lock_the_account_for_every_address() {
+    let h = hosted(&[]).await;
+    // Five a minute are all one address may make: the second five come a minute later.
+    for round in 0..2 {
+        for _ in 0..5 {
+            assert_eq!(login(&h, USER, "wrong wrong wrong", &[]).await.status, 401);
+        }
+        if round == 0 {
+            h.clock.advance(Duration::from_secs(61));
+        }
+    }
+    h.clock.advance(Duration::from_secs(61));
+    let locked = login(&h, USER, PASSWORD, &[]).await;
+    assert_eq!(locked.status, 429, "{}", locked.text());
+    assert!(locked.headers.contains_key("retry-after"));
+    h.clock.advance(Duration::from_secs(15 * 60));
+    assert_eq!(login(&h, USER, PASSWORD, &[]).await.status, 200);
+}
+
+#[tokio::test]
+async fn one_address_may_fail_five_times_a_minute() {
+    let h = hosted(&[]).await;
+    for _ in 0..5 {
+        assert_eq!(login(&h, USER, "wrong wrong wrong", &[]).await.status, 401);
+    }
+    // Even the right password waits.
+    assert_eq!(login(&h, USER, PASSWORD, &[]).await.status, 429);
+    h.clock.advance(Duration::from_secs(61));
+    assert_eq!(login(&h, USER, PASSWORD, &[]).await.status, 200);
+}
+
+#[tokio::test]
+async fn a_request_that_changes_something_must_say_where_it_comes_from() {
+    let h = hosted(&[]).await;
+    let body = serde_json::json!({ "user": USER, "password": PASSWORD }).to_string();
+    let no_origin = request(h.port(), "POST", "/api/login", &[("X-Azazel", "1")], &body).await;
+    assert_eq!(no_origin.status, 403);
+    assert!(!no_origin.headers.contains_key("set-cookie"));
+    let other = request(
+        h.port(),
+        "POST",
+        "/api/login",
+        &[("X-Azazel", "1"), ("Origin", "https://evil.example")],
+        &body,
+    )
+    .await;
+    assert_eq!(other.status, 403);
+    // The cookie of a signed-in browser does not make up for it either.
+    let token = token(&h).await;
+    let cookie = format!("azazel_session={token}");
+    let delete = request(
+        h.port(),
+        "DELETE",
+        "/api/account/sessions",
+        &[("X-Azazel", "1"), ("Cookie", &cookie)],
+        "",
+    )
+    .await;
+    assert_eq!(delete.status, 403);
+    assert_eq!(h.accounts.sessions().len(), 1);
+}
+
+#[tokio::test]
+async fn a_websocket_upgrade_without_an_origin_is_refused() {
+    let h = hosted(&[]).await;
+    let token = token(&h).await;
+    let mut upgrade = format!("ws://127.0.0.1:{}/api/ws/s1", h.port())
+        .into_client_request()
+        .unwrap();
+    upgrade
+        .headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    let refused = tokio_tungstenite::connect_async(upgrade).await.unwrap_err();
+    assert!(
+        matches!(&refused, tokio_tungstenite::tungstenite::Error::Http(res) if res.status() == 403),
+        "{refused:?}"
+    );
+    // With its origin the same request gets in.
+    let mut socket = connect(h.port(), "s1", Some(&token)).await;
+    assert_eq!(next_json(&mut socket).await["type"], "hello");
+}
+
+#[tokio::test]
+async fn there_are_no_pairing_routes_with_an_account() {
+    let h = hosted(&[]).await;
+    let origin = format!("http://127.0.0.1:{}", h.port());
+    let headers = [("X-Azazel", "1"), ("Origin", origin.as_str())];
+    for (method, path) in [
+        ("POST", "/api/pair"),
+        ("POST", "/api/links"),
+        ("GET", "/api/devices"),
+    ] {
+        assert_eq!(
+            request(h.port(), method, path, &headers, "{}").await.status,
+            404,
+            "{path}"
+        );
+    }
+    let setup = request(h.port(), "GET", "/api/setup", &[], "").await.json();
+    assert_eq!(setup["exists"], true);
+}
+
+#[tokio::test]
+async fn forwarded_for_is_believed_only_from_a_trusted_proxy() {
+    // Not trusted: a client that names other addresses is still the one it is, and runs out.
+    let plain = hosted(&[]).await;
+    for n in 0..5 {
+        let hop = format!("10.9.9.{n}");
+        login(&plain, USER, "wrong wrong wrong", &[("X-Forwarded-For", &hop)]).await;
+    }
+    let limited = login(&plain, USER, PASSWORD, &[("X-Forwarded-For", "10.8.8.8")]).await;
+    assert_eq!(limited.status, 429);
+
+    // Trusted (the test connects from 127.0.0.1): each client has a count of its own.
+    let behind = hosted(&["127.0.0.1"]).await;
+    for _ in 0..5 {
+        login(
+            &behind,
+            USER,
+            "wrong wrong wrong",
+            &[("X-Forwarded-For", "10.9.9.9")],
+        )
+        .await;
+    }
+    assert_eq!(
+        login(&behind, USER, PASSWORD, &[("X-Forwarded-For", "10.9.9.9")])
+            .await
+            .status,
+        429
+    );
+    let other = login(&behind, USER, PASSWORD, &[("X-Forwarded-For", "10.8.8.8")]).await;
+    assert_eq!(other.status, 200, "{}", other.text());
+    // What the proxy recorded is what the list of sessions shows.
+    assert_eq!(h_addresses(&behind), vec!["10.8.8.8".to_string()]);
+}
+
+fn h_addresses(h: &Hosted) -> Vec<String> {
+    h.accounts.sessions().into_iter().map(|s| s.address).collect()
+}
+
+#[tokio::test]
+async fn revoking_a_session_closes_its_open_socket() {
+    let h = hosted(&[]).await;
+    let token = token(&h).await;
+    let mut socket = connect(h.port(), "s1", Some(&token)).await;
+    next_json(&mut socket).await;
+    let listed = request(
+        h.port(),
+        "GET",
+        "/api/account/sessions",
+        &[("Authorization", &format!("Bearer {token}"))],
+        "",
+    )
+    .await
+    .json();
+    let id = listed["sessions"][0]["id"].as_str().unwrap().to_string();
+    let origin = format!("http://127.0.0.1:{}", h.port());
+    let revoked = request(
+        h.port(),
+        "DELETE",
+        &format!("/api/account/sessions/{id}"),
+        &[
+            ("X-Azazel", "1"),
+            ("Origin", &origin),
+            ("Authorization", &format!("Bearer {token}")),
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(revoked.status, 204);
+    assert_eq!(close_code(&mut socket).await, 4401);
+    let again = request(
+        h.port(),
+        "GET",
+        "/api/account",
+        &[("Authorization", &format!("Bearer {token}"))],
+        "",
+    )
+    .await;
+    assert_eq!(again.status, 401);
+}
