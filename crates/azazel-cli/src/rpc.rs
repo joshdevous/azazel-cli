@@ -473,6 +473,12 @@ impl Session {
             .then(|| seen("queued", None, None, None))
     }
 
+    /// Whether this session took the steer or follow-up named `request_id` before; if not, it
+    /// is remembered as taken. Input without a name is always new.
+    fn seen_input(&mut self, request_id: Option<String>) -> bool {
+        request_id.is_some_and(|request_id| !self.named.insert((self.active.session.id(), request_id)))
+    }
+
     /// Hands the lead a prompt its sender named.
     async fn submit_as(
         &mut self,
@@ -562,7 +568,14 @@ impl Session {
                 })
                 .map(Some)
             }
-            Command::Steer { text, images } => {
+            Command::Steer {
+                text,
+                images,
+                request_id,
+            } => {
+                if self.seen_input(request_id) {
+                    return done(Value::Null);
+                }
                 self.not_handing_off()?;
                 let mut content = vec![Block::text(text)];
                 content.extend(images.into_iter().map(|image| Block::Image {
@@ -572,7 +585,10 @@ impl Session {
                 self.active.lead.send(AgentCmd::Steer(UserInput::blocks(content)));
                 done(Value::Null)
             }
-            Command::FollowUp { text } => {
+            Command::FollowUp { text, request_id } => {
+                if self.seen_input(request_id) {
+                    return done(Value::Null);
+                }
                 self.not_handing_off()?;
                 self.active.lead.send(AgentCmd::FollowUp(UserInput::text(text)));
                 done(Value::Null)
@@ -585,6 +601,7 @@ impl Session {
                 done(Value::Null)
             }
             Command::GetState => data(self.state()).map(Some),
+            Command::Ping => done(Value::Null),
             Command::SetModel { chain } => {
                 let chain = self
                     .app
@@ -1312,6 +1329,7 @@ pub(crate) fn team_frame(team: Option<&Team>, event: TeamEvent) -> Value {
             kind: "prompt".to_string(),
             text,
             agent: Some(id),
+            request_id: None,
         }),
         TeamEvent::Roster => to_value(&Frame::Roster {
             members: session::roster_of(team),

@@ -795,6 +795,7 @@ async fn work(
             pid: None,
             replay: Replay::None,
             since: None,
+            epoch: None,
         })
         .await
         .map_err(|e| e.to_string())?;

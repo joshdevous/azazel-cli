@@ -26,16 +26,21 @@ export type Request1 =
 			type: 'steer';
 			text: string;
 			images?: Image[];
+			request_id?: string | null;
 	  }
 	| {
 			type: 'follow_up';
 			text: string;
+			request_id?: string | null;
 	  }
 	| {
 			type: 'abort';
 	  }
 	| {
 			type: 'get_state';
+	  }
+	| {
+			type: 'ping';
 	  }
 	| {
 			type: 'set_model';
@@ -287,6 +292,11 @@ export type Request1 =
 			 * with that `at`, `gap` is set in the answer and `replay` applies instead.
 			 */
 			since?: number | null;
+			/**
+			 * The `epoch` of the attach that `since` came from. A session with another epoch
+			 * answers with `gap` and replays nothing: its `at`s are not those of that attach.
+			 */
+			epoch?: string | null;
 	  }
 	| {
 			type: 'stop';
@@ -601,6 +611,11 @@ export type Frame =
 			kind: string;
 			text: string;
 			agent?: string | null;
+			/**
+			 * The `request_id` the client named the input with, so that a client that sent it
+			 * and then reads it back after a dropped connection can tell it is its own.
+			 */
+			request_id?: string | null;
 	  }
 	| (ThemeColors & {
 			type: 'theme';
@@ -619,7 +634,10 @@ export type Frame =
 	  }
 	| (BrowserState & {
 			type: 'browser_state';
-	  });
+	  })
+	| {
+			type: 'gap';
+	  };
 /**
  * A part of the message the model is writing. Deltas are for display; `message_end` carries
  * the complete message.
@@ -1423,6 +1441,15 @@ export interface Attached {
 	 * `get_messages`.
 	 */
 	gap?: boolean;
+	/**
+	 * What numbers this session's frames: `at`s of another epoch mean nothing here.
+	 */
+	epoch?: string | null;
+	/**
+	 * The `at` of the last frame before `cursor`, which is what to send as `since` when no
+	 * frame arrives after this answer. Absent when the session has sent no frame yet.
+	 */
+	last_at?: number | null;
 }
 /**
  * Where the session stands at this moment.

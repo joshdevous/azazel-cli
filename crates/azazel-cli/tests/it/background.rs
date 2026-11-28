@@ -964,6 +964,72 @@ fn a_client_that_dropped_is_sent_the_frames_after_its_last_one_and_no_other() {
 }
 
 #[test]
+fn a_client_resuming_from_last_at_gets_the_frame_at_the_old_cursor_once() {
+    let (sandbox, id) = session_waiting_for_approval();
+    let (mut first, attached) = Bridge::attach(&sandbox, &id, "none");
+    let cursor = attached["cursor"].as_u64().unwrap();
+    let last_at = attached["last_at"].as_u64().expect("the log holds frames");
+    let epoch = attached["epoch"].as_str().unwrap().to_string();
+    assert_eq!(epoch, id);
+    assert!(last_at < cursor);
+    let request = first
+        .until(|frame| frame["type"] == "approval_request")
+        .pop()
+        .unwrap();
+    // The socket dies before the next frame arrives; the run goes on and writes it.
+    first.send(json!({ "id": 1, "type": "approval_response", "request_id": request["request_id"], "decision": "allow" }));
+    let live = first.until(|frame| frame["type"] == "idle");
+    let logged = cursors(&live);
+    assert_eq!(logged.first(), Some(&cursor), "{live:?}");
+    first.detach();
+
+    let (back, resumed) = Bridge::attach_with(
+        &sandbox,
+        &id,
+        json!({ "replay": "none", "since": last_at, "epoch": epoch }),
+    );
+    assert_eq!(resumed["gap"], Value::Null, "{resumed}");
+    let replayed = back.until(|frame| frame["type"] == "idle");
+    // The frame at the old cursor included: sending `since = cursor` would have lost it.
+    assert_eq!(cursors(&replayed), logged, "{replayed:?}");
+    back.detach();
+
+    // The same position under another epoch is another log's numbering: a gap, nothing replayed.
+    let (other, resumed) = Bridge::attach_with(
+        &sandbox,
+        &id,
+        json!({ "replay": "none", "since": last_at, "epoch": "someone-else" }),
+    );
+    assert_eq!(resumed["gap"], true, "{resumed}");
+    assert_eq!(resumed["epoch"], json!(id));
+    other.detach();
+    sandbox.wait_for_state(&id, "idle");
+}
+
+#[test]
+fn a_steer_sent_again_with_the_same_request_id_is_taken_once() {
+    let (sandbox, id) = session_waiting_for_approval();
+    let (mut one, _) = Bridge::attach(&sandbox, &id, "none");
+    let (mut two, _) = Bridge::attach(&sandbox, &id, "none");
+    for n in 1..=2 {
+        one.send(json!({ "id": n, "type": "steer", "text": "careful", "request_id": "r-1" }));
+        let answer = one.until(|frame| frame["id"] == n).pop().unwrap();
+        assert_eq!(answer["success"], true, "{answer}");
+    }
+    // Another command after both, so that everything the host echoes is behind this response.
+    one.send(json!({ "id": 3, "type": "ping" }));
+    one.until(|frame| frame["id"] == 3);
+    let seen = two.until(|frame| frame["type"] == "user_input");
+    assert_eq!(seen.last().unwrap()["request_id"], "r-1");
+    two.send(json!({ "id": 9, "type": "ping" }));
+    let rest = two.until(|frame| frame["id"] == 9);
+    assert!(rest.iter().all(|frame| frame["type"] != "user_input"), "{rest:?}");
+    one.detach();
+    two.detach();
+    assert_eq!(sandbox.ok(&["kill", &id]).trim(), format!("stopped {id}"));
+}
+
+#[test]
 fn a_since_the_log_does_not_hold_is_a_gap() {
     let (sandbox, id) = session_waiting_for_approval();
     let (first, attached) = Bridge::attach(&sandbox, &id, "all");

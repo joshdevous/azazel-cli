@@ -13,6 +13,7 @@ use crate::Access;
 const VIEW: &[&str] = &[
     "attach",
     "get_state",
+    "ping",
     "get_messages",
     "get_agent_messages",
     "get_tree",

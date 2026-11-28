@@ -131,6 +131,32 @@ describe('frame reducer over recorded runs', () => {
 		expect(m.lastAt).toBe(42);
 	});
 
+	it('ignores a frame that is not newer than the last one it saw', () => {
+		let m = reduce(emptyModel(), { type: 'agent_start', agent: 'lead', at: 10 });
+		m = reduce(m, { type: 'user_input', kind: 'prompt', text: 'hi', at: 20 });
+		const again = reduce(m, { type: 'user_input', kind: 'prompt', text: 'hi', at: 20 });
+		expect(again.items).toHaveLength(m.items.length);
+		expect(again.lastAt).toBe(20);
+		// A request that still waits comes again on every attach, with its old `at`.
+		const asked = reduce(m, {
+			type: 'approval_request',
+			request_id: 'r1',
+			agent: 'lead',
+			at: 5
+		} as AnyFrame);
+		expect(asked.requests).toHaveLength(1);
+		expect(
+			reduce(asked, {
+				type: 'approval_request',
+				request_id: 'r1',
+				agent: 'lead',
+				at: 5
+			} as AnyFrame).requests
+		).toHaveLength(1);
+		// A frame without an `at` (not logged) is always applied.
+		expect(reduce(m, { type: 'roster', members: [] }).lastAt).toBe(20);
+	});
+
 	it('shows the last run failure when joining after the run ended', () => {
 		const m = applySnapshot(emptyModel(), {
 			busy: false,

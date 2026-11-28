@@ -78,13 +78,19 @@
               "items": {
                 "$ref": "#/$defs/Image"
               }
+            },
+            "request_id": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "type",
             "text"
           ],
-          "description": "Hands the working lead input before its next model request."
+          "description": "Hands the working lead input before its next model request. A `request_id` is a name of\nthe client's choosing: input whose `request_id` the session has seen before changes\nnothing and is answered as the first was."
         },
         {
           "type": "object",
@@ -95,13 +101,19 @@
             },
             "text": {
               "type": "string"
+            },
+            "request_id": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "type",
             "text"
           ],
-          "description": "Queues input for when the lead would go idle."
+          "description": "Queues input for when the lead would go idle. A `request_id` works as on `steer`."
         },
         {
           "type": "object",
@@ -128,6 +140,19 @@
             "type"
           ],
           "description": "Answers with the session's [`State`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "ping"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "Answers with `null` and does nothing else: a cheap way to find out that the connection\nstill carries commands."
         },
         {
           "type": "object",
@@ -1180,6 +1205,13 @@
               "format": "uint64",
               "minimum": 0,
               "description": "Resumes after a frame: the `at` of the last frame the client saw. The frames\nlogged after it follow the response, and nothing before. When the log has no frame\nwith that `at`, `gap` is set in the answer and `replay` applies instead."
+            },
+            "epoch": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The `epoch` of the attach that `since` came from. A session with another epoch\nanswers with `gap` and replays nothing: its `at`s are not those of that attach."
             }
           },
           "required": [
@@ -2320,6 +2352,13 @@
                 "string",
                 "null"
               ]
+            },
+            "request_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The `request_id` the client named the input with, so that a client that sent it\nand then reads it back after a dropped connection can tell it is its own."
             }
           },
           "required": [
@@ -2412,6 +2451,19 @@
             "type"
           ],
           "description": "What the agents' browser is doing, sent to every attached client whenever the tab, its\naddress, the hold or whether a browser runs changes. Ephemeral like `browser_frame`."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "gap"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "Frames meant for this client were dropped because it did not keep up: attach again with\n`since`. It has no `at` and is never logged."
         }
       ],
       "description": "One line from azazel. `type` names the frame; frames of an agent carry its id as `agent`\n(`lead` for the main agent)."
@@ -3875,6 +3927,22 @@
         "gap": {
           "type": "boolean",
           "description": "True when `since` named a frame the log does not hold; the client resynchronises with\n`get_messages`."
+        },
+        "epoch": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What numbers this session's frames: `at`s of another epoch mean nothing here."
+        },
+        "last_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The `at` of the last frame before `cursor`, which is what to send as `since` when no\nframe arrives after this answer. Absent when the session has sent no frame yet."
         }
       },
       "required": [

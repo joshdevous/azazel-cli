@@ -8,6 +8,7 @@ import {
 	type Timers
 } from '$lib/rpc/client';
 import { wsUrl } from '$lib/api';
+import { newId } from '$lib/ids';
 import type {
 	AccountUsage,
 	AnyFrame,
@@ -44,6 +45,18 @@ import {
 
 const PAGE = 20;
 
+/**
+ * Where to resume from after a snapshot: the last frame the snapshot already holds. A host that
+ * does not say (`last_at`) is trusted with the cursor, as before.
+ */
+function lastSeen(a: AttachedRemote, m: Model): number | null {
+	if (a.last_at !== undefined && a.last_at !== null) return a.last_at;
+	return a.cursor ? a.cursor : m.lastAt;
+}
+
+/** How long a command that failed with the socket waits for the next one, to be sent again. */
+const RESEND_MS = 60_000;
+
 export interface SessionOptions {
 	id: string;
 	url?: string;
@@ -77,6 +90,9 @@ export class Session {
 	private client: RpcClient;
 	private queue: AnyFrame[] = [];
 	private tick: ReturnType<typeof setTimeout> | null = null;
+	/** What numbers `model.lastAt`: the epoch of the attach it came from. */
+	private epoch: string | undefined;
+	private attachedOnce = false;
 	private stateTimer: ReturnType<typeof setTimeout> | null = null;
 	private readonly o: SessionOptions;
 
@@ -85,7 +101,10 @@ export class Session {
 		this.id = o.id;
 		this.client = new RpcClient({
 			url: o.url ?? wsUrl(o.id),
-			since: () => this.model.lastAt,
+			since: () => {
+				const at = this.model.lastAt;
+				return at === null ? null : { at, epoch: this.epoch };
+			},
 			factory: o.factory,
 			timers: o.timers,
 			onFrame: (f) => this.push(f),
@@ -120,14 +139,11 @@ export class Session {
 	/** The page became visible: a phone may have suspended the socket. Check it, or replace it. */
 	async resume() {
 		if (this.status !== 'open') return this.client.nudge();
-		const alive = await Promise.race([
-			this.refreshState().then(
-				() => true,
-				() => false
-			),
-			new Promise<boolean>((r) => setTimeout(() => r(false), 4000))
-		]);
-		if (!alive) this.client.reset();
+		await this.client.probe();
+	}
+	/** The user asked to connect now (the banner's button). */
+	retryNow() {
+		this.client.retryNow();
 	}
 
 	/** Applies every queued frame now. */
@@ -170,9 +186,29 @@ export class Session {
 
 	private async onAttached(a: AttachedRemote, resync: boolean) {
 		this.attached = a;
+		this.epoch = a.epoch ?? undefined;
 		this.browser.attached();
 		// A reconnect that resumes from `since` keeps the transcript; anything else rebuilds it.
-		if (resync) this.rebuild(a);
+		if (resync) {
+			this.rebuild(a);
+			if (this.attachedOnce)
+				this.o.onToast?.({
+					id: 'resync',
+					level: 'info',
+					text: 'Some updates were missed while offline, so the conversation was reloaded.'
+				});
+		} else {
+			this.flush();
+			// `request_closed` is not logged: a request answered while the page was away is gone from
+			// the snapshot's `pending`, and the ones that still wait are sent again after this answer.
+			const waiting = (a.snapshot as { pending?: string[] } | undefined)?.pending;
+			if (waiting && this.model.requests.some((r) => !waiting.includes(r.id)))
+				this.model = {
+					...this.model,
+					requests: this.model.requests.filter((r) => waiting.includes(r.id))
+				};
+		}
+		this.attachedOnce = true;
 		await Promise.allSettled([
 			this.refreshState(),
 			this.refreshModels(),
@@ -182,12 +218,10 @@ export class Session {
 	}
 	/** The transcript from a snapshot; what slash commands showed is local, so it is carried over. */
 	private rebuild(a: AttachedRemote) {
+		// Frames already queued need no care: the reducer drops those the snapshot holds (`at` is
+		// not newer than `lastAt`), and the frames that follow the attach response are queued too.
 		const cards = commandCards(this.model);
-		const m = applySnapshot(
-			{ ...this.model, lastAt: a.cursor ? a.cursor : this.model.lastAt },
-			a.snapshot,
-			PAGE
-		);
+		const m = applySnapshot({ ...this.model, lastAt: lastSeen(a, this.model) }, a.snapshot, PAGE);
 		this.model = cards.length ? { ...m, items: [...m.items, ...cards] } : m;
 	}
 	/** Reads the conversation again, after a command moved it (a fork, a rewind, another branch). */
@@ -196,15 +230,11 @@ export class Session {
 			// `replay: none`: the snapshot is the truth, nothing already shown is sent again.
 			const a = await this.client.send<AttachedRemote>({ type: 'attach', replay: 'none' });
 			this.attached = a;
-			this.flush();
+			this.epoch = a.epoch ?? this.epoch;
 			const waiting = [...((a.snapshot as { pending?: string[] } | undefined)?.pending ?? [])];
 			const requests = this.model.requests.filter((r) => waiting.includes(r.id));
 			this.model = {
-				...applySnapshot(
-					{ ...this.model, lastAt: a.cursor ? a.cursor : this.model.lastAt },
-					a.snapshot,
-					PAGE
-				),
+				...applySnapshot({ ...this.model, lastAt: lastSeen(a, this.model) }, a.snapshot, PAGE),
 				requests
 			};
 		} catch {
@@ -418,10 +448,28 @@ export class Session {
 		return this.client.send<T>(c);
 	}
 
+	/**
+	 * Sends a command that must reach the host once. When the socket goes away the host may or may
+	 * not have taken it: it is sent again, with the same `request_id`, once the page is back, and
+	 * the host takes a repeat once.
+	 */
+	private async sendOnce<T>(c: Command): Promise<T> {
+		try {
+			return await this.client.send<T>(c);
+		} catch (e) {
+			if (!(e instanceof CommandError) || e.code !== DISCONNECTED) throw e;
+			if (!(await this.whenOpen(RESEND_MS))) throw e;
+			return await this.client.send<T>(c);
+		}
+	}
+
 	async prompt(text: string, images: Image[] = []) {
 		const via = this.busy ? 'steer' : 'prompt';
-		await this.client.send(
-			this.busy ? { type: 'steer', text, images } : { type: 'prompt', text, images }
+		const request_id = newId();
+		await this.sendOnce(
+			this.busy
+				? { type: 'steer', text, images, request_id }
+				: { type: 'prompt', text, images, request_id }
 		);
 		this.model = addLocalUser(
 			{ ...this.model, runs: { ...this.model.runs, lead: { busy: true } } },
@@ -433,13 +481,13 @@ export class Session {
 		);
 	}
 	async followUp(text: string) {
-		await this.client.send({ type: 'follow_up', text });
+		await this.sendOnce({ type: 'follow_up', text, request_id: newId() });
 		// It waits in the queue above the message box; the run that takes it up makes it a message.
 		this.model = addQueued(this.model, 'follow_up', text);
 	}
 	/** Always a new prompt, whatever the page believes about the run (edit and resend). */
 	async promptNow(text: string) {
-		await this.client.send({ type: 'prompt', text, images: [] });
+		await this.sendOnce({ type: 'prompt', text, images: [], request_id: newId() });
 		this.model = addLocalUser(
 			{ ...this.model, runs: { ...this.model.runs, lead: { busy: true } } },
 			text,

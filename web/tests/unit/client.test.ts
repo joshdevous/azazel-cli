@@ -23,12 +23,21 @@ class FakeSocket implements SocketLike {
 	}
 }
 
-function harness(since: () => number | null = () => null) {
+function harness(since: () => { at: number; epoch?: string } | null = () => null) {
 	const sockets: FakeSocket[] = [];
-	const timeouts: { fn: () => void; ms: number }[] = [];
+	const timeouts: { fn: () => void; ms: number; id: number }[] = [];
+	let nextId = 0;
+	const clock = { now: 0 };
 	const timers: Timers = {
-		setTimeout: (fn, ms) => (timeouts.push({ fn, ms }), timeouts.length),
-		clearTimeout: () => {}
+		setTimeout: (fn, ms) => {
+			timeouts.push({ fn, ms, id: ++nextId });
+			return nextId;
+		},
+		clearTimeout: (id) => {
+			const at = timeouts.findIndex((t) => t.id === id);
+			if (at >= 0) timeouts.splice(at, 1);
+		},
+		now: () => clock.now
 	};
 	const statuses: Status[] = [];
 	const frames: AnyFrame[] = [];
@@ -57,7 +66,7 @@ function harness(since: () => number | null = () => null) {
 			data: { host: 'h', pid: 1, session_id: 's', session_file: 'f', ...data }
 		});
 	};
-	return { client, sockets, timeouts, statuses, frames, attached, hello, accept };
+	return { client, sockets, timeouts, statuses, frames, attached, hello, accept, clock };
 }
 
 describe('reconnect', () => {
@@ -90,7 +99,7 @@ describe('reconnect', () => {
 
 	it('comes back after a drop with backoff and asks only for what it missed', () => {
 		let seen: number | null = null;
-		const h = harness(() => seen);
+		const h = harness(() => (seen === null ? null : { at: seen }));
 		h.client.connect();
 		h.hello(h.sockets[0]);
 		h.accept(h.sockets[0]);
@@ -108,6 +117,7 @@ describe('reconnect', () => {
 		expect(h.attached[1].resync).toBe(false);
 
 		// Success resets the ladder; failures without success climb it.
+		h.clock.now += 6000; // a socket that stayed open is a real connection
 		h.sockets[1].drop();
 		expect(h.timeouts.at(-1)!.ms).toBe(100);
 		h.timeouts.at(-1)!.fn();
@@ -116,7 +126,7 @@ describe('reconnect', () => {
 	});
 
 	it('rebuilds from the snapshot when the host says the cursor is unknown', () => {
-		const h = harness(() => 99);
+		const h = harness(() => ({ at: 99 }));
 		h.client.connect();
 		h.hello(h.sockets[0]);
 		h.accept(h.sockets[0], { cursor: 3, gap: true });
@@ -177,10 +187,87 @@ describe('reconnect', () => {
 		expect(h.client.status).toBe('closed');
 	});
 
+	it('keeps climbing the ladder when a host attaches and drops at once', () => {
+		const h = harness();
+		h.client.connect();
+		const waits: number[] = [];
+		for (let i = 0; i < 3; i++) {
+			h.hello(h.sockets[i]);
+			h.accept(h.sockets[i]);
+			h.sockets[i].drop();
+			waits.push(h.timeouts.at(-1)!.ms);
+			h.timeouts.at(-1)!.fn();
+		}
+		expect(waits).toEqual([100, 200, 400]);
+	});
+
+	it('says offline after repeated failures, keeps retrying, and retryNow connects at once', () => {
+		const h = harness();
+		h.client.connect();
+		for (let i = 0; i < 7; i++) {
+			h.sockets.at(-1)!.drop();
+			h.timeouts.at(-1)!.fn();
+		}
+		expect(h.client.status).toBe('offline');
+		h.sockets.at(-1)!.drop();
+		expect(h.timeouts.at(-1)!.ms).toBeGreaterThan(0); // still retrying
+		const before = h.sockets.length;
+		h.client.retryNow();
+		expect(h.sockets.length).toBe(before + 1);
+		expect(h.client.status).toBe('connecting');
+	});
+
+	it('replaces a socket that never gets to attach', () => {
+		const h = harness();
+		h.client.connect();
+		const dog = h.timeouts.find((t) => t.ms === 10_000)!;
+		dog.fn();
+		expect(h.sockets[0].closed).toBe(true);
+		expect(h.client.status).toBe('reconnecting');
+	});
+
+	it('rebuilds when the host numbers its frames under another epoch, and sends the epoch it knew', () => {
+		const h = harness(() => ({ at: 40, epoch: 'old' }));
+		h.client.connect();
+		h.hello(h.sockets[0]);
+		expect(h.sockets[0].sent[0]).toMatchObject({ type: 'attach', since: 40, epoch: 'old' });
+		h.accept(h.sockets[0], { cursor: 7, epoch: 'new' });
+		expect(h.attached[0].resync).toBe(true);
+	});
+
+	it('attaches again when the host says it dropped frames meant for this page', () => {
+		const h = harness(() => ({ at: 3 }));
+		h.client.connect();
+		h.hello(h.sockets[0]);
+		h.accept(h.sockets[0]);
+		h.sockets[0].recv({ type: 'gap' });
+		expect(h.sockets).toHaveLength(2);
+		expect(h.frames).toHaveLength(0);
+	});
+
+	it('probe answers true on a reply and replaces the socket when the host stays silent', async () => {
+		const h = harness();
+		h.client.connect();
+		h.hello(h.sockets[0]);
+		h.accept(h.sockets[0]);
+		const ok = h.client.probe();
+		const ping = h.sockets[0].sent.at(-1)!;
+		expect(ping).toMatchObject({ type: 'ping' });
+		h.sockets[0].recv({ type: 'response', id: ping.id, success: true, data: null });
+		await expect(ok).resolves.toBe(true);
+
+		h.clock.now += 5000;
+		const dead = h.client.probe(4000);
+		h.timeouts.find((t) => t.ms === 4000)!.fn();
+		await expect(dead).resolves.toBe(false);
+		expect(h.sockets).toHaveLength(2);
+	});
+
 	it('backoff grows, is capped and is jittered', () => {
-		expect(backoffMs(0, () => 0.5)).toBe(500);
-		expect(backoffMs(3, () => 0.5)).toBe(4000);
-		expect(backoffMs(20, () => 0.5)).toBe(15000);
-		expect(backoffMs(2, () => 0)).toBeLessThan(backoffMs(2, () => 1));
+		expect(backoffMs(3, () => 0.5)).toBe(1200);
+		expect(backoffMs(20, () => 0.5)).toBe(7500);
+		expect(backoffMs(20, () => 1)).toBe(15000);
+		expect(backoffMs(2, () => 0)).toBe(250); // never a hammering retry
+		expect(backoffMs(2, () => 0.2)).toBeLessThan(backoffMs(2, () => 1));
 	});
 });

@@ -7,6 +7,7 @@ export type Status =
 	| 'connecting'
 	| 'open'
 	| 'reconnecting'
+	| 'offline' // retries keep failing: the page says so and offers Reconnect; retries go on
 	| 'ended' // the session ended (1000)
 	| 'unauthorized' // 4401: pair again
 	| 'missing' // 4404: no such session
@@ -25,12 +26,14 @@ export type SocketFactory = (url: string) => SocketLike;
 export interface Timers {
 	setTimeout(fn: () => void, ms: number): unknown;
 	clearTimeout(handle: unknown): void;
+	/** Milliseconds on a clock that only moves forward. */
+	now(): number;
 }
 
 export interface ClientOptions {
 	url: string;
-	/** `at` of the last frame the page has seen; asked again on every connect. */
-	since: () => number | null;
+	/** `at` of the last frame the page has seen and the `epoch` it was numbered under; asked again on every connect. */
+	since: () => { at: number; epoch?: string } | null;
 	onFrame: (frame: AnyFrame) => void;
 	/** Called after `attach` succeeded. `resync` is true when the page must rebuild from the snapshot. */
 	onAttached: (attached: AttachedRemote, resync: boolean) => void;
@@ -56,15 +59,29 @@ export class CommandError extends Error {
 /** The `code` of a command that failed because the socket went away: the host may have carried on. */
 export const DISCONNECTED = 'disconnected';
 
+/** Retries stop climbing here; after the banner they go on at this pace. */
+const MAX_BACKOFF_MS = 15_000;
+/** A socket that stayed open this long was a real connection: the ladder starts over. */
+const STABLE_OPEN_MS = 5_000;
+/** No successful `attach` within this long: the socket is dead or stuck. */
+const ATTACH_TIMEOUT_MS = 10_000;
+/** Failed attempts in a row before the page says it cannot reach the computer. */
+const OFFLINE_AFTER = 6;
+/** Nothing heard for this long on a visible page: ask the host whether it is there. */
+const QUIET_MS = 30_000;
+/** Probes this close together are one probe. */
+const PROBE_SHARE_MS = 1_000;
+
+/** Full jitter: anywhere between nothing and the ladder's step, but never a hammering retry. */
 export function backoffMs(n: number, random: () => number = Math.random): number {
-	const base = Math.min(15_000, 500 * 2 ** n);
-	return Math.round(base * (0.75 + random() * 0.5));
+	return Math.max(250, Math.round(random() * Math.min(MAX_BACKOFF_MS, 300 * 2 ** n)));
 }
 
 const defaultFactory: SocketFactory = (url) => new WebSocket(url) as unknown as SocketLike;
 const defaultTimers: Timers = {
 	setTimeout: (fn, ms) => setTimeout(fn, ms),
-	clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>)
+	clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+	now: () => Date.now()
 };
 
 interface Pending {
@@ -79,8 +96,13 @@ export class RpcClient {
 	private pending = new Map<number, Pending>();
 	private attempts = 0;
 	private timer: unknown = null;
+	private watchdog: unknown = null;
+	private quiet: unknown = null;
 	private stopped = false;
 	private ready = false;
+	private openedAt = 0;
+	private heardAt = 0;
+	private probing: { at: number; result: Promise<boolean> } | null = null;
 	private readonly o: ClientOptions;
 
 	constructor(options: ClientOptions) {
@@ -100,18 +122,97 @@ export class RpcClient {
 		if (this.stopped) return;
 		this.clearTimer();
 		this.ready = false;
-		this.set(this.attempts === 0 ? 'connecting' : 'reconnecting');
+		this.set(
+			this.attempts === 0
+				? 'connecting'
+				: this.attempts >= OFFLINE_AFTER
+					? 'offline'
+					: 'reconnecting'
+		);
 		const socket = (this.o.factory ?? defaultFactory)(this.o.url);
 		this.socket = socket;
 		socket.onmessage = (ev) => this.onMessage(socket, ev.data);
 		socket.onclose = (ev) => this.onClose(socket, ev.code, ev.reason);
 		socket.onerror = () => {};
+		// A socket that never gets to `attach` (a proxy that accepts and says nothing) would hang.
+		this.watchdog = this.timers.setTimeout(() => {
+			this.watchdog = null;
+			if (socket !== this.socket || this.ready) return;
+			this.socket = null;
+			socket.close(4000, 'no attach');
+			this.retryLater();
+		}, ATTACH_TIMEOUT_MS);
+	}
+
+	/** Connects again at once, whatever the ladder says: the user asked. */
+	retryNow() {
+		if (this.stopped) return;
+		this.attempts = 0;
+		this.reset();
+	}
+
+	/**
+	 * Sends a `ping`. When the host does not answer in time the socket is replaced and this
+	 * resolves false. Calls close together share one probe.
+	 */
+	probe(timeoutMs = 4000): Promise<boolean> {
+		const now = this.timers.now();
+		if (this.probing && now - this.probing.at < PROBE_SHARE_MS) return this.probing.result;
+		if (!this.ready) return Promise.resolve(false);
+		const result = new Promise<boolean>((resolve) => {
+			const timer = this.timers.setTimeout(() => {
+				resolve(false);
+				this.reset();
+			}, timeoutMs);
+			this.send({ type: 'ping' }).then(
+				() => {
+					this.timers.clearTimeout(timer);
+					resolve(true);
+				},
+				() => {
+					// The socket went away: whoever dropped it is already reconnecting.
+					this.timers.clearTimeout(timer);
+					resolve(false);
+				}
+			);
+		});
+		this.probing = { at: now, result };
+		return result;
+	}
+
+	/** While the page is visible and the host has said nothing for a while, probe once. */
+	private watchQuiet() {
+		this.quiet = this.timers.setTimeout(() => {
+			this.quiet = null;
+			if (!this.ready) return;
+			const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
+			if (visible && this.timers.now() - this.heardAt >= QUIET_MS) void this.probe();
+			this.watchQuiet();
+		}, QUIET_MS);
+	}
+
+	/** Schedules the next attempt, `delay` ms from now or where the ladder says. */
+	private retryLater(delay?: number) {
+		this.clearTimer();
+		const wait = delay ?? (this.o.backoff ?? ((n) => backoffMs(n, this.o.random)))(this.attempts);
+		this.attempts++;
+		this.timer = this.timers.setTimeout(() => this.connect(), wait);
+		this.set(this.attempts >= OFFLINE_AFTER ? 'offline' : 'reconnecting');
+	}
+
+	/** A socket that stayed open long enough was a real connection: the ladder starts over. */
+	private settle() {
+		if (this.ready && this.timers.now() - this.openedAt >= STABLE_OPEN_MS) this.attempts = 0;
 	}
 
 	/** Reconnect now if the connection is down (the page became visible again, or the network came back). */
 	nudge() {
 		if (this.stopped || this.ready) return;
-		if (this.status === 'reconnecting' || this.status === 'connecting') {
+		if (
+			this.status === 'reconnecting' ||
+			this.status === 'connecting' ||
+			this.status === 'offline'
+		) {
 			if (this.timer !== null) this.connect();
 		}
 	}
@@ -136,6 +237,7 @@ export class RpcClient {
 	reset() {
 		if (this.stopped) return;
 		const s = this.socket;
+		this.settle();
 		this.socket = null;
 		this.ready = false;
 		this.failPending('Connection reset', DISCONNECTED);
@@ -156,8 +258,10 @@ export class RpcClient {
 	}
 
 	private clearTimer() {
-		if (this.timer !== null) this.timers.clearTimeout(this.timer);
-		this.timer = null;
+		for (const name of ['timer', 'watchdog', 'quiet'] as const) {
+			if (this[name] !== null) this.timers.clearTimeout(this[name]);
+			this[name] = null;
+		}
 	}
 
 	private failPending(why: string, code?: string) {
@@ -173,6 +277,7 @@ export class RpcClient {
 
 	private onMessage(socket: SocketLike, data: unknown) {
 		if (socket !== this.socket || typeof data !== 'string') return;
+		this.heardAt = this.timers.now();
 		let frame: AnyFrame & {
 			id?: number;
 			success?: boolean;
@@ -197,6 +302,8 @@ export class RpcClient {
 			else p.reject(new CommandError(frame.error ?? 'The command failed', frame.code));
 			return;
 		}
+		// Frames meant for this page were dropped because it fell behind: attach again with `since`.
+		if (frame.type === 'gap') return this.reset();
 		this.o.onFrame(frame);
 	}
 
@@ -208,9 +315,19 @@ export class RpcClient {
 				if (socket !== this.socket) return;
 				const attached = data as AttachedRemote;
 				// A host that does not know `since` answers without a cursor: rebuild from the snapshot.
-				const resync = since === null || attached.gap === true || attached.cursor === undefined;
+				// A host with another epoch numbers its frames differently: `since` means nothing there.
+				const resync =
+					since === null ||
+					attached.gap === true ||
+					attached.cursor === undefined ||
+					(since.epoch !== undefined && attached.epoch !== since.epoch);
 				this.ready = true;
-				this.attempts = 0;
+				this.openedAt = this.heardAt = this.timers.now();
+				// `attempts` starts over when the socket proves stable (see `settle`), not here: a socket
+				// that attaches and dies at once would otherwise retry at full speed for ever.
+				if (this.watchdog !== null) this.timers.clearTimeout(this.watchdog);
+				this.watchdog = null;
+				this.watchQuiet();
 				this.set('open');
 				this.o.onAttached(attached, resync);
 			},
@@ -222,14 +339,19 @@ export class RpcClient {
 		// The snapshot gives the state at attach time, so nothing needs replaying; `since` closes the
 		// gap of a reconnect without it.
 		const cmd: Record<string, unknown> = { type: 'attach', replay: 'none', id };
-		if (since !== null) cmd.since = since;
+		if (since !== null) {
+			cmd.since = since.at;
+			if (since.epoch !== undefined) cmd.epoch = since.epoch;
+		}
 		socket.send(JSON.stringify(cmd));
 	}
 
 	private onClose(socket: SocketLike, code: number, reason?: string) {
 		if (socket !== this.socket) return;
+		this.settle();
 		this.socket = null;
 		this.ready = false;
+		this.clearTimer();
 		this.failPending('Connection lost', DISCONNECTED);
 		if (this.stopped) return;
 		if (code === 4401) return this.set('unauthorized', reason);
@@ -237,10 +359,6 @@ export class RpcClient {
 		if (code === 1000) return this.set('ended', reason);
 		if (code === 1003 || code === 1009) return this.set('closed', reason);
 		// 4408: the host closed us for being slow; resume at once. Anything else: back off.
-		const delay =
-			code === 4408 ? 0 : (this.o.backoff ?? ((n) => backoffMs(n, this.o.random)))(this.attempts);
-		this.attempts++;
-		this.set('reconnecting', reason);
-		this.timer = this.timers.setTimeout(() => this.connect(), delay);
+		this.retryLater(code === 4408 ? 0 : undefined);
 	}
 }

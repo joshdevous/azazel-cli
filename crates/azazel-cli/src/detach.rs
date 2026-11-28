@@ -845,6 +845,7 @@ pub async fn line_client(client: Client) -> u8 {
             pid: Some(std::process::id()),
             replay: Replay::Missed,
             since: None,
+            epoch: None,
         })
         .await;
     let attached: Attached = match attached.map(serde_json::from_value) {

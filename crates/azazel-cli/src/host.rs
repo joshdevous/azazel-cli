@@ -166,6 +166,8 @@ struct Host {
     log: File,
     /// The size of the log.
     log_len: u64,
+    /// Where the last line of the log starts: the `at` of the last frame logged.
+    last_at: Option<u64>,
     /// How much of the log the clients so far have been sent.
     seen: u64,
     /// Command lines on their way to the session; `None` once the session is told to end.
@@ -259,6 +261,7 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
     let (lines, frames) = mpsc::unbounded_channel::<Option<String>>();
     let waiting = Arc::new(Waiting::default());
     let log_len = log.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let last_at = last_line_start(&running::log_file(&home, &id), log_len);
     let mut host = Host {
         attention: Attention::new(
             azazel_tui::term::Caps::detect(&|_| None),
@@ -268,6 +271,7 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
         entry,
         log,
         log_len,
+        last_at,
         seen: log_len,
         input: Some(input),
         waiting: waiting.clone(),
@@ -289,7 +293,7 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
     };
     if let Some(prompt) = options.prompt {
         host.entry.state = "working".to_string();
-        host.user_input(None, "prompt", &prompt);
+        host.user_input(None, "prompt", &prompt, options.request_id.as_deref());
         let mut command = json!({ "id": PROMPT_ID, "type": "prompt", "text": prompt });
         if let Some(request_id) = options.request_id {
             host.named.insert(request_id.clone());
@@ -389,7 +393,7 @@ impl Host {
             Dispatch::Done(line) => self.announce(Level::Info, line),
             Dispatch::Here if self.input.is_none() => {}
             Dispatch::Here => {
-                self.user_input(None, "prompt", &text);
+                self.user_input(None, "prompt", &text, None);
                 self.send(json!({ "id": PROMPT_ID, "type": "prompt", "text": text }));
                 self.refresh();
             }
@@ -450,18 +454,22 @@ impl Host {
 
     fn log(&mut self, line: &str) {
         match writeln!(self.log, "{line}") {
-            Ok(()) => self.log_len += line.len() as u64 + 1,
+            Ok(()) => {
+                self.last_at = Some(self.log_len);
+                self.log_len += line.len() as u64 + 1;
+            }
             Err(e) => tracing::error!("could not write the log of the background session: {e}"),
         }
     }
 
     /// What the client on `from` sent the lead, for the log, for the other clients and for
     /// whoever attaches later.
-    fn user_input(&mut self, from: Option<u64>, kind: &str, text: &str) {
+    fn user_input(&mut self, from: Option<u64>, kind: &str, text: &str, request_id: Option<&str>) {
         let frame = Frame::UserInput {
             kind: kind.to_string(),
             text: text.to_string(),
             agent: None,
+            request_id: request_id.map(str::to_string),
         };
         let frame = serde_json::to_value(&frame).map(|frame| self.stamped(frame));
         if !self.live.busy {
@@ -800,8 +808,13 @@ impl Host {
         }
         let (id, command) = Request::parse(line);
         let command = match command {
-            Ok(Command::Attach { pid, replay, since }) => {
-                return self.attach(conn, id, pid, replay, since);
+            Ok(Command::Attach {
+                pid,
+                replay,
+                since,
+                epoch,
+            }) => {
+                return self.attach(conn, id, pid, replay, since, epoch.as_deref());
             }
             Ok(Command::Stop { now }) => {
                 self.stopping = true;
@@ -836,11 +849,23 @@ impl Host {
                             .is_some_and(|session| session.request_run(request_id).is_some())
                 });
                 if !again {
-                    self.user_input(Some(conn), "prompt", text);
+                    self.user_input(Some(conn), "prompt", text, request_id.as_deref());
                 }
             }
-            Command::Steer { text, .. } => self.user_input(Some(conn), "steer", text),
-            Command::FollowUp { text } => self.user_input(Some(conn), "follow_up", text),
+            Command::Steer { text, request_id, .. } | Command::FollowUp { text, request_id } => {
+                let kind = if matches!(command, Command::Steer { .. }) {
+                    "steer"
+                } else {
+                    "follow_up"
+                };
+                // Input sent again after a dropped connection is taken once.
+                let again = request_id
+                    .as_ref()
+                    .is_some_and(|request_id| !self.named.insert(request_id.clone()));
+                if !again {
+                    self.user_input(Some(conn), kind, text, request_id.as_deref());
+                }
+            }
             // An answered request no longer waits, on any client.
             Command::ApprovalResponse { request_id, .. } | Command::UiResponse { request_id, .. } => {
                 let before = self.pending.len();
@@ -906,13 +931,22 @@ impl Host {
         }
     }
 
-    fn attach(&mut self, conn: u64, id: Value, pid: Option<u32>, replay: Replay, since: Option<u64>) {
+    fn attach(
+        &mut self,
+        conn: u64,
+        id: Value,
+        pid: Option<u32>,
+        replay: Replay,
+        since: Option<u64>,
+        epoch: Option<&str>,
+    ) {
         let alone = self.attached.is_empty();
         self.attached.insert(conn, pid);
         self.settle();
         self.drop_closed();
-        // The frame a client resumes after must still be in the log, where `since` says.
-        let resumed = since.filter(|at| self.logged_at(*at));
+        // The frame a client resumes after must still be in the log, where `since` says, and the
+        // numbering it comes from must be this log's: the epoch of a host is its id.
+        let resumed = since.filter(|at| epoch.is_none_or(|e| e == self.entry.id) && self.logged_at(*at));
         let gap = since.is_some() && resumed.is_none();
         let attached = Attached {
             host: self.entry.id.clone(),
@@ -923,6 +957,8 @@ impl Host {
             snapshot: self.snapshot(),
             cursor: self.log_len,
             gap,
+            epoch: Some(self.entry.id.clone()),
+            last_at: self.last_at,
         };
         self.respond(
             conn,
@@ -986,6 +1022,25 @@ impl Host {
                 tracing::warn!("could not read the log of the background session: {e}");
                 Vec::new()
             }
+        }
+    }
+}
+
+/// Where the last line of the log at `path` starts, given that the log is `len` bytes long.
+fn last_line_start(path: &std::path::Path, len: u64) -> Option<u64> {
+    let mut file = File::open(path).ok()?;
+    let mut chunk = 8192u64;
+    loop {
+        let from = len.saturating_sub(chunk);
+        file.seek(SeekFrom::Start(from)).ok()?;
+        let mut bytes = Vec::new();
+        (&mut file).take(len - from).read_to_end(&mut bytes).ok()?;
+        // The log ends with a newline; the line before the last one ends at the one before it.
+        let body = bytes.strip_suffix(b"\n")?;
+        match body.iter().rposition(|b| *b == b'\n') {
+            Some(at) => return Some(from + at as u64 + 1),
+            None if from == 0 => return Some(0),
+            None => chunk *= 4,
         }
     }
 }

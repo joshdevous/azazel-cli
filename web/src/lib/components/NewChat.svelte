@@ -6,6 +6,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
+	import { newId } from '$lib/ids';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import * as Field from '$lib/components/ui/field';
 	import * as Alert from '$lib/components/ui/alert';
@@ -71,7 +72,7 @@
 		busy = false;
 		error = null;
 		seen = [];
-		requestId = crypto.randomUUID();
+		requestId = newId();
 		void load();
 	});
 
@@ -93,7 +94,7 @@
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 			// A refusal is final for this request; asking again is a new one.
-			requestId = crypto.randomUUID();
+			requestId = newId();
 		} finally {
 			busy = false;
 		}

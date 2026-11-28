@@ -50,6 +50,8 @@ pub(crate) const ID: &str = "terminal";
 const RING: usize = 4096;
 /// Frames that may wait for one browser; the one that lets this many pile up is dropped.
 const QUEUE: usize = 8192;
+/// How many named inputs are remembered, to take one that is sent again only once.
+const NAMED: usize = 256;
 /// Messages of the conversation an attaching browser is told.
 const TAIL: usize = 20;
 
@@ -69,12 +71,18 @@ struct Inner {
     /// Requests to the user that nobody has answered: `(at, request_id, line)`.
     asks: Vec<(u64, String, String)>,
     subs: Vec<Sub>,
+    /// The `request_id`s of the input browsers named, the last [`NAMED`] of them.
+    named: VecDeque<String>,
 }
 
 /// What a browser that attaches is given.
 pub(crate) struct Attachment {
     pub snapshot: Snapshot,
     pub cursor: u64,
+    /// The `at` of the last frame before `cursor`.
+    pub last_at: Option<u64>,
+    /// Names this feed's numbering; see [`Feed::epoch`].
+    pub epoch: String,
     /// The frames after `since`; empty when there was no `since` or it is unknown.
     pub replay: Vec<String>,
     /// `since` named a frame the ring no longer holds.
@@ -87,10 +95,25 @@ pub(crate) struct Attachment {
 
 /// The frames of the session, each stamped with its `at`, kept for a browser that reconnects and
 /// handed to the ones that are attached.
-#[derive(Default)]
 pub(crate) struct Feed {
     inner: Mutex<Inner>,
     busy: AtomicBool,
+    /// Names this feed's numbering. A browser tab can outlive one sharing of the terminal, and
+    /// its `since` would otherwise be read in the counter of another process.
+    epoch: String,
+}
+
+impl Default for Feed {
+    fn default() -> Feed {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        Feed {
+            inner: Mutex::default(),
+            busy: AtomicBool::default(),
+            epoch: format!("{:x}-{:x}", std::process::id(), nanos),
+        }
+    }
 }
 
 impl Feed {
@@ -135,6 +158,24 @@ impl Feed {
         });
     }
 
+    /// Remembers the input named `request_id`; false when it was taken before.
+    pub(crate) fn take_request(&self, request_id: &str) -> bool {
+        let mut inner = self.guard();
+        if inner.named.iter().any(|known| known == request_id) {
+            return false;
+        }
+        inner.named.push_back(request_id.to_string());
+        if inner.named.len() > NAMED {
+            inner.named.pop_front();
+        }
+        true
+    }
+
+    /// Takes back [`Feed::take_request`], for input that failed.
+    fn forget_request(&self, request_id: &str) {
+        self.guard().named.retain(|known| known != request_id);
+    }
+
     /// [`Feed::publish`] for a frame that is already text.
     pub(crate) fn publish_text(&self, line: &str, except: Option<u64>) {
         if let Ok(frame) = serde_json::from_str::<Value>(line) {
@@ -143,11 +184,12 @@ impl Feed {
     }
 
     /// What the user of the terminal (or a browser, `from`) sent the lead.
-    pub(crate) fn user_input(&self, kind: &str, text: &str, from: Option<u64>) {
+    pub(crate) fn user_input(&self, kind: &str, text: &str, from: Option<u64>, request_id: Option<&str>) {
         let frame = Frame::UserInput {
             kind: kind.to_string(),
             text: text.to_string(),
             agent: None,
+            request_id: request_id.map(str::to_string),
         };
         if let Ok(frame) = serde_json::to_value(frame) {
             self.publish(frame, from);
@@ -171,13 +213,15 @@ impl Feed {
     }
 
     /// Makes `conn` a subscriber and says what it has missed, in one step so that no frame falls
-    /// between the replay and the live ones.
-    pub(crate) fn attach(&self, conn: u64, since: Option<u64>) -> Attachment {
+    /// between the replay and the live ones. A `since` from another `epoch` is a gap.
+    pub(crate) fn attach(&self, conn: u64, since: Option<u64>, epoch: Option<&str>) -> Attachment {
         let mut inner = self.guard();
         let (tx, live) = mpsc::channel(QUEUE);
         inner.subs.retain(|sub| !sub.tx.is_closed() && sub.conn != conn);
         inner.subs.push(Sub { conn, tx });
-        let resumed = since.and_then(|at| Self::since(&inner, at));
+        let resumed = since
+            .filter(|_| epoch.is_none_or(|epoch| epoch == self.epoch))
+            .and_then(|at| Self::since(&inner, at));
         let gap = since.is_some() && resumed.is_none();
         let asks = if resumed.is_some() {
             Vec::new()
@@ -206,6 +250,8 @@ impl Feed {
                 ..Snapshot::default()
             },
             cursor: inner.next,
+            last_at: inner.next.checked_sub(1),
+            epoch: self.epoch.clone(),
             replay: resumed.unwrap_or_default(),
             gap,
             asks,
@@ -787,14 +833,15 @@ impl TerminalSessions {
                 })
                 .await
             }
-            Command::Steer { text, images } => {
+            Command::Steer { text, images, .. } => {
                 self.ask_terminal(Asked::Steer {
                     text,
                     images: blocks(images),
                 })
                 .await
             }
-            Command::FollowUp { text } => self.ask_terminal(Asked::FollowUp { text }).await,
+            Command::FollowUp { text, .. } => self.ask_terminal(Asked::FollowUp { text }).await,
+            Command::Ping => Ok(Value::Null),
             Command::Abort => self.ask_terminal(Asked::Abort).await,
             Command::SetMode { mode } => self.ask_terminal(Asked::SetMode(mode)).await,
             Command::SetModel { chain } => self.ask_terminal(Asked::SetModel(chain)).await,
@@ -817,8 +864,13 @@ impl TerminalSessions {
             let (id, command) = Request::parse(&line);
             let reply = match command {
                 Err(error) => self.respond(id, Err(error)),
-                Ok(Command::Attach { since, .. }) => {
-                    let attachment = self.feed.attach(conn, since);
+                Ok(Command::Attach { since, epoch, .. }) => {
+                    // Before the feed forgets the old subscription: its task would take that for a
+                    // browser that fell behind.
+                    if let Some(old) = forward.take() {
+                        old.abort();
+                    }
+                    let attachment = self.feed.attach(conn, since, epoch.as_deref());
                     let about = self.source.about();
                     let attached = Attached {
                         host: ID.to_string(),
@@ -834,6 +886,8 @@ impl TerminalSessions {
                         },
                         cursor: attachment.cursor,
                         gap: attachment.gap,
+                        epoch: Some(attachment.epoch),
+                        last_at: attachment.last_at,
                     };
                     let response =
                         self.respond(id, serde_json::to_value(attached).map_err(|e| e.to_string()));
@@ -845,17 +899,17 @@ impl TerminalSessions {
                             return;
                         }
                     }
-                    if let Some(old) = forward.take() {
-                        old.abort();
-                    }
                     let (this, out) = (self.clone(), out.clone());
                     let mut live = attachment.live;
                     forward = Some(tokio::spawn(async move {
                         while let Some(line) = live.recv().await {
                             if out.send(this.line(line)).await.is_err() {
-                                break;
+                                return;
                             }
                         }
+                        // The feed let this browser go because it fell behind: say so, or the
+                        // page would sit on an open socket that no longer brings frames.
+                        let _ = out.send(json!({ "type": "gap" }).to_string()).await;
                     }));
                     continue;
                 }
@@ -882,16 +936,37 @@ impl TerminalSessions {
                 Ok(command) => {
                     // What a browser sent is echoed to the others, not to itself.
                     let echo = match &command {
-                        Command::Prompt { text, .. } => Some(("prompt", text.clone())),
-                        Command::Steer { text, .. } => Some(("steer", text.clone())),
-                        Command::FollowUp { text } => Some(("follow_up", text.clone())),
+                        Command::Prompt { text, request_id, .. } => {
+                            Some(("prompt", text.clone(), request_id.clone()))
+                        }
+                        Command::Steer { text, request_id, .. } => {
+                            Some(("steer", text.clone(), request_id.clone()))
+                        }
+                        Command::FollowUp { text, request_id } => {
+                            Some(("follow_up", text.clone(), request_id.clone()))
+                        }
                         _ => None,
                     };
+                    // Input sent again after a dropped connection is taken once, and not echoed again.
+                    let named = echo.as_ref().and_then(|(_, _, request_id)| request_id.clone());
+                    if let Some(request_id) = &named
+                        && !self.feed.take_request(request_id)
+                    {
+                        let reply = self.respond(id, Ok(Value::Null));
+                        if out.send(reply).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     let outcome = self.run(command).await;
                     if outcome.is_ok()
-                        && let Some((kind, text)) = echo
+                        && let Some((kind, text, request_id)) = echo
                     {
-                        self.feed.user_input(kind, &text, Some(conn));
+                        self.feed
+                            .user_input(kind, &text, Some(conn), request_id.as_deref());
+                    } else if let Some(request_id) = &named {
+                        // It did not go through: sending it again must be tried.
+                        self.feed.forget_request(request_id);
                     }
                     self.respond(id, outcome)
                 }
@@ -1403,7 +1478,7 @@ mod tests {
     }
 
     fn replay_since(feed: &Feed, at: u64) -> Option<Vec<String>> {
-        let attached = feed.attach(99, Some(at));
+        let attached = feed.attach(99, Some(at), None);
         (!attached.gap).then_some(attached.replay)
     }
 
@@ -1418,14 +1493,14 @@ mod tests {
             }}),
             None,
         );
-        let snapshot = feed.attach(1, None).snapshot;
+        let snapshot = feed.attach(1, None, None).snapshot;
         assert!(snapshot.busy);
         assert_eq!(snapshot.streaming[0].text, "Already written");
         feed.publish(
             json!({"type": "failed", "agent": "lead", "error": "quota exhausted"}),
             None,
         );
-        let snapshot = feed.attach(2, None).snapshot;
+        let snapshot = feed.attach(2, None, None).snapshot;
         assert!(!snapshot.busy);
         assert!(snapshot.streaming.is_empty());
         assert_eq!(snapshot.last_error.as_deref(), Some("quota exhausted"));
@@ -1446,6 +1521,123 @@ mod tests {
             feed.publish(json!({ "type": "idle" }), None);
         }
         assert!(replay_since(&feed, 0).is_none());
+    }
+
+    #[test]
+    fn a_browser_resumes_from_last_at_and_gets_the_frame_at_the_old_cursor() {
+        let feed = Feed::default();
+        for n in 0..3 {
+            feed.publish(json!({ "type": "idle", "n": n }), None);
+        }
+        let first = feed.attach(1, None, None);
+        assert_eq!((first.cursor, first.last_at), (3, Some(2)));
+        // The frame at the cursor is sent while the browser's socket dies; it never arrives.
+        feed.publish(json!({ "type": "idle", "n": 3 }), None);
+        let back = feed.attach(1, first.last_at, Some(&first.epoch));
+        assert!(!back.gap);
+        assert_eq!(back.replay.len(), 1, "{:?}", back.replay);
+        assert!(back.replay[0].contains("\"at\":3"));
+        // `since` = the cursor would have skipped it as seen.
+        assert!(feed.attach(2, Some(first.cursor), None).replay.is_empty());
+    }
+
+    #[test]
+    fn a_feed_with_no_frames_has_no_last_at() {
+        assert_eq!(Feed::default().attach(1, None, None).last_at, None);
+    }
+
+    #[test]
+    fn a_since_from_another_epoch_is_a_gap_with_no_replay() {
+        let feed = Feed::default();
+        for _ in 0..3 {
+            feed.publish(json!({ "type": "idle" }), None);
+        }
+        let other = Feed::default();
+        assert_ne!(feed.epoch, other.epoch);
+        let attached = feed.attach(1, Some(0), Some(&other.epoch));
+        assert!(attached.gap);
+        assert!(attached.replay.is_empty());
+        // An older page sends no epoch and is held to the counter alone.
+        assert!(!feed.attach(2, Some(0), None).gap);
+    }
+
+    #[tokio::test]
+    async fn a_browser_that_falls_behind_is_told_to_attach_again() {
+        let feed = Arc::new(Feed::default());
+        let (web, _loop_rx) = mpsc::unbounded_channel();
+        let sessions = TerminalSessions::new(
+            Arc::new(Stub),
+            feed.clone(),
+            Arc::default(),
+            web,
+            false,
+            None,
+            None,
+        );
+        let mut conn = sessions.open(ID).await.unwrap();
+        assert_eq!(frame(&mut conn).await["type"], "hello");
+        conn.commands
+            .send(json!({ "id": 1, "type": "attach" }).to_string())
+            .await
+            .unwrap();
+        assert_eq!(frame(&mut conn).await["type"], "response");
+        // Nobody reads: the socket's queue and the browser's own fill, and the feed lets it go.
+        for n in 0..2 * QUEUE + 16 {
+            feed.publish(json!({ "type": "idle", "n": n }), None);
+        }
+        let told = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if frame(&mut conn).await["type"] == "gap" {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert!(told.is_ok(), "the browser was dropped without a word");
+    }
+
+    #[tokio::test]
+    async fn input_sent_again_with_the_same_request_id_is_taken_and_echoed_once() {
+        let feed = Arc::new(Feed::default());
+        let (web, mut loop_rx) = mpsc::unbounded_channel();
+        let sessions = TerminalSessions::new(
+            Arc::new(Stub),
+            feed.clone(),
+            Arc::default(),
+            web,
+            false,
+            None,
+            None,
+        );
+        let mut one = sessions.open(ID).await.unwrap();
+        let mut two = sessions.open(ID).await.unwrap();
+        for conn in [&mut one, &mut two] {
+            assert_eq!(frame(conn).await["type"], "hello");
+            conn.commands
+                .send(json!({ "id": 1, "type": "attach" }).to_string())
+                .await
+                .unwrap();
+            assert_eq!(frame(conn).await["type"], "response");
+        }
+        let send =
+            |id: u64| json!({ "id": id, "type": "steer", "text": "hi", "request_id": "r1" }).to_string();
+        one.commands.send(send(2)).await.unwrap();
+        loop_rx.recv().await.unwrap().reply.send(Ok(Value::Null)).unwrap();
+        assert_eq!(frame(&mut one).await["success"], true);
+        one.commands.send(send(3)).await.unwrap();
+        let again = frame(&mut one).await;
+        assert_eq!(
+            (again["id"].clone(), again["success"].clone()),
+            (json!(3), json!(true))
+        );
+        // The terminal's loop was asked once, and the other browser read one echo.
+        assert!(loop_rx.try_recv().is_err());
+        let echo = frame(&mut two).await;
+        assert_eq!(
+            (echo["type"].as_str(), echo["request_id"].as_str()),
+            (Some("user_input"), Some("r1"))
+        );
+        assert!(two.frames.try_recv().is_err());
     }
 
     struct Stub;

@@ -59,11 +59,14 @@
 		ui.session = session;
 		const stopWatching = sessions.watch();
 		const visible = () => document.visibilityState === 'visible' && void session.resume();
+		const back = () => void session.resume();
 		document.addEventListener('visibilitychange', visible);
 		addEventListener('online', visible);
+		addEventListener('pageshow', back);
 		return () => {
 			document.removeEventListener('visibilitychange', visible);
 			removeEventListener('online', visible);
+			removeEventListener('pageshow', back);
 			stopWatching();
 			if (ui.session === session) ui.session = null;
 			session.stop();
@@ -156,7 +159,13 @@
 		class="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1.5 border-b bg-muted/50 px-4 py-1 text-xs text-muted-foreground"
 		{role}
 	>
-		{#if session.status === 'reconnecting' || session.status === 'connecting'}
+		{#if session.status === 'offline'}
+			<WifiOff class="size-3.5 shrink-0" />
+			<span>Can't reach the computer.</span>
+			<Button variant="link" size="xs" class="px-0" onclick={() => session.retryNow()}
+				>Reconnect</Button
+			>
+		{:else if session.status === 'reconnecting' || session.status === 'connecting'}
 			<WifiOff class="size-3.5 shrink-0" />
 			<span
 				>{session.status === 'connecting' ? 'Connecting…' : 'Connection lost. Reconnecting…'}</span
@@ -297,7 +306,7 @@
 			</div>
 		</header>
 
-		{#if session.status === 'reconnecting' || session.status === 'connecting' || session.status === 'ended'}
+		{#if session.status === 'reconnecting' || session.status === 'connecting' || session.status === 'offline' || session.status === 'ended'}
 			{@render notice('status')}
 		{:else if session.status === 'missing' || session.status === 'unauthorized'}
 			{@render notice('alert')}

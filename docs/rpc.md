@@ -35,10 +35,11 @@ Every command has a `type` and should carry an `id` of your choosing; the respon
 |---|---|---|---|
 | `prompt` | `text`, `images?`, `request_id?` | Starts work on the input. While the lead is busy it is queued. With a `request_id` the prompt can be sent again safely: see [named prompts](#named-prompts) | `null`; with a `request_id`, the run's state |
 | `continue_run` | | Goes on with the run that the end of the session's process cut short: tool calls without a result get one, and the request the model never answered is sent again. Refused when no run was interrupted or the lead works | The run's state: `{"run_id", "state": "running", "request_id?"}` |
-| `steer` | `text`, `images?` | Hands the working lead input before its next model request | `null` |
-| `follow_up` | `text` | Queues input for when the lead would go idle | `null` |
+| `steer` | `text`, `images?`, `request_id?` | Hands the working lead input before its next model request. Input sent again with the same `request_id` is taken once | `null` |
+| `follow_up` | `text`, `request_id?` | Queues input for when the lead would go idle. A `request_id` works as on `steer` | `null` |
 | `abort` | | Stops the lead's current work | `null` |
 | `get_state` | | Reports the session's state | See below |
+| `ping` | | Does nothing: a client uses it to find out that the connection still carries commands | `null` |
 | `set_model` | `chain` | Changes the lead's model chain, e.g. `["provider/model", "@role"]` | `{"models": [...]}`: the usable models it resolves to |
 | `set_mode` | `mode` | Changes the permission mode of the session, for the lead and every sub-agent, running ones included: `plan`, `manual`, `accept-edits`, `auto` or `bypass`. `ask`, the old name of `manual`, is an error that names `manual`. `bypass` lifts every guard but deny rules and the push guard: a client that offers it should have its user confirm first | `{"mode": "..."}` |
 | `set_agent` | `agent` | Makes the lead another [primary agent](team.md#primary-agents) (`build`, `plan`, or one of your definitions with `mode: primary`): its identity, tools, limits, model and thinking level apply from the next request, and the switch is written to the session. A name that is no primary agent is an error that lists them | `{"agent": "..."}` |
@@ -314,6 +315,12 @@ Written by a background session only: `{"type": "request_closed", "request_id": 
 `approval_request` or `ui_request` no longer waits, because another client answered it or whoever asked gave up.
 A client that shows the request takes it away. The client that answered is not sent the frame.
 
+### `gap`
+
+Written by `azazel remote` on a shared terminal only: `{"type": "gap"}` says that frames meant for this
+connection were dropped because it did not keep up. It has no `at` and is not logged. The client attaches again
+with `since` and `epoch` (see [resuming](#resuming-after-a-dropped-connection)).
+
 ### `browser_frame`
 
 `{"type": "browser_frame", "tab": "t1", "data": "<base64 JPEG>", "width": 1280, "height": 720, "seq": 41}`: one picture of the tab the agents' browser shows, sent only to the clients that asked with `browser_watch`. Frames are ephemeral: they carry no `at`, are never written to the log of a background session and are never replayed. A client that reads slowly is sent fewer of them, never closed for it. The size and rate are set by `[browser] live_fps`, `live_quality` and `live_max_width`.
@@ -338,7 +345,7 @@ output to it. Two commands exist only there:
 
 | `type` | Members | Does | Response `data` |
 |---|---|---|---|
-| `attach` | `pid?`, `replay?`, `since?` | The first command on a connection: makes it a client of the session, beside any that are attached already. `replay` is `missed` (the default), `all` or `none`; those frames follow the response, then the requests that still wait for an answer, then everything the session does from then on. With `since`, the `at` of the last frame the client saw, the frames logged after that one follow instead, and `replay` is not used (see [resuming](#resuming-after-a-dropped-connection)) | `{"host", "pid", "session_id", "session_file", "clients", "snapshot", "cursor", "gap?"}` |
+| `attach` | `pid?`, `replay?`, `since?`, `epoch?` | The first command on a connection: makes it a client of the session, beside any that are attached already. `replay` is `missed` (the default), `all` or `none`; those frames follow the response, then the requests that still wait for an answer, then everything the session does from then on. With `since`, the `at` of the last frame the client saw (and `epoch`, the one the response to that attach gave), the frames logged after that one follow instead, and `replay` is not used (see [resuming](#resuming-after-a-dropped-connection)) | `{"host", "pid", "session_id", "session_file", "clients", "snapshot", "cursor", "gap?", "epoch?", "last_at?"}` |
 | `stop` | `now?` | Ends the session once the lead has finished what it is doing; with `now` the lead is stopped first. Any connection may send it, attached or not. The connection closes when the session has ended | `null` |
 
 Until `attach` has been answered, every other command is refused.
@@ -383,7 +390,11 @@ session's state rather than replaying frames:
 | Member | Meaning |
 |---|---|
 | `cursor` | The `at` of the next frame: where live frames begin |
-| `gap` | Present and `true` when `since` named no frame of the log |
+| `gap` | Present and `true` when `since` named no frame of the log, or an `epoch` that is not this session's |
+| `epoch` | What numbers this session's frames; a client sends it back with `since`, and `at`s of another epoch are a gap. A client that sends none is held to `since` alone |
+| `last_at` | The `at` of the last frame before `cursor`: what a client that draws from `snapshot` sends as `since` (the frame at `cursor` has not been sent yet). Absent while the session has logged nothing |
+
+A client that resumes with `since` can send a `steer`, `follow_up` or `prompt` again after a dropped connection with the same `request_id`: the session takes it once, answers the repeat as the first, and the `user_input` frame says the `request_id` it came with.
 
 ## Example
 

@@ -3,6 +3,7 @@ import { goto } from '$app/navigation';
 import { api } from '$lib/api';
 import { app } from '$lib/app.svelte';
 import { sessions } from '$lib/sessions.svelte';
+import { newId } from '$lib/ids';
 
 class Resume {
 	open = $state(false);
@@ -22,7 +23,7 @@ class Resume {
 	 * already, the server answers with that one.
 	 */
 	async continueWith(id: string) {
-		const host = await api.start({ resume: id, request_id: crypto.randomUUID() });
+		const host = await api.start({ resume: id, request_id: newId() });
 		this.close();
 		void sessions.refresh();
 		await goto(`/s/${encodeURIComponent(host)}`);

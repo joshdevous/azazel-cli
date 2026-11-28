@@ -375,8 +375,12 @@ function setRun(m: Model, agent: string, run: AgentRun): Model {
 /** Applies one frame. Unknown frame types change nothing. */
 export function reduce(m: Model, frame: AnyFrame): Model {
 	const at = typeof frame.at === 'number' ? frame.at : null;
-	const base: Model =
-		at !== null && (m.lastAt === null || at > m.lastAt) ? { ...m, lastAt: at } : m;
+	// A frame that is not newer than the last one was seen already (it came again after a
+	// reconnect): applying it twice would repeat a message or a tool. A request that still waits
+	// is sent again on every attach with its old `at`, and is matched by its id below.
+	const request = frame.type === 'approval_request' || frame.type === 'ui_request';
+	if (at !== null && m.lastAt !== null && at <= m.lastAt && !request) return m;
+	const base: Model = at !== null ? { ...m, lastAt: at } : m;
 	const f = frame as Record<string, unknown> & { type: string };
 	const agent = (f.agent as string | undefined) ?? 'lead';
 	switch (f.type) {

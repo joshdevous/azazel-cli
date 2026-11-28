@@ -213,7 +213,7 @@ impl Tui {
     /// Tells the browsers what was typed here.
     pub(super) fn share_input(&self, kind: &str, text: &str) {
         if let Some(sharing) = &self.sharing {
-            sharing.feed.user_input(kind, text, None);
+            sharing.feed.user_input(kind, text, None, None);
         }
     }
 

@@ -707,6 +707,7 @@ async fn pump(
                 kind,
                 text,
                 agent: None,
+                ..
             } => {
                 shared.stale.store(true, Ordering::SeqCst);
                 incoming.send(Incoming::UserInput { kind, text })
@@ -773,6 +774,7 @@ impl Remote {
                     // The UI shows where the session stands from the session itself.
                     replay: Replay::None,
                     since: None,
+                    epoch: None,
                 },
             )
             .await?;
@@ -1107,6 +1109,7 @@ impl Backend for Remote {
         self.tell(Command::Steer {
             text,
             images: images(attached),
+            request_id: None,
         });
     }
 

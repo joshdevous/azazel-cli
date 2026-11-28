@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { WebSocketRoute } from '@playwright/test';
 import { test, expect, Stack, agentBrowserFound, browses, serve, type Page } from './stack';
 
 const FINAL = 'Wrote and verified hello.txt.';
@@ -753,4 +754,80 @@ test('a view link watches: no way to send, and settings stay read-only', async (
 	} finally {
 		await view.close();
 	}
+});
+
+/**
+ * Lets the page's sockets through to the server until `cut` is called, which closes every open
+ * one and refuses new ones until `restore`: a network that goes away and comes back.
+ */
+async function flaky(page: Page) {
+	const open = new Set<WebSocketRoute>();
+	let down = false;
+	await page.routeWebSocket(/\/api\/ws\//, (ws) => {
+		if (down) {
+			void ws.close({ code: 1006 });
+			return;
+		}
+		const server = ws.connectToServer();
+		void server;
+		open.add(ws);
+		ws.onClose(() => open.delete(ws));
+	});
+	return {
+		async cut() {
+			down = true;
+			await Promise.all([...open].map((ws) => ws.close({ code: 1006 })));
+		},
+		restore() {
+			down = false;
+		}
+	};
+}
+
+test('a dropped connection resumes with nothing lost and nothing shown twice', async ({
+	browser,
+	manual
+}) => {
+	const context = await browser.newContext();
+	const first = await context.newPage();
+	const net = await flaky(first);
+	await first.goto(manual.pair);
+	await first.locator('[data-session-list]:visible a').first().click();
+	await first.waitForURL(/\/s\/[^/]+$/);
+	await expect(first.locator('[data-request="approval"]')).toBeVisible();
+	await net.cut();
+	// The run goes on while the first tab cannot hear it: another tab allows the write.
+	const second = await context.newPage();
+	await second.goto(first.url());
+	await second.getByRole('button', { name: 'Allow once' }).click();
+	await ranCleanly(second, manual);
+	net.restore();
+	await expect(first.getByRole('paragraph').filter({ hasText: FINAL })).toHaveCount(1, {
+		timeout: 30_000
+	});
+	await expect(first.locator('[data-request="approval"]')).toHaveCount(0);
+	await expect(first.locator('[data-status="error"]')).toHaveCount(0);
+	const row = first.getByRole('button', { name: /Created a file, read a file/ });
+	await expect(row).toHaveCount(1);
+	await row.click();
+	await expect(first.locator('[data-transcript] [data-tool="write"]')).toHaveCount(1);
+	await expect(first.locator('[data-transcript] [data-tool="read"]')).toHaveCount(1);
+	await context.close();
+});
+
+test('the page says when it cannot reach the computer, and Reconnect brings it back', async ({
+	page,
+	manual
+}) => {
+	const net = await flaky(page);
+	await page.goto(manual.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await expect(page.locator('[data-request="approval"]')).toBeVisible();
+	await net.cut();
+	const banner = page.getByText("Can't reach the computer.");
+	await expect(banner).toBeVisible({ timeout: 60_000 });
+	net.restore();
+	await page.getByRole('button', { name: 'Reconnect' }).click();
+	await expect(banner).toBeHidden();
+	await expect(page.locator('[data-request="approval"]')).toBeVisible();
 });

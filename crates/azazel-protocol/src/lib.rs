@@ -112,18 +112,29 @@ pub enum Command {
     /// [`State`]): tool calls without a result get one, and the request the model never
     /// answered is sent again. Answers with [`RunState`].
     ContinueRun,
-    /// Hands the working lead input before its next model request.
+    /// Hands the working lead input before its next model request. A `request_id` is a name of
+    /// the client's choosing: input whose `request_id` the session has seen before changes
+    /// nothing and is answered as the first was.
     Steer {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<Image>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
     },
-    /// Queues input for when the lead would go idle.
-    FollowUp { text: String },
+    /// Queues input for when the lead would go idle. A `request_id` works as on `steer`.
+    FollowUp {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
     /// Stops the lead's current work.
     Abort,
     /// Answers with the session's [`State`].
     GetState,
+    /// Answers with `null` and does nothing else: a cheap way to find out that the connection
+    /// still carries commands.
+    Ping,
     /// Changes the lead's model chain, e.g. `["provider/model", "@role"]`. Answers with
     /// [`Models`].
     SetModel { chain: Vec<String> },
@@ -427,6 +438,10 @@ pub enum Command {
         /// with that `at`, `gap` is set in the answer and `replay` applies instead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<u64>,
+        /// The `epoch` of the attach that `since` came from. A session with another epoch
+        /// answers with `gap` and replays nothing: its `at`s are not those of that attach.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        epoch: Option<String>,
     },
     /// Background sessions only, attached or not: ends the session once the lead has finished
     /// what it is doing; with `now` the lead is stopped first. The connection closes when the
@@ -871,6 +886,10 @@ pub enum Frame {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
+        /// The `request_id` the client named the input with, so that a client that sent it
+        /// and then reads it back after a dropped connection can tell it is its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
     },
     /// The colours of the terminal theme changed: the theme setting was changed with
     /// `set_setting`, or in the terminal UI a browser shares.
@@ -893,6 +912,9 @@ pub enum Frame {
     /// What the agents' browser is doing, sent to every attached client whenever the tab, its
     /// address, the hold or whether a browser runs changes. Ephemeral like `browser_frame`.
     BrowserState(BrowserState),
+    /// Frames meant for this client were dropped because it did not keep up: attach again with
+    /// `since`. It has no `at` and is never logged.
+    Gap {},
     /// A frame this version of the crate does not know.
     #[serde(other)]
     #[schemars(skip)]
@@ -1411,6 +1433,13 @@ pub struct Attached {
     /// `get_messages`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gap: bool,
+    /// What numbers this session's frames: `at`s of another epoch mean nothing here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<String>,
+    /// The `at` of the last frame before `cursor`, which is what to send as `since` when no
+    /// frame arrives after this answer. Absent when the session has sent no frame yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<u64>,
 }
 
 /// A background session at the moment a client attaches: what a client needs to show the work
