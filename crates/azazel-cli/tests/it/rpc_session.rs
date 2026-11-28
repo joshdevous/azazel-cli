@@ -1246,6 +1246,8 @@ fn a_steer_refused_during_a_handoff_is_taken_when_sent_again_with_its_request_id
     assert!(user_texts(&asked[2]).iter().any(|text| text == "and this"));
     // And only once: a third send is taken as the repeat it is.
     client.ok(steer);
+    // A steer taken wrongly would be run before the answer to a command sent after it.
+    client.ok(json!({ "type": "ping" }));
     assert_eq!(client.requests().len(), 3);
     assert_eq!(client.finish(), Some(0));
 }

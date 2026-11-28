@@ -79,6 +79,13 @@ enum Msg {
     Gone { conn: u64 },
 }
 
+/// Input that is said to the clients, and logged, once the session has taken it.
+struct Echo {
+    kind: &'static str,
+    text: String,
+    request_id: Option<String>,
+}
+
 /// A request to the user that may still wait for its answer.
 struct Pending {
     request_id: String,
@@ -195,6 +202,9 @@ struct Host {
     input_at: Option<u64>,
     /// The named input that went through here, the last [`NAMED`]: one sent again is said once.
     named: VecDeque<String>,
+    /// Input sent to the session whose answer is not in yet, by connection and id: it is said to
+    /// the others only when the session takes it.
+    echoes: Vec<(u64, String, Echo)>,
     /// The `at` the last frame was stamped with; see [`next_at`].
     last_stamp: Option<u64>,
     /// A `get_state` of the host's own has not been answered yet.
@@ -289,6 +299,7 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
         run_start: None,
         input_at: None,
         named: VecDeque::new(),
+        echoes: Vec::new(),
         last_stamp: None,
         state_asked: false,
         stale: false,
@@ -463,7 +474,12 @@ impl Host {
                 self.last_at = Some(self.log_len);
                 self.log_len += line.len() as u64 + 1;
             }
-            Err(e) => tracing::error!("could not write the log of the background session: {e}"),
+            Err(e) => {
+                tracing::error!("could not write the log of the background session: {e}");
+                // The clients were still sent the frame: a page that resumes from it must find
+                // that it is the last one.
+                self.last_at = at_of(line).or(self.last_at);
+            }
         }
     }
 
@@ -596,6 +612,7 @@ impl Host {
                 _ => {
                     // The command it answers may have named the session or opened another one.
                     self.stale = true;
+                    self.echoed(&frame);
                     self.to_asker(frame);
                 }
             },
@@ -659,6 +676,31 @@ impl Host {
         };
         frame["id"] = frame["id"]["id"].take();
         self.to(conn, frame.to_string());
+    }
+
+    /// The session answered input a client sent: when it took it, the others are told, and it is
+    /// logged and counted as waiting; when it refused it, sending it again must be tried.
+    fn echoed(&mut self, response: &Value) {
+        let Some(conn) = response["id"][CONN].as_u64() else {
+            return;
+        };
+        let key = response["id"]["id"].to_string();
+        let Some(at) = self
+            .echoes
+            .iter()
+            .position(|(from, id, _)| *from == conn && *id == key)
+        else {
+            return;
+        };
+        let (_, _, echo) = self.echoes.remove(at);
+        if response["success"] != true {
+            if let Some(request_id) = echo.request_id {
+                self.named.retain(|known| *known != request_id);
+            }
+        // A prompt the session had run before starts nothing.
+        } else if response["data"]["duplicate"] != true {
+            self.user_input(Some(conn), echo.kind, &echo.text, echo.request_id.as_deref());
+        }
     }
 
     /// A request to the user went out. With nobody attached, the user is called.
@@ -805,6 +847,7 @@ impl Host {
 
     fn gone(&mut self, conn: u64) {
         self.conns.remove(&conn);
+        self.echoes.retain(|(from, ..)| *from != conn);
         self.pictures.remove(&conn);
         if let Some(pump) = self.pumps.remove(&conn) {
             pump.abort();
@@ -866,11 +909,19 @@ impl Host {
                             .is_some_and(|session| session.request_run(request_id).is_some())
                 });
                 if !again {
-                    self.user_input(Some(conn), "prompt", text, request_id.as_deref());
+                    self.echoes.push((
+                        conn,
+                        id.to_string(),
+                        Echo {
+                            kind: "prompt",
+                            text: text.clone(),
+                            request_id: request_id.clone(),
+                        },
+                    ));
                 }
             }
             Command::Steer { text, request_id, .. } | Command::FollowUp { text, request_id } => {
-                let kind = if matches!(command, Command::Steer { .. }) {
+                let kind: &'static str = if matches!(command, Command::Steer { .. }) {
                     "steer"
                 } else {
                     "follow_up"
@@ -880,7 +931,15 @@ impl Host {
                     .as_ref()
                     .is_some_and(|request_id| !self.take_name(request_id));
                 if !again {
-                    self.user_input(Some(conn), kind, text, request_id.as_deref());
+                    self.echoes.push((
+                        conn,
+                        id.to_string(),
+                        Echo {
+                            kind,
+                            text: text.clone(),
+                            request_id: request_id.clone(),
+                        },
+                    ));
                 }
             }
             // An answered request no longer waits, on any client.

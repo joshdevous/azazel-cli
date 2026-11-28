@@ -1045,6 +1045,39 @@ fn a_steer_sent_again_with_the_same_request_id_is_taken_once() {
 }
 
 #[test]
+fn a_steer_the_session_refuses_is_neither_said_to_the_others_nor_logged() {
+    let script = json!({ "lead": [
+        { "reply": { "text": "the clock is in" } },
+        { "delay_ms": 30000, "reply": { "text": "a brief that comes too late" } }
+    ] });
+    let sandbox = Sandbox::new(&script);
+    let id = sandbox.bg(&[], "add the clock");
+    sandbox.wait_for_state(&id, "idle");
+    let (mut one, _) = Bridge::attach(&sandbox, &id, "none");
+    let (mut two, _) = Bridge::attach(&sandbox, &id, "none");
+    one.send(json!({ "id": 1, "type": "handoff" }));
+    // The brief is being written: the session refuses input until it is done.
+    while sandbox.requests().len() < 2 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    one.send(json!({ "id": 2, "type": "steer", "text": "and this", "request_id": "s-1" }));
+    let refused = one.until(|frame| frame["id"] == 2).pop().unwrap();
+    assert_eq!(refused["success"], false, "{refused}");
+    // Whatever the host would say about it is ahead of an answer to a later command.
+    two.send(json!({ "id": 9, "type": "ping" }));
+    let seen = two.until(|frame| frame["id"] == 9);
+    assert!(seen.iter().all(|frame| frame["type"] != "user_input"), "{seen:?}");
+    let log = std::fs::read_to_string(sandbox.run_file(&format!("{id}.log"))).unwrap();
+    assert!(!log.contains("and this"), "{log}");
+
+    one.send(json!({ "id": 3, "type": "abort" }));
+    one.until(|frame| frame["id"] == 1);
+    one.detach();
+    two.detach();
+    assert_eq!(sandbox.ok(&["kill", &id]).trim(), format!("stopped {id}"));
+}
+
+#[test]
 fn a_since_the_log_does_not_hold_is_a_gap() {
     let (sandbox, id) = session_waiting_for_approval();
     let (first, attached) = Bridge::attach(&sandbox, &id, "all");

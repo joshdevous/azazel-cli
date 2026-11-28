@@ -20,7 +20,7 @@ use azazel_core::{
     ApprovalDecision, ApprovalRequest, Level, PlanDecision, Question, SessionStore, Ui, UiBridge, UiError,
 };
 use azazel_protocol::{
-    Attached, Command, Decision, Frame, MessageRow, Request, Response, Snapshot, UiRequest,
+    Attached, Command, Decision, Frame, MessageRow, Request, Response, RunState, Snapshot, UiRequest,
 };
 use azazel_remote::{
     Access, Conn, Folders, Kind, Link, NewSession, Options, SavedSession, Server, SessionInfo, Sessions,
@@ -952,7 +952,21 @@ impl TerminalSessions {
                     if let Some(request_id) = &named
                         && !self.feed.take_request(request_id)
                     {
-                        let reply = self.respond(id, Ok(Value::Null));
+                        // A prompt says it is a repeat, as the session's own answer does, so that
+                        // the page does not show it a second time.
+                        let again = match &echo {
+                            Some(("prompt", ..)) => serde_json::to_value(RunState {
+                                request_id: named.clone(),
+                                run_id: None,
+                                state: "queued".to_string(),
+                                duplicate: true,
+                                stop: None,
+                                text: None,
+                            })
+                            .map_err(|e| e.to_string()),
+                            _ => Ok(Value::Null),
+                        };
+                        let reply = self.respond(id, again);
                         if out.send(reply).await.is_err() {
                             break;
                         }
@@ -1638,6 +1652,30 @@ mod tests {
             (Some("user_input"), Some("r1"))
         );
         assert!(two.frames.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_prompt_sent_again_is_answered_as_a_duplicate() {
+        let feed = Arc::new(Feed::default());
+        let (web, mut loop_rx) = mpsc::unbounded_channel();
+        let sessions = TerminalSessions::new(Arc::new(Stub), feed, Arc::default(), web, false, None, None);
+        let mut one = sessions.open(ID).await.unwrap();
+        assert_eq!(frame(&mut one).await["type"], "hello");
+        one.commands
+            .send(json!({ "id": 1, "type": "attach" }).to_string())
+            .await
+            .unwrap();
+        assert_eq!(frame(&mut one).await["type"], "response");
+        let send =
+            |id: u64| json!({ "id": id, "type": "prompt", "text": "hi", "request_id": "p1" }).to_string();
+        one.commands.send(send(2)).await.unwrap();
+        loop_rx.recv().await.unwrap().reply.send(Ok(Value::Null)).unwrap();
+        let first = frame(&mut one).await;
+        assert_eq!(first["data"]["duplicate"], Value::Null, "{first}");
+        one.commands.send(send(3)).await.unwrap();
+        let again = frame(&mut one).await;
+        assert_eq!(again["data"]["duplicate"], true, "{again}");
+        assert!(loop_rx.try_recv().is_err());
     }
 
     struct Stub;

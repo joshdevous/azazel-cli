@@ -12,6 +12,7 @@ GitHub are its section here.
 
 ### Fixed
 
+- A background session no longer shows other clients, logs or queues a prompt, steer or follow-up that the session refused (for example while a hand-off is being written). A prompt sent again that a shared terminal already took is answered with `duplicate: true`, and the `azazel remote` page then does not add it to the conversation a second time.
 - The `azazel remote` page no longer applies a frame twice after a reconnect, and a reconnect no longer skips the frame sent just as the connection dropped. A prompt sent while the connection dropped is sent again once, not lost or doubled.
 - A browser on a shared terminal that falls behind is told to attach again instead of sitting on an open connection that brings nothing.
 - The page's reconnect delay starts over only after a connection stayed open for a few seconds, so a host that accepts and drops at once is no longer hammered.
