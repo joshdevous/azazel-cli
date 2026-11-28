@@ -1,0 +1,4 @@
+{
+	"boot": { "raw": 898000, "gzip": 273000 },
+	"forbiddenBoot": ["highlight.js", "dompurify", "marked", "paneforge"]
+}

@@ -7,7 +7,7 @@
 	"scripts": {
 		"dev": "vite dev",
 		"dev:mock": "bun scripts/mock-host.ts",
-		"build": "vite build && bun scripts/externalize-boot.ts",
+		"build": "vite build && bun scripts/externalize-boot.ts && bun scripts/bundle-budget.ts",
 		"preview": "vite preview",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"lint": "eslint . && prettier --check .",

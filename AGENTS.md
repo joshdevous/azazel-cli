@@ -92,6 +92,11 @@ bun run test:e2e    # Playwright against a real `azazel remote`; see below
   ran. After the first `bun run build` (or whenever the warning says the placeholder is embedded), run
   `touch crates/azazel-remote/build.rs` and build again. Later rebuilds of the page are noticed by cargo.
   `AZAZEL_WEB_BUILD=<dir>` embeds another directory.
+- **Bundle budget.** `bun run build` ends with `scripts/bundle-budget.ts`, which fails when the files the page
+  loads before it can draw (the boot closure) pass the raw or gzip size in `web/bundle-budget.json`, or when a
+  package in its `forbiddenBoot` list (the lazy ones: `highlight.js`, `dompurify`, `marked`, `paneforge`) reaches
+  them; it prints the chain of imports. To raise the budget on purpose, edit the JSON and give the measured
+  sizes (the script prints them) in the description of the change.
 - **End-to-end tests** (`web/tests/e2e`, Chromium) start their own `azazel remote` in front of a scripted
   background session (`tests/fixtures/scripts/web_session.json`). They need a binary built with
   `--features test-support,remote` (`cargo build -p azazel-cli --features test-support,remote`; the test uses
