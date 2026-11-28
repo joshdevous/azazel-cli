@@ -31,6 +31,9 @@ const PER_ADDRESS: usize = 5;
 /// address, not the account: whoever guesses must not be able to lock the owner out.
 const LOCK_AFTER: u32 = 10;
 const LOCKOUT: Duration = Duration::from_secs(15 * 60);
+/// Addresses the limits remember at once. When the table is full the one that failed longest ago
+/// is forgotten, so that a flood of addresses cannot grow it without end.
+const MAX_ADDRESSES: usize = 10_000;
 /// Password checks (argon2 takes 19 MiB and some milliseconds each) that run at once, whoever asks.
 const VERIFYING: usize = 4;
 /// A session's last use, and with it its expiry, moves forward at most this often, and at least
@@ -177,6 +180,15 @@ struct StoredHistory {
 struct Live {
     hash: String,
     record: SessionRecord,
+}
+
+/// What the limits count an address as: a v4-mapped v6 address is the v4 one, and a v6 address is
+/// its /64, which is what one subscriber is given and can rotate through at will.
+fn client_key(from: IpAddr) -> IpAddr {
+    match from.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !0u128 << 64).into()),
+        v4 => v4,
+    }
 }
 
 /// What the limits know of one client address.
@@ -592,10 +604,11 @@ impl Accounts {
     /// Counts an attempt from `from` before it is judged, so that attempts made at once are counted
     /// too, or says how long the address must wait.
     fn admit(&self, from: IpAddr) -> Result<(), SignInError> {
+        let from = client_key(from);
         let now = self.clock.now();
         let moment = since_epoch(now);
         let mut state = self.lock();
-        state.per_address.retain(|_, address| address.matters(now));
+        Self::make_room(&mut state, from, now);
         let address = state.per_address.entry(from).or_insert_with(|| Address::new(now));
         if let Some(until) = address.locked_until {
             match until.duration_since(now) {
@@ -614,6 +627,23 @@ impl Accounts {
         Ok(())
     }
 
+    /// Keeps the table of addresses under [`MAX_ADDRESSES`] when `from` is about to join it.
+    fn make_room(state: &mut State, from: IpAddr, now: SystemTime) {
+        if state.per_address.len() < MAX_ADDRESSES || state.per_address.contains_key(&from) {
+            return;
+        }
+        state.per_address.retain(|_, address| address.matters(now));
+        if state.per_address.len() >= MAX_ADDRESSES
+            && let Some(oldest) = state
+                .per_address
+                .iter()
+                .min_by_key(|(_, address)| address.last_failure)
+                .map(|(key, _)| *key)
+        {
+            state.per_address.remove(&oldest);
+        }
+    }
+
     /// Checks a password on a blocking thread, a few at a time.
     async fn verify(&self, password: &str, hash: &str) -> bool {
         let Ok(permit) = self.verifying.clone().acquire_owned().await else {
@@ -629,14 +659,14 @@ impl Accounts {
 
     /// A sign-in from `from` that worked takes its count back and ends its run of failures.
     fn succeeded(state: &mut State, from: IpAddr) {
-        if let Some(address) = state.per_address.get_mut(&from) {
+        if let Some(address) = state.per_address.get_mut(&client_key(from)) {
             address.window.forget_last();
             address.in_a_row = 0;
         }
     }
 
     fn forget_attempt(&self, from: IpAddr) {
-        if let Some(address) = self.lock().per_address.get_mut(&from) {
+        if let Some(address) = self.lock().per_address.get_mut(&client_key(from)) {
             address.window.forget_last();
         }
     }
@@ -681,7 +711,11 @@ impl Accounts {
     fn fail(&self, from: IpAddr, agent: &str, why: &str) -> SignInError {
         let mut state = self.lock();
         let now = self.clock.now();
-        let address = state.per_address.entry(from).or_insert_with(|| Address::new(now));
+        Self::make_room(&mut state, client_key(from), now);
+        let address = state
+            .per_address
+            .entry(client_key(from))
+            .or_insert_with(|| Address::new(now));
         address.in_a_row += 1;
         address.last_failure = now;
         if address.in_a_row >= LOCK_AFTER {
@@ -804,7 +838,9 @@ impl Accounts {
     /// server calls it every few seconds, so that a revocation made by `azazel serve sessions
     /// --revoke-all` closes the sockets that are open.
     pub fn refresh(&self) {
+        let now = self.clock.now();
         let mut state = self.lock();
+        state.per_address.retain(|_, address| address.matters(now));
         let _ = self.sync(&mut state);
     }
 
@@ -1016,6 +1052,43 @@ mod tests {
             );
         }
         assert!(sign_in(&accounts, "owner", PASSWORD, ME).await.is_ok());
+    }
+
+    #[test]
+    fn a_v6_address_counts_as_its_64_and_a_mapped_one_as_its_v4() {
+        let (accounts, _, _dir) = store();
+        let at = |last: u16| IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 1, 2, 0, 0, 0, last));
+        for n in 0..PER_ADDRESS as u16 {
+            assert!(accounts.admit(at(n + 1)).is_ok());
+        }
+        // Another address of the same /64 is the same client; another /64 is not.
+        assert!(matches!(accounts.admit(at(99)), Err(SignInError::Limited { .. })));
+        assert!(
+            accounts
+                .admit(IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 1, 3, 0, 0, 0, 1)))
+                .is_ok()
+        );
+        let mapped = IpAddr::V6(Ipv4Addr::new(10, 0, 0, 5).to_ipv6_mapped());
+        for _ in 0..PER_ADDRESS {
+            assert!(accounts.admit(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))).is_ok());
+        }
+        assert!(matches!(accounts.admit(mapped), Err(SignInError::Limited { .. })));
+    }
+
+    #[test]
+    fn the_table_of_addresses_is_capped_and_the_tick_prunes_idle_ones() {
+        let (accounts, clock, _dir) = store();
+        for n in 0..MAX_ADDRESSES as u32 + 50 {
+            let from = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n));
+            let _ = accounts.admit(from);
+            assert!(accounts.lock().per_address.len() <= MAX_ADDRESSES);
+        }
+        assert_eq!(accounts.lock().per_address.len(), MAX_ADDRESSES);
+        accounts.refresh();
+        assert_eq!(accounts.lock().per_address.len(), MAX_ADDRESSES);
+        clock.advance(MINUTE * 2);
+        accounts.refresh();
+        assert!(accounts.lock().per_address.is_empty());
     }
 
     #[tokio::test]
