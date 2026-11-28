@@ -47,6 +47,7 @@ mod run_resources;
 mod schedule;
 mod scripted;
 mod secrets;
+mod serve;
 mod sessions;
 mod setup;
 mod side;

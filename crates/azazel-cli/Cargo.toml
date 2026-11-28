@@ -158,7 +158,7 @@ embed-resource.workspace = true
 assert_cmd.workspace = true
 # The package depends on itself so that its tests, and the `azazel` binary they drive, are built
 # with the scripted mock provider, and so that the opt-in diagram drawing is tested and linted.
-azazel-cli = { path = ".", features = ["test-support", "diagrams", "remote"] }
+azazel-cli = { path = ".", features = ["test-support", "diagrams", "remote", "serve"] }
 agent-client-protocol.workspace = true
 dunce.workspace = true
 insta.workspace = true
