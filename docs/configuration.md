@@ -294,6 +294,17 @@ Hook events: `pre_tool_use`, `post_tool_use`, `post_tool_use_failure`, `user_pro
 | | `view_browser` | `false` | Let a view link watch the agent's browser live too. The picture is not redacted, so by default only a control link may; taking over always needs a control link. See [watching the agent's browser](remote.md#watching-the-agents-browser) |
 | | `full_access` | `false` | Let a browser with control access do everything the terminal can: shell commands, files, settings, sign-ins, trust, `bypass` and any folder. A view link stays view-only. See [full access](remote.md#full-access) |
 | | `folders` | `[]` | Folders a browser may [start sessions](remote.md#starting-a-session-from-the-browser) in, and the folders inside them, beside the projects sessions have worked in; `~` is the home directory |
+| `[serve]` | `bind` | `"127.0.0.1"` | The address `azazel serve` listens on. Anything but a loopback address needs TLS, an `https://` `public_url`, or `--insecure-http`; see [hosted](hosted.md) |
+| | `port` | `7420` | The port `azazel serve` listens on; 0 lets the system choose |
+| | `public_url` | `""` | The address people reach the server at (`https://azazel.example.com`): the host and origin it accepts, and what makes the sign-in cookie `Secure`. Needed behind a reverse proxy |
+| | `trusted_proxies` | `[]` | Addresses and ranges (`172.18.0.0/16`) of the reverse proxies in front of the server; `X-Forwarded-For` and `X-Forwarded-Proto` are believed only from these |
+| | `tls_cert` | `""` | A PEM certificate chain; with `tls_key` the server speaks HTTPS itself |
+| | `tls_key` | `""` | The PEM private key of `tls_cert` |
+| | `session_days` | `30` | Days a sign-in lasts after its last use |
+| | `workspaces` | `"~/workspaces"` | The folder where a browser may start sessions; `~` is the home directory |
+| | `max_sessions` | `8` | Background sessions that may run at once |
+| | `machine_wait_secs` | `60` | Seconds a call to a connected machine waits for it to come back before it fails |
+| | `redact` | `true` | Replace API keys and tokens in the messages and tool results sent to a browser |
 | `[telemetry]` | `exporter` | `"off"` | `off`, `otlp` or `langsmith`; see [trace export](#trace-export) |
 | | `endpoint` | `""` | Collector address; empty uses the exporter's default |
 | | `project` | `""` | Project name shown by the backend: LangSmith's project, `service.name` over OTLP |
@@ -434,7 +445,7 @@ Gated settings: `hooks`, `roles`, `profiles`, `providers`, `permissions.allow`, 
 is `bypass`, `lsp`, `debug.adapters`, `verify.commands`,
 `tools.shell`, `tools.format`, `tools.format_on_write`, `tools.check`, `tools.scan`, `tools.eval`, `browser.path`, `editor.command`,
 `voice.record_command`, `voice.stt_command`, `voice.play_command`, `advisor`, `telemetry`, `statusline.command`,
-`triggers.mode`, `triggers.github_authors`, `triggers.slack_users`, `triggers.slack_url`, `remote`, `skills.agent_write`.
+`triggers.mode`, `triggers.github_authors`, `triggers.slack_users`, `triggers.slack_url`, `remote`, `skills.agent_write`, `serve.bind`, `serve.trusted_proxies`, `serve.public_url`, `serve.tls_cert`, `serve.tls_key`, `serve.workspaces`.
 
 The interactive UI asks once per project, before it starts: `Trust this project? Its config can run commands.
 [y/N]`. The answer is stored in `~/.azazel/trust.json`. In the UI, `/trust` shows the decision and what it
@@ -552,7 +563,8 @@ unknown tier or profile) exits with status 2.
 | `azazel init` | | Choose the default model and create the project's config file; see [getting started](getting-started.md) |
 | `azazel doctor` | | Check the installation and the project's setup |
 | `azazel remote` | | Follow and steer the background sessions from a browser or a phone: `azazel remote [--port N] [--view] [--json] [--share] [--tunnel] [--tailscale] [--public-url URL]`; see [remote](remote.md) |
-| `azazel update` | | Install the newest release; see [updating](getting-started.md#updating) |
+| `azazel serve` | `password`, `sessions` | Serve the background sessions to a browser behind a user name and password, as a server: `azazel serve [--bind ADDRESS] [--port N] [--insecure-http]`; `azazel serve password` reads a new password from standard input and signs every session out; `azazel serve sessions [--revoke-all]` lists or ends the signed-in sessions; see [hosted](hosted.md) |
+| `azazel update` | | Install the newest release (refused inside a container image, where you pull the new image); see [updating](getting-started.md#updating) |
 | `azazel completions` | | Print a completion script for a shell |
 | `azazel changelog` | | What changed in each release |
 | `azazel bug` | | Write a bug report as a zip; see [bug reports](sessions-and-checkpoints.md#bug-reports) |

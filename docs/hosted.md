@@ -1,0 +1,78 @@
+# Hosted: `azazel serve`
+
+`azazel serve` runs the server of [`azazel remote`](remote.md) as a program for a machine nobody sits at: a
+VPS, a home server or a container. Instead of single-use pairing links there is one account with a user name
+and a password. A signed-in browser is the owner: it may do what the terminal could, including shell commands,
+files and any folder under `[serve] workspaces`.
+
+This page covers the server and its account. The web page's sign-in form, the container image and its compose
+file come later; until then sign in with `POST /api/login` ([routes](remote.md#routes)).
+
+## Starting it
+
+```sh
+AZAZEL_ADMIN_USER=owner AZAZEL_ADMIN_PASSWORD='a long password' azazel serve
+```
+
+It prints `listening on http://127.0.0.1:7420` and serves until Ctrl-C or SIGTERM. Background sessions the
+page started keep running; `azazel ps` lists them.
+
+| Flag | Does |
+|---|---|
+| `--bind ADDRESS` | The address to listen on, over `[serve] bind` (`127.0.0.1` by default) |
+| `--port N` | The port, over `[serve] port` (7420; 0 lets the system choose) |
+| `--insecure-http` | Allow a non-loopback address over plain HTTP |
+
+### Plain HTTP is refused off the loopback
+
+A password must not cross a network in clear text. `azazel serve` refuses to listen on an address other than
+127.0.0.1 or ::1 unless one of these is true, and its message names them:
+
+- `[serve] tls_cert` and `tls_key` are set (PEM files): the server speaks HTTPS itself.
+- `[serve] public_url` starts with `https://`: a reverse proxy with HTTPS is in front of it.
+- `--insecure-http` is given, for a network you trust.
+
+### Behind a reverse proxy
+
+Set `public_url` to the address people use and `trusted_proxies` to the address or range of the proxy
+(`172.18.0.0/16`). The server believes `X-Forwarded-For` and `X-Forwarded-Proto` only from those peers, so the
+limits on sign-in count the real client, and it never reads `X-Forwarded-Host`: the host and origin it accepts
+come from `public_url` alone. These settings, `bind`, `tls_cert`, `tls_key` and `workspaces` can be set by a
+trusted project only.
+
+## The account
+
+There is one account. It is created at start from `AZAZEL_ADMIN_USER` and `AZAZEL_ADMIN_PASSWORD`, or the first
+line of the file named by `AZAZEL_ADMIN_PASSWORD_FILE` (for Docker secrets), only when none exists. Once it
+does, changing the variables changes nothing. The password has 12 to 256 characters. Without an account
+the server does not start and says which variables to set.
+
+The account and its sessions are two files, `account.json` and `sessions.json`, under `<home>/serve/`, readable
+by their owner only. The password is stored as argon2id; a session token is stored only as its SHA-256.
+
+| Command | Does |
+|---|---|
+| `azazel serve password` | Reads a new password from the first line of standard input and signs every session out; in a container, `docker exec -i <name> azazel serve password` |
+| `azazel serve sessions` | Lists the signed-in sessions |
+| `azazel serve sessions --revoke-all` | Signs every session out; a running server notices within a few seconds and closes their sockets |
+
+A session lasts `[serve] session_days` (30) after its last use. The page's password change and session list use
+the account routes in [remote](remote.md#routes).
+
+## Limits on guessing
+
+- 5 failed sign-ins a minute per client address and 20 a minute in all.
+- After 10 failures in a row the account takes no attempt from anywhere for 15 minutes.
+- A wrong user name and a wrong password get the same answer, and the password is checked either way.
+
+Every request that changes something must say where it comes from with `Origin` (a program that sends a Bearer
+token needs none), and so must every WebSocket upgrade.
+
+## Updating
+
+`azazel update` is refused when `AZAZEL_IN_CONTAINER` is set: pull the new image and start it again.
+
+## Settings
+
+The `[serve]` keys are in [configuration](configuration.md#features).
+
