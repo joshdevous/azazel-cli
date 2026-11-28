@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::account::Accounts;
 use crate::auth::{Auth, Device};
-use crate::limits::{Clock, Connections, SystemClock, Window, since_epoch};
+use crate::limits::{Clock, Connections, PeerPermit, Peers, SystemClock, Window, since_epoch};
 use crate::policy::Grants;
 use crate::proxy::TrustedProxies;
 use crate::ws::Keepalive;
@@ -79,6 +79,8 @@ pub(crate) struct Shared {
     pub bind: IpAddr,
     pub public: RwLock<Option<Public>>,
     pub connections: Arc<Mutex<Connections>>,
+    /// Connections each client address holds.
+    pub peers: Arc<Mutex<Peers>>,
     /// The sessions each device started lately.
     pub starts: Mutex<HashMap<String, Window>>,
     pub cancel: CancellationToken,
@@ -302,6 +304,7 @@ impl Server {
             bind: options.bind,
             public: RwLock::new(public),
             connections: Arc::new(Mutex::new(Connections::default())),
+            peers: Arc::new(Mutex::new(Peers::default())),
             starts: Mutex::new(HashMap::new()),
             cancel: CancellationToken::new(),
             keepalive,
@@ -368,6 +371,14 @@ impl Server {
 /// Connections open at once, sockets included; one more is closed at once.
 pub(crate) const MAX_CONNECTIONS: usize = 1024;
 
+/// The places one connection takes: one of the [`MAX_CONNECTIONS`] and one of its address's. The
+/// task of an upgraded WebSocket holds a clone, so that a socket counts for as long as it is open
+/// and not only until the upgrade.
+pub(crate) struct Place {
+    _slot: tokio::sync::OwnedSemaphorePermit,
+    _peer: Option<PeerPermit>,
+}
+
 async fn accept(listener: TcpListener, shared: Arc<Shared>, acceptor: Option<tokio_rustls::TlsAcceptor>) {
     let places = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
@@ -380,19 +391,32 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>, acceptor: Option<tok
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             continue;
         };
-        let Ok(place) = places.clone().try_acquire_owned() else {
+        let Ok(slot) = places.clone().try_acquire_owned() else {
             continue;
         };
+        let peer = peer.ip();
+        // Behind a proxy of ours every client has the proxy's address: only the proxy's own limit
+        // would apply to all of them, so the proxy is not counted.
+        let counted = if shared.proxies.trusts(peer) {
+            None
+        } else {
+            let Some(held) = Peers::acquire(&shared.peers, peer.to_canonical()) else {
+                continue;
+            };
+            Some(held)
+        };
+        let place = Arc::new(Place {
+            _slot: slot,
+            _peer: counted,
+        });
         let (shared, acceptor) = (shared.clone(), acceptor.clone());
         tokio::spawn(async move {
-            let _place = place;
-            let peer = peer.ip();
             match acceptor {
-                None => serve(stream, shared, peer).await,
+                None => serve(stream, shared, peer, place).await,
                 Some(acceptor) => {
                     let handshake = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream));
                     if let Ok(Ok(stream)) = handshake.await {
-                        serve(stream, shared, peer).await;
+                        serve(stream, shared, peer, place).await;
                     }
                 }
             }
@@ -400,14 +424,14 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>, acceptor: Option<tok
     }
 }
 
-async fn serve<S>(stream: S, shared: Arc<Shared>, peer: IpAddr)
+async fn serve<S>(stream: S, shared: Arc<Shared>, peer: IpAddr, place: Arc<Place>)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let cancel = shared.cancel.clone();
     let service = service_fn(move |req| {
-        let shared = shared.clone();
-        async move { Ok::<_, std::convert::Infallible>(crate::http::handle(shared, peer, req).await) }
+        let (shared, place) = (shared.clone(), place.clone());
+        async move { Ok::<_, std::convert::Infallible>(crate::http::handle(shared, peer, place, req).await) }
     });
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())

@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use crate::account::{AccountError, SignInError};
 use crate::assets;
 use crate::auth::{Device, PairError};
-use crate::server::{Shared, rfc3339};
+use crate::server::{Place, Shared, rfc3339};
 use crate::{Access, NewSession, StartError, ws};
 
 pub(crate) type Res = Response<Full<Bytes>>;
@@ -36,7 +36,12 @@ fn value(text: &str) -> hyper::header::HeaderValue {
     hyper::header::HeaderValue::from_str(text).unwrap_or_else(|_| hyper::header::HeaderValue::from_static(""))
 }
 
-pub(crate) async fn handle(shared: Arc<Shared>, peer: IpAddr, req: Request<Incoming>) -> Res {
+pub(crate) async fn handle(
+    shared: Arc<Shared>,
+    peer: IpAddr,
+    place: Arc<Place>,
+    req: Request<Incoming>,
+) -> Res {
     let is_api = req.uri().path() == "/api" || req.uri().path().starts_with("/api/");
     // Only an answer no shared cache may keep carries the cookie: the API (`no-store`) and the
     // document that starts the page. Looking the session up slides it, so a request that the
@@ -49,7 +54,7 @@ pub(crate) async fn handle(shared: Arc<Shared>, peer: IpAddr, req: Request<Incom
     } else {
         None
     };
-    let mut res = route(&shared, peer, req).await;
+    let mut res = route(&shared, peer, place, req).await;
     let headers = res.headers_mut();
     // The cookie of a session that was used lives as long as the session now does; an answer that
     // sets or clears the cookie itself keeps what it set.
@@ -170,7 +175,7 @@ fn signed_in(
     })
 }
 
-async fn route(shared: &Arc<Shared>, peer: IpAddr, mut req: Request<Incoming>) -> Res {
+async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: Request<Incoming>) -> Res {
     if !shared.host_ok(header(&req, HOST).unwrap_or_default()) {
         return error(421, "this server does not answer to that address");
     }
@@ -269,7 +274,9 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, mut req: Request<Incoming>) -
             }
             Err(res) => *res,
         },
-        (Method::GET, p) if p.starts_with("/api/ws/") => socket(shared, &mut req, &p["/api/ws/".len()..]),
+        (Method::GET, p) if p.starts_with("/api/ws/") => {
+            socket(shared, place, &mut req, &p["/api/ws/".len()..])
+        }
         (
             _,
             "/api/pair" | "/api/me" | "/api/sessions" | "/api/links" | "/api/logout" | "/api/folders"
@@ -568,7 +575,7 @@ async fn start(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     }
 }
 
-fn socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, id: &str) -> Res {
+fn socket(shared: &Arc<Shared>, place: Arc<Place>, req: &mut Request<Incoming>, id: &str) -> Res {
     // A browser always sends `Origin` on an upgrade; with accounts one without it is refused.
     if shared.accounts.is_some() && header(req, ORIGIN).is_none() {
         return error(403, "a WebSocket must say where it comes from (`Origin`)");
@@ -593,6 +600,8 @@ fn socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, id: &str) -> Res {
     let upgraded = hyper::upgrade::on(&mut *req);
     let (shared, id) = (shared.clone(), id.to_string());
     tokio::spawn(async move {
+        // Keeps the connection's places for as long as the socket is open.
+        let _place = place;
         let Ok(upgraded) = upgraded.await else { return };
         let config = WebSocketConfig::default()
             .max_message_size(Some(MESSAGE_LIMIT))

@@ -29,6 +29,11 @@ impl TrustedProxies {
         Ok(TrustedProxies(nets))
     }
 
+    /// Whether `ip` is a proxy of ours: the clients behind it are told apart by what it forwards.
+    pub fn trusts(&self, ip: IpAddr) -> bool {
+        self.contains(ip.to_canonical())
+    }
+
     fn contains(&self, ip: IpAddr) -> bool {
         self.0.iter().any(|&(net, bits)| same_prefix(net, ip, bits))
     }

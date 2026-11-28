@@ -1065,7 +1065,9 @@ mod tests {
         assert!(matches!(accounts.admit(at(99)), Err(SignInError::Limited { .. })));
         assert!(
             accounts
-                .admit(IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 1, 3, 0, 0, 0, 1)))
+                .admit(IpAddr::V6(std::net::Ipv6Addr::new(
+                    0x2001, 0xdb8, 1, 3, 0, 0, 0, 1
+                )))
                 .is_ok()
         );
         let mapped = IpAddr::V6(Ipv4Addr::new(10, 0, 0, 5).to_ipv6_mapped());

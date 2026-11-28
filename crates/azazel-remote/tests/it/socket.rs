@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
 use azazel_remote::{Access, Server};
 use futures::{SinkExt, StreamExt};
 use serde_json::json;
@@ -272,4 +274,51 @@ async fn a_client_that_answers_pings_stays_connected() {
     );
     assert!(pings >= 3, "only {pings} pings arrived");
     assert_eq!(fake.open_connections(), 1);
+}
+
+#[tokio::test]
+async fn one_address_holds_at_most_64_connections_and_an_open_socket_counts() {
+    let (server, ..) = server().await;
+    let port = server.port();
+    let token = pair(&server, Access::Control).await;
+    // Four sockets (what one device may have) and the rest idle connections fill the 64 places.
+    let mut sockets = Vec::new();
+    for _ in 0..4 {
+        let mut socket = connect(port, "s1", Some(&token)).await;
+        assert_eq!(next_json(&mut socket).await["type"], "hello");
+        sockets.push(socket);
+    }
+    let mut idle = Vec::new();
+    for _ in 0..60 {
+        idle.push(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+    }
+    // The server closes the 65th at once, without an answer.
+    let refused = async {
+        let mut extra = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let _ = extra.write_all(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n").await;
+        let mut raw = Vec::new();
+        let _ = tokio::time::timeout(WAIT, extra.read_to_end(&mut raw))
+            .await
+            .unwrap();
+        raw
+    };
+    assert!(refused.await.is_empty());
+    // Closing a socket frees its place.
+    drop(sockets);
+    drop(idle);
+    let mut answered = None;
+    for _ in 0..100 {
+        let mut again = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let _ = again
+            .write_all(b"GET /api/me HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .await;
+        let mut raw = Vec::new();
+        let _ = tokio::time::timeout(WAIT, again.read_to_end(&mut raw)).await;
+        if !raw.is_empty() {
+            answered = Some(raw);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(answered.is_some(), "the places were never given back");
 }

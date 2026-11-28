@@ -1,7 +1,8 @@
 //! Counting: the clock the rest of the crate asks for the time, a window of recent events, a
-//! token bucket for commands, and the number of open sockets.
+//! token bucket for commands, and the number of open sockets and connections.
 
 use std::collections::{HashMap, VecDeque};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -159,6 +160,45 @@ impl Drop for Permit {
     }
 }
 
+/// How many connections each client address holds open, sockets included.
+#[derive(Debug, Default)]
+pub(crate) struct Peers(HashMap<IpAddr, usize>);
+
+pub(crate) const PER_PEER: usize = 64;
+
+/// Holds one connection of an address until it is dropped.
+pub(crate) struct PeerPermit {
+    peers: Arc<Mutex<Peers>>,
+    peer: IpAddr,
+}
+
+impl Peers {
+    pub fn acquire(peers: &Arc<Mutex<Peers>>, peer: IpAddr) -> Option<PeerPermit> {
+        let mut inner = peers.lock().unwrap_or_else(|e| e.into_inner());
+        let count = inner.0.entry(peer).or_insert(0);
+        if *count >= PER_PEER {
+            return None;
+        }
+        *count += 1;
+        Some(PeerPermit {
+            peers: peers.clone(),
+            peer,
+        })
+    }
+}
+
+impl Drop for PeerPermit {
+    fn drop(&mut self) {
+        let mut inner = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = inner.0.get_mut(&self.peer) {
+            *count -= 1;
+            if *count == 0 {
+                inner.0.remove(&self.peer);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +225,20 @@ mod tests {
         // A tenth of a second brings two tokens.
         let later = Duration::from_millis(100);
         assert!(bucket.take(later) && bucket.take(later) && !bucket.take(later));
+    }
+
+    #[test]
+    fn an_address_may_hold_only_so_many_connections_until_one_is_dropped() {
+        let peers = Arc::new(Mutex::new(Peers::default()));
+        let here: IpAddr = "10.0.0.1".parse().unwrap();
+        let held: Vec<_> = (0..PER_PEER)
+            .map(|_| Peers::acquire(&peers, here).expect("room"))
+            .collect();
+        assert!(Peers::acquire(&peers, here).is_none());
+        assert!(Peers::acquire(&peers, "10.0.0.2".parse().unwrap()).is_some());
+        drop(held);
+        assert!(Peers::acquire(&peers, here).is_some());
+        assert!(peers.lock().unwrap().0.len() <= 1);
     }
 
     #[test]
