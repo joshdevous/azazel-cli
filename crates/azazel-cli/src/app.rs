@@ -879,6 +879,9 @@ impl App {
                 redact_email: config.usage.redact_email,
             },
             auto_reset: config.usage.auto_reset,
+            // Resets: a background session spends no reset a person was not asked about, even
+            // while one is attached. The loop guard below asks a different question (is anyone
+            // attached when it refuses a call?), so it has its own flag.
             unattended: cli.background(),
             only: cli.provider.clone(),
             providers: presets::resolve(&config.providers).map_err(|e| anyhow!(e))?,
@@ -1021,6 +1024,8 @@ impl App {
                 web_searches: config.guards.max_web_per_turn,
                 spawns: config.guards.max_spawns_per_turn,
             },
+            // `cli.unattended` says who started the run; the guard also checks for an attached
+            // client when it refuses a call (`Attended`), so a person who joins is never stopped.
             stop: config.guards.stop_unattended && cli.unattended,
             runaway: config.guards.runaway,
             verify: config.verify.commands.clone(),

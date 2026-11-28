@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use azazel_agent::{Access, AgentInfo, ToolOutput};
+use azazel_agent::{AgentInfo, ToolOutput};
 use azazel_ai::Block;
 use azazel_core::runaway::Runaway;
 use azazel_core::{
-    Event, EventHandler, EventKind, ExtCtx, ExtError, Extension, Level, Outcome, Registrar, RegistryHandle,
-    StartSource, Ui,
+    Attended, Event, EventHandler, EventKind, ExtCtx, ExtError, Extension, Level, Outcome, PermissionState,
+    Registrar, StartSource, Ui,
 };
 use serde_json::Value;
 
@@ -317,14 +317,11 @@ pub fn is_check(command: &str, verify: &[String]) -> bool {
         })
 }
 
-/// Whether the call changes something: its tool's access for this input is not a read. A tool
-/// that is not found counts as a read.
-fn writes(ctx: &ExtCtx, agent: &AgentInfo, tool: &str, input: &Value) -> bool {
+/// Where `agent` works: its own directory when it has one (a worktree), else the session's.
+fn cwd_of(ctx: &ExtCtx, agent: &AgentInfo) -> PathBuf {
     ctx.services
-        .get::<RegistryHandle>()
-        .and_then(|handle| handle.0.upgrade())
-        .and_then(|registry| registry.tools.get(agent, tool))
-        .is_some_and(|tool| !matches!(tool.access(input), Access::Read))
+        .get::<PermissionState>()
+        .map_or_else(|| ctx.cwd.clone(), |permissions| permissions.cwd_of(agent))
 }
 
 /// Whether a result is a failure: the call returned an error, or it was a `shell` or `eval`
@@ -408,11 +405,15 @@ struct Prompt {
     calls: HashMap<(String, String), (String, u64)>,
     /// The files changed since a check last ran, in the order they were first changed.
     unverified: Vec<PathBuf>,
-    /// What each agent has called this prompt, for the loop guard: by agent id.
-    loops: HashMap<String, LoopGuard>,
+    /// What each agent has called this prompt, for the loop guard: by agent id, with the
+    /// directory the agent works in.
+    loops: HashMap<String, (PathBuf, LoopGuard)>,
     /// The calls the loop guard let through and has not seen end: `(agent id, call id)`.
     running: HashMap<(String, String), Running>,
-    /// Agents the loop guard refused a call, and why; an unattended run ends at their next turn.
+    /// How often the loop guard refused an agent a call where nobody was attached to see it. An
+    /// unattended run gives the model one more turn after the first.
+    refused: HashMap<String, u32>,
+    /// Agents the loop guard refused twice, and why; an unattended run ends at their next turn.
     tripped: HashMap<String, String>,
     /// The lead has been sent back by the done-check.
     asked: bool,
@@ -460,7 +461,7 @@ impl Guards {
         input: &Value,
         ctx: &ExtCtx,
     ) -> Outcome {
-        let kind = Kind::of(tool, writes(ctx, agent, tool, input));
+        let kind = Kind::of(tool);
         // The same command is the same call, however it is spaced and whatever shapes its output.
         // What changes what runs (the directory, the time allowed, running it in the background)
         // is part of the call; only the description is not.
@@ -474,19 +475,31 @@ impl Guards {
             }
         }
         let mut prompt = locked(&self.prompt);
-        let guard = prompt
+        let (_, guard) = prompt
             .loops
             .entry(agent.id.clone())
-            .or_insert_with(|| LoopGuard::new(self.limits));
+            .or_insert_with(|| (cwd_of(ctx, agent), LoopGuard::new(self.limits)));
         let warning = match guard.before(tool, kind, &input) {
             Verdict::Go => None,
             Verdict::Warn(warning) => Some(warning),
-            Verdict::Block(reason) => {
-                if self.stop {
-                    prompt
-                        .tripped
-                        .entry(agent.id.clone())
-                        .or_insert_with(|| reason.clone());
+            Verdict::Block(mut reason) => {
+                // Decided now, not when the run started: a session a schedule started is a
+                // person's as soon as one is attached to it.
+                let attended = ctx
+                    .services
+                    .get::<Attended>()
+                    .is_some_and(|attended| attended.count() > 0);
+                if self.stop && !attended {
+                    let refused = prompt.refused.entry(agent.id.clone()).or_insert(0);
+                    *refused += 1;
+                    if *refused == 1 {
+                        reason.push_str(" Nobody is watching this run: the next refusal ends it.");
+                    } else {
+                        prompt
+                            .tripped
+                            .entry(agent.id.clone())
+                            .or_insert_with(|| reason.clone());
+                    }
                 }
                 return Outcome::Block { reason };
             }
@@ -511,7 +524,7 @@ impl Guards {
         let note = prompt
             .loops
             .get_mut(agent)
-            .and_then(|guard| guard.after(tool, running.kind, &running.input, failed, &result));
+            .and_then(|(_, guard)| guard.after(tool, running.kind, &running.input, failed, &result));
         for text in running.warning.into_iter().chain(note) {
             output.content.push(Block::text(text));
         }
@@ -619,11 +632,15 @@ impl EventHandler for Guards {
                     };
                 }
             }
-            Event::FileChanged { path, .. } => {
+            Event::FileChanged { agent, path, .. } => {
                 let mut prompt = locked(&self.prompt);
-                // Another agent's edit is progress for every agent: what failed before may work
-                // now, whoever made the change.
-                prompt.loops.values_mut().for_each(LoopGuard::progress);
+                // An edit is progress for the agents that work in the same directory: what
+                // failed before may work now, whoever made the change. An agent in a worktree of
+                // its own changes nothing for the others.
+                let dir = cwd_of(ctx, agent);
+                for (_, guard) in prompt.loops.values_mut().filter(|(cwd, _)| *cwd == dir) {
+                    guard.progress();
+                }
                 if !is_prose(path) {
                     self.verified.edited();
                     if !prompt.unverified.contains(path) {

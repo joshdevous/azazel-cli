@@ -710,6 +710,18 @@ fn without_mode(args: &[String]) -> Vec<String> {
     kept
 }
 
+/// The options a run started by a trigger always has, after the schedule's own: its mode, no
+/// pushing and no one watching. The schedule's options may carry `--never-push` already, and a
+/// flag given twice is an error that keeps the host from starting.
+fn run_flags(mode: PermissionMode, schedule_args: &[String]) -> Vec<OsString> {
+    let mut flags = vec![OsString::from("--mode"), mode.as_str().into()];
+    if !schedule_args.iter().any(|arg| arg == "--never-push") {
+        flags.push("--never-push".into());
+    }
+    flags.push("--unattended".into());
+    flags
+}
+
 /// Makes the worktree, runs the prompt in a background session there, and posts what came of it.
 async fn run(scheduler: &Scheduler, schedule: &Schedule, item: &Item) -> Result<Done, String> {
     let slack = match &item.reply {
@@ -781,12 +793,7 @@ async fn work(
         .collect();
     args.extend(scheduler.home_args.iter().map(OsString::from));
     args.extend([OsString::from("--cwd"), created.cwd.clone().into()]);
-    args.extend([
-        "--mode".into(),
-        mode.as_str().into(),
-        "--never-push".into(),
-        "--unattended".into(),
-    ]);
+    args.extend(run_flags(mode, &schedule.args));
     args.extend([
         "--name".into(),
         format!("trigger {}: {}", schedule.id, item.place).into(),
@@ -886,6 +893,27 @@ mod tests {
             PermissionMode::Plan
         );
         assert_eq!(run_mode(PermissionMode::Bypass, &[]), PermissionMode::Auto);
+    }
+
+    #[test]
+    fn a_trigger_run_is_unattended_and_never_pushes_once_whatever_the_schedule_carries() {
+        // The command line is the schedule's options, then these.
+        let line = |args: &[&str]| -> Vec<String> {
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            args.iter()
+                .cloned()
+                .chain(
+                    run_flags(PermissionMode::Auto, &args)
+                        .into_iter()
+                        .map(|flag| flag.to_string_lossy().into_owned()),
+                )
+                .collect()
+        };
+        for carried in [&[][..], &["--never-push"][..]] {
+            let line = line(carried);
+            let count = |wanted: &str| line.iter().filter(|flag| *flag == wanted).count();
+            assert_eq!((count("--never-push"), count("--unattended")), (1, 1), "{line:?}");
+        }
     }
 
     #[test]

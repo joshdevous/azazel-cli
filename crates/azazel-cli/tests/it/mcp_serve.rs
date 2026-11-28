@@ -288,3 +288,15 @@ async fn a_permission_is_asked_of_the_client_that_can_ask_and_refused_otherwise(
     assert_eq!(sandbox.asked(), Vec::<String>::new());
     service.cancel().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_prompt_that_keeps_failing_the_same_call_is_stopped_because_nobody_reads_the_run() {
+    let read = |id: &str| json!({ "reply": { "tool_calls": [{ "id": id, "name": "read", "input": { "path": "missing.txt" } }] } });
+    let script = json!({ "lead": [read("c1"), read("c2"), read("c3"), read("c4"), read("c5"), { "reply": { "text": "unused" } }] });
+    let sandbox = Sandbox::new();
+    let service = sandbox.serve(&script, None).await;
+    let reply = call(&service, "azazel_prompt", json!({ "prompt": "read it" })).await;
+    assert_eq!(reply.is_error, Some(true), "{reply:?}");
+    assert!(texts(&reply)[0].contains("loop guard"), "{reply:?}");
+    service.cancel().await.unwrap();
+}

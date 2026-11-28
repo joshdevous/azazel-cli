@@ -28,7 +28,7 @@ pub fn builtin_command_names() -> Vec<&'static str> {
 }
 
 /// The tools a default build has that a new session with default settings does not offer.
-fn conditional_tools() -> Vec<(String, &'static str)> {
+pub fn conditional_tools() -> Vec<(String, &'static str)> {
     let mut tools = vec![(azazel_tools::ast_grep::NAME.to_string(), "ast-grep is installed")];
     tools.extend(
         azazel_team::goal::GOAL_TOOLS

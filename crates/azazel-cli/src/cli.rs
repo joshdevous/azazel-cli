@@ -1307,7 +1307,9 @@ impl Cli {
     /// another azazel that is to work the same way (`/bg`). The model, the thinking level and
     /// the permission mode are not among them: they change while a session runs, so whoever
     /// starts the other process says what they are now. An option added to [`Cli`] that
-    /// belongs here has to be added here.
+    /// belongs here has to be added here. `--unattended` is not: the process that starts a run
+    /// nobody watches (a schedule, a trigger) says so itself, and `/bg` from a run that was
+    /// unattended is a session a person may watch.
     #[cfg(feature = "detach")]
     pub fn carried(&self) -> Vec<std::ffi::OsString> {
         use std::ffi::OsString;
@@ -1376,7 +1378,6 @@ impl Cli {
             (self.coordinator, "--coordinator"),
             (self.trust, "--trust"),
             (self.never_push, "--never-push"),
-            (self.unattended, "--unattended"),
             (self.debug, "--debug"),
         ];
         args.extend(

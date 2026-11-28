@@ -25,7 +25,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use azazel_core::{Event, Level};
+use azazel_core::{Attended, Event, Level};
 use azazel_protocol::{
     Attached, Command, Frame, MessageRow, Queued, Replay, Request, Response, RunningTool, Snapshot, State,
     Streaming, UiRequest,
@@ -194,6 +194,8 @@ struct Host {
     pumps: HashMap<u64, tokio::task::JoinHandle<()>>,
     /// The connections that are clients of the session, and the process each said it is.
     attached: BTreeMap<u64, Option<u32>>,
+    /// `attached.len()` for the loop guard, which stops a run only while nobody is attached.
+    attended: Arc<Attended>,
     pending: Vec<Pending>,
     live: Live,
     /// Where in the log the lead's run in progress begins: at the input that started it.
@@ -276,6 +278,8 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
     let waiting = Arc::new(Waiting::default());
     let log_len = log.metadata().map(|meta| meta.len()).unwrap_or(0);
     let last_at = last_line_start(&running::log_file(&home, &id), log_len);
+    let attended = Arc::new(Attended::default());
+    app.registry.services.insert(attended.clone());
     let mut host = Host {
         attention: Attention::new(
             azazel_tui::term::Caps::detect(&|_| None),
@@ -294,6 +298,7 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
         browser: Browser::of(&app.registry.services),
         pumps: HashMap::new(),
         attached: BTreeMap::new(),
+        attended,
         pending: Vec::new(),
         live: Live::default(),
         run_start: None,
@@ -856,7 +861,9 @@ impl Host {
         if let Some(browser) = &self.browser {
             browser.leave(&browser::holder_of(conn));
         }
-        if self.attached.remove(&conn).is_some() && self.attached.is_empty() {
+        let was_attached = self.attached.remove(&conn).is_some();
+        self.attended.set(self.attached.len());
+        if was_attached && self.attached.is_empty() {
             self.seen = self.log_len;
             self.settle();
         }
@@ -1018,6 +1025,7 @@ impl Host {
     ) {
         let alone = self.attached.is_empty();
         self.attached.insert(conn, pid);
+        self.attended.set(self.attached.len());
         self.settle();
         self.drop_closed();
         // The frame a client resumes after must still be in the log, where `since` says, and the

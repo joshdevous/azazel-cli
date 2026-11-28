@@ -259,6 +259,18 @@ fn missing_file_steps() -> Value {
     ])
 }
 
+/// Five: a run nobody watches is given one more turn after the first refusal.
+fn missing_file_steps_to_the_end() -> Value {
+    json!([
+        read("c1", "missing.txt"),
+        read("c2", "missing.txt"),
+        read("c3", "missing.txt"),
+        read("c4", "missing.txt"),
+        read("c5", "missing.txt"),
+        text("unused"),
+    ])
+}
+
 #[test]
 fn the_fourth_identical_failing_call_is_refused_and_the_run_goes_on_when_nobody_is_stopped() {
     let sandbox = Sandbox::new();
@@ -298,16 +310,16 @@ fn the_fourth_identical_failing_call_is_refused_and_the_run_goes_on_when_nobody_
 #[test]
 fn a_print_run_whose_call_the_loop_guard_refused_ends_as_failed_without_asking_the_model_again() {
     let sandbox = Sandbox::new();
-    let output = sandbox.run(&missing_file_steps(), &[]);
+    let output = sandbox.run(&missing_file_steps_to_the_end(), &[]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert!(
         stderr(&output).contains("Stopped: loop guard:"),
         "{}",
         stderr(&output)
     );
-    // Four requests were answered; the one that would have followed the refusal was never sent,
-    // and the script still has two steps.
-    assert_eq!(sandbox.requests().len(), 4);
+    // The first refusal gives the model another turn, the second ends the run: five requests were
+    // answered, the one that would have followed was never sent, and the script has a step left.
+    assert_eq!(sandbox.requests().len(), 5);
 
     // The same run with `stop_unattended` off is not stopped (see the test above).
 }

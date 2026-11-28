@@ -9,9 +9,10 @@ use std::time::Duration;
 use azazel_agent::{AgentInfo, Services, Tool, ToolCtx, ToolOutput, UpdateSink};
 use azazel_ai::Block;
 use azazel_core::config::CheckReport;
+use azazel_core::config::Config;
 use azazel_core::process::Shell;
 use azazel_core::runaway::Runaway;
-use azazel_core::{Event, ExtCtx, Outcome, Registry, StartSource};
+use azazel_core::{Event, ExtCtx, LoadOptions, Outcome, Paths, PermissionState, Registry, StartSource};
 use azazel_tools::CoreToolsExt;
 use azazel_tools::check::ChecksExt;
 use azazel_tools::guards::{GuardsExt, Verification};
@@ -36,6 +37,19 @@ fn bench(guards: GuardsExt) -> Bench {
         cwd: root.clone(),
         session_id: "s".into(),
     });
+    // Where each agent works: the guards scope what an edit clears by it.
+    let paths = Paths::discover(&root, Some(&root.join("home").to_string_lossy()));
+    let loaded = Config::load(
+        &paths,
+        &LoadOptions {
+            trusted: true,
+            ..LoadOptions::default()
+        },
+    )
+    .unwrap();
+    registry
+        .services
+        .insert(Arc::new(PermissionState::new(&paths, &loaded).unwrap()));
     registry
         .load(&CoreToolsExt {
             shell: Shell::resolve(""),
@@ -108,6 +122,14 @@ impl Bench {
     async fn emit(&self, mut event: Event) -> (Event, Outcome) {
         let outcome = self.registry.bus.emit(&mut event).await;
         (event, outcome)
+    }
+
+    /// The permission state of the session, which knows where each agent works.
+    fn permissions(&self) -> Arc<PermissionState> {
+        self.registry
+            .services
+            .get::<PermissionState>()
+            .expect("a permission state")
     }
 
     async fn prompt(&self) {
@@ -661,9 +683,151 @@ async fn only_a_repeated_failure_or_a_cycle_ends_an_unattended_run_and_a_cap_doe
         bench.shell(&lead, &format!("f{n}"), "cargo test", 1).await;
     }
     let refused = run_call(&bench, &lead, "f3", "shell", shell_call("cargo test"), exited(1)).await;
+    assert!(refused.unwrap_err().contains("the next refusal ends it"));
+    // The model gets one more turn to change course.
+    assert_eq!(turn_starts(&bench, &lead).await, None);
+    let refused = run_call(&bench, &lead, "f4", "shell", shell_call("cargo test"), exited(1)).await;
     assert!(refused.is_err());
     let reason = turn_starts(&bench, &lead).await.expect("the run ends");
     assert!(reason.starts_with("Stopped: loop guard:"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_client_attached_to_the_session_is_never_stopped() {
+    let bench = bench(GuardsExt {
+        stop: true,
+        ..guards()
+    });
+    let attended = Arc::new(azazel_core::Attended::default());
+    bench.registry.services.insert(attended.clone());
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    for n in 0..3 {
+        bench.shell(&lead, &format!("f{n}"), "cargo test", 1).await;
+    }
+    // Somebody attaches to the session a schedule started: the refusals are theirs to judge.
+    attended.set(1);
+    for n in 3..6 {
+        let refused = run_call(
+            &bench,
+            &lead,
+            &format!("f{n}"),
+            "shell",
+            shell_call("cargo test"),
+            exited(1),
+        )
+        .await;
+        assert!(!refused.unwrap_err().contains("the next refusal"));
+        assert_eq!(turn_starts(&bench, &lead).await, None);
+    }
+    // They leave; the run is unattended again, from its next refusal.
+    attended.set(0);
+    for n in 6..8 {
+        run_call(
+            &bench,
+            &lead,
+            &format!("f{n}"),
+            "shell",
+            shell_call("cargo test"),
+            exited(1),
+        )
+        .await
+        .unwrap_err();
+    }
+    assert!(turn_starts(&bench, &lead).await.is_some());
+}
+
+#[tokio::test]
+async fn a_shell_poll_that_fails_with_new_output_each_time_is_not_stuck() {
+    let bench = bench(GuardsExt {
+        stop: true,
+        ..guards()
+    });
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    for n in 0..12 {
+        let output = ToolOutput {
+            content: vec![Block::text(format!("not up yet, {n}s"))],
+            is_error: false,
+            details: Some(json!({ "exit_code": 22 })),
+        };
+        run_call(
+            &bench,
+            &lead,
+            &format!("p{n}"),
+            "shell",
+            shell_call("curl -sf localhost:8080/health"),
+            output,
+        )
+        .await
+        .unwrap();
+        assert_eq!(turn_starts(&bench, &lead).await, None);
+    }
+}
+
+#[tokio::test]
+async fn a_successful_shell_call_does_not_hide_a_failing_one_that_repeats() {
+    let bench = bench(guards());
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    for n in 0..3 {
+        bench.shell(&lead, &format!("t{n}"), "cargo test", 1).await;
+        bench.shell(&lead, &format!("s{n}"), "git status", 0).await;
+    }
+    let refused = run_call(&bench, &lead, "t3", "shell", shell_call("cargo test"), exited(1)).await;
+    assert!(refused.unwrap_err().contains("loop guard"));
+}
+
+#[tokio::test]
+async fn edits_that_undo_each_other_are_caught_as_a_cycle() {
+    let bench = bench(guards());
+    let lead = agent("lead", 0);
+    bench.prompt().await;
+    let edit = |new: &str| json!({ "path": "a.txt", "old": "x", "new": new });
+    let mut warned = false;
+    for round in 0..3 {
+        for (n, new) in ["A", "B"].into_iter().enumerate() {
+            let told = run_call(
+                &bench,
+                &lead,
+                &format!("e{round}{n}"),
+                "edit",
+                edit(new),
+                ToolOutput::text("edited"),
+            )
+            .await
+            .unwrap();
+            warned |= told.contains("[loop]");
+            bench.changed(&lead, "a.txt").await;
+        }
+    }
+    assert!(warned);
+}
+
+#[tokio::test]
+async fn an_edit_resets_the_agents_in_its_directory_and_not_those_in_another_worktree() {
+    let bench = bench(guards());
+    let (lead, same_dir, in_tree) = (agent("lead", 0), agent("coder-1", 1), agent("coder-2", 1));
+    let permissions = bench.permissions();
+    permissions.set_agent_cwd("coder-2", bench.path("tree"));
+    bench.prompt().await;
+    for n in 0..3 {
+        bench.shell(&lead, &format!("f{n}"), "cargo test", 1).await;
+    }
+    let refused = run_call(&bench, &lead, "f3", "shell", shell_call("cargo test"), exited(1)).await;
+    assert!(refused.is_err());
+    // An agent in a worktree of its own: the lead's test is no nearer to passing.
+    bench.changed(&in_tree, "tree/a.rs").await;
+    let refused = run_call(&bench, &lead, "f4", "shell", shell_call("cargo test"), exited(1)).await;
+    assert!(refused.is_err());
+    // One in the same directory may have fixed it.
+    bench.changed(&same_dir, "src/fix.rs").await;
+    let run = run_call(&bench, &lead, "f5", "shell", shell_call("cargo test"), exited(1)).await;
+    assert_eq!(
+        run.unwrap(),
+        "out
+exit code: 1"
+    );
 }
 
 #[tokio::test]

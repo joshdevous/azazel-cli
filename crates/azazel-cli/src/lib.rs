@@ -719,7 +719,12 @@ async fn run(cli: Cli, extensions: Vec<Box<dyn Extension>>) -> u8 {
             idle: Duration::from_secs(*idle_secs),
             prompt: (!prompt.trim().is_empty()).then_some(prompt),
             request_id: request_id.clone(),
-            carried: host_carried(&cli),
+            // Kept for a process that takes the session over (`azazel attach` on one that died);
+            // whether the run is watched is decided when the loop guard refuses a call.
+            carried: host_carried(&cli)
+                .into_iter()
+                .chain(cli.unattended.then(|| "--unattended".to_string()))
+                .collect(),
         };
         return host::run(Arc::new(app), active, options).await;
     }

@@ -63,6 +63,6 @@ pub use toolcall::{Luau, LuauEngine, ToolCaller};
 pub use tracker::{FileTracker, Freshness};
 pub use trust::TrustStore;
 pub use ui::{
-    ApprovalDecision, ApprovalRequest, AskKind, Excerpt, Headless, PlanDecision, Post, Question,
+    ApprovalDecision, ApprovalRequest, AskKind, Attended, Excerpt, Headless, PlanDecision, Post, Question,
     ShortcutHandler, Ui, UiBridge, UiError, UiExtras,
 };

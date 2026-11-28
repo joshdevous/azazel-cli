@@ -181,6 +181,22 @@ pub trait UiBridge: Send + Sync {
     }
 }
 
+/// How many clients are attached to the session: a background session registers it and keeps it
+/// current. Without it, a session has no client to count, and whoever reads it decides from its
+/// own settings.
+#[derive(Default)]
+pub struct Attended(std::sync::atomic::AtomicUsize);
+
+impl Attended {
+    pub fn count(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn set(&self, clients: usize) {
+        self.0.store(clients, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// The service under which the active bridge is registered.
 pub struct Ui(pub Arc<dyn UiBridge>);
 

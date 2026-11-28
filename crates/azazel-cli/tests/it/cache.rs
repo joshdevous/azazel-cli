@@ -236,18 +236,13 @@ fn what_changes_between_requests_follows_the_conversation_and_the_system_prompt_
 /// which tools are offered, in order. A part or a tool that is added or dropped changes the
 /// snapshot on purpose, so that the cost of the change gets reviewed. Neither the wording nor the
 /// sizes are held: those differ with the machine (the shell and the OS are named in the
-/// descriptions), and a tool that is there only when a program is installed (`ast_grep`) is left
+/// descriptions), and a tool that is there only under a condition (`inventory::conditional_tools`) is left
 /// out for the same reason.
 #[test]
 fn system_prompt_and_tools_are_stable() {
     let script = json!({ "lead": [reply("one", json!({})), reply("two", json!({}))] });
     let mut client = Client::start(&script, &[], |project| {
-        std::fs::write(
-            project.join("AGENTS.md"),
-            "Keep it short.
-",
-        )
-        .unwrap();
+        std::fs::write(project.join("AGENTS.md"), "Keep it short.\n").unwrap();
     });
     client.prompt("first");
     client.prompt("second");
@@ -260,29 +255,21 @@ fn system_prompt_and_tools_are_stable() {
     );
     assert_eq!(requests[0]["tools"].to_string(), requests[1]["tools"].to_string());
 
-    let mut shown = String::from(
-        "# system prompt parts
-",
-    );
+    let mut shown = String::from("# system prompt parts\n");
     for (name, _) in parts(&requests[0]["system"]) {
-        shown.push_str(&format!(
-            "{name}
-"
-        ));
+        shown.push_str(&format!("{name}\n"));
     }
-    shown.push_str(
-        "
-# tools
-",
-    );
+    shown.push_str("\n# tools\n");
+    // A tool that is there only under a condition (ast-grep installed, a goal open, an MCP
+    // server configured) depends on the machine, not on the prompt.
+    let conditional: Vec<String> = azazel_cli::inventory::conditional_tools()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
     for tool in requests[0]["tools"].as_array().unwrap() {
         let name = tool["name"].as_str().unwrap();
-        // Offered only when ast-grep is installed on the machine.
-        if name != azazel_tools::ast_grep::NAME {
-            shown.push_str(&format!(
-                "{name}
-"
-            ));
+        if !conditional.iter().any(|hidden| hidden == name) {
+            shown.push_str(&format!("{name}\n"));
         }
     }
     insta::assert_snapshot!(shown);

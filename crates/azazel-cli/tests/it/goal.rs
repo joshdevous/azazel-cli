@@ -294,6 +294,24 @@ fn a_lead_that_keeps_stopping_short_is_nudged_and_then_the_goal_is_paused() {
 }
 
 #[test]
+fn a_goal_is_run_for_nobody_to_watch_so_a_loop_stops_it() {
+    let sandbox = Sandbox::new();
+    let read = |id: &str| json!({ "reply": { "tool_calls": [{ "id": id, "name": "read", "input": { "path": "missing.txt" } }] } });
+    let script = sandbox.script(json!([
+        read("c1"),
+        read("c2"),
+        read("c3"),
+        read("c4"),
+        read("c5"),
+        { "reply": { "text": "unused" } }
+    ]));
+    let output = sandbox.goal(&script, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("loop guard"), "{stderr}");
+    assert_ne!(output.status.code(), Some(0), "{stderr}");
+}
+
+#[test]
 fn a_lead_that_says_it_is_blocked_pauses_the_goal_without_being_nudged() {
     let sandbox = Sandbox::new();
     let script = sandbox.script(json!([

@@ -625,6 +625,60 @@ fn a_ci_run_that_fails_while_a_session_is_open_runs_its_trigger() {
 }
 
 #[test]
+fn a_schedule_the_agent_added_in_a_print_run_fires_and_its_host_starts() {
+    let add = json!({ "action": "add", "when": "every 2h", "prompt": "look for new issues" });
+    let sandbox = Sandbox::new(&json!({ "lead": [
+        { "reply": { "tool_calls": [{ "id": "c1", "name": "schedule", "input": add }] } },
+        said("Scheduled."),
+    ] }));
+    let output = sandbox.run(&[
+        "--set",
+        "schedule.register=false",
+        "--mode",
+        "auto",
+        "-p",
+        "keep an eye on the issues",
+    ]);
+    assert!(output.status.success(), "{:?}", text(&output));
+    let rows = sandbox.schedules();
+    let id = rows[0]["id"].as_str().unwrap().to_string();
+    // The flags of a run nobody watches are the firing's to add, once: a second one is an error
+    // that stops the host from starting.
+    let args: Vec<&str> = rows[0]["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(!args.contains(&"--unattended"), "{args:?}");
+    let host = sandbox.ok(&["schedule", "run", &id]).trim().to_string();
+    sandbox.wait_for_state(&host, "idle");
+    // The firing marked the run as one nobody watches, once, and the entry keeps it for a
+    // process that takes the session over.
+    let entry: Value = serde_json::from_str(
+        &std::fs::read_to_string(sandbox.path("home/run").join(format!("{host}.json"))).unwrap(),
+    )
+    .unwrap();
+    let kept: Vec<&str> = entry["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(
+        kept.iter().filter(|arg| **arg == "--unattended").count(),
+        1,
+        "{kept:?}"
+    );
+    // The host started and ran the schedule's prompt (the script starts over in its process).
+    assert!(
+        sandbox.ok(&["logs", &host]).contains("look for new issues"),
+        "{}",
+        sandbox.ok(&["logs", &host])
+    );
+}
+
+#[test]
 fn the_agent_schedules_with_permission_only() {
     let add = json!({ "action": "add", "when": "every 2h", "prompt": "look for new issues" });
     let sandbox = Sandbox::new(&json!({ "lead": [

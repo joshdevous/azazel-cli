@@ -12,6 +12,9 @@ use serde_json::Value;
 const HISTORY: usize = 64;
 /// The longest cycle that is looked for: `A B C D A B C D …`.
 const MAX_PERIOD: usize = 4;
+/// A cycle whose results differ every round (a timestamp, a counter) is refused all the same
+/// after this many times the rounds that warn.
+const BACKSTOP: usize = 4;
 
 /// The thresholds. Each is a number of calls; 0 turns its rule off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,20 +37,14 @@ pub struct LoopLimits {
 pub enum Kind {
     Web,
     Spawn,
-    /// The call changes something (its tool's access is not `Read`): when it succeeds, real
-    /// progress was made and the failures before it are history.
-    Write,
     Other,
 }
 
 impl Kind {
-    /// The kind of a call of `tool`; `writes` is whether the tool's access for this input is not
-    /// a read.
-    pub fn of(tool: &str, writes: bool) -> Kind {
+    pub fn of(tool: &str) -> Kind {
         match tool {
             "web_search" | "web_fetch" | "web_grep" => Kind::Web,
             "task" => Kind::Spawn,
-            _ if writes => Kind::Write,
             _ => Kind::Other,
         }
     }
@@ -93,8 +90,10 @@ pub struct LoopGuard {
     limits: LoopLimits,
     /// The calls made, newest last.
     history: VecDeque<Entry>,
-    /// How often each call has failed since it last succeeded.
-    failures: HashMap<Key, u32>,
+    /// How often each call has failed with the same result since it last succeeded, and a hash
+    /// of the result of its last failure. A failure that says something new (a poll that waits
+    /// for a service) is progress, not being stuck.
+    failures: HashMap<Key, (u32, u64)>,
     /// The tool that failed last and how many times in a row it has.
     streak: Option<(String, u32)>,
     web: u32,
@@ -163,7 +162,7 @@ impl LoopGuard {
             && self
                 .failures
                 .get(&key)
-                .is_some_and(|failed| *failed >= limits.same_call)
+                .is_some_and(|(failed, _)| *failed >= limits.same_call)
         {
             return Verdict::Block(format!(
                 "loop guard: this exact `{tool}` call has already failed {} times with no success in between, so it was not \
@@ -175,7 +174,7 @@ impl LoopGuard {
         match kind {
             Kind::Web if limits.web_searches > 0 && self.web >= limits.web_searches => {
                 return Verdict::Cap(format!(
-                    "loop guard: {} web calls were made in this prompt, the most `guards.max_web_per_turn` allows.  Work with what was found, or ask the user to go on.",
+                    "loop guard: {} web calls were made in this prompt, the most `guards.max_web_per_turn` allows. Work with what was found, or ask the user to go on.",
                     self.web
                 ));
             }
@@ -183,7 +182,7 @@ impl LoopGuard {
                 if limits.spawns > 0 && self.spawns.saturating_add(started(input)) > limits.spawns =>
             {
                 return Verdict::Cap(format!(
-                    "loop guard: {} sub-agents were started in this prompt and this call would start {} more;  `guards.max_spawns_per_turn` allows {}. Finish with the agents that exist, or ask the user  to go on.",
+                    "loop guard: {} sub-agents were started in this prompt and this call would start {} more; `guards.max_spawns_per_turn` allows {}. Finish with the agents that exist, or ask the user to go on.",
                     self.spawns,
                     started(input),
                     limits.spawns
@@ -199,16 +198,15 @@ impl LoopGuard {
             self.history.pop_back();
             return verdict;
         }
-        while self.history.len() > HISTORY.max(MAX_PERIOD * 2 * limits.cycle as usize) {
+        while self.history.len() > HISTORY.max(MAX_PERIOD * BACKSTOP * limits.cycle as usize) {
             self.history.pop_front();
         }
         verdict
     }
 
-    /// Real progress was made, by any agent: what failed before may work now, and what went round
-    /// is not going round any more.
+    /// A file was changed in this agent's directory: what failed before may work now. The cycle
+    /// history stays, so that edits that undo each other are still a cycle.
     pub fn progress(&mut self) {
-        self.history.clear();
         self.failures.clear();
         self.streak = None;
     }
@@ -245,16 +243,16 @@ impl LoopGuard {
         if !failed {
             self.failures.remove(&key);
             self.streak = None;
-            if kind == Kind::Write {
-                self.progress();
-            }
             return None;
         }
         let mut notes = Vec::new();
-        let count = self.failures.entry(key).or_insert(0);
-        *count += 1;
+        let seen = hash_text(result);
+        let (count, last) = self.failures.entry(key).or_insert((0, seen));
+        *count = if *last == seen { *count + 1 } else { 1 };
+        *last = seen;
+        let count = *count;
         let limits = self.limits;
-        if limits.same_call > 0 && *count == limits.same_call {
+        if limits.same_call > 0 && count == limits.same_call {
             notes.push(format!(
                 "[stuck] this call has failed {count} times in this turn with no success in between. Running it again will \
  fail the same way: form a new hypothesis about the cause and test that before trying \
@@ -281,7 +279,7 @@ impl LoopGuard {
     }
 
     /// Whether the newest calls go round a cycle: a warning when it has gone round `cycle` times,
-    /// a refusal at twice as many. A call made over and over is not a cycle; the failure rules
+    /// a refusal at twice as many, or at four times as many when the results differ every round. A call made over and over is not a cycle; the failure rules
     /// cover it, and a read that succeeds every time is harmless.
     fn cycle(&self) -> Verdict {
         let rounds = self.limits.cycle as usize;
@@ -307,7 +305,14 @@ impl LoopGuard {
             if distinct.len() < 2 {
                 continue;
             }
-            if length >= period * rounds * 2 {
+            // The same calls with other results each round (a timestamp, a counter) are a cycle
+            // all the same, once it has gone round often enough.
+            let mut by_key = period;
+            while by_key <= last && calls[last - by_key].key == calls[last - by_key + period].key {
+                by_key += 1;
+            }
+            if length >= period * rounds * 2 || by_key >= period * rounds * BACKSTOP {
+                let length = length.max(by_key);
                 return Verdict::Block(format!(
                     "loop guard: the last {length} calls went round the same {period} calls over and over without changing anything, so this one was not run. Do something different, or tell the user what is blocking you."
                 ));
@@ -401,7 +406,7 @@ mod tests {
         let mut guard = LoopGuard::new(limits());
         let mut notes = Vec::new();
         for n in 0..5 {
-            let (verdict, note) = call(&mut guard, "edit", Kind::Write, &json!({ "n": n }), true);
+            let (verdict, note) = call(&mut guard, "edit", Kind::Other, &json!({ "n": n }), true);
             assert_eq!(verdict, Verdict::Go);
             notes.push(note);
         }
@@ -468,39 +473,105 @@ mod tests {
     }
 
     #[test]
-    fn a_cycle_broken_by_a_write_starts_again() {
-        let mut guard = LoopGuard::new(limits());
-        for _ in 0..2 {
-            round(&mut guard, ["a", "b"]);
-        }
-        call(&mut guard, "edit", Kind::Write, &json!({ "path": "a" }), false);
-        let verdicts = round(&mut guard, ["a", "b"]);
-        assert_eq!(verdicts, [Verdict::Go, Verdict::Go]);
-        // Without the write the third round would have been the warning.
-        assert_eq!(round(&mut guard, ["a", "b"]), [Verdict::Go, Verdict::Go]);
-    }
-
-    #[test]
-    fn a_write_clears_the_failures_but_not_the_caps() {
+    fn a_file_change_clears_the_failures_but_not_the_caps_or_the_cycle() {
         let mut guard = LoopGuard::new(LoopLimits {
             web_searches: 2,
             ..limits()
         });
         let input = json!({ "command": "make" });
         for _ in 0..3 {
-            call(&mut guard, "shell", Kind::Write, &input, true);
+            call(&mut guard, "shell", Kind::Other, &input, true);
         }
         assert!(matches!(
-            guard.before("shell", Kind::Write, &input),
+            guard.before("shell", Kind::Other, &input),
             Verdict::Block(_)
         ));
         call(&mut guard, "web_search", Kind::Web, &json!({ "q": 1 }), false);
-        call(&mut guard, "edit", Kind::Write, &json!({ "path": "a" }), false);
-        assert_eq!(guard.before("shell", Kind::Write, &input), Verdict::Go);
+        guard.progress();
+        assert_eq!(guard.before("shell", Kind::Other, &input), Verdict::Go);
         call(&mut guard, "web_search", Kind::Web, &json!({ "q": 2 }), false);
         assert!(matches!(
             guard.before("web_fetch", Kind::Web, &json!({ "url": "x" })),
             Verdict::Cap(reason) if reason.contains("max_web_per_turn")
+        ));
+    }
+
+    #[test]
+    fn a_successful_call_that_may_change_things_is_not_progress() {
+        // test-fail / git status / test-fail: the status ends well and clears nothing.
+        let mut guard = LoopGuard::new(limits());
+        let (test, status) = (
+            json!({ "command": "make test" }),
+            json!({ "command": "git status" }),
+        );
+        for _ in 0..2 {
+            call(&mut guard, "shell", Kind::Other, &test, true);
+            call(&mut guard, "shell", Kind::Other, &status, false);
+        }
+        let (_, note) = call(&mut guard, "shell", Kind::Other, &test, true);
+        assert!(note.unwrap().contains("[stuck]"));
+        call(&mut guard, "shell", Kind::Other, &status, false);
+        assert!(matches!(
+            guard.before("shell", Kind::Other, &test),
+            Verdict::Block(_)
+        ));
+    }
+
+    #[test]
+    fn edits_that_undo_each_other_are_a_cycle_whatever_the_file_changes_say() {
+        let mut guard = LoopGuard::new(limits());
+        let (a, b) = (
+            json!({ "path": "f", "new": "A" }),
+            json!({ "path": "f", "new": "B" }),
+        );
+        let mut warned = false;
+        for _ in 0..3 {
+            for input in [&a, &b] {
+                warned |= matches!(guard.before("edit", Kind::Other, input), Verdict::Warn(_));
+                guard.after("edit", Kind::Other, input, false, "edited");
+                // The change itself is progress for the failures, not for the cycle.
+                guard.progress();
+            }
+        }
+        assert!(warned);
+    }
+
+    #[test]
+    fn a_cycle_whose_results_change_every_round_is_refused_in_the_end() {
+        let mut guard = LoopGuard::new(limits());
+        let (a, b) = (json!({ "path": "a" }), json!({ "path": "b" }));
+        let mut refused_at = None;
+        for n in 0..20 {
+            for input in [&a, &b] {
+                if matches!(guard.before("read", Kind::Other, input), Verdict::Block(_)) {
+                    refused_at.get_or_insert(n);
+                    continue;
+                }
+                guard.after("read", Kind::Other, input, false, &format!("time {n}"));
+            }
+        }
+        // Four times the three rounds that warn: the twelfth round is refused, not the sixth.
+        assert_eq!(refused_at, Some(11));
+    }
+
+    #[test]
+    fn a_failure_that_says_something_new_each_time_is_not_the_same_failure() {
+        let mut guard = LoopGuard::new(limits());
+        let poll = json!({ "command": "curl -sf localhost/health" });
+        for n in 0..10 {
+            let verdict = guard.before("shell", Kind::Other, &poll);
+            assert_eq!(verdict, Verdict::Go, "poll {n}");
+            guard.after("shell", Kind::Other, &poll, true, &format!("waited {n}s"));
+        }
+        // The same failure over and over still is.
+        let mut guard = LoopGuard::new(limits());
+        for _ in 0..3 {
+            guard.before("shell", Kind::Other, &poll);
+            guard.after("shell", Kind::Other, &poll, true, "refused");
+        }
+        assert!(matches!(
+            guard.before("shell", Kind::Other, &poll),
+            Verdict::Block(_)
         ));
     }
 
@@ -605,18 +676,18 @@ mod tests {
     }
 
     #[test]
-    fn progress_forgets_failures_and_the_cycle() {
+    fn progress_forgets_failures() {
         let mut guard = LoopGuard::new(limits());
         let input = json!({ "command": "make" });
         for _ in 0..3 {
-            call(&mut guard, "shell", Kind::Write, &input, true);
+            call(&mut guard, "shell", Kind::Other, &input, true);
         }
         assert!(matches!(
-            guard.before("shell", Kind::Write, &input),
+            guard.before("shell", Kind::Other, &input),
             Verdict::Block(_)
         ));
         guard.progress();
-        assert_eq!(guard.before("shell", Kind::Write, &input), Verdict::Go);
+        assert_eq!(guard.before("shell", Kind::Other, &input), Verdict::Go);
     }
 
     #[test]
