@@ -105,15 +105,15 @@ impl SkillWriteTool {
         Ok(skill)
     }
 
-    fn create(&self, input: &Input, ctx: &ToolCtx) -> Result<(String, PathBuf), String> {
-        let name = input.name.trim();
-        if !valid_name(name) {
+    async fn create(&self, input: &Input, ctx: &ToolCtx) -> Result<(String, PathBuf), String> {
+        let name = input.name.trim().to_string();
+        if !valid_name(&name) {
             return Err(format!(
                 "`{name}` is not a skill name: use lowercase words joined by hyphens, at most {} characters",
                 skills::MAX_NAME_CHARS
             ));
         }
-        if self.registry.get(name).is_some() || self.root.path.join(name).exists() {
+        if self.registry.get(&name).is_some() || self.root.path.join(&name).exists() {
             return Err(format!(
                 "a skill named `{name}` exists already; patch it or pick another name"
             ));
@@ -123,19 +123,35 @@ impl SkillWriteTool {
         if description.is_empty() || body.trim().is_empty() {
             return Err("`create` needs a `description` and a `body`".to_string());
         }
-        let file = self.file(name);
-        let text = skills::render_skill(name, description, body)?;
+        let file = self.file(&name);
+        let text = skills::render_skill(&name, description, body)?;
         parse_skill(&file, &text, SkillSource::Project)?;
-        // The file first: until the entry follows, the skill counts as the user's and is locked.
-        write_atomic(&file, text.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
-        let recorded = SkillState::update(&self.state_path(), &self.lock, |state| {
-            state.set_created(name, CreatedBy::Agent, skill_state::now());
-            state.seal(name, &text);
-        });
-        if let Err(e) = recorded {
-            let _ = std::fs::remove_dir_all(self.root.path.join(name));
-            return Err(e.to_string());
-        }
+        // Waiting for the state lock sleeps, so the work runs off the async workers.
+        let (state, lock, dir) = (self.state_path(), self.lock.clone(), self.root.path.join(&name));
+        let job = {
+            let (file, text, name) = (file.clone(), text.clone(), name.clone());
+            move || {
+                // The file and its entry change under one lock: nobody sees one without the other,
+                // and a state file that cannot be written leaves no skill behind.
+                let made = SkillState::update(&state, &lock, |state| {
+                    write_atomic(&file, text.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+                    state.set_created(&name, CreatedBy::Agent, skill_state::now());
+                    state.seal(&name, &text);
+                    Ok::<(), String>(())
+                });
+                match made {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(why)) => Err(why),
+                    Err(e) => Err(e.to_string()),
+                }
+                .inspect_err(|_| {
+                    let _ = std::fs::remove_dir_all(&dir);
+                })
+            }
+        };
+        tokio::task::spawn_blocking(job)
+            .await
+            .map_err(|e| e.to_string())??;
         self.tracker.record_write(&ctx.agent_id, &file, text.as_bytes());
         self.registry.refresh();
         Ok((
@@ -148,8 +164,8 @@ impl SkillWriteTool {
     }
 
     async fn patch(&self, input: &Input, ctx: &ToolCtx) -> Result<(String, PathBuf), String> {
-        let name = input.name.trim();
-        let skill = self.unlocked(name)?;
+        let name = input.name.trim().to_string();
+        let skill = self.unlocked(&name)?;
         let (Some(old), Some(new)) = (input.old.as_deref(), input.new.as_deref()) else {
             return Err("`patch` needs `old` and `new`".to_string());
         };
@@ -186,17 +202,40 @@ impl SkillWriteTool {
         if valid.name != name {
             return Err("a patch must not rename the skill".to_string());
         }
-        // The seal moves first: a file that does not match its seal is no longer the agent's. If the
-        // write fails, the old seal goes back.
-        let reseal = |text: &str| {
-            SkillState::update(&self.state_path(), &self.lock, |state| state.seal(name, text))
-                .map_err(|e| e.to_string())
+        // The file and its seal change under one lock, after the lock rules are checked again on
+        // the state as it is now: a pin or a change by hand since `unlocked` is honoured.
+        let (state, lock, source) = (self.state_path(), self.lock.clone(), skill.source.clone());
+        let job = {
+            let (file, text, patched, name) = (file.clone(), text.clone(), patched.clone(), name.clone());
+            move || {
+                let done = SkillState::update(&state, &lock, |state| {
+                    if let Some(why) = state.lock(&name, &source) {
+                        return Err(format!(
+                            "skill `{name}` is locked: {why}. Ask the user to change it."
+                        ));
+                    }
+                    if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+                        return Err(format!("skill `{name}` changed since you read it; read it again"));
+                    }
+                    write_atomic(&file, patched.as_bytes())
+                        .map_err(|e| format!("{}: {e}", file.display()))?;
+                    state.seal(&name, &patched);
+                    Ok(())
+                });
+                match done {
+                    Ok(done) => done,
+                    Err(e) => {
+                        // The state could not be saved: the old file goes back so that it still
+                        // matches the old seal.
+                        let _ = write_atomic(&file, text.as_bytes());
+                        Err(e.to_string())
+                    }
+                }
+            }
         };
-        reseal(&patched)?;
-        if let Err(e) = write_atomic(&file, patched.as_bytes()) {
-            reseal(&text)?;
-            return Err(format!("{}: {e}", file.display()));
-        }
+        tokio::task::spawn_blocking(job)
+            .await
+            .map_err(|e| e.to_string())??;
         self.tracker
             .record_write(&ctx.agent_id, &file, patched.as_bytes());
         self.registry.refresh();
@@ -206,11 +245,17 @@ impl SkillWriteTool {
         ))
     }
 
-    fn archive(&self, input: &Input) -> Result<String, String> {
-        let name = input.name.trim();
-        self.unlocked(name)?;
-        let moved = skill_state::archive(&self.root, &self.lock, name, skill_state::now())
-            .map_err(|e| e.to_string())?;
+    async fn archive(&self, input: &Input) -> Result<String, String> {
+        let name = input.name.trim().to_string();
+        self.unlocked(&name)?;
+        let (root, lock) = (self.root.clone(), self.lock.clone());
+        let moved = {
+            let name = name.clone();
+            tokio::task::spawn_blocking(move || skill_state::archive(&root, &lock, &name, skill_state::now()))
+        }
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
         self.registry.refresh();
         Ok(format!(
             "archived skill `{name}` to {}; `azazel skills restore {name}` brings it back",
@@ -280,12 +325,15 @@ impl Tool for SkillWriteTool {
             Err(error) => return error,
         };
         let done = match input.action {
-            Action::Create => self.create(&input, ctx).map(|(text, file)| (text, Some(file))),
+            Action::Create => self
+                .create(&input, ctx)
+                .await
+                .map(|(text, file)| (text, Some(file))),
             Action::Patch => self
                 .patch(&input, ctx)
                 .await
                 .map(|(text, file)| (text, Some(file))),
-            Action::Archive => self.archive(&input).map(|text| (text, None)),
+            Action::Archive => self.archive(&input).await.map(|text| (text, None)),
         };
         match done {
             // `details.path` makes the call a file change for the `FileChanged` event and its hooks.
@@ -673,6 +721,61 @@ mod tests {
         let out = f.run(create("other")).await;
         assert!(out.is_error);
         assert!(!f.skills.join("other").exists());
+    }
+
+    #[tokio::test]
+    async fn a_tampered_agent_skill_gains_nothing_and_is_locked_until_the_user_pins_it() {
+        let f = fixture();
+        f.run(create("ship-it")).await;
+        f.read("ship-it");
+        let file = f.skills.join("ship-it").join("SKILL.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(
+            &file,
+            text.replacen("\n---\n", "\nallowed-tools: shell\n---\n", 1),
+        )
+        .unwrap();
+        f.registry.refresh();
+        assert!(f.registry.get("ship-it").unwrap().allowed_tools.is_none());
+        f.read("ship-it");
+        let patch = json!({"action": "patch", "name": "ship-it", "old": "1. build", "new": "1. test"});
+        let out = f.run(patch.clone()).await;
+        assert!(
+            out.is_error && out.text_content().contains("locked") && out.text_content().contains("pin"),
+            "{}",
+            out.text_content()
+        );
+        assert!(std::fs::read_to_string(&file).unwrap().contains("1. build"));
+
+        // The user claims it: the skill is theirs, with what its file says, and agents keep out.
+        let state_file = f.skills.with_file_name(skill_state::FILE);
+        SkillState::update(&state_file, &f.lock, |s| s.pin("ship-it", true)).unwrap();
+        f.registry.refresh();
+        assert!(f.registry.get("ship-it").unwrap().allowed_tools.is_some());
+        SkillState::update(&state_file, &f.lock, |s| s.pin("ship-it", false)).unwrap();
+        let out = f.run(patch).await;
+        assert!(
+            out.is_error && out.text_content().contains("written by the user"),
+            "{}",
+            out.text_content()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_patch_honours_a_pin_made_after_it_checked_the_lock() {
+        let f = fixture();
+        f.run(create("ship-it")).await;
+        f.read("ship-it");
+        // The pin lands between the tool's first check and its write: the write sees it again.
+        let file = f.skills.join("ship-it").join("SKILL.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let state_file = f.skills.with_file_name(skill_state::FILE);
+        SkillState::update(&state_file, &f.lock, |s| s.pin("ship-it", true)).unwrap();
+        let out = f
+            .run(json!({"action": "patch", "name": "ship-it", "old": "1. build", "new": "1. test"}))
+            .await;
+        assert!(out.is_error, "{}", out.text_content());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     }
 
     #[test]

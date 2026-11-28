@@ -161,14 +161,40 @@ pub fn parse_skill(file: &Path, text: &str, source: SkillSource) -> Result<Skill
 
 impl Skill {
     /// Sets every setting that `AGENT_KEYS` leaves out back to what a file without the key has.
-    fn reset_unlisted_keys(&mut self) {
-        self.model_invocable = true;
-        self.user_invocable = true;
-        self.context = SkillContext::Inline;
-        self.agent = None;
-        self.model = None;
-        self.allowed_tools = None;
-        self.hooks = None;
+    /// Built as a struct literal so that a field added to `Skill` must be placed on one side here.
+    fn reset_unlisted_keys(self) -> Skill {
+        let Skill {
+            name,
+            description,
+            when_to_use,
+            argument_hint,
+            dir,
+            body,
+            source,
+            model_invocable: _,
+            user_invocable: _,
+            context: _,
+            agent: _,
+            model: _,
+            allowed_tools: _,
+            hooks: _,
+        } = self;
+        Skill {
+            name,
+            description,
+            when_to_use,
+            argument_hint,
+            model_invocable: true,
+            user_invocable: true,
+            context: SkillContext::Inline,
+            agent: None,
+            model: None,
+            allowed_tools: None,
+            hooks: None,
+            dir,
+            body,
+            source,
+        }
     }
 }
 
@@ -242,7 +268,7 @@ pub fn discover(roots: &[SkillRoot]) -> SkillSet {
             match parse_skill(&file, &text, root.source.clone()) {
                 Ok(mut skill) => {
                     if state.as_ref().is_some_and(|s| s.agent_made(&skill.name)) {
-                        skill.reset_unlisted_keys();
+                        skill = skill.reset_unlisted_keys();
                     }
                     if let Some(allowed) = &root.model_invocable {
                         skill.model_invocable &= allowed.contains(&skill.name);

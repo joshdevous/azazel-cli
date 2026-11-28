@@ -4,7 +4,7 @@
 //! skill was used is kept apart, in the user's home (`Paths::skill_usage_file`), so that reading
 //! a skill changes no file of the project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -102,14 +102,16 @@ pub fn now() -> i64 {
 /// under this lock and an advisory lock file, so no two of them overwrite each other's changes.
 static UPDATE: Mutex<()> = Mutex::new(());
 
-/// How long a change waits for another process that holds the lock file.
+/// How many times a change tries for the locks, and how long it waits between tries.
 const LOCK_TRIES: u32 = 20;
 const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Runs `run` holding the process-wide lock and the advisory lock `lock`, as the credential file
-/// does. The lock file is never beside a project's files: callers keep it in the azazel home.
-fn locked<R>(lock: &Path, run: impl FnOnce() -> io::Result<R>) -> io::Result<R> {
-    let _held = UPDATE.lock().unwrap_or_else(PoisonError::into_inner);
+/// does, trying `tries` times for the advisory lock. The process-wide lock is not held while
+/// waiting for it, so a change that waits blocks no other one of this process. This sleeps: call it where blocking is fine
+/// (`spawn_blocking` in async code). The lock file is never beside a project's files: callers keep
+/// it in the azazel home.
+fn locked<R>(lock: &Path, tries: u32, run: impl FnOnce() -> io::Result<R>) -> io::Result<R> {
     if let Some(dir) = lock.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -118,18 +120,22 @@ fn locked<R>(lock: &Path, run: impl FnOnce() -> io::Result<R>) -> io::Result<R> 
         .truncate(false)
         .write(true)
         .open(lock)?;
-    for attempt in 0..LOCK_TRIES {
-        match file.try_lock() {
-            Ok(()) => {
-                let out = run();
-                let _ = file.unlock();
-                return out;
+    for attempt in 0..tries {
+        {
+            // Held only while the work runs, never while waiting, so this lock is quick to take.
+            let _held = UPDATE.lock().unwrap_or_else(PoisonError::into_inner);
+            match file.try_lock() {
+                Ok(()) => {
+                    let out = run();
+                    let _ = file.unlock();
+                    return out;
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(e)) => return Err(e),
             }
-            Err(std::fs::TryLockError::WouldBlock) if attempt + 1 < LOCK_TRIES => {
-                std::thread::sleep(LOCK_RETRY)
-            }
-            Err(std::fs::TryLockError::WouldBlock) => break,
-            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+        if attempt + 1 < tries {
+            std::thread::sleep(LOCK_RETRY);
         }
     }
     Err(io::Error::new(
@@ -193,12 +199,13 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
 }
 
 /// Counts one use of `skill` in `usage_file`. Skills that are not the user's own (built-in,
-/// package) are not counted. A failure is logged: counting never stops a skill from loading.
+/// package) are not counted. This never waits: when another change holds the lock the use is not
+/// counted. Any other failure is logged; counting never stops a skill from loading.
 pub fn record_use(usage_file: &Path, skill: &Skill) {
     if path_for_skill(skill).is_none() {
         return;
     }
-    let done = locked(&usage_file.with_extension("json.lock"), || {
+    let done = locked(&usage_file.with_extension("json.lock"), 1, || {
         let (mut uses, unreadable): (BTreeMap<String, UsageEntry>, bool) = read_json(usage_file);
         if unreadable {
             return Err(not_valid(usage_file));
@@ -208,8 +215,10 @@ pub fn record_use(usage_file: &Path, skill: &Skill) {
         entry.last_used = Some(now());
         write_json(usage_file, &uses)
     });
-    if let Err(e) = done {
-        tracing::warn!("{}: {e}", usage_file.display());
+    match done {
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+        Err(e) => tracing::warn!("{}: {e}", usage_file.display()),
+        Ok(()) => {}
     }
 }
 
@@ -225,34 +234,45 @@ pub struct SkillState {
     /// The file exists but is not valid; saving would destroy what it holds.
     unreadable: bool,
     changed: bool,
+    /// Agent skills whose file is not what `skill_write` last wrote: someone else changed it.
+    /// They stay restricted like any agent skill and locked until the user claims them.
+    tampered: BTreeSet<String>,
 }
 
 impl SkillState {
-    /// A missing file is an empty state. An entry that says an agent made a skill is dropped when
-    /// the skill's folder (beside the file, `skills/<name>`) is gone, or its file is not what
-    /// `skill_write` wrote: the skill was removed or rewritten by hand or by git, and what is
-    /// there now is the user's, not the agent's.
+    /// A missing file is an empty state. An entry that says an agent made a skill is dropped only
+    /// when the skill's folder (beside the file, `skills/<name>`) is gone. When the file is not
+    /// what `skill_write` wrote, someone changed it: the skill stays an agent's (it gains no
+    /// permissions or hooks from what it says now) and is locked against `skill_write` until the
+    /// user claims it with [`SkillState::pin`], as a change by hand could be an agent's with
+    /// another tool.
     pub fn load(path: &Path) -> SkillState {
         let (mut stored, unreadable): (Stored, bool) = read_json(path);
         let skills = path.with_file_name("skills");
         let before = stored.skills.len();
+        let mut tampered = BTreeSet::new();
         stored.skills.retain(|name, entry| {
             if entry.created_by == CreatedBy::User {
                 return true;
             }
-            match std::fs::read_to_string(skills.join(name).join("SKILL.md")) {
-                Ok(text) => entry
-                    .sealed
-                    .as_deref()
-                    .is_none_or(|sealed| sealed == seal_of(&text)),
-                Err(_) => false,
+            let dir = skills.join(name);
+            if !dir.is_dir() {
+                return false;
             }
+            let intact = entry.sealed.as_deref().is_none_or(|sealed| {
+                std::fs::read_to_string(dir.join("SKILL.md")).is_ok_and(|text| seal_of(&text) == sealed)
+            });
+            if !intact {
+                tampered.insert(name.clone());
+            }
+            true
         });
         SkillState {
             path: path.to_path_buf(),
             changed: stored.skills.len() != before,
             stored,
             unreadable,
+            tampered,
         }
     }
 
@@ -260,7 +280,7 @@ impl SkillState {
     /// file, see [`lock_file`]). Nothing is written when `change` altered nothing, and a file that
     /// is not valid is left as it is.
     pub fn update<R>(path: &Path, lock: &Path, change: impl FnOnce(&mut SkillState) -> R) -> io::Result<R> {
-        locked(lock, || {
+        locked(lock, LOCK_TRIES, || {
             let mut state = SkillState::load(path);
             if state.unreadable {
                 return Err(not_valid(&state.path));
@@ -285,13 +305,28 @@ impl SkillState {
         self.unreadable || self.entry(name).created_by != CreatedBy::User
     }
 
+    /// Pins or unpins `name`. Pinning a skill that was changed by hand claims it: it becomes the
+    /// user's, with everything its file says.
     pub fn pin(&mut self, name: &str, pinned: bool) {
-        self.stored.skills.entry(name.to_string()).or_default().pinned = pinned;
+        let claimed = pinned && self.tampered.remove(name);
+        let entry = self.stored.skills.entry(name.to_string()).or_default();
+        entry.pinned = pinned;
+        if claimed {
+            entry.created_by = CreatedBy::User;
+            entry.sealed = None;
+        }
         self.changed = true;
+    }
+
+    /// Whether the file of the agent skill `name` was changed by someone else since `skill_write`
+    /// wrote it.
+    pub fn changed_by_hand(&self, name: &str) -> bool {
+        self.tampered.contains(name)
     }
 
     /// Records that `by` made the skill `name` now, whatever the file said of that name before.
     pub fn set_created(&mut self, name: &str, by: CreatedBy, now: i64) {
+        self.tampered.remove(name);
         self.stored.skills.insert(
             name.to_string(),
             SkillEntry {
@@ -325,6 +360,9 @@ impl SkillState {
     pub fn lock(&self, name: &str, source: &SkillSource) -> Option<&'static str> {
         if !matches!(source, SkillSource::Project | SkillSource::Home) {
             return Some("it is built in, from a package or from another tool's folder");
+        }
+        if self.tampered.contains(name) {
+            return Some("its file was changed since an agent wrote it; claim it with `azazel skills pin`");
         }
         let entry = self.entry(name);
         if entry.pinned {
@@ -517,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_does_not_outlive_a_skill_removed_by_hand() {
+    fn a_skill_changed_by_hand_stays_restricted_and_locked_until_the_user_claims_it() {
         let tmp = tempfile::tempdir().unwrap();
         let root = SkillRoot::new(tmp.path().join(".azazel").join("skills"), SkillSource::Project);
         let state_file = path_for_root(&root).unwrap();
@@ -529,40 +567,53 @@ mod tests {
             s.seal("deploy", &text);
         })
         .unwrap();
-        assert!(SkillState::load(&state_file).agent_made("deploy"));
+        assert!(
+            SkillState::load(&state_file)
+                .lock("deploy", &SkillSource::Project)
+                .is_none()
+        );
 
-        // Edited by hand: the file is no longer what the agent wrote.
+        // Someone adds a permission to the file: it is not what the agent wrote.
         std::fs::write(
             root.path.join("deploy/SKILL.md"),
-            format!(
-                "{text}more
-"
-            ),
-        )
-        .unwrap();
-        assert!(!SkillState::load(&state_file).agent_made("deploy"));
-        std::fs::write(root.path.join("deploy/SKILL.md"), &text).unwrap();
-        assert!(SkillState::load(&state_file).agent_made("deploy"));
-
-        // Deleted by hand (or by git), then written again by the user.
-        std::fs::remove_dir_all(root.path.join("deploy")).unwrap();
-        std::fs::create_dir_all(root.path.join("deploy")).unwrap();
-        std::fs::write(
-            root.path.join("deploy/SKILL.md"),
-            "---
-name: deploy
-description: mine
----
-my steps
-",
+            text.replacen("---\nbody", "allowed-tools: shell\n---\nbody", 1),
         )
         .unwrap();
         let state = SkillState::load(&state_file);
-        assert!(!state.agent_made("deploy"));
-        assert_eq!(
-            state.lock("deploy", &SkillSource::Project),
-            Some("it was written by the user")
+        assert!(state.agent_made("deploy"));
+        assert!(state.changed_by_hand("deploy"));
+        assert!(
+            state
+                .lock("deploy", &SkillSource::Project)
+                .unwrap()
+                .contains("pin")
         );
+        let set = skills::discover(std::slice::from_ref(&root));
+        assert!(set.skills["deploy"].allowed_tools.is_none());
+
+        // Updates keep the entry; claiming it makes the skill the user's.
+        SkillState::update(&state_file, &lock, |s| s.pin("other", false)).unwrap();
+        assert!(SkillState::load(&state_file).agent_made("deploy"));
+        SkillState::update(&state_file, &lock, |s| s.pin("deploy", true)).unwrap();
+        let state = SkillState::load(&state_file);
+        assert!(!state.agent_made("deploy") && !state.changed_by_hand("deploy"));
+        let set = skills::discover(std::slice::from_ref(&root));
+        assert!(set.skills["deploy"].allowed_tools.is_some());
+    }
+
+    #[test]
+    fn an_entry_does_not_outlive_a_skill_whose_folder_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = SkillRoot::new(tmp.path().join(".azazel").join("skills"), SkillSource::Project);
+        let state_file = path_for_root(&root).unwrap();
+        let lock = lock_in(tmp.path());
+        make(&root, "deploy", "deploy");
+        SkillState::update(&state_file, &lock, |s| {
+            s.set_created("deploy", CreatedBy::Agent, 1)
+        })
+        .unwrap();
+        std::fs::remove_dir_all(root.path.join("deploy")).unwrap();
+        assert!(!SkillState::load(&state_file).agent_made("deploy"));
         // The next update writes the orphan out of the file.
         SkillState::update(&state_file, &lock, |s| s.pin("other", false)).unwrap();
         assert!(!std::fs::read_to_string(&state_file).unwrap().contains("deploy"));
