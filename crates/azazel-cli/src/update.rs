@@ -456,6 +456,14 @@ pub fn check_in_background(paths: &Paths, auto: bool) {
 
 /// `azazel update [--check]`.
 pub async fn run(paths: &Paths, check_only: bool) -> u8 {
+    // The binary of a container image is part of the image: replacing it would be lost on the
+    // next start, and the version would no longer match the tag.
+    if std::env::var_os("AZAZEL_IN_CONTAINER").is_some() {
+        eprintln!(
+            "azazel: update: this runs in a container image; pull the new image and start it again instead"
+        );
+        return EXIT_FAILED;
+    }
     let client = client(DOWNLOAD_TIMEOUT);
     let release = match latest_release(&client).await {
         Ok(release) => release,

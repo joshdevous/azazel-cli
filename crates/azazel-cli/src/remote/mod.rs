@@ -3,9 +3,9 @@
 //! The server itself is the crate `azazel-remote`; this is what ties it to the application: the
 //! sessions it can reach, the tunnel to another device, and the terminal it is run from.
 
-mod background;
+pub(crate) mod background;
 mod qr;
-mod start;
+pub(crate) mod start;
 pub(crate) mod terminal;
 mod tunnel;
 

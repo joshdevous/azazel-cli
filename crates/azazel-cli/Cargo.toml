@@ -39,6 +39,7 @@ default = [
     "detach",
     "repomap",
     "remote",
+    "serve",
 ]
 lua = ["dep:azazel-lua"]
 mcp = ["dep:azazel-mcp"]
@@ -73,6 +74,8 @@ detach = ["dep:interprocess", "dep:process-wrap", "dep:winsafe"]
 # `azazel remote`: a web page and a WebSocket server that follow and steer background sessions from a
 # browser or a phone.
 remote = ["dep:azazel-remote", "detach"]
+# `azazel serve`: the same server behind a user name and password, for a machine nobody sits at.
+serve = ["remote"]
 test-support = ["azazel-ai/test-support", "azazel-browser?/test-support"]
 
 [dependencies]

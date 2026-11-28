@@ -666,6 +666,9 @@ pub enum Sub {
     /// Follow and steer the background sessions from a browser or a phone
     #[cfg(feature = "remote")]
     Remote(RemoteArgs),
+    /// Serve the background sessions to a browser behind a user name and password, as a server
+    #[cfg(feature = "serve")]
+    Serve(ServeArgs),
     /// Run prompts at a time or when something happens: add, list, rm, run
     #[cfg(feature = "detach")]
     Schedule {
@@ -859,6 +862,36 @@ pub struct RemoteArgs {
     /// Print the first line as JSON: {"url", "pair", "port"}
     #[arg(long)]
     pub json: bool,
+}
+
+/// The flags and actions of `azazel serve`.
+#[cfg(feature = "serve")]
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+pub struct ServeArgs {
+    /// The address to listen on (`[serve] bind`, 127.0.0.1 unless set)
+    #[arg(long, value_name = "ADDRESS")]
+    pub bind: Option<String>,
+    /// The port to listen on (`[serve] port`, 7420 unless set; 0 lets the system choose)
+    #[arg(long, value_name = "N")]
+    pub port: Option<u16>,
+    /// Listen on a non-loopback address over plain HTTP, with no TLS and no `https://` public URL
+    #[arg(long)]
+    pub insecure_http: bool,
+    #[command(subcommand)]
+    pub action: Option<ServeAction>,
+}
+
+#[cfg(feature = "serve")]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum ServeAction {
+    /// Set a new password, read from standard input, and sign every session out
+    Password,
+    /// List the signed-in sessions, or sign them all out
+    Sessions {
+        /// Sign every session out
+        #[arg(long)]
+        revoke_all: bool,
+    },
 }
 
 #[derive(Debug, Parser)]
@@ -1165,7 +1198,7 @@ fn global_options_of(subcommand: &str) -> Option<&'static [&'static str]> {
 /// help lists every option.
 #[cfg(test)]
 const SESSION_RUNNERS: &[&str] = &[
-    "goal", "rpc", "acp", "host", "bg", "attach", "remote", "schedule", "mcp", "open",
+    "goal", "rpc", "acp", "host", "bg", "attach", "remote", "serve", "schedule", "mcp", "open",
 ];
 const HOST_COMMANDS: &[&str] = &["ps", "logs", "kill"];
 const SESSION_COMMANDS: &[&str] = &["sessions", "context", "export"];
