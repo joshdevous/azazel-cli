@@ -25,12 +25,14 @@ use crate::limits::{Clock, Window, since_epoch};
 use crate::totp;
 
 const MINUTE: Duration = Duration::from_secs(60);
-/// Failed sign-ins one address may make a minute, and all addresses together.
+/// Attempts one address may make a minute.
 const PER_ADDRESS: usize = 5;
-const IN_ALL: usize = 20;
-/// Failures in a row after which the account takes no attempt for [`LOCKOUT`], from any address.
+/// Failures in a row after which an address is turned away for [`LOCKOUT`]. The lock is on the
+/// address, not the account: whoever guesses must not be able to lock the owner out.
 const LOCK_AFTER: u32 = 10;
 const LOCKOUT: Duration = Duration::from_secs(15 * 60);
+/// Password checks (argon2 takes 19 MiB and some milliseconds each) that run at once, whoever asks.
+const VERIFYING: usize = 4;
 /// A session's last use, and with it its expiry, moves forward at most this often.
 const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// Sign-ins the history keeps.
@@ -162,15 +164,38 @@ struct Live {
     record: SessionRecord,
 }
 
+/// What the limits know of one client address.
+struct Address {
+    window: Window,
+    in_a_row: u32,
+    last_failure: SystemTime,
+    locked_until: Option<SystemTime>,
+}
+
+impl Address {
+    fn new(now: SystemTime) -> Address {
+        Address {
+            window: Window::new(MINUTE, PER_ADDRESS),
+            in_a_row: 0,
+            last_failure: now,
+            locked_until: None,
+        }
+    }
+
+    /// Whether anything about it is still worth remembering.
+    fn matters(&mut self, now: SystemTime) -> bool {
+        !self.window.is_idle(since_epoch(now))
+            || self.locked_until.is_some_and(|until| until > now)
+            || (self.in_a_row > 0 && now.duration_since(self.last_failure).unwrap_or_default() < LOCKOUT)
+    }
+}
+
 struct State {
     sessions: Vec<Live>,
     history: VecDeque<SignInRecord>,
     /// Modified time and length of `sessions.json` as last read or written.
     seen: Option<(SystemTime, u64)>,
-    per_address: HashMap<IpAddr, Window>,
-    all: Window,
-    in_a_row: u32,
-    locked_until: Option<SystemTime>,
+    per_address: HashMap<IpAddr, Address>,
 }
 
 pub struct Accounts {
@@ -179,6 +204,8 @@ pub struct Accounts {
     /// How long a session lasts after its last use.
     ttl: Duration,
     state: Mutex<State>,
+    /// Bounds the password checks that run at once.
+    verifying: Arc<tokio::sync::Semaphore>,
 }
 
 fn secs(time: SystemTime) -> u64 {
@@ -274,10 +301,8 @@ impl Accounts {
                 history: VecDeque::new(),
                 seen: None,
                 per_address: HashMap::new(),
-                all: Window::new(MINUTE, IN_ALL),
-                in_a_row: 0,
-                locked_until: None,
             }),
+            verifying: Arc::new(tokio::sync::Semaphore::new(VERIFYING)),
         };
         {
             let mut state = accounts.lock();
@@ -490,48 +515,8 @@ impl Accounts {
             .map_err(failed)?
             .ok_or(SignInError::NoAccount)?;
         let now = self.clock.now();
-        let moment = since_epoch(now);
-        {
-            let mut state = self.lock();
-            if let Some(until) = state.locked_until {
-                match until.duration_since(now) {
-                    Ok(retry_after) if !retry_after.is_zero() => {
-                        return Err(SignInError::Limited { retry_after });
-                    }
-                    _ => state.locked_until = None,
-                }
-            }
-            state.per_address.retain(|_, window| !window.is_idle(moment));
-            let window = state
-                .per_address
-                .entry(from)
-                .or_insert_with(|| Window::new(MINUTE, PER_ADDRESS));
-            let address_open = window.open(moment);
-            let address_wait = window.wait(moment);
-            let all_open = state.all.open(moment);
-            if !address_open || !all_open {
-                let mut retry_after = Duration::ZERO;
-                if !address_open {
-                    retry_after = retry_after.max(address_wait);
-                }
-                if !all_open {
-                    retry_after = retry_after.max(state.all.wait(moment));
-                }
-                return Err(SignInError::Limited { retry_after });
-            }
-            // The attempt is counted before it is judged, so that attempts made at once are counted
-            // too; a sign-in that succeeds takes its count back.
-            state.all.record(moment);
-            if let Some(window) = state.per_address.get_mut(&from) {
-                window.record(moment);
-            }
-        }
-        let (typed, hash) = (password.to_string(), account.hash.clone());
-        // The password is checked whatever the user name is, so that the time taken does not tell
-        // whether the name exists.
-        let password_ok = tokio::task::spawn_blocking(move || verify_hash(&typed, &hash))
-            .await
-            .unwrap_or(false);
+        self.admit(from)?;
+        let password_ok = self.verify(password, &account.hash).await;
         if !(password_ok && account.user == user.trim()) {
             return Err(self.fail(from, agent, "wrong user name or password"));
         }
@@ -560,11 +545,7 @@ impl Accounts {
         };
         let mut state = self.lock();
         self.sync(&mut state).map_err(failed)?;
-        state.in_a_row = 0;
-        state.all.forget_last();
-        if let Some(window) = state.per_address.get_mut(&from) {
-            window.forget_last();
-        }
+        Self::succeeded(&mut state, from);
         state.sessions.push(Live {
             hash,
             record: record.clone(),
@@ -577,11 +558,55 @@ impl Accounts {
         })
     }
 
-    fn forget_attempt(&self, from: IpAddr) {
+    /// Counts an attempt from `from` before it is judged, so that attempts made at once are counted
+    /// too, or says how long the address must wait.
+    fn admit(&self, from: IpAddr) -> Result<(), SignInError> {
+        let now = self.clock.now();
+        let moment = since_epoch(now);
         let mut state = self.lock();
-        state.all.forget_last();
-        if let Some(window) = state.per_address.get_mut(&from) {
-            window.forget_last();
+        state.per_address.retain(|_, address| address.matters(now));
+        let address = state.per_address.entry(from).or_insert_with(|| Address::new(now));
+        if let Some(until) = address.locked_until {
+            match until.duration_since(now) {
+                Ok(retry_after) if !retry_after.is_zero() => {
+                    return Err(SignInError::Limited { retry_after });
+                }
+                _ => address.locked_until = None,
+            }
+        }
+        if !address.window.open(moment) {
+            return Err(SignInError::Limited {
+                retry_after: address.window.wait(moment),
+            });
+        }
+        address.window.record(moment);
+        Ok(())
+    }
+
+    /// Checks a password on a blocking thread, a few at a time.
+    async fn verify(&self, password: &str, hash: &str) -> bool {
+        let Ok(permit) = self.verifying.clone().acquire_owned().await else {
+            return false;
+        };
+        let (typed, hash) = (password.to_string(), hash.to_string());
+        let right = tokio::task::spawn_blocking(move || verify_hash(&typed, &hash))
+            .await
+            .unwrap_or(false);
+        drop(permit);
+        right
+    }
+
+    /// A sign-in from `from` that worked takes its count back and ends its run of failures.
+    fn succeeded(state: &mut State, from: IpAddr) {
+        if let Some(address) = state.per_address.get_mut(&from) {
+            address.window.forget_last();
+            address.in_a_row = 0;
+        }
+    }
+
+    fn forget_attempt(&self, from: IpAddr) {
+        if let Some(address) = self.lock().per_address.get_mut(&from) {
+            address.window.forget_last();
         }
     }
 
@@ -614,10 +639,13 @@ impl Accounts {
 
     fn fail(&self, from: IpAddr, agent: &str, why: &str) -> SignInError {
         let mut state = self.lock();
-        state.in_a_row += 1;
-        if state.in_a_row >= LOCK_AFTER {
-            state.locked_until = Some(self.clock.now() + LOCKOUT);
-            state.in_a_row = 0;
+        let now = self.clock.now();
+        let address = state.per_address.entry(from).or_insert_with(|| Address::new(now));
+        address.in_a_row += 1;
+        address.last_failure = now;
+        if address.in_a_row >= LOCK_AFTER {
+            address.locked_until = Some(now + LOCKOUT);
+            address.in_a_row = 0;
         }
         if self.sync(&mut state).is_ok() {
             self.note(&mut state, false, from, agent, why);
@@ -860,15 +888,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn twenty_failures_a_minute_from_anywhere_stop_everyone() {
+    async fn failures_from_many_addresses_do_not_lock_the_owner_out() {
         let (accounts, _, _dir) = store();
-        // A success now and then resets the run of failures, so that only the minute's count is
-        // what stops the twenty-first.
-        for n in 0..20u8 {
+        for n in 0..60u8 {
             let from = IpAddr::V4(Ipv4Addr::new(10, 0, 1, n));
-            if n % 7 == 6 {
-                assert!(sign_in(&accounts, "owner", PASSWORD, from).await.is_ok());
-            }
             assert_eq!(
                 sign_in(&accounts, "owner", "wrong password!", from)
                     .await
@@ -877,43 +900,41 @@ mod tests {
                 SignInError::Wrong
             );
         }
-        let late = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 1));
-        assert!(matches!(
-            sign_in(&accounts, "owner", PASSWORD, late).await,
-            Err(SignInError::Limited { .. })
-        ));
+        assert!(sign_in(&accounts, "owner", PASSWORD, ME).await.is_ok());
     }
 
     #[tokio::test]
-    async fn ten_failures_in_a_row_lock_the_account_for_fifteen_minutes_from_every_address() {
+    async fn ten_failures_in_a_row_lock_that_address_for_fifteen_minutes_and_no_other() {
         let (accounts, clock, _dir) = store();
-        for n in 0..10u8 {
-            // Spread out, so that no rate limit is what stops the sign-in.
+        let guesser = IpAddr::V4(Ipv4Addr::new(10, 0, 3, 1));
+        for _ in 0..10 {
+            // Spread out, so that the rate limit is not what stops the sign-in.
             clock.advance(Duration::from_secs(30));
-            let from = IpAddr::V4(Ipv4Addr::new(10, 0, 3, n));
             assert_eq!(
-                sign_in(&accounts, "owner", "wrong password!", from)
+                sign_in(&accounts, "owner", "wrong password!", guesser)
                     .await
                     .err()
                     .unwrap(),
                 SignInError::Wrong
             );
         }
-        let elsewhere = IpAddr::V4(Ipv4Addr::new(10, 9, 9, 9));
-        let locked = sign_in(&accounts, "owner", PASSWORD, elsewhere)
+        let locked = sign_in(&accounts, "owner", PASSWORD, guesser)
             .await
             .err()
             .unwrap();
         assert!(
             matches!(locked, SignInError::Limited { retry_after } if retry_after > Duration::from_secs(14 * 60))
         );
+        // The owner, from elsewhere, is not affected.
+        let owner = IpAddr::V4(Ipv4Addr::new(10, 9, 9, 9));
+        assert!(sign_in(&accounts, "owner", PASSWORD, owner).await.is_ok());
         clock.advance(Duration::from_secs(15 * 60 - 1));
         assert!(matches!(
-            sign_in(&accounts, "owner", PASSWORD, elsewhere).await,
+            sign_in(&accounts, "owner", PASSWORD, guesser).await,
             Err(SignInError::Limited { .. })
         ));
         clock.advance(Duration::from_secs(1));
-        assert!(sign_in(&accounts, "owner", PASSWORD, elsewhere).await.is_ok());
+        assert!(sign_in(&accounts, "owner", PASSWORD, guesser).await.is_ok());
     }
 
     #[tokio::test]

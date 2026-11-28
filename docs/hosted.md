@@ -67,8 +67,10 @@ the account routes in [remote](remote.md#routes).
 
 ## Limits on guessing
 
-- 5 failed sign-ins a minute per client address and 20 a minute in all.
-- After 10 failures in a row the account takes no attempt from anywhere for 15 minutes.
+- 5 sign-in attempts a minute per client address.
+- After 10 failures in a row from one address, that address is turned away for 15 minutes. The account itself
+  is never locked, so somebody guessing cannot keep you out.
+- At most 4 passwords are checked at once, whoever asks, so a flood of guesses cannot use up the machine's memory.
 - A wrong user name and a wrong password get the same answer, and the password is checked either way.
 
 Every request that changes something must say where it comes from with `Origin` (a program that sends a Bearer

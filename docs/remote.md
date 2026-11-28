@@ -225,7 +225,7 @@ page does goes through the routes below.
 | `DELETE /api/account/sessions/{id}` | a session | Signs one session out; its open sockets close with `4401`. |
 | `DELETE /api/account/sessions` | a session | Signs every session out, this one too. |
 
-With an account every request that changes something must carry an `Origin` (unless it sends a Bearer token), and so must every WebSocket upgrade; a missing one is `403`. Five failed sign-ins a minute per address and 20 in all are allowed, and ten in a row lock the account for 15 minutes.
+With an account every request that changes something must carry an `Origin` (unless it sends a Bearer token), and so must every WebSocket upgrade; a missing one is `403`. Five sign-in attempts a minute per address are allowed, and ten failures in a row turn that address away for 15 minutes; the account itself is never locked.
 
 An unknown route under `/api/` is `404`, a wrong method `405`.
 

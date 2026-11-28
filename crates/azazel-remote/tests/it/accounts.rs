@@ -121,23 +121,27 @@ async fn a_wrong_user_and_a_wrong_password_get_the_same_answer() {
 }
 
 #[tokio::test]
-async fn ten_failures_in_a_row_lock_the_account_for_every_address() {
-    let h = hosted(&[]).await;
+async fn ten_failures_in_a_row_lock_that_address_and_not_the_owner() {
+    // Behind a proxy of ours, each client is told apart.
+    let h = hosted(&["127.0.0.1"]).await;
+    let guesser = [("X-Forwarded-For", "10.1.1.1")];
     // Five a minute are all one address may make: the second five come a minute later.
     for round in 0..2 {
         for _ in 0..5 {
-            assert_eq!(login(&h, USER, "wrong wrong wrong", &[]).await.status, 401);
+            assert_eq!(login(&h, USER, "wrong wrong wrong", &guesser).await.status, 401);
         }
         if round == 0 {
             h.clock.advance(Duration::from_secs(61));
         }
     }
     h.clock.advance(Duration::from_secs(61));
-    let locked = login(&h, USER, PASSWORD, &[]).await;
+    let locked = login(&h, USER, PASSWORD, &guesser).await;
     assert_eq!(locked.status, 429, "{}", locked.text());
     assert!(locked.headers.contains_key("retry-after"));
+    let owner = login(&h, USER, PASSWORD, &[("X-Forwarded-For", "10.2.2.2")]).await;
+    assert_eq!(owner.status, 200, "{}", owner.text());
     h.clock.advance(Duration::from_secs(15 * 60));
-    assert_eq!(login(&h, USER, PASSWORD, &[]).await.status, 200);
+    assert_eq!(login(&h, USER, PASSWORD, &guesser).await.status, 200);
 }
 
 #[tokio::test]
