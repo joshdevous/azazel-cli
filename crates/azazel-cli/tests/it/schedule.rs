@@ -4,12 +4,13 @@
 //! scheduler, the `schedule` tool, and what a session does when a trigger happens. Against the
 //! real binary, the scripted provider, and stand-ins for the scheduler and `gh`.
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use crate::common::fixture_program;
+use crate::common::{fixture_program, lines_of, read_until};
 use serde_json::{Value, json};
 
 const LIMIT: Duration = Duration::from_secs(60);
@@ -622,6 +623,52 @@ fn a_ci_run_that_fails_while_a_session_is_open_runs_its_trigger() {
              https://github.com/o/r/actions/runs/2\n`gh run view 2 --log-failed` prints what failed."
         ]
     );
+}
+
+/// Five identical failing reads, a second apart, then an answer.
+fn looping_script() -> Value {
+    let read = |id: &str| {
+        json!({ "delay_ms": 800, "reply": { "tool_calls": [
+            { "id": id, "name": "read", "input": { "path": "missing.txt" } }
+        ] } })
+    };
+    json!({ "lead": [
+        read("c1"), read("c2"), read("c3"), read("c4"), read("c5"),
+        { "delay_ms": 800, "reply": { "text": "it is not there" } },
+    ] })
+}
+
+#[test]
+fn a_scheduled_run_that_loops_is_stopped_unless_a_client_is_attached() {
+    // Nobody attached: the fifth identical failing read ends the run.
+    let sandbox = Sandbox::new(&looping_script());
+    let id = sandbox.add(&["--mode", "auto", "every", "10m", "look for the file"]);
+    let host = sandbox.ok(&["schedule", "run", &id]).trim().to_string();
+    sandbox.wait_for_state(&host, "idle");
+    let logs = sandbox.ok(&["logs", &host]);
+    assert!(logs.contains("Stopped: loop guard"), "{logs}");
+
+    // A client that attaches while it runs is a person watching: the run is not stopped.
+    let sandbox = Sandbox::new(&looping_script());
+    let id = sandbox.add(&["--mode", "auto", "every", "10m", "look for the file"]);
+    let host = sandbox.ok(&["schedule", "run", &id]).trim().to_string();
+    sandbox.wait_for_state(&host, "working");
+    let mut client = sandbox
+        .azazel(&["rpc", "--attach", &host])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut commands = client.stdin.take().unwrap();
+    let frames = lines_of(client.stdout.take().unwrap());
+    writeln!(commands, "{}", json!({ "id": 1, "type": "attach", "replay": "none" })).unwrap();
+    let seen = read_until(&frames, "it is not there", LIMIT);
+    assert!(
+        seen.iter().all(|line| !line.contains("Stopped: loop guard")),
+        "{seen:?}"
+    );
+    drop(commands);
+    let _ = client.wait();
 }
 
 #[test]
