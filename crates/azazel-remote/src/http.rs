@@ -18,6 +18,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
+use crate::account::{AccountError, SignInError};
 use crate::assets;
 use crate::auth::{Device, PairError};
 use crate::server::{Shared, rfc3339};
@@ -27,7 +28,6 @@ pub(crate) type Res = Response<Full<Bytes>>;
 
 const BODY_LIMIT: usize = 64 * 1024;
 pub(crate) const MESSAGE_LIMIT: usize = 12 * 1024 * 1024;
-const COOKIE_NAME: &str = "azazel_device";
 const CSP: &str = "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; \
 style-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
 
@@ -68,14 +68,15 @@ fn header(req: &Request<Incoming>, name: impl hyper::header::AsHeaderName) -> Op
 }
 
 /// The device token a request carries, and whether it came in a cookie.
-fn token(req: &Request<Incoming>) -> Option<(String, bool)> {
+fn token(shared: &Shared, req: &Request<Incoming>) -> Option<(String, bool)> {
+    let cookie_name = shared.cookie_name();
     if let Some(bearer) = header(req, "authorization").and_then(|v| v.strip_prefix("Bearer ")) {
         return Some((bearer.trim().to_string(), false));
     }
     let cookies = header(req, COOKIE)?;
     cookies.split(';').find_map(|part| {
         let (name, content) = part.trim().split_once('=')?;
-        (name == COOKIE_NAME && !content.is_empty()).then(|| (content.to_string(), true))
+        (name == cookie_name && !content.is_empty()).then(|| (content.to_string(), true))
     })
 }
 
@@ -86,7 +87,7 @@ fn authenticate(
     req: &Request<Incoming>,
     needs_origin: bool,
 ) -> Result<Option<(String, Device)>, Box<Res>> {
-    let Some((token, cookie)) = token(req) else {
+    let Some((token, cookie)) = token(shared, req) else {
         return Ok(None);
     };
     if cookie && needs_origin && header(req, ORIGIN).is_none() {
@@ -95,7 +96,7 @@ fn authenticate(
             "a request signed in by cookie must say where it comes from (`Origin`)",
         )));
     }
-    Ok(shared.auth.device(&token).map(|device| (token, device)))
+    Ok(shared.device(&token).map(|device| (token, device)))
 }
 
 fn signed_in(
@@ -106,7 +107,11 @@ fn signed_in(
     authenticate(shared, req, needs_origin)?.ok_or_else(|| {
         Box::new(error(
             401,
-            "not signed in: open the pairing link again, or ask for a new one",
+            if shared.accounts.is_some() {
+                "not signed in: sign in at /login"
+            } else {
+                "not signed in: open the pairing link again, or ask for a new one"
+            },
         ))
     })
 }
@@ -115,7 +120,12 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, mut req: Request<Incoming>) -
     if !shared.host_ok(header(&req, HOST).unwrap_or_default()) {
         return error(421, "this server does not answer to that address");
     }
+    // Behind a proxy of ours the client is whoever the proxy says; from anyone else it is the peer.
+    let (peer, forwarded_https) = shared.proxies.client(peer, req.headers());
     let path = req.uri().path().to_string();
+    if path == "/health" && req.method() == Method::GET {
+        return json_reply(200, json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }));
+    }
     if !(path == "/api" || path.starts_with("/api/")) {
         return page(&req);
     }
@@ -127,7 +137,42 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, mut req: Request<Incoming>) -
     if matches!(*req.method(), Method::POST | Method::DELETE) && header(&req, "x-azazel") != Some("1") {
         return error(403, "a POST or DELETE needs the header `X-Azazel: 1`");
     }
+    let accounts = shared.accounts.is_some();
+    // With accounts, every request that changes something says where it comes from, cookie or not:
+    // a page of another site must not be able to sign this one in. A program that sends a bearer
+    // token is not a browser and needs none.
+    if accounts
+        && !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
+        && header(&req, ORIGIN).is_none()
+        && header(&req, "authorization").is_none()
+    {
+        return error(403, "a request must say where it comes from (`Origin`)");
+    }
+    // There are no pairing links on a server with an account, and no account on one without.
+    if (accounts && matches!(path.as_str(), "/api/pair" | "/api/links" | "/api/devices"))
+        || (!accounts
+            && (matches!(path.as_str(), "/api/setup" | "/api/login" | "/api/account")
+                || path.starts_with("/api/account/")))
+    {
+        return error(404, "no such route");
+    }
     match (req.method().clone(), path.as_str()) {
+        (Method::GET, "/api/setup") => json_reply(
+            200,
+            json!({
+                "accounts": true,
+                "exists": shared.accounts.as_ref().is_some_and(|a| a.exists()),
+                "version": env!("CARGO_PKG_VERSION"),
+            }),
+        ),
+        (Method::POST, "/api/login") => login(shared, peer, forwarded_https, req).await,
+        (Method::GET, "/api/account") => account_info(shared, &req),
+        (Method::POST, "/api/account/password") => change_password(shared, req).await,
+        (Method::GET, "/api/account/sessions") => account_sessions(shared, &req),
+        (Method::DELETE, "/api/account/sessions") => revoke_sessions(shared, &req, None),
+        (Method::DELETE, p) if p.starts_with("/api/account/sessions/") => {
+            revoke_sessions(shared, &req, Some(&p["/api/account/sessions/".len()..]))
+        }
         (Method::POST, "/api/pair") => pair(shared, peer, req).await,
         (Method::GET, "/api/me") => match signed_in(shared, &req, false) {
             Ok((_, device)) => json_reply(
@@ -159,16 +204,14 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, mut req: Request<Incoming>) -
         (Method::POST, "/api/history") => history(shared, req).await,
         (Method::POST, "/api/sessions") => start(shared, req).await,
         (Method::POST, "/api/logout") => match signed_in(shared, &req, true) {
-            Ok((token, _)) => {
-                shared.auth.sign_out(&token);
-                let mut res = reply(204, "application/json", Bytes::new());
-                res.headers_mut().insert(
-                    SET_COOKIE,
-                    value(&format!(
-                        "{COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
-                    )),
-                );
-                res
+            Ok((token, device)) => {
+                match &shared.accounts {
+                    Some(accounts) => {
+                        let _ = accounts.revoke(&device.id);
+                    }
+                    None => shared.auth.sign_out(&token),
+                }
+                cleared(shared)
             }
             Err(res) => *res,
         },
@@ -270,7 +313,8 @@ async fn pair(shared: &Arc<Shared>, peer: IpAddr, req: Request<Incoming>) -> Res
             res.headers_mut().insert(
                 SET_COOKIE,
                 value(&format!(
-                    "{COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={seconds}{secure}"
+                    "{}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={seconds}{secure}",
+                    shared.cookie_name()
                 )),
             );
             res
@@ -356,14 +400,7 @@ fn sign_out_all(shared: &Shared, req: &Request<Incoming>) -> Res {
         );
     }
     shared.auth.revoke_all();
-    let mut res = reply(204, "application/json", Bytes::new());
-    res.headers_mut().insert(
-        SET_COOKIE,
-        value(&format!(
-            "{COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
-        )),
-    );
-    res
+    cleared(shared)
 }
 
 /// A device that may start sessions: signed in with control access.
@@ -473,6 +510,10 @@ async fn start(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
 }
 
 fn socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, id: &str) -> Res {
+    // A browser always sends `Origin` on an upgrade; with accounts one without it is refused.
+    if shared.accounts.is_some() && header(req, ORIGIN).is_none() {
+        return error(403, "a WebSocket must say where it comes from (`Origin`)");
+    }
     let device = match authenticate(shared, req, true) {
         Ok(device) => device.map(|(_, device)| device),
         Err(res) => return *res,
@@ -508,4 +549,201 @@ fn socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, id: &str) -> Res {
     headers.insert(CONNECTION, value("Upgrade"));
     headers.insert("sec-websocket-accept", value(&accept));
     res
+}
+/// An empty answer that also removes the sign-in cookie.
+fn cleared(shared: &Shared) -> Res {
+    let mut res = reply(204, "application/json", Bytes::new());
+    res.headers_mut().insert(
+        SET_COOKIE,
+        value(&format!(
+            "{}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+            shared.cookie_name()
+        )),
+    );
+    res
+}
+
+#[derive(Deserialize)]
+struct LoginBody {
+    user: String,
+    password: String,
+    #[serde(default)]
+    totp: Option<String>,
+    #[serde(default)]
+    bearer: bool,
+}
+
+#[derive(Deserialize)]
+struct PasswordBody {
+    old: String,
+    new: String,
+}
+
+async fn login(shared: &Arc<Shared>, client: IpAddr, forwarded_https: bool, req: Request<Incoming>) -> Res {
+    let Some(accounts) = shared.accounts.clone() else {
+        return error(404, "no such route");
+    };
+    let host = header(&req, HOST).unwrap_or_default().to_ascii_lowercase();
+    let secure = shared.tls || forwarded_https || shared.is_https_host(&host);
+    let agent = header(&req, "user-agent").unwrap_or_default().to_string();
+    let bytes = match body(req).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    let Ok(wanted) = serde_json::from_slice::<LoginBody>(&bytes) else {
+        return error(400, "send {\"user\": \"…\", \"password\": \"…\"}");
+    };
+    let signed = accounts
+        .sign_in(
+            &wanted.user,
+            &wanted.password,
+            wanted.totp.as_deref(),
+            client,
+            &agent,
+        )
+        .await;
+    match signed {
+        Ok(signed) => {
+            let seconds = signed
+                .session
+                .expires
+                .duration_since(shared.auth.now())
+                .map(|left| left.as_secs())
+                .unwrap_or_default();
+            let mut answer = json!({
+                "user": accounts.user(),
+                "expires": rfc3339(signed.session.expires),
+            });
+            if wanted.bearer {
+                answer["token"] = Value::String(signed.token);
+                return json_reply(200, answer);
+            }
+            let mut res = json_reply(200, answer);
+            let secure = if secure { "; Secure" } else { "" };
+            res.headers_mut().insert(
+                SET_COOKIE,
+                value(&format!(
+                    "{}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={seconds}{secure}",
+                    shared.cookie_name(),
+                    signed.token
+                )),
+            );
+            res
+        }
+        Err(SignInError::Wrong) => error(401, "the user name or the password is wrong"),
+        Err(SignInError::NeedsTotp) => json_reply(
+            401,
+            json!({ "error": "enter the code of your authenticator app", "needs_totp": true }),
+        ),
+        Err(SignInError::NoAccount) => json_reply(
+            409,
+            json!({
+                "error": "there is no account yet: start the server with AZAZEL_ADMIN_USER and AZAZEL_ADMIN_PASSWORD (or AZAZEL_ADMIN_PASSWORD_FILE) set",
+                "no_account": true,
+            }),
+        ),
+        Err(SignInError::Limited { retry_after }) => {
+            let seconds = retry_after.as_secs().max(1);
+            let mut res = error(429, &format!("too many attempts: wait {seconds} seconds"));
+            res.headers_mut().insert(RETRY_AFTER, value(&seconds.to_string()));
+            res
+        }
+        Err(SignInError::Failed(why)) => error(500, &why),
+    }
+}
+
+fn account_info(shared: &Shared, req: &Request<Incoming>) -> Res {
+    let Some(accounts) = &shared.accounts else {
+        return error(404, "no such route");
+    };
+    match signed_in(shared, req, false) {
+        Ok((_, me)) => json_reply(
+            200,
+            json!({ "user": accounts.user(), "session": me.id, "totp": accounts.has_totp() }),
+        ),
+        Err(res) => *res,
+    }
+}
+
+async fn change_password(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
+    let Some(accounts) = shared.accounts.clone() else {
+        return error(404, "no such route");
+    };
+    if let Err(res) = signed_in(shared, &req, true) {
+        return *res;
+    }
+    let bytes = match body(req).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    let Ok(wanted) = serde_json::from_slice::<PasswordBody>(&bytes) else {
+        return error(400, "send {\"old\": \"…\", \"new\": \"…\"}");
+    };
+    match accounts.set_password(&wanted.old, &wanted.new).await {
+        Ok(()) => reply(204, "application/json", Bytes::new()),
+        Err(AccountError::Invalid(why)) => error(400, &why),
+        // Not 401: the page takes that for being signed out.
+        Err(AccountError::Wrong) => error(403, "that is not the current password"),
+        Err(AccountError::Failed(why)) => error(500, &why),
+    }
+}
+
+fn account_sessions(shared: &Shared, req: &Request<Incoming>) -> Res {
+    let Some(accounts) = &shared.accounts else {
+        return error(404, "no such route");
+    };
+    let (_, me) = match signed_in(shared, req, false) {
+        Ok(found) => found,
+        Err(res) => return *res,
+    };
+    let sessions: Vec<Value> = accounts
+        .sessions()
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "created": rfc3339(s.created),
+                "last_used": rfc3339(s.last_used),
+                "expires": rfc3339(s.expires),
+                "agent": s.agent,
+                "address": s.address,
+                "current": s.id == me.id,
+            })
+        })
+        .collect();
+    let history: Vec<Value> = accounts
+        .history()
+        .iter()
+        .map(|h| {
+            json!({
+                "at": rfc3339(h.at),
+                "ok": h.ok,
+                "address": h.address,
+                "agent": h.agent,
+                "why": h.why,
+            })
+        })
+        .collect();
+    json_reply(200, json!({ "sessions": sessions, "history": history }))
+}
+
+/// `DELETE /api/account/sessions` (every session, this one too) or `.../<id>`.
+fn revoke_sessions(shared: &Shared, req: &Request<Incoming>, id: Option<&str>) -> Res {
+    let Some(accounts) = &shared.accounts else {
+        return error(404, "no such route");
+    };
+    if let Err(res) = signed_in(shared, req, true) {
+        return *res;
+    }
+    match id {
+        None => match accounts.revoke_all() {
+            Ok(()) => cleared(shared),
+            Err(e) => error(500, &e.to_string()),
+        },
+        Some(id) => match accounts.revoke(id) {
+            Ok(true) => reply(204, "application/json", Bytes::new()),
+            Ok(false) => error(404, "no such session"),
+            Err(e) => error(500, &e.to_string()),
+        },
+    }
 }

@@ -643,6 +643,50 @@ pub const NOT_EDITABLE: &[(&str, &str)] = &[
          [[stream_rules]] in the config file.",
     ),
     (
+        "serve.bind",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "serve.port",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "serve.public_url",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "serve.trusted_proxies",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "serve.tls_cert",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "serve.tls_key",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "serve.session_days",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "serve.workspaces",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "serve.max_sessions",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "serve.machine_wait_secs",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "serve.redact",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
         "embeddings",
         "The embedding endpoint needs its provider and its model together: written as [embeddings] in \
          the config file.",

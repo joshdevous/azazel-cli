@@ -5,28 +5,48 @@
 //! the part that must be right whoever uses it: who may connect ([`auth`]), what they may send
 //! ([`policy`]), and the limits.
 
+mod account;
 mod assets;
 mod auth;
 mod http;
 mod limits;
 mod policy;
+mod proxy;
 mod qr;
 mod server;
 #[cfg(test)]
 mod testing;
+mod tls;
+mod totp;
 mod ws;
 
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+pub use account::{
+    AccountError, Accounts, MAX_PASSWORD, MIN_PASSWORD, SessionRecord, SignIn, SignInError, SignInRecord,
+};
 pub use limits::{Clock, SystemClock};
 pub use policy::{Grants, check, command_decided, confine, policy};
 pub use qr::{qr_matrix, qr_svg};
 pub use server::Server;
+pub use tls::server_config;
+
+/// The one-time code of `step`, as an authenticator app shows it. For tests of programs that sign in
+/// with one.
+#[doc(hidden)]
+pub fn totp_code(secret: &[u8], step: u64) -> String {
+    totp::code(secret, step)
+}
+
+/// The seconds one code lasts.
+#[doc(hidden)]
+pub const TOTP_STEP_SECS: u64 = totp::STEP_SECS;
 
 /// What a paired device may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -188,7 +208,21 @@ pub trait Sessions: Send + Sync + 'static {
     }
 }
 
+/// Who may sign in.
+pub enum Login {
+    /// Single-use pairing links, as `azazel remote` hands out.
+    Pairing,
+    /// The one account of `azazel serve`: user name and password. There are no pairing links.
+    Accounts(Arc<Accounts>),
+}
+
 pub struct Options {
+    pub login: Login,
+    /// Addresses and ranges (`172.18.0.0/16`) of proxies in front of the server. `X-Forwarded-For`
+    /// and `X-Forwarded-Proto` are believed only from these.
+    pub trusted_proxies: Vec<String>,
+    /// Serves HTTPS when set; see [`server_config`].
+    pub tls: Option<Arc<rustls::ServerConfig>>,
     pub bind: IpAddr,
     /// Tried first; when it is taken the next nine are. 0 lets the system choose.
     pub port: u16,

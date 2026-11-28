@@ -437,6 +437,32 @@ config_table!(RemoteConfig {
     /// the folders inside them too. `~` is the home directory.
     folders: Vec<String> = Vec::new(),
 });
+config_table!(ServeConfig {
+    /// The address `azazel serve` listens on. A project's configuration cannot change it.
+    bind: String = "127.0.0.1".to_string(),
+    /// The port `azazel serve` listens on; 0 lets the system choose.
+    port: u16 = 7420,
+    /// The address people reach the server at (`https://azazel.example.com`): the host and origin it
+    /// accepts, and what makes the sign-in cookie `Secure`. Needed behind a reverse proxy.
+    public_url: String = String::new(),
+    /// Addresses and ranges (`172.18.0.0/16`) of the reverse proxies in front of the server;
+    /// `X-Forwarded-For` and `X-Forwarded-Proto` are believed only from these.
+    trusted_proxies: Vec<String> = Vec::new(),
+    /// A PEM certificate chain and its private key: the server then speaks HTTPS itself.
+    tls_cert: String = String::new(),
+    tls_key: String = String::new(),
+    /// Days a sign-in lasts after its last use.
+    session_days: u64 = 30,
+    /// The folder new projects are made in and cloned into, and where a browser may start sessions.
+    /// `~` is the home directory.
+    workspaces: String = "~/workspaces".to_string(),
+    /// Background sessions that may run at once.
+    max_sessions: u32 = 8,
+    /// Seconds a call to a connected machine waits for it to come back before it fails.
+    machine_wait_secs: u64 = 60,
+    /// Hide secrets in the messages and tool results sent to a browser.
+    redact: bool = true,
+});
 config_table!(GuardsConfig {
     /// Send the lead back once when it stops on changed code and ran no build or test since.
     done_check: bool = true,
@@ -975,6 +1001,7 @@ pub struct Config {
     pub embeddings: Option<EmbeddingsConfig>,
     pub web: WebConfig,
     pub remote: RemoteConfig,
+    pub serve: ServeConfig,
     pub mcp: McpConfig,
     pub media: MediaConfig,
     pub lsp: LspConfig,
@@ -1060,6 +1087,7 @@ impl Default for Config {
             embeddings: None,
             web: WebConfig::default(),
             remote: RemoteConfig::default(),
+            serve: ServeConfig::default(),
             mcp: McpConfig::default(),
             media: MediaConfig::default(),
             lsp: LspConfig::default(),
@@ -1112,6 +1140,7 @@ pub const TABLES: [&str; 45] = [
     "embeddings",
     "web",
     "remote",
+    "serve",
     "mcp",
     "media",
     "lsp",
@@ -1677,7 +1706,7 @@ pub fn concatenates(path: &[String]) -> bool {
 /// What a project's configuration may set only once the project is trusted, as `(table, key)`; no
 /// key means the whole table. Each of these names a program to run or widens permissions.
 /// `permissions.mode` joins them when it is `bypass`; see [`gated_settings`].
-const TRUST_GATED: [(&str, Option<&str>); 29] = [
+const TRUST_GATED: [(&str, Option<&str>); 35] = [
     ("hooks", None),
     // They choose which models, and so which providers and accounts, the work is sent to.
     ("roles", None),
@@ -1715,6 +1744,13 @@ const TRUST_GATED: [(&str, Option<&str>); 29] = [
     ("skills", Some("agent_write")),
     // A project must not open ports.
     ("remote", None),
+    // A project must not decide who reaches a server, or where its certificate is.
+    ("serve", Some("bind")),
+    ("serve", Some("trusted_proxies")),
+    ("serve", Some("public_url")),
+    ("serve", Some("tls_cert")),
+    ("serve", Some("tls_key")),
+    ("serve", Some("workspaces")),
 ];
 
 /// Every trust-gated setting as the docs name it (`hooks`, `permissions.allow`), `permissions.mode`

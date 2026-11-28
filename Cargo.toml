@@ -143,6 +143,9 @@ flate2 = "1.1"
 # Compiles the Windows resource (icon, file details) in the azazel-cli build script.
 embed-resource = "3"
 rand = "0.10"
+# Hashes the password of `azazel serve` (argon2id, pure Rust).
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
+ring = "0.17"
 
 # Processes and shell parsing
 process-wrap = { version = "10", features = ["tokio1"] }

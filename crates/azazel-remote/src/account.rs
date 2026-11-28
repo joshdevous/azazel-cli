@@ -1,0 +1,1011 @@
+//! The one account of `azazel serve`: its password (argon2id), the sessions it signed in
+//! (kept as the SHA-256 of their token), the limits on guessing, and the list of recent sign-ins.
+//!
+//! Two files under the directory it is opened on, written by atomic rename and readable by the
+//! owner only: `account.json` and `sessions.json`. Another process (`azazel serve password`,
+//! `azazel serve sessions --revoke-all`) may change them while the server runs; [`Accounts::refresh`]
+//! notices and signs out what is gone. The store has a single account, but nothing in the file
+//! formats stops a second one being added.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{self, Write};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
+
+use crate::limits::{Clock, Window, since_epoch};
+use crate::totp;
+
+const MINUTE: Duration = Duration::from_secs(60);
+/// Failed sign-ins one address may make a minute, and all addresses together.
+const PER_ADDRESS: usize = 5;
+const IN_ALL: usize = 20;
+/// Failures in a row after which the account takes no attempt for [`LOCKOUT`], from any address.
+const LOCK_AFTER: u32 = 10;
+const LOCKOUT: Duration = Duration::from_secs(15 * 60);
+/// A session's last use, and with it its expiry, moves forward at most this often.
+const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
+/// Sign-ins the history keeps.
+const HISTORY: usize = 50;
+pub const MIN_PASSWORD: usize = 12;
+pub const MAX_PASSWORD: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountError {
+    /// The user name or password is not acceptable; the text says why.
+    Invalid(String),
+    /// The old password given is not the password.
+    Wrong,
+    /// The store could not be read or written.
+    Failed(String),
+}
+
+impl std::fmt::Display for AccountError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AccountError::Invalid(why) | AccountError::Failed(why) => f.write_str(why),
+            AccountError::Wrong => f.write_str("that is not the current password"),
+        }
+    }
+}
+
+impl std::error::Error for AccountError {}
+
+impl From<io::Error> for AccountError {
+    fn from(e: io::Error) -> AccountError {
+        AccountError::Failed(e.to_string())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignInError {
+    /// No account exists yet: the server was started without `AZAZEL_ADMIN_USER` and a password.
+    NoAccount,
+    /// The user name or the password (or the code) is wrong; which one is not said.
+    Wrong,
+    /// The password was right and a code of the authenticator app is needed.
+    NeedsTotp,
+    /// Too many attempts: try again after `retry_after`.
+    Limited {
+        retry_after: Duration,
+    },
+    Failed(String),
+}
+
+/// A signed-in browser or program.
+#[derive(Debug, Clone)]
+pub struct SessionRecord {
+    /// Names the session in lists and revocations; not a secret.
+    pub id: String,
+    pub created: SystemTime,
+    pub last_used: SystemTime,
+    pub expires: SystemTime,
+    pub agent: String,
+    pub address: String,
+    /// Cancelled when the session is revoked or ends, which closes its sockets.
+    pub cancel: CancellationToken,
+}
+
+/// One entry of the list of recent sign-ins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInRecord {
+    pub at: SystemTime,
+    pub ok: bool,
+    pub address: String,
+    pub agent: String,
+    /// What went wrong, for a failure.
+    pub why: String,
+}
+
+pub struct SignIn {
+    /// The secret the browser keeps; only its hash is stored.
+    pub token: String,
+    pub session: SessionRecord,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct AccountFile {
+    user: String,
+    /// A PHC string: algorithm, parameters, salt and hash.
+    hash: String,
+    created: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    totp: Option<TotpFile>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct TotpFile {
+    /// Base64 of the shared secret.
+    secret: String,
+    last_step: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct SessionsFile {
+    #[serde(default)]
+    sessions: Vec<StoredSession>,
+    #[serde(default)]
+    history: Vec<StoredHistory>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct StoredSession {
+    /// SHA-256 of the token, base64.
+    hash: String,
+    id: String,
+    created: u64,
+    last_used: u64,
+    expires: u64,
+    agent: String,
+    address: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct StoredHistory {
+    at: u64,
+    ok: bool,
+    address: String,
+    agent: String,
+    why: String,
+}
+
+struct Live {
+    hash: String,
+    record: SessionRecord,
+}
+
+struct State {
+    sessions: Vec<Live>,
+    history: VecDeque<SignInRecord>,
+    /// Modified time and length of `sessions.json` as last read or written.
+    seen: Option<(SystemTime, u64)>,
+    per_address: HashMap<IpAddr, Window>,
+    all: Window,
+    in_a_row: u32,
+    locked_until: Option<SystemTime>,
+}
+
+pub struct Accounts {
+    dir: PathBuf,
+    clock: Arc<dyn Clock>,
+    /// How long a session lasts after its last use.
+    ttl: Duration,
+    state: Mutex<State>,
+}
+
+fn secs(time: SystemTime) -> u64 {
+    since_epoch(time).as_secs()
+}
+
+fn at(secs: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(secs)
+}
+
+fn hash_token(token: &str) -> String {
+    STANDARD.encode(Sha256::digest(token.as_bytes()))
+}
+
+/// Text for the list of sign-ins: no control characters, bounded.
+fn tidy(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(200).collect()
+}
+
+fn hasher() -> Result<Argon2<'static>, AccountError> {
+    // 19 MiB, two passes, one lane: the minimum OWASP recommends for argon2id.
+    let params = Params::new(19 * 1024, 2, 1, None).map_err(|e| AccountError::Failed(e.to_string()))?;
+    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+}
+
+fn hash_password(password: &str) -> Result<String, AccountError> {
+    let salt = rand::random::<[u8; 16]>();
+    hasher()?
+        .hash_password_with_salt(password.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|e| AccountError::Failed(e.to_string()))
+}
+
+/// Whether `password` is the one `hash` (a PHC string) was made from. A hash that cannot be read
+/// matches nothing.
+fn verify_hash(password: &str, hash: &str) -> bool {
+    Argon2::default()
+        .verify_password(password.as_bytes(), hash)
+        .is_ok()
+}
+
+fn check_user(user: &str) -> Result<String, AccountError> {
+    let user = user.trim();
+    if user.is_empty() || user.chars().count() > 64 || user.chars().any(char::is_control) {
+        return Err(AccountError::Invalid(
+            "the user name is 1 to 64 characters, with no control characters".into(),
+        ));
+    }
+    Ok(user.to_string())
+}
+
+fn check_password(password: &str) -> Result<(), AccountError> {
+    let length = password.chars().count();
+    if !(MIN_PASSWORD..=MAX_PASSWORD).contains(&length) {
+        return Err(AccountError::Invalid(format!(
+            "the password is {MIN_PASSWORD} to {MAX_PASSWORD} characters long"
+        )));
+    }
+    Ok(())
+}
+
+/// Writes `bytes` to `path` through a file beside it that is renamed over it, so that a reader
+/// sees the old content or the new and never half of it. The file is the owner's alone.
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temp = path.with_extension(format!("tmp{:x}", rand::random::<u32>()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = (|| {
+        let mut file = options.open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+impl Accounts {
+    /// Opens the store in `dir`, which is made when missing. A session lasts `session_ttl` after its
+    /// last use.
+    pub fn open(dir: &Path, clock: Arc<dyn Clock>, session_ttl: Duration) -> io::Result<Accounts> {
+        std::fs::create_dir_all(dir)?;
+        let accounts = Accounts {
+            dir: dir.to_path_buf(),
+            clock,
+            ttl: session_ttl,
+            state: Mutex::new(State {
+                sessions: Vec::new(),
+                history: VecDeque::new(),
+                seen: None,
+                per_address: HashMap::new(),
+                all: Window::new(MINUTE, IN_ALL),
+                in_a_row: 0,
+                locked_until: None,
+            }),
+        };
+        {
+            let mut state = accounts.lock();
+            accounts.sync(&mut state)?;
+        }
+        Ok(accounts)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn account_path(&self) -> PathBuf {
+        self.dir.join("account.json")
+    }
+
+    fn sessions_path(&self) -> PathBuf {
+        self.dir.join("sessions.json")
+    }
+
+    fn load_account(&self) -> io::Result<Option<AccountFile>> {
+        match std::fs::read(self.account_path()) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("account.json: {e}"))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn save_account(&self, account: &AccountFile) -> io::Result<()> {
+        write_atomic(&self.account_path(), &serde_json::to_vec_pretty(account)?)
+    }
+
+    fn fingerprint(&self) -> Option<(SystemTime, u64)> {
+        let meta = std::fs::metadata(self.sessions_path()).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+
+    /// Reads `sessions.json` again when another process changed it: sessions that are gone from it
+    /// are cancelled, new ones are taken up.
+    fn sync(&self, state: &mut State) -> io::Result<()> {
+        let now = self.clock.now();
+        let current = self.fingerprint();
+        if current != state.seen || state.seen.is_none() {
+            let file: SessionsFile = match std::fs::read(self.sessions_path()) {
+                Ok(bytes) => serde_json::from_slice(&bytes)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("sessions.json: {e}")))?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => SessionsFile::default(),
+                Err(e) => return Err(e),
+            };
+            let mut kept = Vec::new();
+            for stored in file.sessions {
+                match state.sessions.iter().position(|live| live.hash == stored.hash) {
+                    Some(n) => kept.push(state.sessions.swap_remove(n)),
+                    None => kept.push(Live {
+                        hash: stored.hash,
+                        record: SessionRecord {
+                            id: stored.id,
+                            created: at(stored.created),
+                            last_used: at(stored.last_used),
+                            expires: at(stored.expires),
+                            agent: stored.agent,
+                            address: stored.address,
+                            cancel: CancellationToken::new(),
+                        },
+                    }),
+                }
+            }
+            for gone in state.sessions.drain(..) {
+                gone.record.cancel.cancel();
+            }
+            state.sessions = kept;
+            state.history = file
+                .history
+                .into_iter()
+                .map(|h| SignInRecord {
+                    at: at(h.at),
+                    ok: h.ok,
+                    address: h.address,
+                    agent: h.agent,
+                    why: h.why,
+                })
+                .collect();
+            state.seen = current;
+        }
+        state.sessions.retain(|live| {
+            let alive = live.record.expires > now;
+            if !alive {
+                live.record.cancel.cancel();
+            }
+            alive
+        });
+        Ok(())
+    }
+
+    fn persist(&self, state: &mut State) -> io::Result<()> {
+        let file = SessionsFile {
+            sessions: state
+                .sessions
+                .iter()
+                .map(|live| StoredSession {
+                    hash: live.hash.clone(),
+                    id: live.record.id.clone(),
+                    created: secs(live.record.created),
+                    last_used: secs(live.record.last_used),
+                    expires: secs(live.record.expires),
+                    agent: live.record.agent.clone(),
+                    address: live.record.address.clone(),
+                })
+                .collect(),
+            history: state
+                .history
+                .iter()
+                .map(|h| StoredHistory {
+                    at: secs(h.at),
+                    ok: h.ok,
+                    address: h.address.clone(),
+                    agent: h.agent.clone(),
+                    why: h.why.clone(),
+                })
+                .collect(),
+        };
+        write_atomic(&self.sessions_path(), &serde_json::to_vec_pretty(&file)?)?;
+        state.seen = self.fingerprint();
+        Ok(())
+    }
+
+    fn note(&self, state: &mut State, ok: bool, from: IpAddr, agent: &str, why: &str) {
+        state.history.push_back(SignInRecord {
+            at: self.clock.now(),
+            ok,
+            address: from.to_string(),
+            agent: tidy(agent),
+            why: why.to_string(),
+        });
+        while state.history.len() > HISTORY {
+            state.history.pop_front();
+        }
+    }
+
+    /// Whether an account exists.
+    pub fn exists(&self) -> bool {
+        matches!(self.load_account(), Ok(Some(_)))
+    }
+
+    /// The user name of the account.
+    pub fn user(&self) -> Option<String> {
+        self.load_account().ok().flatten().map(|account| account.user)
+    }
+
+    pub fn has_totp(&self) -> bool {
+        matches!(self.load_account(), Ok(Some(AccountFile { totp: Some(_), .. })))
+    }
+
+    /// Makes the account from `user` and `password` when there is none; says whether it did. An
+    /// account that exists is never changed by this.
+    pub fn seed(&self, user: &str, password: &str) -> Result<bool, AccountError> {
+        if self.load_account()?.is_some() {
+            return Ok(false);
+        }
+        let user = check_user(user)?;
+        check_password(password)?;
+        let account = AccountFile {
+            user,
+            hash: hash_password(password)?,
+            created: secs(self.clock.now()),
+            totp: None,
+        };
+        let bytes = serde_json::to_vec_pretty(&account).map_err(io::Error::from)?;
+        // `create_new`: two servers started at once make one account.
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(self.account_path()) {
+            Ok(mut file) => {
+                file.write_all(&bytes)?;
+                file.sync_all()?;
+                Ok(true)
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Turns two-step sign-in on with `secret`, or off with `None`.
+    pub fn set_totp(&self, secret: Option<&[u8]>) -> Result<(), AccountError> {
+        let mut account = self
+            .load_account()?
+            .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+        account.totp = secret.map(|secret| TotpFile {
+            secret: STANDARD.encode(secret),
+            last_step: None,
+        });
+        Ok(self.save_account(&account)?)
+    }
+
+    pub async fn sign_in(
+        &self,
+        user: &str,
+        password: &str,
+        code: Option<&str>,
+        from: IpAddr,
+        agent: &str,
+    ) -> Result<SignIn, SignInError> {
+        let failed = |e: io::Error| SignInError::Failed(e.to_string());
+        let account = self
+            .load_account()
+            .map_err(failed)?
+            .ok_or(SignInError::NoAccount)?;
+        let now = self.clock.now();
+        let moment = since_epoch(now);
+        {
+            let mut state = self.lock();
+            if let Some(until) = state.locked_until {
+                match until.duration_since(now) {
+                    Ok(retry_after) if !retry_after.is_zero() => {
+                        return Err(SignInError::Limited { retry_after });
+                    }
+                    _ => state.locked_until = None,
+                }
+            }
+            state.per_address.retain(|_, window| !window.is_idle(moment));
+            let window = state
+                .per_address
+                .entry(from)
+                .or_insert_with(|| Window::new(MINUTE, PER_ADDRESS));
+            let address_open = window.open(moment);
+            let address_wait = window.wait(moment);
+            let all_open = state.all.open(moment);
+            if !address_open || !all_open {
+                let mut retry_after = Duration::ZERO;
+                if !address_open {
+                    retry_after = retry_after.max(address_wait);
+                }
+                if !all_open {
+                    retry_after = retry_after.max(state.all.wait(moment));
+                }
+                return Err(SignInError::Limited { retry_after });
+            }
+            // The attempt is counted before it is judged, so that attempts made at once are counted
+            // too; a sign-in that succeeds takes its count back.
+            state.all.record(moment);
+            if let Some(window) = state.per_address.get_mut(&from) {
+                window.record(moment);
+            }
+        }
+        let (typed, hash) = (password.to_string(), account.hash.clone());
+        // The password is checked whatever the user name is, so that the time taken does not tell
+        // whether the name exists.
+        let password_ok = tokio::task::spawn_blocking(move || verify_hash(&typed, &hash))
+            .await
+            .unwrap_or(false);
+        if !(password_ok && account.user == user.trim()) {
+            return Err(self.fail(from, agent, "wrong user name or password"));
+        }
+        if account.totp.is_some() {
+            let Some(code) = code.map(str::trim).filter(|code| !code.is_empty()) else {
+                // The password was right: this step is not a guess, and the next one is counted.
+                self.forget_attempt(from);
+                return Err(SignInError::NeedsTotp);
+            };
+            self.accept_code(code, from, agent)?;
+        }
+        let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+        let hash = hash_token(&token);
+        let record = SessionRecord {
+            id: hash
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .take(16)
+                .collect(),
+            created: now,
+            last_used: now,
+            expires: now + self.ttl,
+            agent: tidy(agent),
+            address: from.to_string(),
+            cancel: CancellationToken::new(),
+        };
+        let mut state = self.lock();
+        self.sync(&mut state).map_err(failed)?;
+        state.in_a_row = 0;
+        state.all.forget_last();
+        if let Some(window) = state.per_address.get_mut(&from) {
+            window.forget_last();
+        }
+        state.sessions.push(Live {
+            hash,
+            record: record.clone(),
+        });
+        self.note(&mut state, true, from, agent, "");
+        self.persist(&mut state).map_err(failed)?;
+        Ok(SignIn {
+            token,
+            session: record,
+        })
+    }
+
+    fn forget_attempt(&self, from: IpAddr) {
+        let mut state = self.lock();
+        state.all.forget_last();
+        if let Some(window) = state.per_address.get_mut(&from) {
+            window.forget_last();
+        }
+    }
+
+    /// Checks the code of the authenticator app against the account as it is on disk now, and
+    /// notes the step it was for so that it works once. The check and the note are one step, so
+    /// that the same code sent twice at once is taken once.
+    fn accept_code(&self, code: &str, from: IpAddr, agent: &str) -> Result<(), SignInError> {
+        let mut state = self.lock();
+        let failed = |e: io::Error| SignInError::Failed(e.to_string());
+        let mut account = self
+            .load_account()
+            .map_err(failed)?
+            .ok_or(SignInError::NoAccount)?;
+        let Some(totp) = account.totp.as_mut() else {
+            return Ok(());
+        };
+        let secret = STANDARD.decode(&totp.secret).unwrap_or_default();
+        match totp::verify(&secret, code, self.clock.now(), totp.last_step) {
+            Some(step) => {
+                totp.last_step = Some(step);
+                self.save_account(&account).map_err(failed)?;
+                Ok(())
+            }
+            None => {
+                drop(state);
+                Err(self.fail(from, agent, "wrong code"))
+            }
+        }
+    }
+
+    fn fail(&self, from: IpAddr, agent: &str, why: &str) -> SignInError {
+        let mut state = self.lock();
+        state.in_a_row += 1;
+        if state.in_a_row >= LOCK_AFTER {
+            state.locked_until = Some(self.clock.now() + LOCKOUT);
+            state.in_a_row = 0;
+        }
+        if self.sync(&mut state).is_ok() {
+            self.note(&mut state, false, from, agent, why);
+            if let Err(e) = self.persist(&mut state) {
+                tracing::warn!("cannot write the list of sign-ins: {e}");
+            }
+        }
+        SignInError::Wrong
+    }
+
+    /// The session a token belongs to, while it is signed in. A session in use moves its expiry
+    /// forward, at most once a day.
+    pub fn session(&self, token: &str) -> Option<SessionRecord> {
+        let now = self.clock.now();
+        let hash = hash_token(token);
+        let mut state = self.lock();
+        self.sync(&mut state).ok()?;
+        let live = state.sessions.iter_mut().find(|live| live.hash == hash)?;
+        let mut moved = false;
+        if now.duration_since(live.record.last_used).unwrap_or_default() >= REFRESH_EVERY {
+            live.record.last_used = now;
+            live.record.expires = now + self.ttl;
+            moved = true;
+        }
+        let record = live.record.clone();
+        if moved && let Err(e) = self.persist(&mut state) {
+            tracing::warn!("cannot write the sessions: {e}");
+        }
+        Some(record)
+    }
+
+    /// Every session that is signed in, the oldest first.
+    pub fn sessions(&self) -> Vec<SessionRecord> {
+        let mut state = self.lock();
+        let _ = self.sync(&mut state);
+        let mut sessions: Vec<SessionRecord> =
+            state.sessions.iter().map(|live| live.record.clone()).collect();
+        sessions.sort_by_key(|record| record.created);
+        sessions
+    }
+
+    /// The last sign-ins, successful or not, the latest first.
+    pub fn history(&self) -> Vec<SignInRecord> {
+        let mut state = self.lock();
+        let _ = self.sync(&mut state);
+        state.history.iter().rev().cloned().collect()
+    }
+
+    /// Signs the session `id` out, closing its sockets; says whether there was one.
+    pub fn revoke(&self, id: &str) -> io::Result<bool> {
+        let mut state = self.lock();
+        self.sync(&mut state)?;
+        let Some(n) = state.sessions.iter().position(|live| live.record.id == id) else {
+            return Ok(false);
+        };
+        state.sessions.remove(n).record.cancel.cancel();
+        self.persist(&mut state)?;
+        Ok(true)
+    }
+
+    /// Signs every session out except `keep`.
+    pub fn revoke_except(&self, keep: Option<&str>) -> io::Result<()> {
+        let mut state = self.lock();
+        self.sync(&mut state)?;
+        state.sessions.retain(|live| {
+            let kept = Some(live.record.id.as_str()) == keep;
+            if !kept {
+                live.record.cancel.cancel();
+            }
+            kept
+        });
+        self.persist(&mut state)
+    }
+
+    pub fn revoke_all(&self) -> io::Result<()> {
+        self.revoke_except(None)
+    }
+
+    /// Notices what another process changed in the store, and ends sessions that expired. The
+    /// server calls it every few seconds, so that a revocation made by `azazel serve sessions
+    /// --revoke-all` closes the sockets that are open.
+    pub fn refresh(&self) {
+        let mut state = self.lock();
+        let _ = self.sync(&mut state);
+    }
+
+    /// Sets a new password when `old` is the current one. The sessions stay.
+    pub async fn set_password(&self, old: &str, new: &str) -> Result<(), AccountError> {
+        check_password(new)?;
+        let account = self
+            .load_account()?
+            .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+        let (typed, hash) = (old.to_string(), account.hash.clone());
+        let right = tokio::task::spawn_blocking(move || verify_hash(&typed, &hash))
+            .await
+            .unwrap_or(false);
+        if !right {
+            return Err(AccountError::Wrong);
+        }
+        self.reset_password(new)
+    }
+
+    /// Sets a new password with no questions, and signs every session out. For the person who
+    /// runs `azazel serve password` on the machine.
+    pub fn reset_password(&self, new: &str) -> Result<(), AccountError> {
+        check_password(new)?;
+        let mut account = self
+            .load_account()?
+            .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+        account.hash = hash_password(new)?;
+        self.save_account(&account)?;
+        Ok(self.revoke_all()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+    use crate::testing::FakeClock;
+
+    const ME: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    const PASSWORD: &str = "correct horse battery";
+
+    fn store() -> (Accounts, Arc<FakeClock>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock::default());
+        let accounts =
+            Accounts::open(dir.path(), clock.clone(), Duration::from_secs(30 * 24 * 3600)).unwrap();
+        assert!(accounts.seed("owner", PASSWORD).unwrap());
+        (accounts, clock, dir)
+    }
+
+    async fn sign_in(
+        accounts: &Accounts,
+        user: &str,
+        password: &str,
+        from: IpAddr,
+    ) -> Result<SignIn, SignInError> {
+        accounts.sign_in(user, password, None, from, "test").await
+    }
+
+    #[test]
+    fn the_account_is_made_once_and_the_password_is_not_kept() {
+        let (accounts, _, dir) = store();
+        assert!(!accounts.seed("someone else", "another long password").unwrap());
+        assert_eq!(accounts.user().as_deref(), Some("owner"));
+        let kept = std::fs::read_to_string(dir.path().join("account.json")).unwrap();
+        assert!(kept.contains("$argon2id$"), "{kept}");
+        assert!(!kept.contains(PASSWORD));
+        // A short password makes no account.
+        let other = tempfile::tempdir().unwrap();
+        let empty = Accounts::open(
+            other.path(),
+            Arc::new(FakeClock::default()),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        assert!(matches!(empty.seed("me", "short"), Err(AccountError::Invalid(_))));
+        assert!(!empty.exists());
+    }
+
+    #[tokio::test]
+    async fn a_wrong_user_and_a_wrong_password_are_the_same_answer() {
+        let (accounts, _, _dir) = store();
+        let wrong_user = sign_in(&accounts, "nobody", PASSWORD, ME).await.err().unwrap();
+        let wrong_password = sign_in(&accounts, "owner", "not the password", ME)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(wrong_user, SignInError::Wrong);
+        assert_eq!(wrong_password, SignInError::Wrong);
+    }
+
+    #[tokio::test]
+    async fn no_account_is_said_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let accounts = Accounts::open(
+            dir.path(),
+            Arc::new(FakeClock::default()),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        assert_eq!(
+            sign_in(&accounts, "a", "b", ME).await.err().unwrap(),
+            SignInError::NoAccount
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_is_kept_by_the_hash_of_its_token_and_a_revoked_one_fails() {
+        let (accounts, _, dir) = store();
+        let signed = sign_in(&accounts, "owner", PASSWORD, ME).await.unwrap();
+        let kept = std::fs::read_to_string(dir.path().join("sessions.json")).unwrap();
+        assert!(!kept.contains(&signed.token), "the token itself is on disk");
+        assert!(accounts.session(&signed.token).is_some());
+        assert!(accounts.session("not a token").is_none());
+        assert!(accounts.revoke(&signed.session.id).unwrap());
+        assert!(accounts.session(&signed.token).is_none());
+        assert!(signed.session.cancel.is_cancelled());
+        assert!(!accounts.revoke(&signed.session.id).unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_session_expires_after_its_lifetime_and_use_moves_it_forward_once_a_day() {
+        let (accounts, clock, _dir) = store();
+        let day = Duration::from_secs(24 * 3600);
+        let signed = sign_in(&accounts, "owner", PASSWORD, ME).await.unwrap();
+        clock.advance(day * 29);
+        // Used on day 29: lasts until day 59.
+        assert!(accounts.session(&signed.token).is_some());
+        clock.advance(day * 29);
+        assert!(accounts.session(&signed.token).is_some());
+        // Not used for the whole lifetime: gone, and its sockets told.
+        let record = accounts.session(&signed.token).unwrap();
+        clock.advance(day * 31);
+        assert!(accounts.session(&signed.token).is_none());
+        assert!(record.cancel.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn five_failures_a_minute_stop_an_address_even_with_the_right_password() {
+        let (accounts, clock, _dir) = store();
+        for _ in 0..5 {
+            assert_eq!(
+                sign_in(&accounts, "owner", "wrong password!", ME)
+                    .await
+                    .err()
+                    .unwrap(),
+                SignInError::Wrong
+            );
+        }
+        let limited = sign_in(&accounts, "owner", PASSWORD, ME).await.err().unwrap();
+        assert!(matches!(limited, SignInError::Limited { retry_after } if retry_after > Duration::ZERO));
+        let elsewhere = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
+        assert!(sign_in(&accounts, "owner", PASSWORD, elsewhere).await.is_ok());
+        clock.advance(MINUTE);
+        assert!(sign_in(&accounts, "owner", PASSWORD, ME).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn twenty_failures_a_minute_from_anywhere_stop_everyone() {
+        let (accounts, _, _dir) = store();
+        // A success now and then resets the run of failures, so that only the minute's count is
+        // what stops the twenty-first.
+        for n in 0..20u8 {
+            let from = IpAddr::V4(Ipv4Addr::new(10, 0, 1, n));
+            if n % 7 == 6 {
+                assert!(sign_in(&accounts, "owner", PASSWORD, from).await.is_ok());
+            }
+            assert_eq!(
+                sign_in(&accounts, "owner", "wrong password!", from)
+                    .await
+                    .err()
+                    .unwrap(),
+                SignInError::Wrong
+            );
+        }
+        let late = IpAddr::V4(Ipv4Addr::new(10, 0, 2, 1));
+        assert!(matches!(
+            sign_in(&accounts, "owner", PASSWORD, late).await,
+            Err(SignInError::Limited { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn ten_failures_in_a_row_lock_the_account_for_fifteen_minutes_from_every_address() {
+        let (accounts, clock, _dir) = store();
+        for n in 0..10u8 {
+            // Spread out, so that no rate limit is what stops the sign-in.
+            clock.advance(Duration::from_secs(30));
+            let from = IpAddr::V4(Ipv4Addr::new(10, 0, 3, n));
+            assert_eq!(
+                sign_in(&accounts, "owner", "wrong password!", from)
+                    .await
+                    .err()
+                    .unwrap(),
+                SignInError::Wrong
+            );
+        }
+        let elsewhere = IpAddr::V4(Ipv4Addr::new(10, 9, 9, 9));
+        let locked = sign_in(&accounts, "owner", PASSWORD, elsewhere)
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            matches!(locked, SignInError::Limited { retry_after } if retry_after > Duration::from_secs(14 * 60))
+        );
+        clock.advance(Duration::from_secs(15 * 60 - 1));
+        assert!(matches!(
+            sign_in(&accounts, "owner", PASSWORD, elsewhere).await,
+            Err(SignInError::Limited { .. })
+        ));
+        clock.advance(Duration::from_secs(1));
+        assert!(sign_in(&accounts, "owner", PASSWORD, elsewhere).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_code_is_asked_for_once_two_step_is_on_and_works_once() {
+        let (accounts, clock, _dir) = store();
+        let secret = b"12345678901234567890";
+        accounts.set_totp(Some(secret)).unwrap();
+        assert_eq!(
+            sign_in(&accounts, "owner", PASSWORD, ME).await.err().unwrap(),
+            SignInError::NeedsTotp
+        );
+        let step = secs(clock.now()) / totp::STEP_SECS;
+        let code = totp::code(secret, step);
+        let wrong = accounts.sign_in("owner", PASSWORD, Some("000000"), ME, "t").await;
+        assert_eq!(wrong.err().unwrap(), SignInError::Wrong);
+        let elsewhere = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 7));
+        assert!(
+            accounts
+                .sign_in("owner", PASSWORD, Some(&code), elsewhere, "t")
+                .await
+                .is_ok()
+        );
+        // The same code is not taken again.
+        let again = accounts
+            .sign_in("owner", PASSWORD, Some(&code), elsewhere, "t")
+            .await;
+        assert_eq!(again.err().unwrap(), SignInError::Wrong);
+    }
+
+    #[tokio::test]
+    async fn another_process_that_revokes_signs_this_one_out_and_a_new_password_does_too() {
+        let (accounts, clock, dir) = store();
+        let signed = sign_in(&accounts, "owner", PASSWORD, ME).await.unwrap();
+        // `azazel serve sessions --revoke-all` is another process with its own `Accounts`.
+        let other = Accounts::open(dir.path(), clock.clone(), Duration::from_secs(3600)).unwrap();
+        other.revoke_all().unwrap();
+        accounts.refresh();
+        assert!(signed.session.cancel.is_cancelled());
+        assert!(accounts.session(&signed.token).is_none());
+
+        let again = sign_in(&accounts, "owner", PASSWORD, ME).await.unwrap();
+        other.reset_password("a new long password").unwrap();
+        accounts.refresh();
+        assert!(again.session.cancel.is_cancelled());
+        assert!(sign_in(&accounts, "owner", PASSWORD, ME).await.is_err());
+        assert!(
+            sign_in(&accounts, "owner", "a new long password", ME)
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn changing_the_password_needs_the_old_one() {
+        let (accounts, _, _dir) = store();
+        assert_eq!(
+            accounts
+                .set_password("not it at all!", "a new long password")
+                .await,
+            Err(AccountError::Wrong)
+        );
+        assert!(matches!(
+            accounts.set_password(PASSWORD, "short").await,
+            Err(AccountError::Invalid(_))
+        ));
+        accounts
+            .set_password(PASSWORD, "a new long password")
+            .await
+            .unwrap();
+        assert!(
+            sign_in(&accounts, "owner", "a new long password", ME)
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_history_keeps_the_last_fifty_sign_ins() {
+        let (accounts, clock, _dir) = store();
+        for n in 0..55u32 {
+            clock.advance(Duration::from_secs(61));
+            let _ = sign_in(
+                &accounts,
+                "owner",
+                if n % 2 == 0 { PASSWORD } else { "wrong password!" },
+                ME,
+            )
+            .await;
+        }
+        let history = accounts.history();
+        assert_eq!(history.len(), HISTORY);
+        assert!(history[0].at > history[1].at);
+        assert!(history.iter().any(|h| h.ok) && history.iter().any(|h| !h.ok));
+    }
+}

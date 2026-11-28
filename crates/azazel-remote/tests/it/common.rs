@@ -153,6 +153,9 @@ impl Sessions for Fake {
 
 pub fn options() -> Options {
     Options {
+        login: azazel_remote::Login::Pairing,
+        trusted_proxies: Vec::new(),
+        tls: None,
         bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port: 0,
         public_url: None,

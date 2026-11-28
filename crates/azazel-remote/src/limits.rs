@@ -62,6 +62,19 @@ impl Window {
         self.hits.push_back(now);
     }
 
+    /// Takes back the latest event: an attempt counted before it was known to succeed.
+    pub fn forget_last(&mut self) {
+        self.hits.pop_back();
+    }
+
+    /// How long until the oldest event leaves the window.
+    pub fn wait(&self, now: Duration) -> Duration {
+        self.hits
+            .front()
+            .map(|hit| self.span.saturating_sub(now.saturating_sub(*hit)))
+            .unwrap_or_default()
+    }
+
     pub fn is_idle(&mut self, now: Duration) -> bool {
         self.trim(now);
         self.hits.is_empty()

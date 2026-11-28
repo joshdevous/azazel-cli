@@ -13,11 +13,13 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::auth::Auth;
+use crate::account::Accounts;
+use crate::auth::{Auth, Device};
 use crate::limits::{Clock, Connections, SystemClock, Window, since_epoch};
 use crate::policy::Grants;
+use crate::proxy::TrustedProxies;
 use crate::ws::Keepalive;
-use crate::{Access, Link, Options, Sessions};
+use crate::{Access, Link, Login, Options, Sessions};
 
 /// How many ports from the configured one are tried when it is taken.
 const PORT_TRIES: u16 = 10;
@@ -61,6 +63,11 @@ pub(crate) fn parse_public(url: &str) -> Result<Public, String> {
 /// What the handlers of requests and sockets share.
 pub(crate) struct Shared {
     pub auth: Auth,
+    /// Set when people sign in with an account instead of a pairing link.
+    pub accounts: Option<Arc<Accounts>>,
+    pub proxies: TrustedProxies,
+    /// Whether the server speaks HTTPS itself.
+    pub tls: bool,
     pub sessions: Arc<dyn Sessions>,
     pub grants: Grants,
     pub port: u16,
@@ -74,6 +81,30 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// The name of the cookie that carries the sign-in.
+    pub fn cookie_name(&self) -> &'static str {
+        if self.accounts.is_some() {
+            "azazel_session"
+        } else {
+            "azazel_device"
+        }
+    }
+
+    /// Whether a sign-in by a link or an account is the owner's: both are, as far as a device goes.
+    /// The device a token is signed in as, if it is.
+    pub fn device(&self, token: &str) -> Option<Device> {
+        match &self.accounts {
+            Some(accounts) => accounts.session(token).map(|session| Device {
+                id: session.id,
+                access: Access::Control,
+                paired: session.created,
+                expires: session.expires,
+                cancel: session.cancel,
+            }),
+            None => self.auth.device(token),
+        }
+    }
+
     /// The hosts this machine is reached by directly.
     fn local_hosts(&self) -> Vec<String> {
         let mut hosts = vec![
@@ -191,6 +222,12 @@ impl Server {
             Some(url) => Some(parse_public(url).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?),
             None => None,
         };
+        let proxies = TrustedProxies::parse(&options.trusted_proxies)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        let accounts = match options.login {
+            Login::Accounts(accounts) => Some(accounts),
+            Login::Pairing => None,
+        };
         let tries = if options.port == 0 { 1 } else { PORT_TRIES };
         let mut last = None;
         let mut bound = None;
@@ -213,6 +250,9 @@ impl Server {
         let addr = listener.local_addr()?;
         let shared = Arc::new(Shared {
             auth: Auth::new(clock, options.link_ttl, options.device_ttl),
+            accounts,
+            proxies,
+            tls: options.tls.is_some(),
             sessions,
             grants: Grants {
                 allow_bypass: options.allow_bypass,
@@ -228,7 +268,22 @@ impl Server {
             cancel: CancellationToken::new(),
             keepalive,
         });
-        let task = tokio::spawn(accept(listener, shared.clone()));
+        let acceptor = options.tls.map(tokio_rustls::TlsAcceptor::from);
+        let task = tokio::spawn(accept(listener, shared.clone(), acceptor));
+        if let Some(accounts) = shared.accounts.clone() {
+            // Another process (`azazel serve sessions --revoke-all`) may sign sessions out: notice it,
+            // so that their sockets close.
+            let cancel = shared.cancel.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(2));
+                loop {
+                    tokio::select! {
+                        _ = cancel.cancelled() => return,
+                        _ = tick.tick() => accounts.refresh(),
+                    }
+                }
+            });
+        }
         Ok(Server { shared, addr, task })
     }
 
@@ -239,7 +294,8 @@ impl Server {
 
     /// The addresses it can be reached at: the local one, and the public one when set.
     pub fn urls(&self) -> Vec<String> {
-        let mut urls = vec![format!("http://{}", self.addr)];
+        let scheme = if self.shared.tls { "https" } else { "http" };
+        let mut urls = vec![format!("{scheme}://{}", self.addr)];
         if let Some(public) = self.shared.public() {
             urls.push(public.origin);
         }
@@ -271,7 +327,7 @@ impl Server {
     }
 }
 
-async fn accept(listener: TcpListener, shared: Arc<Shared>) {
+async fn accept(listener: TcpListener, shared: Arc<Shared>, acceptor: Option<tokio_rustls::TlsAcceptor>) {
     loop {
         let accepted = tokio::select! {
             _ = shared.cancel.cancelled() => return,
@@ -282,23 +338,38 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             continue;
         };
-        let shared = shared.clone();
+        let (shared, acceptor) = (shared.clone(), acceptor.clone());
         tokio::spawn(async move {
-            let cancel = shared.cancel.clone();
             let peer = peer.ip();
-            let service = service_fn(move |req| {
-                let shared = shared.clone();
-                async move { Ok::<_, std::convert::Infallible>(crate::http::handle(shared, peer, req).await) }
-            });
-            let connection = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(std::time::Duration::from_secs(10))
-                .serve_connection(TokioIo::new(stream), service)
-                .with_upgrades();
-            tokio::select! {
-                _ = cancel.cancelled() => {}
-                _ = connection => {}
+            match acceptor {
+                None => serve(stream, shared, peer).await,
+                Some(acceptor) => {
+                    let handshake = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream));
+                    if let Ok(Ok(stream)) = handshake.await {
+                        serve(stream, shared, peer).await;
+                    }
+                }
             }
         });
+    }
+}
+
+async fn serve<S>(stream: S, shared: Arc<Shared>, peer: IpAddr)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let cancel = shared.cancel.clone();
+    let service = service_fn(move |req| {
+        let shared = shared.clone();
+        async move { Ok::<_, std::convert::Infallible>(crate::http::handle(shared, peer, req).await) }
+    });
+    let connection = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(std::time::Duration::from_secs(10))
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades();
+    tokio::select! {
+        _ = cancel.cancelled() => {}
+        _ = connection => {}
     }
 }
