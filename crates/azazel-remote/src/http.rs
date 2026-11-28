@@ -167,7 +167,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, mut req: Request<Incoming>) -
         ),
         (Method::POST, "/api/login") => login(shared, peer, forwarded_https, req).await,
         (Method::GET, "/api/account") => account_info(shared, &req),
-        (Method::POST, "/api/account/password") => change_password(shared, req).await,
+        (Method::POST, "/api/account/password") => change_password(shared, peer, req).await,
         (Method::GET, "/api/account/sessions") => account_sessions(shared, &req),
         (Method::DELETE, "/api/account/sessions") => revoke_sessions(shared, &req, None),
         (Method::DELETE, p) if p.starts_with("/api/account/sessions/") => {
@@ -665,13 +665,15 @@ fn account_info(shared: &Shared, req: &Request<Incoming>) -> Res {
     }
 }
 
-async fn change_password(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
+async fn change_password(shared: &Arc<Shared>, client: IpAddr, req: Request<Incoming>) -> Res {
     let Some(accounts) = shared.accounts.clone() else {
         return error(404, "no such route");
     };
-    if let Err(res) = signed_in(shared, &req, true) {
-        return *res;
-    }
+    let me = match signed_in(shared, &req, true) {
+        Ok((_, me)) => me,
+        Err(res) => return *res,
+    };
+    let agent = header(&req, "user-agent").unwrap_or_default().to_string();
     let bytes = match body(req).await {
         Ok(bytes) => bytes,
         Err(res) => return *res,
@@ -679,9 +681,18 @@ async fn change_password(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     let Ok(wanted) = serde_json::from_slice::<PasswordBody>(&bytes) else {
         return error(400, "send {\"old\": \"…\", \"new\": \"…\"}");
     };
-    match accounts.set_password(&wanted.old, &wanted.new).await {
+    match accounts
+        .set_password(&me.id, client, &agent, &wanted.old, &wanted.new)
+        .await
+    {
         Ok(()) => reply(204, "application/json", Bytes::new()),
         Err(AccountError::Invalid(why)) => error(400, &why),
+        Err(AccountError::Limited { retry_after }) => {
+            let seconds = retry_after.as_secs().max(1);
+            let mut res = error(429, &format!("too many attempts: wait {seconds} seconds"));
+            res.headers_mut().insert(RETRY_AFTER, value(&seconds.to_string()));
+            res
+        }
         // Not 401: the page takes that for being signed out.
         Err(AccountError::Wrong) => error(403, "that is not the current password"),
         Err(AccountError::Failed(why)) => error(500, &why),

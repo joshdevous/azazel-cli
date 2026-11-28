@@ -46,6 +46,8 @@ pub enum AccountError {
     Invalid(String),
     /// The old password given is not the password.
     Wrong,
+    /// Too many attempts from this address: try again after `retry_after`.
+    Limited { retry_after: Duration },
     /// The store could not be read or written.
     Failed(String),
 }
@@ -55,6 +57,13 @@ impl std::fmt::Display for AccountError {
         match self {
             AccountError::Invalid(why) | AccountError::Failed(why) => f.write_str(why),
             AccountError::Wrong => f.write_str("that is not the current password"),
+            AccountError::Limited { retry_after } => {
+                write!(
+                    f,
+                    "too many attempts: wait {} seconds",
+                    retry_after.as_secs().max(1)
+                )
+            }
         }
     }
 }
@@ -732,32 +741,47 @@ impl Accounts {
         let _ = self.sync(&mut state);
     }
 
-    /// Sets a new password when `old` is the current one. The sessions stay.
-    pub async fn set_password(&self, old: &str, new: &str) -> Result<(), AccountError> {
+    /// Sets a new password when `old` is the current one, and signs out every session but `keep`,
+    /// the one that asked. The old password is guessed at like the password of a sign-in: it counts
+    /// against the limits of `from`.
+    pub async fn set_password(
+        &self,
+        keep: &str,
+        from: IpAddr,
+        agent: &str,
+        old: &str,
+        new: &str,
+    ) -> Result<(), AccountError> {
         check_password(new)?;
         let account = self
             .load_account()?
             .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
-        let (typed, hash) = (old.to_string(), account.hash.clone());
-        let right = tokio::task::spawn_blocking(move || verify_hash(&typed, &hash))
-            .await
-            .unwrap_or(false);
-        if !right {
+        self.admit(from).map_err(|e| match e {
+            SignInError::Limited { retry_after } => AccountError::Limited { retry_after },
+            other => AccountError::Failed(format!("{other:?}")),
+        })?;
+        if !self.verify(old, &account.hash).await {
+            self.fail(from, agent, "wrong current password");
             return Err(AccountError::Wrong);
         }
-        self.reset_password(new)
+        Self::succeeded(&mut self.lock(), from);
+        self.replace_password(new, Some(keep))
     }
 
     /// Sets a new password with no questions, and signs every session out. For the person who
     /// runs `azazel serve password` on the machine.
     pub fn reset_password(&self, new: &str) -> Result<(), AccountError> {
+        self.replace_password(new, None)
+    }
+
+    fn replace_password(&self, new: &str, keep: Option<&str>) -> Result<(), AccountError> {
         check_password(new)?;
         let mut account = self
             .load_account()?
             .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
         account.hash = hash_password(new)?;
         self.save_account(&account)?;
-        Ok(self.revoke_all()?)
+        Ok(self.revoke_except(keep)?)
     }
 }
 
@@ -989,21 +1013,45 @@ mod tests {
 
     #[tokio::test]
     async fn changing_the_password_needs_the_old_one() {
-        let (accounts, _, _dir) = store();
+        let (accounts, clock, _dir) = store();
+        let mine = sign_in(&accounts, "owner", PASSWORD, ME).await.unwrap();
+        let elsewhere = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
+        let other = sign_in(&accounts, "owner", PASSWORD, elsewhere).await.unwrap();
+        let id = mine.session.id.as_str();
         assert_eq!(
             accounts
-                .set_password("not it at all!", "a new long password")
+                .set_password(id, ME, "t", "not it at all!", "a new long password")
                 .await,
             Err(AccountError::Wrong)
         );
         assert!(matches!(
-            accounts.set_password(PASSWORD, "short").await,
+            accounts.set_password(id, ME, "t", PASSWORD, "short").await,
             Err(AccountError::Invalid(_))
         ));
         accounts
-            .set_password(PASSWORD, "a new long password")
+            .set_password(id, ME, "t", PASSWORD, "a new long password")
             .await
             .unwrap();
+        // The session that asked stays; the others are signed out.
+        assert!(accounts.session(&mine.token).is_some());
+        assert!(accounts.session(&other.token).is_none());
+        assert!(other.session.cancel.is_cancelled() && !mine.session.cancel.is_cancelled());
+        // Guessing the old password is limited like signing in.
+        for _ in 0..4 {
+            assert_eq!(
+                accounts
+                    .set_password(id, ME, "t", "not it at all!", "another long password")
+                    .await,
+                Err(AccountError::Wrong)
+            );
+        }
+        assert!(matches!(
+            accounts
+                .set_password(id, ME, "t", "a new long password", "another long password")
+                .await,
+            Err(AccountError::Limited { .. })
+        ));
+        clock.advance(MINUTE);
         assert!(
             sign_in(&accounts, "owner", "a new long password", ME)
                 .await

@@ -220,7 +220,7 @@ page does goes through the routes below.
 | `GET /api/setup` | nothing | `{"accounts": true, "exists": <whether an account exists>, "version": …}`. |
 | `POST /api/login` | nothing | Body `{"user", "password", "totp"?, "bearer"?}`. Sets the cookie `azazel_session` (`HttpOnly; SameSite=Strict`, `Secure` over https); with `"bearer": true` answers with a `token` instead. A wrong user and a wrong password get the same `401`; `401` with `needs_totp` asks for the code; `409` means there is no account yet; `429` carries `Retry-After`. |
 | `GET /api/account` | a session | The user name, this session's id, and whether two-step sign-in is on. |
-| `POST /api/account/password` | a session | Body `{"old", "new"}`; the new password has 12 to 256 characters. Other sessions stay. |
+| `POST /api/account/password` | a session | Body `{"old", "new"}`; the new password has 12 to 256 characters. The session that asked stays signed in and every other one is signed out. The old password counts against the sign-in limits of the address (`429` with `Retry-After`). |
 | `GET /api/account/sessions` | a session | The signed-in sessions (id, created, last used, expires, user agent, address) and the last sign-ins. |
 | `DELETE /api/account/sessions/{id}` | a session | Signs one session out; its open sockets close with `4401`. |
 | `DELETE /api/account/sessions` | a session | Signs every session out, this one too. |
