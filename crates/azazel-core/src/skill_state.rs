@@ -606,6 +606,32 @@ mod tests {
     }
 
     #[test]
+    fn the_listing_says_which_skill_was_changed_by_hand_and_how_to_claim_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = SkillRoot::new(tmp.path().join(".azazel").join("skills"), SkillSource::Project);
+        let state_file = path_for_root(&root).unwrap();
+        let lock = lock_in(tmp.path());
+        make(&root, "deploy", "deploy");
+        make(&root, "mine", "mine");
+        let file = root.path.join("deploy/SKILL.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        SkillState::update(&state_file, &lock, |s| {
+            s.set_created("deploy", CreatedBy::Agent, 1);
+            s.seal("deploy", &text);
+        })
+        .unwrap();
+        let shown = |root: &SkillRoot| {
+            let set = skills::discover(std::slice::from_ref(root));
+            skills::listing(&set.skills.values().cloned().collect::<Vec<_>>(), &[])
+        };
+        assert!(!shown(&root).contains("changed by hand"));
+        std::fs::write(&file, format!("{text}\nextra\n")).unwrap();
+        let out = shown(&root);
+        assert_eq!(out.matches("changed by hand").count(), 1, "{out}");
+        assert!(out.contains("deploy [project] (changed by hand; `azazel skills pin deploy` claims it)"));
+    }
+
+    #[test]
     fn converting_line_endings_is_not_a_change_by_hand() {
         let tmp = tempfile::tempdir().unwrap();
         let root = SkillRoot::new(tmp.path().join(".azazel").join("skills"), SkillSource::Project);

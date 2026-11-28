@@ -958,7 +958,20 @@ impl Scheme for SkillScheme {
 /// description), then the files that are not valid skills.
 pub fn listing(skills: &[Skill], invalid: &[InvalidSkill]) -> String {
     let mut out = String::new();
+    let mut states = BTreeMap::new();
     for skill in skills {
+        // An agent's skill whose file someone changed stays restricted until the user claims it.
+        let changed = crate::skill_state::path_for_skill(skill).is_some_and(|path| {
+            states
+                .entry(path.clone())
+                .or_insert_with(|| crate::skill_state::SkillState::load(&path))
+                .changed_by_hand(&skill.name)
+        });
+        let changed = if changed {
+            format!(" (changed by hand; `azazel skills pin {}` claims it)", skill.name)
+        } else {
+            String::new()
+        };
         let flags = match (skill.model_invocable, skill.user_invocable) {
             (true, true) => "",
             (true, false) => " (model only)",
@@ -966,7 +979,7 @@ pub fn listing(skills: &[Skill], invalid: &[InvalidSkill]) -> String {
             (false, false) => " (disabled)",
         };
         out.push_str(&format!(
-            "{} [{}]{flags}\n  {}\n",
+            "{} [{}]{flags}{changed}\n  {}\n",
             skill.name,
             skill.source.label(),
             skill.description
