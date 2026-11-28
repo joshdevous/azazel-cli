@@ -50,7 +50,7 @@ pub(crate) async fn handle(
     let allowed = shared.host_ok(header(&req, HOST).unwrap_or_default())
         && header(&req, ORIGIN).is_none_or(|origin| shared.origin_ok(origin));
     let renewal = if allowed && (is_api || document) {
-        renewal(&shared, peer, &req)
+        renewal(&shared, peer, &req).await
     } else {
         None
     };
@@ -74,14 +74,16 @@ pub(crate) async fn handle(
 }
 
 /// The `Set-Cookie` that gives the cookie of this request the new lifetime of its session, when
-/// looking the session up moved it.
-fn renewal(shared: &Shared, peer: IpAddr, req: &Request<Incoming>) -> Option<String> {
-    let accounts = shared.accounts.as_ref()?;
-    let (token, true) = token(shared, req)? else {
-        return None;
-    };
-    let record = accounts.session(&token)?;
-    if !record.renewed {
+/// looking the session up moved it. The lookup that writes the move to disk is made here, on a
+/// blocking thread; the ones the route makes after it find nothing due.
+async fn renewal(shared: &Shared, peer: IpAddr, req: &Request<Incoming>) -> Option<String> {
+    let accounts = shared.accounts.clone()?;
+    let (token, cookie) = token(shared, req)?;
+    let wanted = token.clone();
+    let record = tokio::task::spawn_blocking(move || accounts.session(&wanted))
+        .await
+        .ok()??;
+    if !cookie || !record.renewed {
         return None;
     }
     let (_, forwarded_https) = shared.proxies.client(peer, req.headers());
@@ -228,9 +230,9 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (Method::GET, "/api/account") => account_info(shared, &req),
         (Method::POST, "/api/account/password") => change_password(shared, peer, req).await,
         (Method::GET, "/api/account/sessions") => account_sessions(shared, &req),
-        (Method::DELETE, "/api/account/sessions") => revoke_sessions(shared, &req, None),
+        (Method::DELETE, "/api/account/sessions") => revoke_sessions(shared, &req, None).await,
         (Method::DELETE, p) if p.starts_with("/api/account/sessions/") => {
-            revoke_sessions(shared, &req, Some(&p["/api/account/sessions/".len()..]))
+            revoke_sessions(shared, &req, Some(&p["/api/account/sessions/".len()..])).await
         }
         (Method::POST, "/api/pair") => pair(shared, peer, req).await,
         (Method::GET, "/api/me") => match signed_in(shared, &req, false) {
@@ -264,9 +266,9 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (Method::POST, "/api/sessions") => start(shared, req).await,
         (Method::POST, "/api/logout") => match signed_in(shared, &req, true) {
             Ok((token, device)) => {
-                match &shared.accounts {
+                match shared.accounts.clone() {
                     Some(accounts) => {
-                        let _ = accounts.revoke(&device.id);
+                        let _ = tokio::task::spawn_blocking(move || accounts.revoke(&device.id)).await;
                     }
                     None => shared.auth.sign_out(&token),
                 }
@@ -802,22 +804,23 @@ fn account_sessions(shared: &Shared, req: &Request<Incoming>) -> Res {
 }
 
 /// `DELETE /api/account/sessions` (every session, this one too) or `.../<id>`.
-fn revoke_sessions(shared: &Shared, req: &Request<Incoming>, id: Option<&str>) -> Res {
-    let Some(accounts) = &shared.accounts else {
+async fn revoke_sessions(shared: &Shared, req: &Request<Incoming>, id: Option<&str>) -> Res {
+    let Some(accounts) = shared.accounts.clone() else {
         return error(404, "no such route");
     };
     if let Err(res) = signed_in(shared, req, true) {
         return *res;
     }
-    match id {
-        None => match accounts.revoke_all() {
-            Ok(()) => cleared(shared),
-            Err(e) => error(500, &e.to_string()),
-        },
-        Some(id) => match accounts.revoke(id) {
-            Ok(true) => reply(204, "application/json", Bytes::new()),
-            Ok(false) => error(404, "no such session"),
-            Err(e) => error(500, &e.to_string()),
-        },
+    let id = id.map(str::to_string);
+    let done = tokio::task::spawn_blocking(move || match id {
+        None => accounts.revoke_all().map(|()| None),
+        Some(id) => accounts.revoke(&id).map(Some),
+    })
+    .await;
+    match done.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
+        Ok(None) => cleared(shared),
+        Ok(Some(true)) => reply(204, "application/json", Bytes::new()),
+        Ok(Some(false)) => error(404, "no such session"),
+        Err(e) => error(500, &e.to_string()),
     }
 }
