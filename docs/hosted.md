@@ -59,7 +59,10 @@ password and the file is refused. The three variables are not passed on to the s
 the commands an agent runs never see them.
 
 The account and its sessions are two files, `account.json` and `sessions.json`, under `<home>/serve/`, readable
-by their owner only. The password is stored as argon2id; a session token is stored only as its SHA-256.
+by their owner only (on Unix; Windows has no owner-only file mode, so protect the directory with its folder
+permissions). The password is stored as argon2id; a session token is stored only as its SHA-256. Every change of
+the two files is made under a lock file (`lock`, beside them), so `azazel serve password` or a second server
+never loses another process's write.
 
 | Command | Does |
 |---|---|

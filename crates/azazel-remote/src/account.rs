@@ -328,6 +328,20 @@ impl Accounts {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Holds the store against other processes (`azazel serve password`, a second server) until
+    /// the returned file is dropped. Every read-modify-write of the two files takes it, after the
+    /// mutex, and never twice at once: the lock does not nest.
+    fn file_lock(&self) -> io::Result<std::fs::File> {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.dir.join("lock"))?;
+        file.lock()?;
+        Ok(file)
+    }
+
     fn account_path(&self) -> PathBuf {
         self.dir.join("account.json")
     }
@@ -486,25 +500,19 @@ impl Accounts {
             created: secs(self.clock.now()),
             totp: None,
         };
-        let bytes = serde_json::to_vec_pretty(&account).map_err(io::Error::from)?;
-        // `create_new`: two servers started at once make one account.
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        match options.open(self.account_path()) {
-            Ok(mut file) => {
-                file.write_all(&bytes)?;
-                file.sync_all()?;
-                Ok(true)
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-            Err(e) => Err(e.into()),
+        // Two servers started at once make one account: the second sees the first's.
+        let _file = self.file_lock()?;
+        if self.load_account()?.is_some() {
+            return Ok(false);
         }
+        self.save_account(&account)?;
+        Ok(true)
     }
 
     /// Turns two-step sign-in on with `secret`, or off with `None`.
     pub fn set_totp(&self, secret: Option<&[u8]>) -> Result<(), AccountError> {
+        let _state = self.lock();
+        let _file = self.file_lock()?;
         let mut account = self
             .load_account()?
             .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
@@ -559,6 +567,7 @@ impl Accounts {
             renewed: false,
         };
         let mut state = self.lock();
+        let _file = self.file_lock().map_err(failed)?;
         self.sync(&mut state).map_err(failed)?;
         Self::succeeded(&mut state, from);
         state.sessions.push(Live {
@@ -631,6 +640,7 @@ impl Accounts {
     fn accept_code(&self, code: &str, from: IpAddr, agent: &str) -> Result<(), SignInError> {
         let state = self.lock();
         let failed = |e: io::Error| SignInError::Failed(e.to_string());
+        let file = self.file_lock().map_err(failed)?;
         let mut account = self
             .load_account()
             .map_err(failed)?
@@ -646,6 +656,7 @@ impl Accounts {
                 Ok(())
             }
             None => {
+                drop(file);
                 drop(state);
                 Err(self.fail(from, agent, "wrong code"))
             }
@@ -662,11 +673,15 @@ impl Accounts {
             address.locked_until = Some(now + LOCKOUT);
             address.in_a_row = 0;
         }
-        if self.sync(&mut state).is_ok() {
-            self.note(&mut state, false, from, agent, why);
-            if let Err(e) = self.persist(&mut state) {
-                tracing::warn!("cannot write the list of sign-ins: {e}");
+        match self.file_lock() {
+            Ok(_file) if self.sync(&mut state).is_ok() => {
+                self.note(&mut state, false, from, agent, why);
+                if let Err(e) = self.persist(&mut state) {
+                    tracing::warn!("cannot write the list of sign-ins: {e}");
+                }
             }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("cannot lock the store to note a failed sign-in: {e}"),
         }
         SignInError::Wrong
     }
@@ -678,6 +693,22 @@ impl Accounts {
         let hash = hash_token(token);
         let mut state = self.lock();
         self.sync(&mut state).ok()?;
+        if !state.sessions.iter().any(|live| live.hash == hash) {
+            return None;
+        }
+        // Only a use that moves the expiry writes, and only that one takes the lock.
+        let due = state.sessions.iter().any(|live| {
+            live.hash == hash
+                && now.duration_since(live.record.last_used).unwrap_or_default()
+                    >= REFRESH_EVERY.min(self.ttl / 2)
+        });
+        let _file = if due {
+            let file = self.file_lock().ok()?;
+            self.sync(&mut state).ok()?;
+            Some(file)
+        } else {
+            None
+        };
         let live = state.sessions.iter_mut().find(|live| live.hash == hash)?;
         let mut moved = false;
         if now.duration_since(live.record.last_used).unwrap_or_default() >= REFRESH_EVERY.min(self.ttl / 2) {
@@ -725,6 +756,7 @@ impl Accounts {
     /// Signs the session `id` out, closing its sockets; says whether there was one.
     pub fn revoke(&self, id: &str) -> io::Result<bool> {
         let mut state = self.lock();
+        let _file = self.file_lock()?;
         self.sync(&mut state)?;
         let Some(n) = state.sessions.iter().position(|live| live.record.id == id) else {
             return Ok(false);
@@ -737,6 +769,7 @@ impl Accounts {
     /// Signs every session out except `keep`.
     pub fn revoke_except(&self, keep: Option<&str>) -> io::Result<()> {
         let mut state = self.lock();
+        let _file = self.file_lock()?;
         self.sync(&mut state)?;
         state.sessions.retain(|live| {
             let kept = Some(live.record.id.as_str()) == keep;
@@ -795,11 +828,16 @@ impl Accounts {
 
     fn replace_password(&self, new: &str, keep: Option<&str>) -> Result<(), AccountError> {
         check_password(new)?;
-        let mut account = self
-            .load_account()?
-            .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
-        account.hash = hash_password(new)?;
-        self.save_account(&account)?;
+        let hash = hash_password(new)?;
+        {
+            let _state = self.lock();
+            let _file = self.file_lock()?;
+            let mut account = self
+                .load_account()?
+                .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+            account.hash = hash;
+            self.save_account(&account)?;
+        }
         Ok(self.revoke_except(keep)?)
     }
 }
@@ -1047,6 +1085,28 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn two_stores_on_one_directory_never_lose_each_others_writes() {
+        let (accounts, clock, dir) = store();
+        let other = Arc::new(Accounts::open(dir.path(), clock.clone(), Duration::from_secs(3600)).unwrap());
+        let mine = Arc::new(accounts);
+        let work = |store: Arc<Accounts>| {
+            std::thread::spawn(move || {
+                for _ in 0..30 {
+                    store.fail(ME, "t", "x");
+                }
+            })
+        };
+        let (a, b) = (work(mine.clone()), work(other.clone()));
+        a.join().unwrap();
+        b.join().unwrap();
+        // Each failure is one history entry: none was written over by the other process.
+        mine.refresh();
+        assert_eq!(mine.history().len(), HISTORY.min(60));
+        let seeded = Accounts::open(dir.path(), clock, Duration::from_secs(3600)).unwrap();
+        assert!(!seeded.seed("owner", "another long password").unwrap());
     }
 
     #[tokio::test]
