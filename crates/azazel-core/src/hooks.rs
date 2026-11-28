@@ -401,7 +401,14 @@ impl Hook {
             .map_or(tool, |(_, alias)| *alias)
     }
 
-    fn selects(&self, tool: &str, input: &Value, scope: &MatchCtx<'_>, posix: bool) -> bool {
+    fn selects(
+        &self,
+        tool: &str,
+        input: &Value,
+        scope: &MatchCtx<'_>,
+        posix: bool,
+        skills: Option<&SkillRegistry>,
+    ) -> bool {
         if let Some(matcher) = &self.matcher
             && !matcher.is_match(self.shown_tool(tool))
         {
@@ -412,7 +419,7 @@ impl Hook {
         };
         rule.matches_tool(tool)
             && (rule.pattern.is_none()
-                || subjects(tool, input, posix, scope.project_root)
+                || subjects(tool, input, posix, scope.project_root, skills)
                     .iter()
                     .any(|subject| rule.matches_subject(tool, subject, scope)))
     }
@@ -632,7 +639,13 @@ fn skill_hooks(skill: &Skill) -> Vec<Hook> {
 }
 
 /// What permission rules are matched against for a call to one of the built-in tools.
-fn subjects(tool: &str, input: &Value, posix: bool, project_root: &Path) -> Vec<String> {
+fn subjects(
+    tool: &str,
+    input: &Value,
+    posix: bool,
+    project_root: &Path,
+    skills: Option<&SkillRegistry>,
+) -> Vec<String> {
     let field = |key: &str| input.get(key).and_then(Value::as_str);
     match tool {
         "shell" => field("command")
@@ -641,11 +654,13 @@ fn subjects(tool: &str, input: &Value, posix: bool, project_root: &Path) -> Vec<
         "read" | "write" | "edit" => field("path").map(str::to_string).into_iter().collect(),
         "skill_write" => field("name")
             .map(|name| {
-                // The absolute file, as the permission rules see it and `skill_write` reports it.
-                let file = project_root
-                    .join(".azazel/skills")
-                    .join(name.trim())
-                    .join("SKILL.md");
+                // The absolute file, as the permission rules see it and `skill_write` names it: where
+                // the skill was found (its folder need not carry its name), else where a new one goes.
+                let name = name.trim();
+                let file = match skills.and_then(|skills| skills.get(name)) {
+                    Some(skill) => skill.dir.join("SKILL.md"),
+                    None => project_root.join(".azazel/skills").join(name).join("SKILL.md"),
+                };
                 file.to_string_lossy().into_owned()
             })
             .into_iter()
@@ -1049,6 +1064,7 @@ impl Inner {
             cwd: &cwd,
             home: home.as_deref(),
         };
+        let skills = ctx.services.get::<SkillRegistry>();
         let nested = occasion.nested
             || occasion
                 .agent
@@ -1067,7 +1083,7 @@ impl Inner {
                 .tool
                 .map(|(name, input)| (name, summary.input.as_ref().unwrap_or(input)));
             if let Some((name, input)) = tool
-                && !hook.selects(name, input, &scope, self.shell.is_posix())
+                && !hook.selects(name, input, &scope, self.shell.is_posix(), skills.as_deref())
             {
                 continue;
             }

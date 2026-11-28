@@ -481,7 +481,10 @@ fn kept_messages(summary: &Message) -> Vec<String> {
 </user-message>",
             )
             .unwrap_or(piece)
-            .to_string()
+            // Undo the escape `kept_from_span` writes, so a message read back and written again
+            // does not grow a second one.
+            .replace("<user-message\u{200b}>", "<user-message>")
+            .replace("</user-message\u{200b}>", "</user-message>")
     })
     .collect()
 }
@@ -949,6 +952,20 @@ stop
             "{read:?}"
         );
         assert_eq!(read[1], "next");
+        // The message comes back as it was written, and a second round does not escape twice.
+        assert_eq!(read[0], tricky);
+        let again = kept_from_span(
+            &span[..0],
+            Some(&summary_message(&format!("s{kept}"))),
+            5,
+            0,
+            &none(),
+            None,
+        );
+        assert_eq!(
+            again.matches("\u{200b}").count(),
+            kept.matches("\u{200b}").count()
+        );
     }
 
     #[test]
