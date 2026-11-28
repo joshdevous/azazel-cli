@@ -38,7 +38,17 @@ fn value(text: &str) -> hyper::header::HeaderValue {
 
 pub(crate) async fn handle(shared: Arc<Shared>, peer: IpAddr, req: Request<Incoming>) -> Res {
     let is_api = req.uri().path() == "/api" || req.uri().path().starts_with("/api/");
-    let renewal = renewal(&shared, peer, &req);
+    // Only an answer no shared cache may keep carries the cookie: the API (`no-store`) and the
+    // document that starts the page. Looking the session up slides it, so a request that the
+    // Host and Origin checks refuse must not do that.
+    let document = !is_api && assets::find(req.uri().path()).is_some_and(|asset| asset.path == "index.html");
+    let allowed = shared.host_ok(header(&req, HOST).unwrap_or_default())
+        && header(&req, ORIGIN).is_none_or(|origin| shared.origin_ok(origin));
+    let renewal = if allowed && (is_api || document) {
+        renewal(&shared, peer, &req)
+    } else {
+        None
+    };
     let mut res = route(&shared, peer, req).await;
     let headers = res.headers_mut();
     // The cookie of a session that was used lives as long as the session now does; an answer that
@@ -47,6 +57,7 @@ pub(crate) async fn handle(shared: Arc<Shared>, peer: IpAddr, req: Request<Incom
         && !headers.contains_key(SET_COOKIE)
     {
         headers.insert(SET_COOKIE, value(&cookie));
+        headers.insert(CACHE_CONTROL, value("no-store"));
     }
     headers.insert("x-content-type-options", value("nosniff"));
     headers.insert("referrer-policy", value("no-referrer"));

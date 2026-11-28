@@ -546,3 +546,60 @@ async fn the_cookie_is_secure_behind_a_trusted_proxy_that_speaks_https() {
     .await;
     assert!(!forged.headers["set-cookie"].contains("Secure"));
 }
+
+#[tokio::test]
+async fn a_due_cookie_is_renewed_only_by_a_request_that_passed_the_checks_and_is_not_cacheable() {
+    let h = hosted(&[]).await;
+    let origin = format!("http://127.0.0.1:{}", h.port());
+    let body = serde_json::json!({ "user": USER, "password": PASSWORD }).to_string();
+    let signed = request(
+        h.port(),
+        "POST",
+        "/api/login",
+        &[("X-Azazel", "1"), ("Origin", &origin)],
+        &body,
+    )
+    .await;
+    let pair = signed.headers["set-cookie"]
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    h.clock.advance(Duration::from_secs(13 * 3600));
+    // A file of the build that a shared cache may keep never carries the cookie.
+    let asset = request(
+        h.port(),
+        "GET",
+        "/_app/immutable/missing.js",
+        &[("Cookie", &pair)],
+        "",
+    )
+    .await;
+    assert!(!asset.headers.contains_key("set-cookie"));
+    // A request for another host, or from another origin, does not move the session.
+    let wrong_host = request(
+        h.port(),
+        "GET",
+        "/api/account",
+        &[("Cookie", &pair), ("Host", "evil.example.com")],
+        "",
+    )
+    .await;
+    assert_eq!(wrong_host.status, 421);
+    assert!(!wrong_host.headers.contains_key("set-cookie"));
+    let wrong_origin = request(
+        h.port(),
+        "GET",
+        "/api/account",
+        &[("Cookie", &pair), ("Origin", "http://evil.example.com")],
+        "",
+    )
+    .await;
+    assert_eq!(wrong_origin.status, 403);
+    assert!(!wrong_origin.headers.contains_key("set-cookie"));
+    // The renewal was still due: the document carries it, and no cache may keep that answer.
+    let document = request(h.port(), "GET", "/", &[("Cookie", &pair)], "").await;
+    assert_eq!(document.status, 200);
+    assert!(document.headers["set-cookie"].starts_with(&pair));
+    assert_eq!(document.headers["cache-control"], "no-store");
+}
