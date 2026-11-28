@@ -81,6 +81,9 @@ struct Entry {
     /// Whether the call reads what a job or a terminal has printed since: waiting for it is
     /// the point, so a result that differs each time says it is going somewhere.
     poll: bool,
+    /// The poll found the job or terminal still running. Its result is hashed without the
+    /// status line, which changes every second, so that only new output looks new.
+    running: bool,
     /// A hash of the result; `None` while the call runs. A call whose result is not known yet
     /// matches any result: it is judged on what was asked.
     result: Option<u64>,
@@ -90,6 +93,10 @@ impl Entry {
     /// The same call with the same result. Polling something that changes is not going round in
     /// a cycle.
     fn same(&self, other: &Entry) -> bool {
+        // Waiting on something that is still running is not a cycle until the backstop.
+        if self.running && other.running {
+            return false;
+        }
         self.key == other.key
             && match (self.result, other.result) {
                 (Some(a), Some(b)) => a == b,
@@ -156,6 +163,21 @@ fn is_poll(tool: &str, input: &Value) -> bool {
     matches!((tool, action), ("job", Some("output")) | ("pty", Some("read")))
 }
 
+/// A poll's result without its last status line while the job or terminal runs
+/// (`[job-1: running for 37s]`, `[pty-1: running for 37s; screen ...]`), and whether it ran.
+fn without_status(result: &str) -> (&str, bool) {
+    let lines: Vec<&str> = result.split_inclusive('\n').collect();
+    match lines.iter().rposition(|line| {
+        line.starts_with('[') && (line.contains(": running for ") || line.contains(": waiting for "))
+    }) {
+        Some(at) => (
+            &result[..lines[..at].iter().map(|line| line.len()).sum::<usize>()],
+            true,
+        ),
+        None => (result, false),
+    }
+}
+
 fn key(tool: &str, input: &Value) -> Key {
     let mut hasher = DefaultHasher::new();
     hash_value(input, &mut hasher);
@@ -219,6 +241,7 @@ impl LoopGuard {
         self.history.push_back(Entry {
             key,
             poll,
+            running: false,
             result: None,
         });
         let verdict = self.cycle();
@@ -262,7 +285,13 @@ impl LoopGuard {
             .rev()
             .find(|entry| entry.key == key && entry.result.is_none())
         {
-            entry.result = Some(hash_text(result));
+            let (text, running) = if entry.poll {
+                without_status(result)
+            } else {
+                (result, false)
+            };
+            entry.running = running;
+            entry.result = Some(hash_text(text));
         }
         match kind {
             Kind::Web => self.web += 1,
@@ -856,6 +885,62 @@ mod tests {
             guard.before("web_search", Kind::Web, &json!({ "q": 2 })),
             Verdict::Go
         );
+    }
+
+    #[test]
+    fn a_poll_of_a_running_job_is_judged_on_its_output_and_not_on_its_status_line() {
+        let (sleep, poll) = (
+            json!({ "command": "sleep 30" }),
+            json!({ "action": "output", "id": "job-1" }),
+        );
+        // New output each poll: never refused, whatever the clock in the status line says.
+        let mut guard = LoopGuard::new(limits());
+        for n in 0..40 {
+            assert_eq!(
+                guard.before("shell", Kind::Other, &sleep),
+                Verdict::Go,
+                "round {n}"
+            );
+            guard.after("shell", Kind::Other, &sleep, false, "");
+            let verdict = guard.before("job", Kind::Other, &poll);
+            assert!(!matches!(verdict, Verdict::Block(_)), "round {n}: {verdict:?}");
+            guard.after(
+                "job",
+                Kind::Other,
+                &poll,
+                false,
+                &format!("line {n}\n[job-1: running for {n}s]"),
+            );
+        }
+        // A silent job: refused at the backstop (4 times the rounds that warn), not before.
+        let mut guard = LoopGuard::new(limits());
+        let mut refused_at = None;
+        for n in 0..40 {
+            guard.before("shell", Kind::Other, &sleep);
+            guard.after("shell", Kind::Other, &sleep, false, "");
+            if let Verdict::Block(reason) = guard.before("job", Kind::Other, &poll) {
+                assert!(
+                    reason.contains("each result differed") || reason.contains("calls went round"),
+                    "{reason}"
+                );
+                refused_at = Some(n);
+                break;
+            }
+            guard.after(
+                "job",
+                Kind::Other,
+                &poll,
+                false,
+                &format!("(no output)\n[job-1: running for {}s]", n * 30),
+            );
+        }
+        assert_eq!(refused_at, Some(11));
+        // A terminal's status line carries more after the time.
+        let (text, running) =
+            without_status("screen\n[pty-1: running for 3s; screen 80x24, cursor at row 1 column 1]");
+        assert_eq!((text, running), ("screen\n", true));
+        // A finished job is not waiting.
+        assert!(!without_status("done\n[job-1: finished]").1);
     }
 
     #[test]
