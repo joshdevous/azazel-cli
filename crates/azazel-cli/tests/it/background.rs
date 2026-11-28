@@ -1024,8 +1024,23 @@ fn a_steer_sent_again_with_the_same_request_id_is_taken_once() {
     two.send(json!({ "id": 9, "type": "ping" }));
     let rest = two.until(|frame| frame["id"] == 9);
     assert!(rest.iter().all(|frame| frame["type"] != "user_input"), "{rest:?}");
+    // The lead reads the steer between two requests, once the approval it waits for is given: it
+    // must have received it once, though it was sent twice.
+    let request = seen
+        .iter()
+        .find(|frame| frame["type"] == "approval_request")
+        .expect("the request that waits is sent on attach")
+        .clone();
+    one.send(json!({ "id": 4, "type": "approval_response", "request_id": request["request_id"], "decision": "allow" }));
+    one.until(|frame| frame["type"] == "idle");
+    let steers = sandbox
+        .requests()
+        .last()
+        .map(|request| request.to_string().matches("careful").count());
+    assert_eq!(steers, Some(1), "{:?}", sandbox.requests());
     one.detach();
     two.detach();
+    sandbox.wait_for_state(&id, "idle");
     assert_eq!(sandbox.ok(&["kill", &id]).trim(), format!("stopped {id}"));
 }
 

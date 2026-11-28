@@ -406,7 +406,7 @@ The server checks every command before it reaches the session; this is the polic
 
 | Access | Commands it may send |
 |---|---|
-| **view** | `attach`, `get_state`, `get_messages`, `get_agent_messages`, `get_tree`, `get_usage`, `get_theme`, `get_context`, `get_cost`, `list_models`, `list_roles`, `list_commands`, and with `remote.view_browser` also `browser_watch`. Frames arrive as for any client; a view client shows requests as "waiting for an answer" and cannot answer them. |
+| **view** | `attach`, `ping`, `get_state`, `get_messages`, `get_agent_messages`, `get_tree`, `get_usage`, `get_theme`, `get_context`, `get_cost`, `list_models`, `list_roles`, `list_commands`, and with `remote.view_browser` also `browser_watch`. Frames arrive as for any client; a view client shows requests as "waiting for an answer" and cannot answer them. |
 | **control** | Everything, except the commands in the next table. |
 
 A control device may send `handoff` (and the page's `/handoff`), which asks the model for a brief and switches the page to the new session; a view device may not. `get_state` carries the prompt cache's clock, which the status bar shows.

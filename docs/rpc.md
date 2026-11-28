@@ -394,7 +394,7 @@ session's state rather than replaying frames:
 | `epoch` | What numbers this session's frames; a client sends it back with `since`, and `at`s of another epoch are a gap. A client that sends none is held to `since` alone |
 | `last_at` | The `at` of the last frame before `cursor`: what a client that draws from `snapshot` sends as `since` (the frame at `cursor` has not been sent yet). Absent while the session has logged nothing |
 
-A client that resumes with `since` can send a `steer`, `follow_up` or `prompt` again after a dropped connection with the same `request_id`: the session takes it once, answers the repeat as the first, and the `user_input` frame says the `request_id` it came with.
+A client that resumes with `since` can send a `steer`, `follow_up` or `prompt` again after a dropped connection with the same `request_id`: the session takes it once, answers the repeat as the first, and the `user_input` frame says the `request_id` it came with. A session remembers the last 256 names, and `prompt`, `steer` and `follow_up` share them: use a new `request_id` for every input, whatever its kind. Input refused (for instance while a hand-off brief is written) does not use up its name.
 
 ## Example
 

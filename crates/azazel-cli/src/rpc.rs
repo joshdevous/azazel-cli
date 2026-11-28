@@ -11,7 +11,7 @@ pub(crate) mod admin;
 pub(crate) mod browser;
 pub(crate) mod session;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -42,6 +42,9 @@ use crate::app::{Active, App};
 use crate::handoff::settled;
 use crate::print::{EXIT_OK, event_json};
 use crate::tui::SHELL_NOTE;
+
+/// How many named steers, follow-ups and prompts a session remembers, to take one that is sent again once.
+const NAMED: usize = 256;
 
 /// Protocol lines on their way to the client; `None` ends the output.
 #[derive(Clone)]
@@ -363,9 +366,9 @@ struct Session {
     working: bool,
     /// The chain to go back to after a prompt that ran on a command's own model.
     restore_chain: Option<Vec<ModelSpec>>,
-    /// The named prompts this process took, as `(session id, request id)`: one the lead has
-    /// not taken up yet is in no session file.
-    named: HashSet<(String, String)>,
+    /// The named input this process took, as `(session id, request id)`, the last [`NAMED`]:
+    /// a prompt the lead has not taken up yet is in no session file.
+    named: VecDeque<(String, String)>,
     /// Ends side questions when the session ends.
     cancel: CancellationToken,
     /// The model lists providers gave this session.
@@ -473,10 +476,21 @@ impl Session {
             .then(|| seen("queued", None, None, None))
     }
 
-    /// Whether this session took the steer or follow-up named `request_id` before; if not, it
-    /// is remembered as taken. Input without a name is always new.
-    fn seen_input(&mut self, request_id: Option<String>) -> bool {
-        request_id.is_some_and(|request_id| !self.named.insert((self.active.session.id(), request_id)))
+    /// Whether this session took the steer or follow-up named `request_id` before. Input
+    /// without a name is always new.
+    fn seen_input(&self, request_id: Option<&String>) -> bool {
+        request_id.is_some_and(|request_id| {
+            self.named
+                .contains(&(self.active.session.id(), request_id.clone()))
+        })
+    }
+
+    /// Remembers that the input named `request_id` went through, once the lead has it.
+    fn remember(&mut self, request_id: String) {
+        self.named.push_back((self.active.session.id(), request_id));
+        if self.named.len() > NAMED {
+            self.named.pop_front();
+        }
     }
 
     /// Hands the lead a prompt its sender named.
@@ -540,7 +554,7 @@ impl Session {
                 let Some(request_id) = request_id else {
                     return done(Value::Null);
                 };
-                self.named.insert((self.active.session.id(), request_id.clone()));
+                self.remember(request_id.clone());
                 data(RunState {
                     request_id: Some(request_id),
                     run_id: None,
@@ -573,7 +587,7 @@ impl Session {
                 images,
                 request_id,
             } => {
-                if self.seen_input(request_id) {
+                if self.seen_input(request_id.as_ref()) {
                     return done(Value::Null);
                 }
                 self.not_handing_off()?;
@@ -583,14 +597,20 @@ impl Session {
                     data: image.data,
                 }));
                 self.active.lead.send(AgentCmd::Steer(UserInput::blocks(content)));
+                if let Some(request_id) = request_id {
+                    self.remember(request_id);
+                }
                 done(Value::Null)
             }
             Command::FollowUp { text, request_id } => {
-                if self.seen_input(request_id) {
+                if self.seen_input(request_id.as_ref()) {
                     return done(Value::Null);
                 }
                 self.not_handing_off()?;
                 self.active.lead.send(AgentCmd::FollowUp(UserInput::text(text)));
+                if let Some(request_id) = request_id {
+                    self.remember(request_id);
+                }
                 done(Value::Null)
             }
             Command::Abort => {
@@ -1223,7 +1243,7 @@ pub(crate) async fn serve_lines(
         handoff_offered: None,
         handing_off: None,
         handoffs: 0,
-        named: HashSet::new(),
+        named: VecDeque::new(),
         cancel: CancellationToken::new(),
         listed: Default::default(),
         browser: browser::Browser::of(&app_services),

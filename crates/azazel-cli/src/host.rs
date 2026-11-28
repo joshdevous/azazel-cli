@@ -19,7 +19,7 @@
 //! entry stays, and `azazel attach` starts it again on the same session: a run that was cut
 //! short is then gone on with (`[session] resume_runs`).
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
@@ -57,6 +57,8 @@ const LEAD: &str = "lead";
 const CONN: &str = "azazel-host:conn";
 /// How many messages of the conversation a client that attaches is told.
 const TAIL: usize = 20;
+/// How many named inputs are remembered, to take one that is sent again only once.
+const NAMED: usize = 256;
 
 pub struct Options {
     /// The id the session is listed under.
@@ -191,8 +193,10 @@ struct Host {
     run_start: Option<u64>,
     /// Where in the log the input that has not started its run yet stands.
     input_at: Option<u64>,
-    /// The named prompts that went through here: one sent again is said once.
-    named: HashSet<String>,
+    /// The named input that went through here, the last [`NAMED`]: one sent again is said once.
+    named: VecDeque<String>,
+    /// The `at` the last frame was stamped with; see [`next_at`].
+    last_stamp: Option<u64>,
     /// A `get_state` of the host's own has not been answered yet.
     state_asked: bool,
     /// Something happened that the entry may not say yet.
@@ -284,7 +288,8 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
         live: Live::default(),
         run_start: None,
         input_at: None,
-        named: HashSet::new(),
+        named: VecDeque::new(),
+        last_stamp: None,
         state_asked: false,
         stale: false,
         stopping: false,
@@ -296,7 +301,7 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
         host.user_input(None, "prompt", &prompt, options.request_id.as_deref());
         let mut command = json!({ "id": PROMPT_ID, "type": "prompt", "text": prompt });
         if let Some(request_id) = options.request_id {
-            host.named.insert(request_id.clone());
+            host.take_name(&request_id);
             command["request_id"] = json!(request_id);
         }
         host.send(command);
@@ -487,9 +492,21 @@ impl Host {
 
     /// Gives a frame that is about to be logged its `at`: the byte offset of its line in the
     /// log, which is where a client resumes from after a dropped connection.
-    fn stamped(&self, mut frame: Value) -> Value {
-        frame["at"] = json!(self.log_len);
+    fn stamped(&mut self, mut frame: Value) -> Value {
+        frame["at"] = json!(next_at(self.log_len, &mut self.last_stamp));
         frame
+    }
+
+    /// Remembers the input named `request_id`; false when it went through before.
+    fn take_name(&mut self, request_id: &str) -> bool {
+        if self.named.iter().any(|known| known == request_id) {
+            return false;
+        }
+        self.named.push_back(request_id.to_string());
+        if self.named.len() > NAMED {
+            self.named.pop_front();
+        }
+        true
     }
 
     /// The request `request_id` no longer waits: the clients that still show it are told,
@@ -842,7 +859,7 @@ impl Host {
             Command::Prompt { text, request_id, .. } => {
                 // A named prompt that is sent again starts nothing, so it is not said again.
                 let again = request_id.as_ref().is_some_and(|request_id| {
-                    !self.named.insert(request_id.clone())
+                    !self.take_name(request_id)
                         || self
                             .app
                             .session()
@@ -861,7 +878,7 @@ impl Host {
                 // Input sent again after a dropped connection is taken once.
                 let again = request_id
                     .as_ref()
-                    .is_some_and(|request_id| !self.named.insert(request_id.clone()));
+                    .is_some_and(|request_id| !self.take_name(request_id));
                 if !again {
                     self.user_input(Some(conn), kind, text, request_id.as_deref());
                 }
@@ -1026,6 +1043,15 @@ impl Host {
     }
 }
 
+/// The `at` of the next frame: where its line starts in the log, but always above the last one
+/// given out. A line that could not be written leaves the log where it was, and the next frame
+/// would otherwise repeat its `at`, which a page takes for a frame it has seen.
+fn next_at(log_len: u64, last: &mut Option<u64>) -> u64 {
+    let at = last.map_or(log_len, |last| log_len.max(last + 1));
+    *last = Some(at);
+    at
+}
+
 /// Where the last line of the log at `path` starts, given that the log is `len` bytes long.
 fn last_line_start(path: &std::path::Path, len: u64) -> Option<u64> {
     let mut file = File::open(path).ok()?;
@@ -1061,6 +1087,18 @@ mod tests {
             .iter()
             .map(|queued| (queued.kind.as_str(), queued.text.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn a_frame_after_a_failed_log_write_still_gets_a_higher_at() {
+        let mut last = None;
+        assert_eq!(next_at(0, &mut last), 0);
+        // The line at 0 was written (the log is now 40 bytes); the one at 40 was not.
+        assert_eq!(next_at(40, &mut last), 40);
+        assert_eq!(next_at(40, &mut last), 41);
+        assert_eq!(next_at(40, &mut last), 42);
+        // Once writes work again the offsets catch up.
+        assert_eq!(next_at(90, &mut last), 90);
     }
 
     #[test]

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { backoffMs, RpcClient, type SocketLike, type Status, type Timers } from '$lib/rpc/client';
+import {
+	backoffMs,
+	steadyMs,
+	RpcClient,
+	type SocketLike,
+	type Status,
+	type Timers
+} from '$lib/rpc/client';
 import type { AnyFrame } from '$lib/protocol';
 
 class FakeSocket implements SocketLike {
@@ -269,5 +276,65 @@ describe('reconnect', () => {
 		expect(backoffMs(20, () => 1)).toBe(15000);
 		expect(backoffMs(2, () => 0)).toBe(250); // never a hammering retry
 		expect(backoffMs(2, () => 0.2)).toBeLessThan(backoffMs(2, () => 1));
+	});
+
+	it('retries at a steady 15 s, give or take a fifth, once the page says offline', () => {
+		expect(steadyMs(() => 0)).toBe(12_000);
+		expect(steadyMs(() => 0.5)).toBe(15_000);
+		expect(steadyMs(() => 1)).toBe(18_000);
+		const h = harness();
+		h.client.connect();
+		for (let i = 0; i < 8; i++) {
+			h.sockets.at(-1)!.drop();
+			if (i < 7) h.timeouts.at(-1)!.fn();
+		}
+		expect(h.client.status).toBe('offline');
+		const wait = h.timeouts.at(-1)!.ms;
+		expect(wait).toBeGreaterThanOrEqual(12_000);
+		expect(wait).toBeLessThanOrEqual(18_000);
+	});
+
+	it('probes after 30 s of silence, not after up to 60', async () => {
+		const h = harness();
+		h.client.connect();
+		h.hello(h.sockets[0]);
+		h.accept(h.sockets[0]);
+		const check = h.timeouts.find((t) => t.ms === 30_000)!;
+		h.clock.now += 10_000;
+		h.sockets[0].recv({ type: 'idle', agent: 'lead', stop: 'stop' });
+		h.clock.now += 20_000; // 20 s since the last frame
+		check.fn();
+		// Too early to probe: it looks again when the silence will have lasted 30 s.
+		expect(h.sockets[0].sent.some((c) => c.type === 'ping')).toBe(false);
+		expect(h.timeouts.some((t) => t.ms === 10_000)).toBe(true);
+		h.clock.now += 10_000;
+		h.timeouts
+			.filter((t) => t.ms === 10_000)
+			.at(-1)!
+			.fn();
+		expect(h.sockets[0].sent.at(-1)).toMatchObject({ type: 'ping' });
+	});
+
+	it('forgets a stale attach when the handshake times out, and stops the watchdog when attach is refused', () => {
+		const h = harness();
+		h.client.connect();
+		h.hello(h.sockets[0]);
+		const attach = h.sockets[0].sent[0];
+		h.timeouts.find((t) => t.ms === 10_000)!.fn();
+		// A late answer from the abandoned socket must change nothing.
+		h.sockets[0].recv({ type: 'response', id: attach.id, success: true, data: { cursor: 1 } });
+		expect(h.attached).toHaveLength(0);
+
+		const g = harness();
+		g.client.connect();
+		g.hello(g.sockets[0]);
+		g.sockets[0].recv({
+			type: 'response',
+			id: g.sockets[0].sent[0].id,
+			success: false,
+			error: 'no'
+		});
+		expect(g.client.status).toBe('closed');
+		expect(g.timeouts.some((t) => t.ms === 10_000)).toBe(false);
 	});
 });

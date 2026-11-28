@@ -7,6 +7,7 @@ import {
 	type Status,
 	type Timers
 } from '$lib/rpc/client';
+import { SvelteMap } from 'svelte/reactivity';
 import { wsUrl } from '$lib/api';
 import { newId } from '$lib/ids';
 import type {
@@ -35,6 +36,7 @@ import {
 	commandCards,
 	emptyModel,
 	leadBusy,
+	lastSeen,
 	prependRows,
 	reduce,
 	takeToasts,
@@ -44,15 +46,6 @@ import {
 } from './reduce';
 
 const PAGE = 20;
-
-/**
- * Where to resume from after a snapshot: the last frame the snapshot already holds. A host that
- * does not say (`last_at`) is trusted with the cursor, as before.
- */
-function lastSeen(a: AttachedRemote, m: Model): number | null {
-	if (a.last_at !== undefined && a.last_at !== null) return a.last_at;
-	return a.cursor ? a.cursor : m.lastAt;
-}
 
 /** How long a command that failed with the socket waits for the next one, to be sent again. */
 const RESEND_MS = 60_000;
@@ -92,7 +85,15 @@ export class Session {
 	private tick: ReturnType<typeof setTimeout> | null = null;
 	/** What numbers `model.lastAt`: the epoch of the attach it came from. */
 	private epoch: string | undefined;
+	/**
+	 * The `request_id`s of input this page sent. The host does not echo input to its sender, except
+	 * that a frame logged while the socket was down comes back with the resume. So: `pending` until
+	 * the send is answered, then `local` once the page added the row itself, or `echoed` when the
+	 * replayed frame came first. The second of the two is not shown, so the input is shown once.
+	 */
+	private sent = new SvelteMap<string, 'pending' | 'local' | 'echoed'>();
 	private attachedOnce = false;
+	private stopped = false;
 	private stateTimer: ReturnType<typeof setTimeout> | null = null;
 	private readonly o: SessionOptions;
 
@@ -129,6 +130,7 @@ export class Session {
 		this.client.connect();
 	}
 	stop() {
+		this.stopped = true;
 		if (this.tick) clearTimeout(this.tick);
 		if (this.stateTimer) clearTimeout(this.stateTimer);
 		this.client.close();
@@ -179,18 +181,24 @@ export class Session {
 		// come and never kept, so they do not wait for the tick of the transcript.
 		if (f.type === 'browser_frame') return this.browser.onFrame(f);
 		if (f.type === 'browser_state') return this.browser.onState(f);
+		if (f.type === 'user_input' && typeof f.request_id === 'string') {
+			const mine = this.sent.get(f.request_id);
+			if (mine === 'local' || mine === 'echoed') return;
+			if (mine === 'pending') this.sent.set(f.request_id, 'echoed');
+		}
 		this.queue.push(f);
 		if (this.o.sync) return this.flush();
 		this.tick ??= setTimeout(() => this.flush(), 33);
 	}
 
 	private async onAttached(a: AttachedRemote, resync: boolean) {
+		const moved = this.attachedOnce && this.epoch !== (a.epoch ?? undefined);
 		this.attached = a;
 		this.epoch = a.epoch ?? undefined;
 		this.browser.attached();
 		// A reconnect that resumes from `since` keeps the transcript; anything else rebuilds it.
 		if (resync) {
-			this.rebuild(a);
+			this.rebuild(a, moved);
 			if (this.attachedOnce)
 				this.o.onToast?.({
 					id: 'resync',
@@ -217,11 +225,13 @@ export class Session {
 		]);
 	}
 	/** The transcript from a snapshot; what slash commands showed is local, so it is carried over. */
-	private rebuild(a: AttachedRemote) {
+	private rebuild(a: AttachedRemote, newEpoch: boolean) {
 		// Frames already queued need no care: the reducer drops those the snapshot holds (`at` is
 		// not newer than `lastAt`), and the frames that follow the attach response are queued too.
+		// Under another epoch they were numbered by another log, so they are dropped.
+		if (newEpoch) this.queue = [];
 		const cards = commandCards(this.model);
-		const m = applySnapshot({ ...this.model, lastAt: lastSeen(a, this.model) }, a.snapshot, PAGE);
+		const m = applySnapshot({ ...this.model, lastAt: lastSeen(a) }, a.snapshot, PAGE);
 		this.model = cards.length ? { ...m, items: [...m.items, ...cards] } : m;
 	}
 	/** Reads the conversation again, after a command moved it (a fork, a rewind, another branch). */
@@ -234,7 +244,7 @@ export class Session {
 			const waiting = [...((a.snapshot as { pending?: string[] } | undefined)?.pending ?? [])];
 			const requests = this.model.requests.filter((r) => waiting.includes(r.id));
 			this.model = {
-				...applySnapshot({ ...this.model, lastAt: lastSeen(a, this.model) }, a.snapshot, PAGE),
+				...applySnapshot({ ...this.model, lastAt: lastSeen(a) }, a.snapshot, PAGE),
 				requests
 			};
 		} catch {
@@ -281,7 +291,15 @@ export class Session {
 	async whenOpen(ms = 10_000): Promise<boolean> {
 		const until = Date.now() + ms;
 		while (this.status !== 'open') {
-			if (Date.now() > until || this.status === 'ended' || this.status === 'missing') return false;
+			if (
+				Date.now() > until ||
+				this.stopped ||
+				this.status === 'ended' ||
+				this.status === 'missing' ||
+				this.status === 'closed' ||
+				this.status === 'unauthorized'
+			)
+				return false;
 			await new Promise((r) => setTimeout(r, 50));
 		}
 		return true;
@@ -453,14 +471,29 @@ export class Session {
 	 * not have taken it: it is sent again, with the same `request_id`, once the page is back, and
 	 * the host takes a repeat once.
 	 */
-	private async sendOnce<T>(c: Command): Promise<T> {
+	private async sendOnce<T>(c: Command & { request_id?: string | null }): Promise<T> {
+		const id = c.request_id;
+		if (id) {
+			this.sent.set(id, 'pending');
+			// A page open for days sends many; the ones that matter are the last few.
+			if (this.sent.size > 256) this.sent.delete(this.sent.keys().next().value as string);
+		}
 		try {
 			return await this.client.send<T>(c);
 		} catch (e) {
 			if (!(e instanceof CommandError) || e.code !== DISCONNECTED) throw e;
 			if (!(await this.whenOpen(RESEND_MS))) throw e;
+			// Only a host that numbers its frames (it says an `epoch`) takes a repeated steer or
+			// follow-up once; an older one dedupes a prompt only.
+			if (c.type !== 'prompt' && this.epoch === undefined) throw e;
 			return await this.client.send<T>(c);
 		}
+	}
+	/** Whether the host's replay already showed what this page sent as `id`; if not, the page shows it. */
+	private showLocally(id: string): boolean {
+		if (this.sent.get(id) === 'echoed') return false;
+		this.sent.set(id, 'local');
+		return true;
 	}
 
 	async prompt(text: string, images: Image[] = []) {
@@ -471,6 +504,7 @@ export class Session {
 				? { type: 'steer', text, images, request_id }
 				: { type: 'prompt', text, images, request_id }
 		);
+		if (!this.showLocally(request_id)) return;
 		this.model = addLocalUser(
 			{ ...this.model, runs: { ...this.model.runs, lead: { busy: true } } },
 			text,
@@ -481,13 +515,17 @@ export class Session {
 		);
 	}
 	async followUp(text: string) {
-		await this.sendOnce({ type: 'follow_up', text, request_id: newId() });
+		const request_id = newId();
+		await this.sendOnce({ type: 'follow_up', text, request_id });
+		if (!this.showLocally(request_id)) return;
 		// It waits in the queue above the message box; the run that takes it up makes it a message.
 		this.model = addQueued(this.model, 'follow_up', text);
 	}
 	/** Always a new prompt, whatever the page believes about the run (edit and resend). */
 	async promptNow(text: string) {
-		await this.sendOnce({ type: 'prompt', text, images: [], request_id: newId() });
+		const request_id = newId();
+		await this.sendOnce({ type: 'prompt', text, images: [], request_id });
+		if (!this.showLocally(request_id)) return;
 		this.model = addLocalUser(
 			{ ...this.model, runs: { ...this.model.runs, lead: { busy: true } } },
 			text,

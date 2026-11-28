@@ -1220,6 +1220,37 @@ fn nothing_changes_the_session_while_a_brief_is_written_and_abort_cancels_it() {
 }
 
 #[test]
+fn a_steer_refused_during_a_handoff_is_taken_when_sent_again_with_its_request_id() {
+    let script = json!({ "lead": [
+        { "reply": { "text": "the clock is in" } },
+        { "delay_ms": 30000, "reply": { "text": "a brief that comes too late" } },
+        { "reply": { "text": "steered" } }
+    ] });
+    let mut client = Client::start(&script, &[]);
+    client.prompt("add the clock");
+    let handoff = client.send(json!({ "type": "handoff" }));
+    while client.requests().len() < 2 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let steer = json!({ "type": "steer", "text": "and this", "request_id": "s-1" });
+    let refused = client.error(steer.clone());
+    assert!(refused.contains("hand-off"), "{refused}");
+    client.ok(json!({ "type": "abort" }));
+    client.response(handoff);
+
+    // The refusal did not use up the name: the same input sent again reaches the lead.
+    client.ok(steer.clone());
+    client.until(|line| line["type"] == "idle" || line["type"] == "failed");
+    let asked = client.requests();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert!(user_texts(&asked[2]).iter().any(|text| text == "and this"));
+    // And only once: a third send is taken as the repeat it is.
+    client.ok(steer);
+    assert_eq!(client.requests().len(), 3);
+    assert_eq!(client.finish(), Some(0));
+}
+
+#[test]
 fn a_handoff_whose_request_fails_leaves_the_draft_and_says_what_the_model_tried() {
     let script = json!({ "lead": [
         { "reply": { "text": "the clock is in" } },

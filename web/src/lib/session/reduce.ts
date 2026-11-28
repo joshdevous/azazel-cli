@@ -1,6 +1,14 @@
 // A pure reducer: protocol frames in, a model of the conversation out. Nothing here touches the
 // DOM or the network, so it runs the same in the page, in the tests and over recorded logs.
-import type { AnyFrame, Block, Member, Row, SnapshotRemote, State } from '$lib/protocol';
+import type {
+	AnyFrame,
+	AttachedRemote,
+	Block,
+	Member,
+	Row,
+	SnapshotRemote,
+	State
+} from '$lib/protocol';
 import { profileNotice } from '$lib/profiles';
 
 /** `stopped`: the agent ended (stopped, failed or finished) before the call did. */
@@ -372,6 +380,18 @@ function setRun(m: Model, agent: string, run: AgentRun): Model {
 	return { ...m, runs: { ...m.runs, [agent]: run } };
 }
 
+/**
+ * Where to resume from after a snapshot: the `at` of the last frame the snapshot already holds.
+ * A host with an `epoch` says it in `last_at`, and has no frame to name when it leaves it out (so
+ * every frame that follows is new). A host without one (older) is trusted with the cursor, which
+ * is where its next frame starts: one before it lets that frame pass.
+ */
+export function lastSeen(a: Pick<AttachedRemote, 'cursor' | 'epoch' | 'last_at'>): number | null {
+	if (typeof a.last_at === 'number') return a.last_at;
+	if (a.epoch) return null;
+	return a.cursor ? a.cursor - 1 : null;
+}
+
 /** Applies one frame. Unknown frame types change nothing. */
 export function reduce(m: Model, frame: AnyFrame): Model {
 	const at = typeof frame.at === 'number' ? frame.at : null;
@@ -380,7 +400,9 @@ export function reduce(m: Model, frame: AnyFrame): Model {
 	// is sent again on every attach with its old `at`, and is matched by its id below.
 	const request = frame.type === 'approval_request' || frame.type === 'ui_request';
 	if (at !== null && m.lastAt !== null && at <= m.lastAt && !request) return m;
-	const base: Model = at !== null ? { ...m, lastAt: at } : m;
+	// Only forward: a request that waits comes again with its old `at`.
+	const base: Model =
+		at !== null ? { ...m, lastAt: m.lastAt === null ? at : Math.max(m.lastAt, at) } : m;
 	const f = frame as Record<string, unknown> & { type: string };
 	const agent = (f.agent as string | undefined) ?? 'lead';
 	switch (f.type) {

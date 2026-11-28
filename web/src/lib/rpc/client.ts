@@ -59,7 +59,7 @@ export class CommandError extends Error {
 /** The `code` of a command that failed because the socket went away: the host may have carried on. */
 export const DISCONNECTED = 'disconnected';
 
-/** Retries stop climbing here; after the banner they go on at this pace. */
+/** Retries stop climbing here; after the banner they go on at this pace (`steadyMs`). */
 const MAX_BACKOFF_MS = 15_000;
 /** A socket that stayed open this long was a real connection: the ladder starts over. */
 const STABLE_OPEN_MS = 5_000;
@@ -72,6 +72,11 @@ const QUIET_MS = 30_000;
 /** Probes this close together are one probe. */
 const PROBE_SHARE_MS = 1_000;
 
+/** After the banner the retries are steady: 15 s, give or take a fifth, so pages do not line up. */
+export function steadyMs(random: () => number = Math.random): number {
+	return Math.round(MAX_BACKOFF_MS * (0.8 + 0.4 * random()));
+}
+
 /** Full jitter: anywhere between nothing and the ladder's step, but never a hammering retry. */
 export function backoffMs(n: number, random: () => number = Math.random): number {
 	return Math.max(250, Math.round(random() * Math.min(MAX_BACKOFF_MS, 300 * 2 ** n)));
@@ -81,7 +86,7 @@ const defaultFactory: SocketFactory = (url) => new WebSocket(url) as unknown as 
 const defaultTimers: Timers = {
 	setTimeout: (fn, ms) => setTimeout(fn, ms),
 	clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
-	now: () => Date.now()
+	now: () => performance.now()
 };
 
 interface Pending {
@@ -97,6 +102,7 @@ export class RpcClient {
 	private attempts = 0;
 	private timer: unknown = null;
 	private watchdog: unknown = null;
+	private attachId: number | null = null;
 	private quiet: unknown = null;
 	private stopped = false;
 	private ready = false;
@@ -139,6 +145,8 @@ export class RpcClient {
 			this.watchdog = null;
 			if (socket !== this.socket || this.ready) return;
 			this.socket = null;
+			if (this.attachId !== null) this.pending.delete(this.attachId);
+			this.attachId = null;
 			socket.close(4000, 'no attach');
 			this.retryLater();
 		}, ATTACH_TIMEOUT_MS);
@@ -181,21 +189,28 @@ export class RpcClient {
 	}
 
 	/** While the page is visible and the host has said nothing for a while, probe once. */
-	private watchQuiet() {
+	private watchQuiet(after = QUIET_MS) {
 		this.quiet = this.timers.setTimeout(() => {
 			this.quiet = null;
 			if (!this.ready) return;
+			const silent = this.timers.now() - this.heardAt;
+			// Look again when the silence will have lasted QUIET_MS, not a whole period later.
+			if (silent < QUIET_MS) return this.watchQuiet(QUIET_MS - silent);
 			const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
-			if (visible && this.timers.now() - this.heardAt >= QUIET_MS) void this.probe();
+			if (visible) void this.probe();
 			this.watchQuiet();
-		}, QUIET_MS);
+		}, after);
 	}
 
 	/** Schedules the next attempt, `delay` ms from now or where the ladder says. */
 	private retryLater(delay?: number) {
 		this.clearTimer();
-		const wait = delay ?? (this.o.backoff ?? ((n) => backoffMs(n, this.o.random)))(this.attempts);
-		this.attempts++;
+		const n = this.attempts++;
+		const wait =
+			delay ??
+			(this.attempts >= OFFLINE_AFTER
+				? steadyMs(this.o.random)
+				: (this.o.backoff ?? ((i) => backoffMs(i, this.o.random)))(n));
 		this.timer = this.timers.setTimeout(() => this.connect(), wait);
 		this.set(this.attempts >= OFFLINE_AFTER ? 'offline' : 'reconnecting');
 	}
@@ -310,6 +325,7 @@ export class RpcClient {
 	private attach(socket: SocketLike) {
 		const since = this.o.since();
 		const id = this.nextId++;
+		this.attachId = id;
 		this.pending.set(id, {
 			resolve: (data) => {
 				if (socket !== this.socket) return;
@@ -333,6 +349,8 @@ export class RpcClient {
 			},
 			reject: (err) => {
 				if (socket !== this.socket) return;
+				if (this.watchdog !== null) this.timers.clearTimeout(this.watchdog);
+				this.watchdog = null;
 				this.set('closed', err.message);
 			}
 		});

@@ -7,7 +7,7 @@ GitHub are its section here.
 
 ### Added
 
-- `azazel remote` page: when the connection to your computer keeps failing, a banner says so with a Reconnect button that retries at once, and the page goes on retrying every 15 seconds. A page that went quiet is probed with the new `ping` command, and a connection that never completes its handshake is replaced.
+- `azazel remote` page: when the connection to your computer keeps failing, a banner says so with a Reconnect button that retries at once. Before the banner the page retries with a growing delay of up to 15 seconds; after it, every 15 seconds give or take a fifth. A page that went quiet is probed with the new `ping` command, and a connection that never completes its handshake is replaced.
 - `azazel rpc`: the `ping` command; `request_id` on `steer` and `follow_up` (input sent again with the same one is taken once) and on the `user_input` frame; `epoch` on `attach` and its response, and `last_at` in the response; the `gap` frame of a shared terminal.
 
 ### Fixed

@@ -8,6 +8,7 @@ import {
 	applySnapshot,
 	emptyModel,
 	leadBusy,
+	lastSeen,
 	reduce,
 	type AssistantItem,
 	treeOrder,
@@ -453,5 +454,46 @@ describe('treeOrder', () => {
 		} as AnyFrame);
 		m = reduce(m, { type: 'failed', agent: 'w-3', error: 'boom' } as AnyFrame);
 		expect(status(m, 'w-3')).toEqual(['done', 'stopped']);
+	});
+});
+
+describe('resuming from the last frame seen', () => {
+	const turn = (at: number, n = 1) => ({ type: 'turn_start', turn: n, at }) as unknown as AnyFrame;
+	const request = (at: number) =>
+		({
+			type: 'approval_request',
+			request_id: 'q1',
+			agent: 'lead',
+			tool: 'write',
+			input: {},
+			at
+		}) as unknown as AnyFrame;
+	const user = (at: number, text: string) =>
+		({ type: 'user_input', kind: 'prompt', text, at }) as unknown as AnyFrame;
+
+	it('never moves lastAt back when a waiting request is sent again with its old `at`', () => {
+		let m = [turn(3), turn(10, 2)].reduce(reduce, emptyModel());
+		expect(m.lastAt).toBe(10);
+		m = reduce(m, request(5));
+		expect(m.lastAt).toBe(10);
+		// A frame between the two, replayed after that request: seen already, not applied again.
+		m = reduce(m, user(8, 'once'));
+		expect(m.items.filter((i) => i.kind === 'user')).toHaveLength(0);
+		m = reduce(m, user(11, 'new'));
+		expect(m.items.filter((i) => i.kind === 'user')).toHaveLength(1);
+		expect(m.lastAt).toBe(11);
+	});
+
+	it('names the frame a snapshot holds: last_at, else nothing for a host with an epoch, else cursor - 1', () => {
+		expect(lastSeen({ cursor: 100, epoch: 'e', last_at: 40 })).toBe(40);
+		// A restarted shared terminal: new epoch, nothing logged yet.
+		expect(lastSeen({ cursor: 0, epoch: 'new' })).toBeNull();
+		// A log that does not end in a newline gives no `last_at`; the cursor means nothing then.
+		expect(lastSeen({ cursor: 100, epoch: 'e', last_at: null })).toBeNull();
+		// An older host: its next frame is the one at the cursor, which must pass.
+		expect(lastSeen({ cursor: 100 })).toBe(99);
+		const m = reduce({ ...emptyModel(), lastAt: lastSeen({ cursor: 100 }) }, turn(100));
+		expect(m.turn).toBe(1);
+		expect(lastSeen({ cursor: 0 })).toBeNull();
 	});
 });
