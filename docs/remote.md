@@ -295,10 +295,13 @@ A folder that may not be looked into is `403`, one that does not exist `400`. A 
 
 #### `POST /api/sessions` (start)
 
-Request: `{"cwd": "<folder>", "prompt": "…", "mode": "auto", "request_id": "…"}`. Only `cwd` is needed; `~` is the
+Request: `{"cwd": "<folder>", "prompt": "…", "mode": "auto", "request_id": "…", "trust": false}`. Only `cwd` is needed; `~` is the
 home directory. Without `prompt` the session waits for a message. `mode` is the configured one when left out, and
 `bypass` is refused unless `remote.allow_bypass` is set. The same `request_id` sent again starts nothing and answers with
-the session the first request started.
+the session the first request started. `trust: true` is for `azazel serve`, where nobody is at a terminal to be asked: it
+confirms a folder whose project is not trusted, for that session only. Without it such a folder is answered `409` with
+`needs_trust: true` and an `error` that says why; start again with `trust: true` to go on. `azazel remote` ignores it and
+asks at its terminal.
 
 Answer `200`: `{"id": "<session id>"}`, which goes into `/api/ws/{id}`. The answer waits while the terminal is asked
 about a folder that is not trusted (see [starting a session from the browser](#starting-a-session-from-the-browser)).

@@ -236,7 +236,10 @@ async fn start(
         home: paths.home.clone(),
         user_home,
         roots: workspaces.iter().map(|dir| dir.display().to_string()).collect(),
-        anywhere: true,
+        // Only the workspaces and the projects sessions have worked in; a folder whose project is
+        // not trusted is started when the request confirms it.
+        anywhere: false,
+        confirm_in_request: true,
     };
     let carried = cli.carried().into_iter().filter(|arg| arg != "--trust").collect();
     let sessions = BackgroundSessions::new(paths.clone(), serve.redact, carried, rules, None);

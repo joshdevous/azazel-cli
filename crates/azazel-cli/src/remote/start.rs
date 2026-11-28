@@ -43,6 +43,9 @@ pub(crate) struct Rules {
     pub roots: Vec<String>,
     /// `[remote] allow_bypass` or `[remote] full_access`: any folder, and no question.
     pub anywhere: bool,
+    /// `azazel serve`: nobody is at a terminal to be asked, so an untrusted folder is started when
+    /// the request itself says `trust: true`.
+    pub confirm_in_request: bool,
 }
 
 impl Rules {
@@ -57,6 +60,7 @@ impl Rules {
             user_home,
             roots: remote.folders.clone(),
             anywhere: remote.allow_bypass || remote.full_access,
+            confirm_in_request: false,
         }
     }
 
@@ -335,6 +339,15 @@ impl Rules {
         if self.anywhere {
             return Ok((dir, true));
         }
+        if self.confirm_in_request {
+            return if new.trust {
+                Ok((dir, true))
+            } else {
+                Err(StartError::NeedsTrust(format!(
+                    "{name} is not trusted: its configuration can run commands. Start again with                      `trust: true` to trust it for that session"
+                )))
+            };
+        }
         let Some(asks) = asks else {
             return Err(StartError::Refused(format!(
                 "{name} is not trusted, and nobody is at azazel remote to allow it: run azazel there once \
@@ -410,6 +423,7 @@ mod tests {
             user_home: Some(user_home.to_path_buf()),
             roots: roots.iter().map(|root| root.display().to_string()).collect(),
             anywhere,
+            confirm_in_request: false,
         }
     }
 
@@ -489,6 +503,44 @@ mod tests {
             given.admit(&request, Some(&asks)).await,
             Err(StartError::Refused(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_server_nobody_sits_at_starts_an_untrusted_workspace_folder_only_when_the_request_confirms() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("azazel");
+        let workspaces = scratch.path().join("workspaces");
+        let project = workspaces.join("project");
+        let elsewhere = scratch.path().join("elsewhere");
+        for dir in [&home, &project, &elsewhere] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let mut served = rules(&home, scratch.path(), &[&workspaces], false);
+        served.confirm_in_request = true;
+        // Outside the workspaces: refused, confirmed or not.
+        let mut outside = new(&elsewhere);
+        outside.trust = true;
+        assert!(matches!(
+            served.admit(&outside, None).await,
+            Err(StartError::Refused(_))
+        ));
+        // Inside, untrusted: it says so, and starts once the request says yes.
+        let mut request = new(&project);
+        let needs = served.admit(&request, None).await.unwrap_err();
+        assert!(matches!(needs, StartError::NeedsTrust(_)), "{needs:?}");
+        request.trust = true;
+        assert_eq!(
+            served.admit(&request, None).await.unwrap(),
+            (azazel_core::paths::canonical(&project), true)
+        );
+        // A trusted project needs no confirmation.
+        TrustStore::new(home.join("trust.json"))
+            .set(&azazel_core::paths::canonical(&project), true)
+            .unwrap();
+        assert_eq!(
+            served.admit(&new(&project), None).await.unwrap(),
+            (azazel_core::paths::canonical(&project), false)
+        );
     }
 
     #[tokio::test]
@@ -574,6 +626,7 @@ mod tests {
             mode: Some("auto".into()),
             request_id: Some("r1".into()),
             resume: None,
+            trust: false,
         };
         let args = host_args(
             &["--set".into(), "a=1".into()],

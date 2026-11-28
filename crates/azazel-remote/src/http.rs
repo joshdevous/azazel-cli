@@ -419,6 +419,7 @@ fn start_error(why: StartError) -> Res {
     match why {
         StartError::Invalid(why) => error(400, &why),
         StartError::Refused(why) => error(403, &why),
+        StartError::NeedsTrust(why) => json_reply(409, json!({ "error": why, "needs_trust": true })),
         StartError::Failed(why) => error(500, &why),
     }
 }

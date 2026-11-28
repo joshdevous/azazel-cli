@@ -3,7 +3,9 @@
 `azazel serve` runs the server of [`azazel remote`](remote.md) as a program for a machine nobody sits at: a
 VPS, a home server or a container. Instead of single-use pairing links there is one account with a user name
 and a password. A signed-in browser is the owner: it may do what the terminal could, including shell commands,
-files and any folder under `[serve] workspaces`.
+files and the folders under `[serve] workspaces` and the projects sessions have worked in. No other folder of the
+machine can be started in; a project there that is not [trusted](remote.md#starting-a-session-from-the-browser) is
+started only when the request confirms it with `trust: true`.
 
 This page covers the server and its account. The web page's sign-in form, the container image and its compose
 file come later; until then sign in with `POST /api/login` ([routes](remote.md#routes)).

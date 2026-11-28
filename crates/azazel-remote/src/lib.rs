@@ -109,6 +109,10 @@ pub struct NewSession {
     /// starting a new one. When a background session has it open already, that one is answered.
     #[serde(default)]
     pub resume: Option<String>,
+    /// Says yes to the question of an untrusted folder, on a server nobody sits at (`azazel
+    /// serve`): without it such a folder is answered with [`StartError::NeedsTrust`].
+    #[serde(default)]
+    pub trust: bool,
 }
 
 /// An earlier session of this machine that a browser may go on with.
@@ -135,6 +139,9 @@ pub enum StartError {
     Invalid(String),
     /// It is not allowed, or the person at this machine said no.
     Refused(String),
+    /// The folder's project is not trusted: its configuration can run commands. Starting there
+    /// needs the request to confirm it with `trust: true`.
+    NeedsTrust(String),
     /// It was allowed but could not be started.
     Failed(String),
 }

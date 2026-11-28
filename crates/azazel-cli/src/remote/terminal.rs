@@ -1886,6 +1886,7 @@ mod tests {
             user_home: Some(scratch.path().to_path_buf()),
             roots: vec![work.display().to_string()],
             anywhere: false,
+            confirm_in_request: false,
         };
         let sessions = shared(&home, rules);
         let listed = sessions.list().await;
@@ -1928,6 +1929,7 @@ mod tests {
             user_home: Some(scratch.path().to_path_buf()),
             roots: vec![work.display().to_string()],
             anywhere: false,
+            confirm_in_request: false,
         };
         let sessions = shared(&home, rules);
         let refused = sessions
