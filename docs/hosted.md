@@ -53,7 +53,10 @@ trusted project only.
 There is one account. It is created at start from `AZAZEL_ADMIN_USER` and `AZAZEL_ADMIN_PASSWORD`, or the first
 line of the file named by `AZAZEL_ADMIN_PASSWORD_FILE` (for Docker secrets), only when none exists. Once it
 does, changing the variables changes nothing. The password has 12 to 256 characters. Without an account
-the server does not start and says which variables to set.
+the server does not start and says which variables to set. Prefer `AZAZEL_ADMIN_PASSWORD_FILE`: an environment
+variable shows in `docker inspect` and to anything that can read the process's environment. Setting both the
+password and the file is refused. The three variables are not passed on to the sessions the server starts, so
+the commands an agent runs never see them.
 
 The account and its sessions are two files, `account.json` and `sessions.json`, under `<home>/serve/`, readable
 by their owner only. The password is stored as argon2id; a session token is stored only as its SHA-256.

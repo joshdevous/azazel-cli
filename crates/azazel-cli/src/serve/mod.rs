@@ -20,9 +20,11 @@ use crate::print::{EXIT_FAILED, EXIT_OK};
 use crate::remote::background::BackgroundSessions;
 use crate::remote::start::Rules;
 
-const USER_VAR: &str = "AZAZEL_ADMIN_USER";
-const PASSWORD_VAR: &str = "AZAZEL_ADMIN_PASSWORD";
-const PASSWORD_FILE_VAR: &str = "AZAZEL_ADMIN_PASSWORD_FILE";
+use crate::detach::SERVER_SECRETS;
+
+const USER_VAR: &str = SERVER_SECRETS[0];
+const PASSWORD_VAR: &str = SERVER_SECRETS[1];
+const PASSWORD_FILE_VAR: &str = SERVER_SECRETS[2];
 
 pub async fn run(cli: &Cli, paths: &Paths, config: &Config, args: &ServeArgs) -> u8 {
     let serve = &config.serve;
@@ -110,7 +112,16 @@ fn seed(accounts: &Accounts) -> Result<(), String> {
     let Ok(user) = std::env::var(USER_VAR) else {
         return Ok(());
     };
+    // The file is not read once there is an account: it may be gone by then.
+    if accounts.exists() {
+        return Ok(());
+    }
     let password = match (std::env::var(PASSWORD_VAR), std::env::var_os(PASSWORD_FILE_VAR)) {
+        (Ok(_), Some(_)) => {
+            return Err(format!(
+                "{PASSWORD_VAR} and {PASSWORD_FILE_VAR} are both set: set only one (the file is the better choice, as an environment variable is visible to every process of the container)"
+            ));
+        }
         (Ok(password), _) => password,
         (_, Some(file)) => std::fs::read_to_string(&file)
             .map_err(|e| {

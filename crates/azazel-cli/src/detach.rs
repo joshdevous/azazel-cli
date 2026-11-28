@@ -158,6 +158,31 @@ impl Started {
     }
 }
 
+/// The variables `azazel serve` is given its first account in. No process it starts (a host, and
+/// so the shell commands of an agent) may see them.
+pub(crate) const SERVER_SECRETS: [&str; 3] = [
+    "AZAZEL_ADMIN_USER",
+    "AZAZEL_ADMIN_PASSWORD",
+    "AZAZEL_ADMIN_PASSWORD_FILE",
+];
+
+/// The environment a host starts with when it must not have all of this process's: `vars` without
+/// [`SERVER_SECRETS`], or `None` when it has none of them and the host may just inherit.
+fn clean_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Option<Vec<(OsString, OsString)>> {
+    let (secret, rest): (Vec<_>, Vec<_>) = vars.partition(|(name, _)| {
+        let name = name.to_string_lossy();
+        SERVER_SECRETS.iter().any(|secret| {
+            // Windows names are not case-sensitive.
+            if cfg!(windows) {
+                name.eq_ignore_ascii_case(secret)
+            } else {
+                name == *secret
+            }
+        })
+    });
+    (!secret.is_empty()).then_some(rest)
+}
+
 /// Starts `azazel host` with `args`, detached from this terminal: closing the terminal, or
 /// ending this process, leaves it running. It gets none of this process's inputs and outputs,
 /// so whoever reads them does not wait for it.
@@ -172,6 +197,9 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
+            if let Some(env) = clean_env(std::env::vars_os()) {
+                command.env_clear().envs(env);
+            }
         });
         command.wrap(process_wrap::tokio::ProcessSession);
         let child = command.spawn().map_err(|e| e.to_string())?;
@@ -192,6 +220,19 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
             line.push(' ');
             line.push_str(&quoted(arg));
         }
+        // An empty list is "inherit"; a list is the whole environment, which is needed only to
+        // leave something out.
+        let env: Vec<(String, String)> = clean_env(std::env::vars_os())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value.to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        let env: Vec<(&str, &str)> = env.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
         let create = |flags: CREATE| {
             let mut startup = winsafe::STARTUPINFO::default();
             winsafe::CreateProcess(
@@ -201,7 +242,7 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
                 None,
                 false,
                 flags,
-                &[],
+                &env,
                 None,
                 &mut startup,
             )
@@ -1026,6 +1067,31 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn a_host_does_not_inherit_the_accounts_of_the_server() {
+        let vars = |names: &[&str]| {
+            names
+                .iter()
+                .map(|n| (std::ffi::OsString::from(n), std::ffi::OsString::from("v")))
+                .collect::<Vec<_>>()
+        };
+        let all = [
+            "PATH",
+            "AZAZEL_ADMIN_USER",
+            "AZAZEL_ADMIN_PASSWORD",
+            "AZAZEL_ADMIN_PASSWORD_FILE",
+            "HOME",
+        ];
+        let kept = super::clean_env(vars(&all).into_iter()).unwrap();
+        let names: Vec<_> = kept
+            .iter()
+            .map(|(n, _)| n.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["PATH", "HOME"]);
+        // Nothing to hide: the host just inherits.
+        assert!(super::clean_env(vars(&["PATH"]).into_iter()).is_none());
+    }
 
     #[cfg(windows)]
     #[test]
