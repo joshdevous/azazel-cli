@@ -433,3 +433,38 @@ async fn with_a_public_address_that_is_the_only_origin() {
     // `/health` still answers on the local address.
     assert_eq!(request(h.port(), "GET", "/health", &[], "").await.status, 200);
 }
+
+#[tokio::test]
+async fn a_session_in_use_gets_its_cookie_again_with_the_new_lifetime() {
+    let h = hosted(&[]).await;
+    let origin = format!("http://127.0.0.1:{}", h.port());
+    let body = serde_json::json!({ "user": USER, "password": PASSWORD }).to_string();
+    let signed = request(
+        h.port(),
+        "POST",
+        "/api/login",
+        &[("X-Azazel", "1"), ("Origin", &origin)],
+        &body,
+    )
+    .await;
+    let pair = signed.headers["set-cookie"]
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    // The session lasts a day: it is renewed after half of it, not before.
+    h.clock.advance(Duration::from_secs(6 * 3600));
+    let early = request(h.port(), "GET", "/api/account", &[("Cookie", &pair)], "").await;
+    assert_eq!(early.status, 200);
+    assert!(!early.headers.contains_key("set-cookie"));
+    h.clock.advance(Duration::from_secs(7 * 3600));
+    let renewed = request(h.port(), "GET", "/api/account", &[("Cookie", &pair)], "").await;
+    assert_eq!(renewed.status, 200);
+    let cookie = &renewed.headers["set-cookie"];
+    assert!(
+        cookie.starts_with(&pair) && cookie.contains("Max-Age="),
+        "{cookie}"
+    );
+    let again = request(h.port(), "GET", "/api/account", &[("Cookie", &pair)], "").await;
+    assert!(!again.headers.contains_key("set-cookie"));
+}

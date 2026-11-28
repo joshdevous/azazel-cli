@@ -37,8 +37,16 @@ fn value(text: &str) -> hyper::header::HeaderValue {
 
 pub(crate) async fn handle(shared: Arc<Shared>, peer: IpAddr, req: Request<Incoming>) -> Res {
     let is_api = req.uri().path() == "/api" || req.uri().path().starts_with("/api/");
+    let renewal = renewal(&shared, peer, &req);
     let mut res = route(&shared, peer, req).await;
     let headers = res.headers_mut();
+    // The cookie of a session that was used lives as long as the session now does; an answer that
+    // sets or clears the cookie itself keeps what it set.
+    if let Some(cookie) = renewal
+        && !headers.contains_key(SET_COOKIE)
+    {
+        headers.insert(SET_COOKIE, value(&cookie));
+    }
     headers.insert("x-content-type-options", value("nosniff"));
     headers.insert("referrer-policy", value("no-referrer"));
     headers.insert("content-security-policy", value(CSP));
@@ -46,6 +54,40 @@ pub(crate) async fn handle(shared: Arc<Shared>, peer: IpAddr, req: Request<Incom
         headers.insert(CACHE_CONTROL, value("no-store"));
     }
     res
+}
+
+/// The `Set-Cookie` that gives the cookie of this request the new lifetime of its session, when
+/// looking the session up moved it.
+fn renewal(shared: &Shared, peer: IpAddr, req: &Request<Incoming>) -> Option<String> {
+    let accounts = shared.accounts.as_ref()?;
+    let (token, true) = token(shared, req)? else {
+        return None;
+    };
+    let record = accounts.session(&token)?;
+    if !record.renewed {
+        return None;
+    }
+    let (_, forwarded_https) = shared.proxies.client(peer, req.headers());
+    let host = header(req, HOST).unwrap_or_default().to_ascii_lowercase();
+    let seconds = record
+        .expires
+        .duration_since(shared.auth.now())
+        .map(|left| left.as_secs())
+        .unwrap_or_default();
+    Some(session_cookie(
+        shared,
+        &token,
+        seconds,
+        shared.secure(&host, forwarded_https),
+    ))
+}
+
+fn session_cookie(shared: &Shared, token: &str, seconds: u64, secure: bool) -> String {
+    format!(
+        "{}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={seconds}{}",
+        shared.cookie_name(),
+        if secure { "; Secure" } else { "" }
+    )
 }
 
 fn reply(status: u16, content_type: &str, body: impl Into<Bytes>) -> Res {
@@ -620,14 +662,9 @@ async fn login(shared: &Arc<Shared>, client: IpAddr, forwarded_https: bool, req:
                 return json_reply(200, answer);
             }
             let mut res = json_reply(200, answer);
-            let secure = if secure { "; Secure" } else { "" };
             res.headers_mut().insert(
                 SET_COOKIE,
-                value(&format!(
-                    "{}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={seconds}{secure}",
-                    shared.cookie_name(),
-                    signed.token
-                )),
+                value(&session_cookie(shared, &signed.token, seconds, secure)),
             );
             res
         }

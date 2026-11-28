@@ -161,7 +161,18 @@ pub(crate) async fn run<S>(
         };
         tokio::select! {
             _ = device.cancel.cancelled() => return close(&mut socket, 4401, "signed out").await,
-            _ = &mut expiry => return close(&mut socket, 4401, "the device has expired").await,
+            _ = &mut expiry => {
+                // The page's requests may have moved the expiry since this socket opened.
+                let now = shared.auth.now();
+                let left = shared
+                    .expiry_of(&device)
+                    .and_then(|ends| ends.duration_since(now).ok())
+                    .filter(|left| !left.is_zero());
+                match left {
+                    Some(left) => expiry.as_mut().reset(tokio::time::Instant::now() + left),
+                    None => return close(&mut socket, 4401, "the device has expired").await,
+                }
+            }
             _ = shared.cancel.cancelled() => return close(&mut socket, 1001, "the server stopped").await,
             _ = silent => return close(&mut socket, 4410, "no answer to a ping").await,
             _ = ping.tick() => {

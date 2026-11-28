@@ -67,7 +67,7 @@ by their owner only. The password is stored as argon2id; a session token is stor
 | `azazel serve sessions` | Lists the signed-in sessions |
 | `azazel serve sessions --revoke-all` | Signs every session out; a running server notices within a few seconds and closes their sockets |
 
-A session lasts `[serve] session_days` (30) after its last use. Changing the password from the page keeps that session and signs the others out; `azazel serve password` signs all out. The page's password change and session list use
+A session lasts `[serve] session_days` (30, at most 365) after its last use. Use moves the end forward at most once a day and at least twice in a lifetime, and the server sends the cookie again with the new lifetime; an open socket follows the new end. Changing the password from the page keeps that session and signs the others out; `azazel serve password` signs all out. The page's password change and session list use
 the account routes in [remote](remote.md#routes).
 
 ## Limits on guessing

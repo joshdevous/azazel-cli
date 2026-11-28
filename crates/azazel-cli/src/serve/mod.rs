@@ -22,6 +22,9 @@ use crate::remote::start::Rules;
 
 use crate::detach::SERVER_SECRETS;
 
+/// A longer lifetime is a typo, and a very long one would overflow the clock.
+const MAX_SESSION_DAYS: u64 = 365;
+
 const USER_VAR: &str = SERVER_SECRETS[0];
 const PASSWORD_VAR: &str = SERVER_SECRETS[1];
 const PASSWORD_FILE_VAR: &str = SERVER_SECRETS[2];
@@ -32,7 +35,7 @@ pub async fn run(cli: &Cli, paths: &Paths, config: &Config, args: &ServeArgs) ->
     let accounts = match Accounts::open(
         &dir,
         Arc::new(SystemClock),
-        Duration::from_secs(serve.session_days.max(1) * 86_400),
+        Duration::from_secs(serve.session_days.clamp(1, MAX_SESSION_DAYS) * 86_400),
     ) {
         Ok(accounts) => Arc::new(accounts),
         Err(e) => {

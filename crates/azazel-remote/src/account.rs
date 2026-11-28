@@ -33,7 +33,8 @@ const LOCK_AFTER: u32 = 10;
 const LOCKOUT: Duration = Duration::from_secs(15 * 60);
 /// Password checks (argon2 takes 19 MiB and some milliseconds each) that run at once, whoever asks.
 const VERIFYING: usize = 4;
-/// A session's last use, and with it its expiry, moves forward at most this often.
+/// A session's last use, and with it its expiry, moves forward at most this often, and at least
+/// twice in its lifetime.
 const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// Sign-ins the history keeps.
 const HISTORY: usize = 50;
@@ -103,6 +104,9 @@ pub struct SessionRecord {
     pub address: String,
     /// Cancelled when the session is revoked or ends, which closes its sockets.
     pub cancel: CancellationToken,
+    /// Set on the copy a lookup returns when that lookup moved the expiry: the browser's cookie
+    /// must then be sent again with the new lifetime.
+    pub renewed: bool,
 }
 
 /// One entry of the list of recent sign-ins.
@@ -377,6 +381,7 @@ impl Accounts {
                             agent: stored.agent,
                             address: stored.address,
                             cancel: CancellationToken::new(),
+                            renewed: false,
                         },
                     }),
                 }
@@ -551,6 +556,7 @@ impl Accounts {
             agent: tidy(agent),
             address: from.to_string(),
             cancel: CancellationToken::new(),
+            renewed: false,
         };
         let mut state = self.lock();
         self.sync(&mut state).map_err(failed)?;
@@ -674,16 +680,29 @@ impl Accounts {
         self.sync(&mut state).ok()?;
         let live = state.sessions.iter_mut().find(|live| live.hash == hash)?;
         let mut moved = false;
-        if now.duration_since(live.record.last_used).unwrap_or_default() >= REFRESH_EVERY {
+        if now.duration_since(live.record.last_used).unwrap_or_default() >= REFRESH_EVERY.min(self.ttl / 2) {
             live.record.last_used = now;
             live.record.expires = now + self.ttl;
             moved = true;
         }
-        let record = live.record.clone();
+        let mut record = live.record.clone();
+        record.renewed = moved;
         if moved && let Err(e) = self.persist(&mut state) {
             tracing::warn!("cannot write the sessions: {e}");
         }
         Some(record)
+    }
+
+    /// When the session `id` expires now, which is later than when it was opened if it was used
+    /// since; `None` when it is gone.
+    pub fn expiry_of(&self, id: &str) -> Option<SystemTime> {
+        let mut state = self.lock();
+        self.sync(&mut state).ok()?;
+        state
+            .sessions
+            .iter()
+            .find(|live| live.record.id == id)
+            .map(|live| live.record.expires)
     }
 
     /// Every session that is signed in, the oldest first.
@@ -889,6 +908,25 @@ mod tests {
         clock.advance(day * 31);
         assert!(accounts.session(&signed.token).is_none());
         assert!(record.cancel.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn a_short_session_is_renewed_at_half_its_life_and_says_so_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock::default());
+        let accounts = Accounts::open(dir.path(), clock.clone(), Duration::from_secs(3600)).unwrap();
+        accounts.seed("owner", PASSWORD).unwrap();
+        let signed = sign_in(&accounts, "owner", PASSWORD, ME).await.unwrap();
+        let first = signed.session.expires;
+        clock.advance(Duration::from_secs(29 * 60));
+        assert!(!accounts.session(&signed.token).unwrap().renewed);
+        clock.advance(Duration::from_secs(60));
+        let renewed = accounts.session(&signed.token).unwrap();
+        assert!(renewed.renewed && renewed.expires > first);
+        assert!(!accounts.session(&signed.token).unwrap().renewed);
+        // What an open socket asks when its first expiry comes.
+        assert_eq!(accounts.expiry_of(&signed.session.id), Some(renewed.expires));
+        assert_eq!(accounts.expiry_of("nobody"), None);
     }
 
     #[tokio::test]

@@ -110,6 +110,15 @@ impl Shared {
         }
     }
 
+    /// When the sign-in of `device` ends now: later than it said at the start when the session was
+    /// used since. `None` when it is gone.
+    pub fn expiry_of(&self, device: &Device) -> Option<SystemTime> {
+        match &self.accounts {
+            Some(accounts) => accounts.expiry_of(&device.id),
+            None => Some(device.expires),
+        }
+    }
+
     /// The hosts this machine is reached by directly.
     fn local_hosts(&self) -> Vec<String> {
         let mut hosts = vec![
