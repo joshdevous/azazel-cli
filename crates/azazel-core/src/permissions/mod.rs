@@ -321,6 +321,9 @@ pub struct PermissionState {
     /// to a pattern. A call has to fit every list.
     agent_grants: RwLock<HashMap<String, Vec<Vec<Rule>>>>,
     project_root: PathBuf,
+    /// Every folder of skills the project contributes (`.claude/skills`, `.agents/skills`,
+    /// `.azazel/skills`), whether or not `compat` is on: a skill found there can allow tools.
+    project_skill_roots: Vec<PathBuf>,
     /// The launch folder and `additional_dirs`.
     roots: RwLock<Vec<PathBuf>>,
     cwd: PathBuf,
@@ -394,6 +397,10 @@ impl PermissionState {
             agent_cwds: RwLock::default(),
             agent_grants: RwLock::default(),
             project_root: canonical(&paths.project_root),
+            project_skill_roots: crate::trust::project_skill_roots(paths, true)
+                .iter()
+                .map(|root| canonical(root))
+                .collect(),
             roots: RwLock::new(roots),
             cwd: paths.cwd.clone(),
             home: canonical(&paths.home),
@@ -786,10 +793,11 @@ impl PermissionState {
     }
 
     /// Writes to these always need the user's say-so: git internals, azazel's own config and state,
-    /// shell profiles. The project's skills and the file that says who made them are the exception
-    /// `skill_write` makes: only that tool, whose own rules keep user and pinned skills out of its
-    /// reach, may write there without asking, or an agent could write itself a skill with
-    /// `allowed-tools` and have it honoured.
+    /// shell profiles, and every folder of skills the project contributes together with the file
+    /// that says who made them (a skill's `allowed-tools` is honoured once the project is trusted,
+    /// so a file tool that could write one would write itself permissions). The one exception is
+    /// the project's `.azazel/skills`, which `skill_write` alone may write: its own rules keep user
+    /// and pinned skills out of its reach and an agent's skill gains no permissions.
     fn is_protected(&self, tool: &str, path: &Path) -> bool {
         const PROFILES: [&str; 7] = [
             ".bashrc",
@@ -800,17 +808,32 @@ impl PermissionState {
             "profile.ps1",
             "microsoft.powershell_profile.ps1",
         ];
+        const SKILL_FOLDERS: [&str; 3] = ["/.azazel/skills/", "/.claude/skills/", "/.agents/skills/"];
         let text = normal(path);
         let name = text.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
-        let project_config = Self::under(path, &self.project_root.join(".azazel"))
+        let dot_azazel = self.project_root.join(".azazel");
+        let in_dot_azazel = Self::under(path, &dot_azazel);
+        let project_config = in_dot_azazel
             && path.parent().is_some_and(|p| normal(p).ends_with("/.azazel"))
             && name.starts_with("config")
             && name.ends_with(".toml");
-        let dot_azazel = self.project_root.join(".azazel");
-        let skill_state = Self::under(path, &dot_azazel)
+        let skill_state = in_dot_azazel
             && path.parent().is_some_and(|p| normal(p).ends_with("/.azazel"))
             && name.starts_with("skills-state");
-        let skills = tool != "skill_write" && Self::under(path, &dot_azazel.join("skills"));
+        // Copies of the project's folders, as an agent's worktree under `.azazel/worktrees` has.
+        let lower = if cfg!(windows) {
+            text.to_ascii_lowercase()
+        } else {
+            text.clone()
+        };
+        let in_a_copy = in_dot_azazel && SKILL_FOLDERS.iter().any(|folder| lower.contains(folder));
+        let skills = in_a_copy
+            || self
+                .project_skill_roots
+                .iter()
+                .any(|root| Self::under(path, root));
+        let skill_write_may = tool == "skill_write" && Self::under(path, &dot_azazel.join("skills"));
+        let skills = skills && !skill_write_may;
         text.split('/').any(|part| part == ".git")
             || project_config
             || skill_state

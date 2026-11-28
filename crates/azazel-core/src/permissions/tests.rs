@@ -1585,6 +1585,33 @@ fn project_skills_and_their_state_file_are_written_by_skill_write_alone() {
 }
 
 #[test]
+fn every_skill_folder_a_project_contributes_is_protected_from_every_tool() {
+    use Access::*;
+    let f = fixture("");
+    f.state.set_mode(PermissionMode::AcceptEdits);
+    for tool in ["write", "edit", "patch", "skill_write"] {
+        for path in [
+            ".claude/skills/x/SKILL.md",
+            ".agents/skills/x/SKILL.md",
+            ".azazel/worktrees/a1/.azazel/skills/x/SKILL.md",
+            ".azazel/worktrees/a1/.claude/skills/x/SKILL.md",
+        ] {
+            assert_eq!(
+                verdict(&f, tool, Write, path),
+                Verdict::Prompt { rule: None },
+                "{tool}({path})"
+            );
+        }
+    }
+    // Reading, and files that only look alike, stay free.
+    assert!(allowed(&verdict(&f, "read", Read, ".claude/skills/x/SKILL.md")));
+    assert!(allowed(&verdict(&f, "write", Write, ".claude/settings.json")));
+    assert!(allowed(&verdict(&f, "write", Write, "docs/.claude/skills.md")));
+    f.state.set_mode(PermissionMode::Bypass);
+    assert!(allowed(&verdict(&f, "write", Write, ".claude/skills/x/SKILL.md")));
+}
+
+#[test]
 fn the_secret_files_are_the_built_in_list_and_what_the_config_adds() {
     let f = fixture(
         r#"
