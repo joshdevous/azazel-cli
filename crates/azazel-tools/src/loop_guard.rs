@@ -19,8 +19,9 @@ const BACKSTOP: usize = 4;
 /// The thresholds. Each is a number of calls; 0 turns its rule off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoopLimits {
-    /// The same call failed this many times with no success of it in between: a note, and the next
-    /// one is refused.
+    /// The same call failed this many times with the same result and no success of it in between:
+    /// a note, and the next one is refused until a file changes or another `shell` or `eval` call
+    /// succeeds.
     pub same_call: u32,
     /// One tool failed this many times in a row, whatever its input: a note.
     pub same_tool: u32,
@@ -70,6 +71,8 @@ struct Failures {
     same: u32,
     last: u64,
     any: u32,
+    /// The call was refused for `same`; a successful `shell` or `eval` call lets it run once more.
+    refused: bool,
 }
 
 /// One call in the history: what was asked, and what came of it once it ended.
@@ -176,11 +179,12 @@ impl LoopGuard {
         let key = key(tool, input);
         let limits = self.limits;
         if limits.same_call > 0
-            && let Some(failures) = self.failures.get(&key)
+            && let Some(failures) = self.failures.get_mut(&key)
         {
             if failures.same >= limits.same_call {
+                failures.refused = true;
                 return Verdict::Block(format!(
-                    "loop guard: this exact `{tool}` call has already failed {} times with the same result and no success in between, so it was not run again. It would fail the same way: find the cause and change the input or the approach. A change to a file in this directory lets it run again.",
+                    "loop guard: this exact `{tool}` call has already failed {} times with the same result and no success in between, so it was not run again. It would fail the same way: find the cause and change the input or the approach. A change to a file in this directory, or another successful `shell` or `eval` command (a fix made through the shell), lets it run again.",
                     failures.same
                 ));
             }
@@ -268,6 +272,17 @@ impl LoopGuard {
         if !failed {
             self.failures.remove(&key);
             self.streak = None;
+            // A fix made through the shell (`npm install`, `git checkout`, a formatter) changes
+            // files no event reports. Whether it helped is only known by trying the refused call
+            // once more; `any` and the cycle history are kept, so a loop of fail / fix / fail
+            // still ends.
+            if matches!(tool, "shell" | "eval") {
+                let once_more = self.limits.same_call.saturating_sub(1);
+                for failures in self.failures.values_mut().filter(|f| f.refused) {
+                    failures.refused = false;
+                    failures.same = once_more;
+                }
+            }
             return None;
         }
         let mut notes = Vec::new();
@@ -276,6 +291,7 @@ impl LoopGuard {
             same: 0,
             last: seen,
             any: 0,
+            refused: false,
         });
         entry.same = if entry.last == seen { entry.same + 1 } else { 1 };
         entry.last = seen;
@@ -561,6 +577,79 @@ mod tests {
             guard.before("shell", Kind::Other, &test),
             Verdict::Block(_)
         ));
+    }
+
+    #[test]
+    fn a_successful_shell_command_lets_a_refused_call_run_once_more() {
+        let mut guard = LoopGuard::new(limits());
+        let (test, install) = (
+            json!({ "command": "make test" }),
+            json!({ "command": "npm install" }),
+        );
+        for _ in 0..3 {
+            call(&mut guard, "shell", Kind::Other, &test, true);
+        }
+        assert!(matches!(
+            guard.before("shell", Kind::Other, &test),
+            Verdict::Block(reason) if reason.contains("another successful `shell` or `eval`")
+        ));
+        // A failed fix does not count, and neither does a call that is not a command.
+        call(&mut guard, "shell", Kind::Other, &install, true);
+        call(&mut guard, "read", Kind::Other, &json!({ "path": "a" }), false);
+        assert!(matches!(
+            guard.before("shell", Kind::Other, &test),
+            Verdict::Block(_)
+        ));
+        call(&mut guard, "shell", Kind::Other, &install, false);
+        // Once: it fails again, and is refused again until the next fix.
+        let (verdict, note) = call(&mut guard, "shell", Kind::Other, &test, true);
+        assert_eq!(verdict, Verdict::Go);
+        assert!(note.unwrap().contains("[stuck]"));
+        assert!(matches!(
+            guard.before("shell", Kind::Other, &test),
+            Verdict::Block(_)
+        ));
+        // A call that was never refused is not given anything back.
+        let other = json!({ "command": "make lint" });
+        call(&mut guard, "shell", Kind::Other, &other, true);
+        call(&mut guard, "shell", Kind::Other, &install, false);
+        assert_eq!(guard.failures[&key("shell", &other)].same, 1);
+    }
+
+    #[test]
+    fn a_fix_through_the_shell_keeps_the_backstops() {
+        // fail / fix / fail / fix …, each result alike: the cycle check ends it.
+        let mut guard = LoopGuard::new(limits());
+        let (test, fix) = (
+            json!({ "command": "make test" }),
+            json!({ "command": "git status" }),
+        );
+        let mut refused = false;
+        for _ in 0..12 {
+            for (input, failed) in [(&test, true), (&fix, false)] {
+                if matches!(guard.before("shell", Kind::Other, input), Verdict::Block(_)) {
+                    refused = true;
+                    continue;
+                }
+                guard.after("shell", Kind::Other, input, failed, "same");
+            }
+        }
+        assert!(refused);
+        // Results that differ every time: the count of failures ends it at 12.
+        let mut guard = LoopGuard::new(limits());
+        let mut ran = 0;
+        for n in 0..40 {
+            for (input, failed) in [(&test, true), (&fix, false)] {
+                if matches!(guard.before("shell", Kind::Other, input), Verdict::Block(_)) {
+                    continue;
+                }
+                if failed {
+                    ran += 1;
+                }
+                guard.after("shell", Kind::Other, input, failed, &format!("{n}"));
+            }
+        }
+        assert!(ran <= 12, "{ran}");
     }
 
     #[test]
