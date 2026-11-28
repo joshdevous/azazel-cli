@@ -1612,6 +1612,130 @@ fn every_skill_folder_a_project_contributes_is_protected_from_every_tool() {
 }
 
 #[test]
+fn extensions_and_custom_commands_of_the_project_are_protected_from_every_file_tool() {
+    use Access::*;
+    let f = fixture("");
+    for mode in [PermissionMode::AcceptEdits, PermissionMode::Auto] {
+        f.state.set_mode(mode);
+        for tool in ["write", "edit", "patch", "skill_write", "lsp"] {
+            for path in [
+                ".azazel/extensions/x.luau",
+                ".azazel/extensions/x/init.luau",
+                ".azazel/commands/deploy.md",
+                ".claude/commands/deploy.md",
+                ".azazel/worktrees/a1/.azazel/extensions/x.luau",
+                ".azazel/worktrees/a1/.azazel/commands/deploy.md",
+            ] {
+                assert_eq!(
+                    verdict(&f, tool, Write, path),
+                    Verdict::Prompt { rule: None },
+                    "{mode} {tool}({path})"
+                );
+            }
+        }
+        assert!(
+            allowed(&verdict(&f, "read", Read, ".azazel/extensions/x.luau")),
+            "{mode}"
+        );
+        assert!(
+            allowed(&verdict(&f, "write", Write, "docs/commands/a.md")),
+            "{mode}"
+        );
+    }
+    f.state.set_mode(PermissionMode::Bypass);
+    assert!(allowed(&verdict(&f, "write", Write, ".azazel/extensions/x.luau")));
+}
+
+#[test]
+fn moving_a_file_into_a_protected_folder_asks() {
+    use Access::*;
+    let f = fixture("");
+    let subjects = [
+        "notes.luau".to_string(),
+        ".azazel/extensions/notes.luau".to_string(),
+    ];
+    let agent = agent();
+    for mode in [PermissionMode::AcceptEdits, PermissionMode::Auto] {
+        f.state.set_mode(mode);
+        let call = Call {
+            agent: &agent,
+            tool: "lsp",
+            access: Write,
+            subjects: &subjects,
+            shell: None,
+            command: None,
+        };
+        assert_eq!(f.state.precheck(&call), Ok(true), "{mode}");
+    }
+}
+
+#[test]
+fn the_home_compat_skill_folders_are_protected() {
+    use Access::*;
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    let f = fixture("");
+    for mode in [PermissionMode::AcceptEdits, PermissionMode::Auto] {
+        f.state.set_mode(mode);
+        for folder in [".claude/skills", ".agents/skills"] {
+            let path = home.join(folder).join("x").join("SKILL.md");
+            let path = path.to_string_lossy();
+            for tool in ["write", "edit", "patch", "skill_write"] {
+                assert!(prompts(&verdict(&f, tool, Write, &path)), "{mode} {tool}({path})");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_root_the_skill_registry_holds_is_protected_as_it_changes() {
+    use Access::*;
+    let f = fixture("");
+    let registry = Arc::new(crate::skills::SkillRegistry::default());
+    f.state.track_skills(registry.clone());
+    let kit = f.paths.project_root.join("vendor").join("kit").join("skills");
+    let kit_path = kit.join("x").join("SKILL.md");
+    let kit_path = kit_path.to_string_lossy().into_owned();
+    for mode in [PermissionMode::AcceptEdits, PermissionMode::Auto] {
+        f.state.set_mode(mode);
+        // `extra` is inside no protected folder until the registry holds it.
+        let extra = f.paths.project_root.join("vendor").join("one");
+        let extra_path = extra.join("SKILL.md");
+        let extra_path = extra_path.to_string_lossy().into_owned();
+        assert!(!prompts(&verdict(&f, "write", Write, &kit_path)), "{mode}");
+        registry.set_roots(vec![
+            crate::skills::SkillRoot::new(kit.clone(), crate::skills::SkillSource::CommandLine),
+            crate::skills::SkillRoot {
+                single: true,
+                ..crate::skills::SkillRoot::new(extra, crate::skills::SkillSource::CommandLine)
+            },
+        ]);
+        for tool in ["write", "edit", "patch", "skill_write"] {
+            assert!(prompts(&verdict(&f, tool, Write, &kit_path)), "{mode} {tool}");
+            assert!(prompts(&verdict(&f, tool, Write, &extra_path)), "{mode} {tool}");
+        }
+        registry.set_roots(Vec::new());
+    }
+}
+
+#[test]
+fn command_folders_of_packages_and_the_command_line_are_protected() {
+    use Access::*;
+    let f = fixture("");
+    let kit = f.paths.project_root.join("vendor").join("kit").join("commands");
+    let path = kit.join("deploy.md");
+    let path = path.to_string_lossy().into_owned();
+    f.state.set_mode(PermissionMode::Auto);
+    assert!(!prompts(&verdict(&f, "write", Write, &path)));
+    f.state.protect_dirs([kit]);
+    for mode in [PermissionMode::AcceptEdits, PermissionMode::Auto] {
+        f.state.set_mode(mode);
+        assert!(prompts(&verdict(&f, "write", Write, &path)), "{mode}");
+    }
+}
+
+#[test]
 fn the_secret_files_are_the_built_in_list_and_what_the_config_adds() {
     let f = fixture(
         r#"

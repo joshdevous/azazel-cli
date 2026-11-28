@@ -233,6 +233,10 @@ impl Extension for CustomCommandsExt {
     }
 
     fn register(&self, r: &mut Registrar) -> Result<(), ExtError> {
+        // A `!`cmd`` line of a command runs in the shell unchecked, so no file tool writes them.
+        if let Some(permissions) = r.services().get::<crate::permissions::PermissionState>() {
+            permissions.protect_dirs(self.roots.iter().cloned());
+        }
         // Highest precedence first, because the first registration of a name wins.
         let mut commands = discover(&self.roots);
         commands.reverse();

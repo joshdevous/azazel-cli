@@ -321,9 +321,14 @@ pub struct PermissionState {
     /// to a pattern. A call has to fit every list.
     agent_grants: RwLock<HashMap<String, Vec<Vec<Rule>>>>,
     project_root: PathBuf,
-    /// Every folder of skills the project contributes (`.claude/skills`, `.agents/skills`,
-    /// `.azazel/skills`), whether or not `compat` is on: a skill found there can allow tools.
-    project_skill_roots: Vec<PathBuf>,
+    /// Folders whose files an agent's session loads later and trusts more than a plain file:
+    /// every folder of skills the project contributes (`.claude/skills`, `.agents/skills`,
+    /// `.azazel/skills`) and the home ones of the compat layout, whether or not `compat` is on (a
+    /// skill found there can allow tools), the project's Luau extensions and custom commands
+    /// (code that runs unasked), and the command folders of packages and `-e`.
+    protected_dirs: RwLock<Vec<PathBuf>>,
+    /// The session's skills: every root it holds is protected too, read as it is at the time.
+    skills: RwLock<Option<std::sync::Arc<crate::skills::SkillRegistry>>>,
     /// The launch folder and `additional_dirs`.
     roots: RwLock<Vec<PathBuf>>,
     cwd: PathBuf,
@@ -397,10 +402,24 @@ impl PermissionState {
             agent_cwds: RwLock::default(),
             agent_grants: RwLock::default(),
             project_root: canonical(&paths.project_root),
-            project_skill_roots: crate::trust::project_skill_roots(paths, true)
-                .iter()
-                .map(|root| canonical(root))
-                .collect(),
+            protected_dirs: RwLock::new(
+                crate::trust::project_skill_roots(paths, true)
+                    .into_iter()
+                    .chain([
+                        paths.project_dir().join("extensions"),
+                        paths.project_dir().join("commands"),
+                        paths.project_root.join(".claude").join("commands"),
+                    ])
+                    .chain(std::env::home_dir().into_iter().flat_map(|home| {
+                        [
+                            home.join(".claude").join("skills"),
+                            home.join(".agents").join("skills"),
+                        ]
+                    }))
+                    .map(|root| canonical(&root))
+                    .collect(),
+            ),
+            skills: RwLock::new(None),
             roots: RwLock::new(roots),
             cwd: paths.cwd.clone(),
             home: canonical(&paths.home),
@@ -412,6 +431,16 @@ impl PermissionState {
             secret_grants: RwLock::default(),
             never_push: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// Protects the folders of `registry` as it holds them from now on, roots added later included.
+    pub fn track_skills(&self, registry: std::sync::Arc<crate::skills::SkillRegistry>) {
+        *write(&self.skills) = Some(registry);
+    }
+
+    /// Protects more folders, such as the command folders of packages.
+    pub fn protect_dirs(&self, dirs: impl IntoIterator<Item = PathBuf>) {
+        write(&self.protected_dirs).extend(dirs.into_iter().map(|dir| canonical(&dir)));
     }
 
     /// Makes the push guard apply to the lead as well as to sub-agents.
@@ -793,9 +822,11 @@ impl PermissionState {
     }
 
     /// Writes to these always need the user's say-so: git internals, azazel's own config and state,
-    /// shell profiles, and every folder of skills the project contributes together with the file
-    /// that says who made them (a skill's `allowed-tools` is honoured once the project is trusted,
-    /// so a file tool that could write one would write itself permissions). The one exception is
+    /// shell profiles, every folder of skills the session loads (the project's, packages', `--skill`
+    /// and `-e`, `~/.claude` and `~/.agents`) together with the file that says who made them (a
+    /// skill's `allowed-tools` is honoured once the project is trusted, so a file tool that could
+    /// write one would write itself permissions), and the project's Luau extensions and custom
+    /// commands, which run code the next session without asking. The one exception is
     /// the project's `.azazel/skills`, which `skill_write` alone may write: its own rules keep user
     /// and pinned skills out of its reach and an agent's skill gains no permissions.
     fn is_protected(&self, tool: &str, path: &Path) -> bool {
@@ -808,7 +839,13 @@ impl PermissionState {
             "profile.ps1",
             "microsoft.powershell_profile.ps1",
         ];
-        const SKILL_FOLDERS: [&str; 3] = ["/.azazel/skills/", "/.claude/skills/", "/.agents/skills/"];
+        const COPIED_FOLDERS: [&str; 5] = [
+            "/.azazel/skills/",
+            "/.claude/skills/",
+            "/.agents/skills/",
+            "/.azazel/extensions/",
+            "/.azazel/commands/",
+        ];
         let text = normal(path);
         let name = text.rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
         let dot_azazel = self.project_root.join(".azazel");
@@ -826,12 +863,17 @@ impl PermissionState {
         } else {
             text.clone()
         };
-        let in_a_copy = in_dot_azazel && SKILL_FOLDERS.iter().any(|folder| lower.contains(folder));
+        let in_a_copy = in_dot_azazel && COPIED_FOLDERS.iter().any(|folder| lower.contains(folder));
         let skills = in_a_copy
-            || self
-                .project_skill_roots
+            || read(&self.protected_dirs)
                 .iter()
-                .any(|root| Self::under(path, root));
+                .any(|root| Self::under(path, root))
+            || read(&self.skills).as_ref().is_some_and(|registry| {
+                registry
+                    .root_paths()
+                    .iter()
+                    .any(|root| Self::under(path, &canonical(root)))
+            });
         let skill_write_may = tool == "skill_write" && Self::under(path, &dot_azazel.join("skills"));
         let skills = skills && !skill_write_may;
         text.split('/').any(|part| part == ".git")

@@ -645,6 +645,16 @@ impl SkillRegistry {
         self.reload();
     }
 
+    /// Where the roots are, in order.
+    pub fn root_paths(&self) -> Vec<PathBuf> {
+        self.roots
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|root| root.path.clone())
+            .collect()
+    }
+
     /// Replaces all roots and re-reads everything.
     pub fn set_roots(&self, roots: Vec<SkillRoot>) {
         *self.roots.write().unwrap_or_else(PoisonError::into_inner) = roots;
@@ -1038,6 +1048,10 @@ impl crate::ext::Extension for SkillsExt {
             .ok_or_else(|| crate::ext::ExtError("the skill registry service is missing".to_string()))?;
         for root in &self.roots {
             registry.add_root(root.clone());
+        }
+        // Every root it holds, whoever named it, is a folder file tools may not write unasked.
+        if let Some(permissions) = r.services().get::<PermissionState>() {
+            permissions.track_skills(registry.clone());
         }
         if let Some(file) = &self.usage_file {
             registry.set_usage_file(file.clone());
