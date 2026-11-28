@@ -315,6 +315,34 @@ fn a_mention_on_a_pull_request_by_an_allowed_author_runs_once_and_is_answered() 
     );
 }
 
+#[test]
+fn a_trigger_run_that_loops_is_stopped_by_the_loop_guard_though_the_runner_is_attached() {
+    let read = |id: &str| json!({ "reply": { "tool_calls": [{ "id": id, "name": "read", "input": { "path": "missing.txt" } }] } });
+    let sandbox = Sandbox::new(&json!({
+        "watcher": [said("Ready.")],
+        // Five identical failing reads; the sixth step is what a run that was not stopped says.
+        "lead": [read("c1"), read("c2"), read("c3"), read("c4"), read("c5"), said("it is not there")],
+    }));
+    let sha = git(&sandbox.path("project"), &["rev-parse", "HEAD"]);
+    let gh = Github { sandbox: &sandbox };
+    gh.api(
+        "repos/{owner}/{repo}/pulls?state=open&per_page=100",
+        json!([{ "number": 7, "title": "Speed up the parser", "body": "It is faster.",
+                 "html_url": "https://github.com/o/r/pull/7", "head": { "ref": "speedup", "sha": sha } }]),
+    );
+    gh.api("repos/{owner}/{repo}/pulls/7/comments?per_page=100", json!([]));
+    gh.api("repos/{owner}/{repo}/pulls/7/files?per_page=100", json!([]));
+    gh.api("user", json!({ "login": "me" }));
+    gh.comments(&[(101, "me", "@azazel fix the failing test")]);
+    sandbox.watch("pr-comment", &[]);
+
+    sandbox.wait("the reply", || (!gh.posts().is_empty()).then_some(()));
+    let post = gh.posts().remove(0);
+    assert!(post.contains("I could not do this"), "{post}");
+    assert!(post.contains("Stopped: loop guard"), "{post}");
+    assert!(!post.contains("it is not there"), "{post}");
+}
+
 // ---- Slack ----
 
 #[derive(Default)]
