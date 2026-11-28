@@ -263,8 +263,7 @@ fn a_goal_the_verifier_keeps_rejecting_fails_when_its_attempts_are_used_up() {
     );
 }
 
-const NUDGE: &str =
-    "The goal is not marked complete. Continue working, call goal_done with evidence, or call goal_blocked.";
+const NUDGE: &str = "<stop-hook>\nThe goal is not marked complete. Continue working, call goal_done with evidence, or call goal_blocked.\n</stop-hook>";
 
 #[test]
 fn a_lead_that_keeps_stopping_short_is_nudged_and_then_the_goal_is_paused() {
@@ -366,7 +365,7 @@ fn with_verify_on_stop_failing_checks_come_back_to_the_lead_until_they_pass() {
     let said = sandbox.user_messages();
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(
-        said[1].starts_with("The project's checks fail after your changes.\n$ cargo test\n"),
+        said[1].starts_with("<stop-hook>\nThe project's checks fail after your changes.\n$ cargo test\n"),
         "{}",
         said[1]
     );

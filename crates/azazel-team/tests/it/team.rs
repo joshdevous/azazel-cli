@@ -1000,6 +1000,19 @@ async fn a_typed_agent_that_never_reports_fails_after_three_reminders() {
     let texts = user_texts(&requests[3].messages);
     assert_eq!(texts.len(), 4, "{texts:?}");
     for (n, reminder) in texts[1..].iter().enumerate() {
+        // A stop hook's reason is wrapped, so that compaction can tell it from the user's words.
+        let reminder = reminder
+            .strip_prefix(
+                "<stop-hook>
+",
+            )
+            .and_then(|r| {
+                r.strip_suffix(
+                    "
+</stop-hook>",
+                )
+            })
+            .unwrap_or_else(|| panic!("{reminder}"));
         assert!(
             reminder.starts_with("You have not handed in your result. Call `report`"),
             "{reminder}"

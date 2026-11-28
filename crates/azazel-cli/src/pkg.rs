@@ -233,7 +233,8 @@ fn state_of(skill: &Skill) -> Option<SkillState> {
 }
 
 /// Every skill a session in this project would have; with `stale`, only the user's own skills
-/// unused for `skills.stale_days`.
+/// unused for `skills.stale_days`. Use counts are this project's (they are kept per project in the
+/// azazel home), so a skill of the home that only other projects use shows as unused here.
 fn list_skills(store: &Packages, paths: &Paths, stale: bool) -> Result<String, String> {
     let config = load_config(paths)?;
     let set = discover(&standard_roots(paths, config.compat.claude, &store.load()));
@@ -306,7 +307,10 @@ fn own_skill(paths: &Paths, store: &Packages, name: &str) -> Result<(SkillRoot, 
 
 fn pin_skill(paths: &Paths, store: &Packages, name: &str, pinned: bool) -> Result<String, String> {
     let (_, state) = own_skill(paths, store, name)?;
-    SkillState::update(&state, |state| state.pin(name, pinned)).map_err(|e| e.to_string())?;
+    SkillState::update(&state, &skill_state::lock_file(paths, &state), |state| {
+        state.pin(name, pinned)
+    })
+    .map_err(|e| e.to_string())?;
     Ok(format!("{} {name}", if pinned { "pinned" } else { "unpinned" }))
 }
 
@@ -315,7 +319,13 @@ fn archive_skill(paths: &Paths, store: &Packages, name: &str) -> Result<String, 
     if SkillState::load(&state).entry(name).pinned {
         return Err(format!("`{name}` is pinned; `azazel skills unpin {name}` first"));
     }
-    let moved = skill_state::archive(&root, name, skill_state::now()).map_err(|e| e.to_string())?;
+    let moved = skill_state::archive(
+        &root,
+        &skill_state::lock_file(paths, &state),
+        name,
+        skill_state::now(),
+    )
+    .map_err(|e| e.to_string())?;
     Ok(format!("archived {name} to {}", moved.display()))
 }
 
@@ -331,7 +341,9 @@ fn restore_skill(paths: &Paths, store: &Packages, name: &str) -> Result<String, 
     let Some((root, dir)) = found else {
         return Err(format!("nothing named `{name}` is archived"));
     };
-    let back = skill_state::restore(root, &dir).map_err(|e| e.to_string())?;
+    let state = skill_state::path_for_root(root).unwrap_or_default();
+    let back = skill_state::restore(root, &skill_state::lock_file(paths, &state), &dir)
+        .map_err(|e| e.to_string())?;
     Ok(format!("restored {name} to {}", back.display()))
 }
 

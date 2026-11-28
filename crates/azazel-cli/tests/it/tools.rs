@@ -690,6 +690,30 @@ fn skill_write_is_denied_in_plan_mode_and_absent_without_skill_discovery() {
 }
 
 #[test]
+fn turning_off_write_or_edit_turns_off_skill_write_too() {
+    for args in [
+        vec!["--disallowed-tools", "write"],
+        vec!["--disallowed-tools", "ed*"],
+        vec!["--set", "tools.disabled=[\"edit\"]"],
+    ] {
+        let sandbox = Sandbox::new();
+        let mut all = vec!["--mode", "auto"];
+        all.extend(args.iter().copied());
+        let output = sandbox.azazel(&calls(&[("todo", json!({"items": []}))]), &all);
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        assert!(tool(&sandbox.requests()[0], "skill_write").is_none(), "{args:?}");
+    }
+    // Other tools off leave it on.
+    let sandbox = Sandbox::new();
+    let output = sandbox.azazel(
+        &calls(&[("todo", json!({"items": []}))]),
+        &["--mode", "auto", "--disallowed-tools", "web_*"],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(tool(&sandbox.requests()[0], "skill_write").is_some());
+}
+
+#[test]
 fn a_deny_rule_on_write_covers_skill_write() {
     let sandbox = Sandbox::new();
     let output = sandbox.azazel(

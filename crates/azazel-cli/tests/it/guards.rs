@@ -160,7 +160,7 @@ fn the_lead_that_stops_on_unchecked_changes_is_sent_back_once_per_prompt() {
     );
     let told = sent(&requests[2], "text").pop().unwrap();
     assert!(
-        told.ends_with("say plainly in your answer that the change is unverified."),
+        told.ends_with("say plainly in your answer that the change is unverified.\n</stop-hook>"),
         "{told}"
     );
 }

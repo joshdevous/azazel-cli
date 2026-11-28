@@ -412,7 +412,7 @@ impl Hook {
         };
         rule.matches_tool(tool)
             && (rule.pattern.is_none()
-                || subjects(tool, input, posix)
+                || subjects(tool, input, posix, scope.project_root)
                     .iter()
                     .any(|subject| rule.matches_subject(tool, subject, scope)))
     }
@@ -632,7 +632,7 @@ fn skill_hooks(skill: &Skill) -> Vec<Hook> {
 }
 
 /// What permission rules are matched against for a call to one of the built-in tools.
-fn subjects(tool: &str, input: &Value, posix: bool) -> Vec<String> {
+fn subjects(tool: &str, input: &Value, posix: bool, project_root: &Path) -> Vec<String> {
     let field = |key: &str| input.get(key).and_then(Value::as_str);
     match tool {
         "shell" => field("command")
@@ -640,7 +640,14 @@ fn subjects(tool: &str, input: &Value, posix: bool) -> Vec<String> {
             .unwrap_or_default(),
         "read" | "write" | "edit" => field("path").map(str::to_string).into_iter().collect(),
         "skill_write" => field("name")
-            .map(|name| format!(".azazel/skills/{}/SKILL.md", name.trim()))
+            .map(|name| {
+                // The absolute file, as the permission rules see it and `skill_write` reports it.
+                let file = project_root
+                    .join(".azazel/skills")
+                    .join(name.trim())
+                    .join("SKILL.md");
+                file.to_string_lossy().into_owned()
+            })
             .into_iter()
             .collect(),
         // The language, as `eval(luau)` rules see it; the tool's own `subjects` canonicalises aliases.

@@ -1710,7 +1710,8 @@ const TRUST_GATED: [(&str, Option<&str>); 29] = [
     ("triggers", Some("github_authors")),
     ("triggers", Some("slack_users")),
     ("triggers", Some("slack_url")),
-    // Lets agents write skills into the user's home; a project must not turn it on.
+    // Lets agents write skills into the project's `.azazel/skills`; a project must not turn it on
+    // for itself.
     ("skills", Some("agent_write")),
     // A project must not open ports.
     ("remote", None),

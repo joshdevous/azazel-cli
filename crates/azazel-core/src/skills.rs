@@ -20,6 +20,12 @@ use crate::scheme::Scheme;
 use crate::subagent::Subagents;
 use crate::trust::project_skill_roots;
 
+/// The frontmatter keys of a skill an agent or a review made. The others (`allowed-tools`, `hooks`,
+/// `context`, `agent`, `model`, `disable-model-invocation`, ...) change what a skill may do or how
+/// it runs, not what it says: `skill_write` refuses them, and the loader ignores them in a skill
+/// that is not the user's, whoever put them there.
+pub const AGENT_KEYS: [&str; 4] = ["name", "description", "when_to_use", "argument-hint"];
+
 pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_DESCRIPTION_CHARS: usize = 1024;
 /// Above this size the prompt listing shortens every description.
@@ -153,6 +159,19 @@ pub fn parse_skill(file: &Path, text: &str, source: SkillSource) -> Result<Skill
     })
 }
 
+impl Skill {
+    /// Sets every setting that `AGENT_KEYS` leaves out back to what a file without the key has.
+    fn reset_unlisted_keys(&mut self) {
+        self.model_invocable = true;
+        self.user_invocable = true;
+        self.context = SkillContext::Inline;
+        self.agent = None;
+        self.model = None;
+        self.allowed_tools = None;
+        self.hooks = None;
+    }
+}
+
 /// The text of a `SKILL.md` with `name` and `description` as frontmatter (quoted as YAML needs)
 /// and `body` after it.
 pub fn render_skill(name: &str, description: &str, body: &str) -> Result<String, String> {
@@ -201,7 +220,7 @@ pub struct SkillSet {
 pub fn discover(roots: &[SkillRoot]) -> SkillSet {
     let mut set = SkillSet::default();
     for root in roots {
-        // What an agent made asks for no permissions and runs no hooks, whatever its file says.
+        // What an agent made keeps only the keys of `AGENT_KEYS`, whatever its file says.
         let state =
             crate::skill_state::path_for_root(root).map(|path| crate::skill_state::SkillState::load(&path));
         let mut dirs: Vec<PathBuf> = if root.single {
@@ -222,14 +241,14 @@ pub fn discover(roots: &[SkillRoot]) -> SkillSet {
             };
             match parse_skill(&file, &text, root.source.clone()) {
                 Ok(mut skill) => {
+                    if state.as_ref().is_some_and(|s| s.agent_made(&skill.name)) {
+                        skill.reset_unlisted_keys();
+                    }
                     if let Some(allowed) = &root.model_invocable {
                         skill.model_invocable &= allowed.contains(&skill.name);
                     }
-                    if !root.hooks || state.as_ref().is_some_and(|s| s.agent_made(&skill.name)) {
+                    if !root.hooks {
                         skill.hooks = None;
-                    }
-                    if state.as_ref().is_some_and(|s| s.agent_made(&skill.name)) {
-                        skill.allowed_tools = None;
                     }
                     set.skills.insert(skill.name.clone(), skill);
                 }
@@ -967,21 +986,6 @@ impl crate::ext::CommandHandler for SecurityCheck {
     }
 }
 
-struct NewSession;
-
-#[async_trait]
-impl EventHandler for NewSession {
-    async fn handle(&self, event: &mut Event, ctx: &ExtCtx) -> Outcome {
-        if let Event::SessionStart { source } = event
-            && *source != crate::ext::StartSource::Compact
-            && let Some(registry) = ctx.services.get::<SkillRegistry>()
-        {
-            registry.reload();
-        }
-        Outcome::Continue
-    }
-}
-
 /// The built-in skill behind `/security-check`.
 const SECURITY_CHECK_SKILL: &str = "dependency-audit";
 
@@ -1012,9 +1016,6 @@ impl crate::ext::Extension for SkillsExt {
         if let Some(file) = &self.usage_file {
             registry.set_usage_file(file.clone());
         }
-        // A new or cleared session starts from the skills on disk; compaction keeps the prompt,
-        // and with it the list, as it was.
-        r.on(EventKind::SessionStart, Arc::new(NewSession));
         r.service(Arc::new(SkillGrants::new(self.trusted)));
         r.system_part("skills", Arc::new(SkillsPart(registry.clone())));
         r.tool(Arc::new(SkillTool::new(registry.clone())));
@@ -1162,50 +1163,100 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_new_session_relists_and_rereads_skills_but_a_compaction_does_not() {
+    #[test]
+    fn a_skill_an_agent_made_keeps_only_the_keys_agents_may_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = SkillRoot::new(tmp.path().join(".azazel/skills"), SkillSource::Project);
+        let front = [
+            "name: odd",
+            "description: d",
+            "context: fork",
+            "agent: coder",
+            "model: mock/lead",
+            "allowed-tools: shell",
+            "disable-model-invocation: true",
+            "user-invocable: false",
+        ]
+        .join(
+            "
+",
+        );
+        write_skill(&root.path, "odd", &front, "body");
+        let state = tmp.path().join(".azazel").join(crate::skill_state::FILE);
+        let own = discover(std::slice::from_ref(&root))
+            .skills
+            .remove("odd")
+            .unwrap();
+        assert_eq!(own.context, SkillContext::Fork);
+        assert!(own.agent.is_some() && own.model.is_some() && own.allowed_tools.is_some());
+        assert!(!own.model_invocable && !own.user_invocable);
+
+        crate::skill_state::SkillState::update(&state, &tmp.path().join("home").join("lock"), |s| {
+            s.set_created("odd", crate::skill_state::CreatedBy::Agent, 1)
+        })
+        .unwrap();
+        let made = discover(std::slice::from_ref(&root))
+            .skills
+            .remove("odd")
+            .unwrap();
+        assert_eq!(made.context, SkillContext::Inline);
+        assert!(made.agent.is_none() && made.model.is_none());
+        assert!(made.allowed_tools.is_none() && made.hooks.is_none());
+        assert!(made.model_invocable && made.user_invocable);
+    }
+
+    #[test]
+    fn a_reload_relists_and_rereads_skills_but_a_refresh_does_not() {
         let tmp = tempfile::tempdir().unwrap();
         let root = SkillRoot::new(tmp.path().join("project"), SkillSource::Project);
-        write_skill(&root.path, "one", "name: one\ndescription: first", "old body");
-        let registry = Arc::new(SkillRegistry::default());
+        write_skill(
+            &root.path,
+            "one",
+            "name: one
+description: first",
+            "old body",
+        );
+        let registry = SkillRegistry::default();
         registry.add_root(root.clone());
         registry.refresh();
         assert!(registry.listing().unwrap().contains("one"));
-        assert_eq!(registry.preloaded("one").unwrap(), "# Skill: one\nold body");
+        assert_eq!(
+            registry.preloaded("one").unwrap(),
+            "# Skill: one
+old body"
+        );
 
-        write_skill(&root.path, "two", "name: two\ndescription: second", "x");
-        write_skill(&root.path, "one", "name: one\ndescription: first", "new body");
+        write_skill(
+            &root.path,
+            "two",
+            "name: two
+description: second",
+            "x",
+        );
+        write_skill(
+            &root.path,
+            "one",
+            "name: one
+description: first",
+            "new body",
+        );
         registry.refresh();
         // Frozen within the session: neither the list nor the preloaded body moves.
         assert!(!registry.listing().unwrap().contains("two"));
-        assert_eq!(registry.preloaded("one").unwrap(), "# Skill: one\nold body");
+        assert_eq!(
+            registry.preloaded("one").unwrap(),
+            "# Skill: one
+old body"
+        );
+        assert!(registry.get("two").is_some());
 
-        let services = Arc::new(Services::new());
-        services.insert(registry.clone());
-        let ctx = ExtCtx {
-            services,
-            cwd: PathBuf::from("."),
-            session_id: "s".into(),
-        };
-        NewSession
-            .handle(
-                &mut Event::SessionStart {
-                    source: crate::ext::StartSource::Compact,
-                },
-                &ctx,
-            )
-            .await;
-        assert!(!registry.listing().unwrap().contains("two"));
-        NewSession
-            .handle(
-                &mut Event::SessionStart {
-                    source: crate::ext::StartSource::Clear,
-                },
-                &ctx,
-            )
-            .await;
+        registry.reload();
         assert!(registry.listing().unwrap().contains("two"));
-        assert_eq!(registry.preloaded("one").unwrap(), "# Skill: one\nnew body");
+        assert_eq!(
+            registry.preloaded("one").unwrap(),
+            "# Skill: one
+new body"
+        );
     }
 
     #[test]

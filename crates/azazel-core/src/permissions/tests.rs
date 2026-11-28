@@ -1542,6 +1542,49 @@ fn every_mode_against_rules_protected_paths_secrets_destructive_commands_and_pus
 }
 
 #[test]
+fn project_skills_and_their_state_file_are_written_by_skill_write_alone() {
+    use Access::*;
+    let f = fixture("");
+    for mode in [PermissionMode::AcceptEdits, PermissionMode::Auto] {
+        f.state.set_mode(mode);
+        for tool in ["write", "edit", "patch"] {
+            for path in [
+                ".azazel/skills/x/SKILL.md",
+                ".azazel/skills/.archive/x-20260101/SKILL.md",
+                ".azazel/skills-state.json",
+                ".azazel/skills-state.json.123.tmp",
+            ] {
+                assert_eq!(
+                    verdict(&f, tool, Write, path),
+                    Verdict::Prompt { rule: None },
+                    "{mode} {tool}({path})"
+                );
+            }
+        }
+        assert!(
+            allowed(&verdict(&f, "skill_write", Write, ".azazel/skills/x/SKILL.md")),
+            "{mode}"
+        );
+        // The state file is nobody's to write through a tool call, skill_write included.
+        assert!(
+            prompts(&verdict(&f, "skill_write", Write, ".azazel/skills-state.json")),
+            "{mode}"
+        );
+        // Reading stays free, and other files of .azazel are not caught.
+        assert!(
+            allowed(&verdict(&f, "read", Read, ".azazel/skills/x/SKILL.md")),
+            "{mode}"
+        );
+        assert!(
+            allowed(&verdict(&f, "write", Write, ".azazel/notes.md")),
+            "{mode}"
+        );
+    }
+    f.state.set_mode(PermissionMode::Bypass);
+    assert!(allowed(&verdict(&f, "write", Write, ".azazel/skills/x/SKILL.md")));
+}
+
+#[test]
 fn the_secret_files_are_the_built_in_list_and_what_the_config_adds() {
     let f = fixture(
         r#"

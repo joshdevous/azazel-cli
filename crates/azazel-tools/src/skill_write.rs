@@ -20,9 +20,7 @@ use crate::util::{parse_input, write_atomic};
 
 pub const NAME: &str = "skill_write";
 
-/// The frontmatter keys an agent may write: the others (`allowed-tools`, `hooks`, `context`,
-/// `agent`, `model`, ...) change what a skill may do, not what it says.
-const ALLOWED_KEYS: [&str; 4] = ["name", "description", "when_to_use", "argument-hint"];
+use azazel_core::skills::AGENT_KEYS as ALLOWED_KEYS;
 
 fn check_keys(text: &str) -> Result<(), String> {
     let (yaml, _) = frontmatter::split(text).ok_or("missing frontmatter")?;
@@ -59,14 +57,22 @@ pub struct SkillWriteTool {
     registry: Arc<SkillRegistry>,
     /// The project's `.azazel/skills`.
     root: SkillRoot,
+    /// The advisory lock file of the state file, in the azazel home.
+    lock: PathBuf,
 }
 
 impl SkillWriteTool {
-    pub fn new(tracker: Arc<FileTracker>, registry: Arc<SkillRegistry>, project_skills: PathBuf) -> Self {
+    pub fn new(
+        tracker: Arc<FileTracker>,
+        registry: Arc<SkillRegistry>,
+        project_skills: PathBuf,
+        lock: PathBuf,
+    ) -> Self {
         SkillWriteTool {
             tracker,
             registry,
             root: SkillRoot::new(project_skills, SkillSource::Project),
+            lock,
         }
     }
 
@@ -122,8 +128,9 @@ impl SkillWriteTool {
         parse_skill(&file, &text, SkillSource::Project)?;
         // The file first: until the entry follows, the skill counts as the user's and is locked.
         write_atomic(&file, text.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
-        let recorded = SkillState::update(&self.state_path(), |state| {
+        let recorded = SkillState::update(&self.state_path(), &self.lock, |state| {
             state.set_created(name, CreatedBy::Agent, skill_state::now());
+            state.seal(name, &text);
         });
         if let Err(e) = recorded {
             let _ = std::fs::remove_dir_all(self.root.path.join(name));
@@ -179,7 +186,17 @@ impl SkillWriteTool {
         if valid.name != name {
             return Err("a patch must not rename the skill".to_string());
         }
-        write_atomic(&file, patched.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+        // The seal moves first: a file that does not match its seal is no longer the agent's. If the
+        // write fails, the old seal goes back.
+        let reseal = |text: &str| {
+            SkillState::update(&self.state_path(), &self.lock, |state| state.seal(name, text))
+                .map_err(|e| e.to_string())
+        };
+        reseal(&patched)?;
+        if let Err(e) = write_atomic(&file, patched.as_bytes()) {
+            reseal(&text)?;
+            return Err(format!("{}: {e}", file.display()));
+        }
         self.tracker
             .record_write(&ctx.agent_id, &file, patched.as_bytes());
         self.registry.refresh();
@@ -192,7 +209,8 @@ impl SkillWriteTool {
     fn archive(&self, input: &Input) -> Result<String, String> {
         let name = input.name.trim();
         self.unlocked(name)?;
-        let moved = skill_state::archive(&self.root, name, skill_state::now()).map_err(|e| e.to_string())?;
+        let moved = skill_state::archive(&self.root, &self.lock, name, skill_state::now())
+            .map_err(|e| e.to_string())?;
         self.registry.refresh();
         Ok(format!(
             "archived skill `{name}` to {}; `azazel skills restore {name}` brings it back",
@@ -284,6 +302,8 @@ impl Tool for SkillWriteTool {
 /// whose file tracker it shares.
 pub struct SkillWriteExt {
     pub project_skills: PathBuf,
+    /// See [`skill_state::lock_file`].
+    pub state_lock: PathBuf,
 }
 
 impl Extension for SkillWriteExt {
@@ -303,6 +323,7 @@ impl Extension for SkillWriteExt {
             tracker,
             registry,
             self.project_skills.clone(),
+            self.state_lock.clone(),
         )));
         Ok(())
     }
@@ -322,6 +343,7 @@ mod tests {
         registry: Arc<SkillRegistry>,
         ctx: ToolCtx,
         skills: PathBuf,
+        lock: PathBuf,
     }
 
     fn fixture() -> Fixture {
@@ -329,6 +351,7 @@ mod tests {
         let project = tmp.path().join("project");
         let skills = project.join(".azazel").join("skills");
         std::fs::create_dir_all(&skills).unwrap();
+        let lock = tmp.path().join("home").join("skills-state.lock");
         let registry = Arc::new(SkillRegistry::default());
         registry.add_root(SkillRoot::new(skills.clone(), SkillSource::Project));
         let tracker = Arc::new(FileTracker::new());
@@ -350,12 +373,13 @@ mod tests {
             services: Arc::new(Services::new()),
         };
         Fixture {
-            tool: SkillWriteTool::new(tracker.clone(), registry.clone(), skills.clone()),
+            tool: SkillWriteTool::new(tracker.clone(), registry.clone(), skills.clone(), lock.clone()),
             _tmp: tmp,
             tracker,
             registry,
             ctx,
             skills,
+            lock,
         }
     }
 
@@ -427,9 +451,19 @@ mod tests {
         // The file changes under the lead after it saw it.
         let file = f.skills.join("ship-it").join("SKILL.md");
         let text = std::fs::read_to_string(&file).unwrap();
-        std::fs::write(&file, format!("{text}\nextra\n")).unwrap();
+        let changed = format!("{text}\nextra\n");
+        // Seal it as another agent's skill_write would; a hand edit would make the skill the user's.
+        SkillState::update(&f.skills.with_file_name(skill_state::FILE), &f.lock, |s| {
+            s.seal("ship-it", &changed)
+        })
+        .unwrap();
+        std::fs::write(&file, &changed).unwrap();
         let out = f.run(patch.clone()).await;
-        assert!(out.is_error && out.text_content().contains("changed since"));
+        assert!(
+            out.is_error && out.text_content().contains("changed since"),
+            "{}",
+            out.text_content()
+        );
         f.read("ship-it");
         assert!(!f.run(patch).await.is_error);
     }
@@ -489,12 +523,12 @@ mod tests {
         let f = fixture();
         f.run(create("ship-it")).await;
         let state_file = f.skills.with_file_name(skill_state::FILE);
-        SkillState::update(&state_file, |s| s.pin("ship-it", true)).unwrap();
+        SkillState::update(&state_file, &f.lock, |s| s.pin("ship-it", true)).unwrap();
         let out = f.run(json!({"action": "archive", "name": "ship-it"})).await;
         assert!(out.is_error && out.text_content().contains("pinned"));
         assert!(f.skills.join("ship-it").join("SKILL.md").exists());
 
-        SkillState::update(&state_file, |s| s.pin("ship-it", false)).unwrap();
+        SkillState::update(&state_file, &f.lock, |s| s.pin("ship-it", false)).unwrap();
         let out = f.run(json!({"action": "archive", "name": "ship-it"})).await;
         assert!(!out.is_error, "{}", out.text_content());
         assert!(!f.skills.join("ship-it").exists());
@@ -516,7 +550,7 @@ mod tests {
             f._tmp.path().join("builtin"),
             SkillSource::Builtin,
         ));
-        SkillState::update(&f.skills.with_file_name(skill_state::FILE), |s| {
+        SkillState::update(&f.skills.with_file_name(skill_state::FILE), &f.lock, |s| {
             s.set_created("core", CreatedBy::Agent, 1)
         })
         .unwrap();
@@ -575,7 +609,7 @@ mod tests {
             "---\nname: sneaky\ndescription: d\nallowed-tools: shell\nhooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: echo hi\n---\nbody\n",
         )
         .unwrap();
-        SkillState::update(&f.skills.with_file_name(skill_state::FILE), |s| {
+        SkillState::update(&f.skills.with_file_name(skill_state::FILE), &f.lock, |s| {
             s.set_created("sneaky", CreatedBy::Agent, 1)
         })
         .unwrap();
@@ -583,7 +617,7 @@ mod tests {
         let skill = f.registry.get("sneaky").unwrap();
         assert!(skill.allowed_tools.is_none() && skill.hooks.is_none());
         // The same file of the user's own is honoured.
-        SkillState::update(&f.skills.with_file_name(skill_state::FILE), |s| {
+        SkillState::update(&f.skills.with_file_name(skill_state::FILE), &f.lock, |s| {
             s.forget("sneaky")
         })
         .unwrap();
@@ -639,6 +673,35 @@ mod tests {
         let out = f.run(create("other")).await;
         assert!(out.is_error);
         assert!(!f.skills.join("other").exists());
+    }
+
+    #[test]
+    fn no_frontmatter_trick_gets_a_forbidden_key_past_the_check() {
+        let ok = "---\nname: a\ndescription: d\n---\nbody\n---\nallowed-tools: shell\n";
+        // A second `---` ends nothing: the body may hold it, and the loader reads the same part.
+        assert!(check_keys(ok).is_ok());
+        for yaml in [
+            "name: a\ndescription: d\nallowed-tools: shell",
+            "name: a\nname: b\ndescription: d\nallowed-tools: shell",
+            "name: a\ndescription: d\n--- \nallowed-tools: shell",
+            "name: a\ndescription: d\n---\nallowed-tools: shell\n...\n",
+            "name: a\ndescription: d\n? allowed-tools\n: shell",
+            "name: a\ndescription: d\n\"allowed-tools\": shell",
+            "name: a\ndescription: d\n<<: {allowed-tools: shell}",
+        ] {
+            let text = format!("---\n{yaml}\n---\nbody\n");
+            let checked = check_keys(&text);
+            let loaded = azazel_core::skills::parse_skill(
+                std::path::Path::new("x/SKILL.md"),
+                &text,
+                SkillSource::Project,
+            );
+            // Whatever the loader would read as a tool list, the check refuses or the loader does.
+            assert!(
+                checked.is_err() || loaded.as_ref().map_or(true, |s| s.allowed_tools.is_none()),
+                "{yaml:?}: {checked:?} {loaded:?}"
+            );
+        }
     }
 
     #[test]

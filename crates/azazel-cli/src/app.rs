@@ -389,6 +389,16 @@ fn select_tools(cli: &Cli, config: &Config, registry: &Registry) -> Result<()> {
     };
     let mut disabled = config.tools.disabled.clone();
     disabled.extend(cli.disallowed_tools.iter().cloned());
+    // `skill_write` writes files: whoever turned off `write` or `edit` meant that no tool of the
+    // agents may write them.
+    let turns_off = |tool: &str| {
+        disabled
+            .iter()
+            .any(|pattern| globset::Glob::new(pattern).is_ok_and(|g| g.compile_matcher().is_match(tool)))
+    };
+    if turns_off("write") || turns_off("edit") {
+        disabled.push("skill_write".to_string());
+    }
     let lead = AgentInfo {
         id: "lead".into(),
         def: "lead".into(),
@@ -974,6 +984,10 @@ impl App {
         if config.skills.agent_write && !cli.skips(Discovery::Skills) {
             registry.load(&azazel_tools::SkillWriteExt {
                 project_skills: paths.project_dir().join("skills"),
+                state_lock: azazel_core::skill_state::lock_file(
+                    &paths,
+                    &paths.project_dir().join(azazel_core::skill_state::FILE),
+                ),
             })?;
         }
         registry.load(&azazel_core::scripts::ScriptsExt {
@@ -1854,6 +1868,10 @@ impl App {
             services.clone(),
             self.shell.is_posix(),
         );
+        // A session starts from the skills on disk: the list the lead's prompt is about to carry
+        // and the bodies it preloads are read now, and stay as they are until the next session
+        // (a compaction keeps the prompt and does not come through here).
+        self.registry.skills.reload();
         let lead = Agent::spawn(AgentConfig {
             system: self.registry.prompt.render(&info).await,
             info,

@@ -786,8 +786,11 @@ impl PermissionState {
     }
 
     /// Writes to these always need the user's say-so: git internals, azazel's own config and state,
-    /// shell profiles.
-    fn is_protected(&self, path: &Path) -> bool {
+    /// shell profiles. The project's skills and the file that says who made them are the exception
+    /// `skill_write` makes: only that tool, whose own rules keep user and pinned skills out of its
+    /// reach, may write there without asking, or an agent could write itself a skill with
+    /// `allowed-tools` and have it honoured.
+    fn is_protected(&self, tool: &str, path: &Path) -> bool {
         const PROFILES: [&str; 7] = [
             ".bashrc",
             ".bash_profile",
@@ -803,8 +806,15 @@ impl PermissionState {
             && path.parent().is_some_and(|p| normal(p).ends_with("/.azazel"))
             && name.starts_with("config")
             && name.ends_with(".toml");
+        let dot_azazel = self.project_root.join(".azazel");
+        let skill_state = Self::under(path, &dot_azazel)
+            && path.parent().is_some_and(|p| normal(p).ends_with("/.azazel"))
+            && name.starts_with("skills-state");
+        let skills = tool != "skill_write" && Self::under(path, &dot_azazel.join("skills"));
         text.split('/').any(|part| part == ".git")
             || project_config
+            || skill_state
+            || skills
             || Self::under(path, &self.home)
             || PROFILES.contains(&name.as_str())
     }
@@ -855,7 +865,7 @@ impl PermissionState {
             && call
                 .subjects
                 .iter()
-                .any(|s| ctx.forms(s).iter().any(|path| self.is_protected(path)));
+                .any(|s| ctx.forms(s).iter().any(|path| self.is_protected(call.tool, path)));
         Ok(protected)
     }
 

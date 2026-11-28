@@ -157,7 +157,10 @@ fn a_typed_run_that_never_reports_fails_and_a_bad_schema_is_a_usage_error() {
     assert_eq!(requests.len(), 4);
     let reminders = user_texts(&requests[3].1);
     assert_eq!(reminders.len(), 4, "{reminders:?}");
-    assert!(reminders[3].ends_with("(Reminder 3 of 3.)"), "{reminders:?}");
+    assert!(
+        reminders[3].ends_with("(Reminder 3 of 3.)\n</stop-hook>"),
+        "{reminders:?}"
+    );
 
     for (schema, why) in [
         (r#"{"type":"nonsense"}"#, "--json-schema: "),
@@ -265,7 +268,7 @@ fn advice_from_the_advisor_gives_the_lead_one_more_round() {
     assert!(brief.contains("note.txt") && brief.contains("+hello"), "{brief}");
 
     // The lead's extra round begins with the advice, and the transcript keeps it.
-    let advice = "<advisor>\nnote.txt: the request was for a greeting in French.\n</advisor>";
+    let advice = "<stop-hook>\n<advisor>\nnote.txt: the request was for a greeting in French.\n</advisor>";
     let last = user_texts(&requests[3].1).pop().unwrap();
     assert!(last.starts_with(advice), "{last}");
     assert!(last.contains("A second model reviewed your work"), "{last}");

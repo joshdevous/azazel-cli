@@ -200,6 +200,34 @@ fn pair(role: &str, text: &str) -> (String, String) {
 }
 
 #[test]
+fn a_new_session_lists_the_skills_written_since_the_last_one_in_its_first_prompt() {
+    let mut client = Client::start(&replies(&["one", "two"]), &["--set", "memory.enabled=false"]);
+    client.prompt("first");
+    let skill = client.project().join(".azazel/skills/ship-it");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---
+name: ship-it
+description: Use when shipping a release.
+---
+body
+",
+    )
+    .unwrap();
+    client.state(json!({ "type": "new_session" }));
+    client.prompt("second");
+    let requests = client.requests();
+    let (first, second) = (&requests[0], requests.last().unwrap());
+    assert!(!crate::common::system(first).contains("ship-it"));
+    assert!(
+        crate::common::system(second).contains("- ship-it: Use when shipping a release."),
+        "{}",
+        crate::common::system(second)
+    );
+}
+
+#[test]
 fn sessions_are_started_listed_resumed_and_forked() {
     let mut client = Client::start(&replies(&["one", "two", "three"]), &[]);
     let first = client.state(json!({ "type": "get_state" }));

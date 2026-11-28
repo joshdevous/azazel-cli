@@ -29,6 +29,9 @@ use crate::tool::{
 };
 
 pub const TURN_LIMIT_TEXT: &str = "Turn limit reached. Reply with your final report now.";
+/// What a stop hook's reason is wrapped in when it goes into the conversation. The mark is in the
+/// text, so it survives a resume: compaction keeps the user's words and must not keep these.
+pub const STOP_HOOK_OPEN: &str = "<stop-hook>\n";
 pub const ABORTED_TEXT: &str = "aborted by user";
 /// The result of a call that was running when the process ended, once the run is resumed.
 pub const INTERRUPTED_TEXT: &str =
@@ -821,7 +824,8 @@ impl Actor {
                     .drive(self.core.hooks.stop(&self.core.info, stop_hook_active))
                     .await;
                 if let Some(reason) = keep_going {
-                    self.core.push_note(reason);
+                    self.core
+                        .push_note(format!("{STOP_HOOK_OPEN}{reason}\n</stop-hook>"));
                     stop_hook_active = true;
                     continue;
                 }

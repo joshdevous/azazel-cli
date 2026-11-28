@@ -285,8 +285,18 @@ impl Track {
             }
             AgentEvent::ToolEnd { call_id, output, .. } => {
                 if let Some(at) = self.running.iter().position(|call| call.0 == *call_id) {
-                    let (.., paths) = self.running.remove(at);
+                    let (_, name, .., mut paths) = self.running.remove(at);
                     if !output.is_error {
+                        // `skill_write` reports the absolute file it wrote (not for an archive).
+                        if name == "skill_write"
+                            && let Some(path) = output
+                                .details
+                                .as_ref()
+                                .and_then(|d| d.get("path"))
+                                .and_then(|p| p.as_str())
+                        {
+                            paths.push(path.to_string());
+                        }
                         for path in paths {
                             if !self.files.contains(&path) {
                                 self.files.push(path);

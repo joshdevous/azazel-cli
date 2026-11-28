@@ -155,7 +155,8 @@ fn a_checker_on_path_checks_what_the_lead_writes_and_the_lead_is_told_the_rest_w
     let told = sent(&requests[2], "text");
     assert_eq!(
         told.last().unwrap(),
-        "<checks>\n\
+        "<stop-hook>\n\
+         <checks>\n\
          The checkers found 1 error, 1 warning in 1 file written in this turn:\n\
          run.sh: 1 error, 1 warning\n\
          On the lines changed in this turn:\n\
@@ -163,7 +164,8 @@ fn a_checker_on_path_checks_what_the_lead_writes_and_the_lead_is_told_the_rest_w
          run.sh:3:1 error This is not a command. [SC1000] [shellcheck]\n\
          </checks>\n\
          This is an automatic report, not a message from the user. Fix what your changes caused, say in \
-         a line what you leave and why, then finish."
+         a line what you leave and why, then finish.\n\
+         </stop-hook>"
     );
     assert!(
         stdout(&output).contains("the script is a sketch; left as it is"),

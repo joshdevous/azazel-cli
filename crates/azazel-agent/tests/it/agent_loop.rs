@@ -1823,7 +1823,10 @@ async fn stop_hook_keeps_the_agent_going_and_withdrawn_tools_cannot_be_called() 
             .collect::<Vec<_>>(),
         ["read"]
     );
-    assert_eq!(last_user_text(&requests[2]), "run the tests first");
+    assert_eq!(
+        last_user_text(&requests[2]),
+        "<stop-hook>\nrun the tests first\n</stop-hook>"
+    );
     assert_eq!(*hooks.stop_calls.lock().unwrap(), [false, true]);
     // A note a hook adds for one request is sent with it and never becomes part of the
     // conversation; each answer is reported with the request it answers.

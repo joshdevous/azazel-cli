@@ -42,6 +42,9 @@ pub struct SkillEntry {
     pub pinned: bool,
     /// Seconds since the Unix epoch.
     pub created: Option<i64>,
+    /// Hash of the `SKILL.md` as `skill_write` last wrote it. A file that differs was changed by
+    /// someone else, so the entry no longer describes it.
+    pub sealed: Option<String>,
 }
 
 /// What was known of a skill that is in `.archive`, kept until it is restored so that a skill a
@@ -86,31 +89,67 @@ pub fn path_for_skill(skill: &Skill) -> Option<PathBuf> {
     }
 }
 
+fn seal_of(text: &str) -> String {
+    blake3::hash(text.as_bytes()).to_hex().to_string()
+}
+
 /// Seconds since the Unix epoch.
 pub fn now() -> i64 {
     jiff::Timestamp::now().as_second()
 }
 
 /// Programs and sub-agents of one process share these files; every change reads the file again
-/// under this lock and a lock file, so no two of them overwrite each other's changes.
+/// under this lock and an advisory lock file, so no two of them overwrite each other's changes.
 static UPDATE: Mutex<()> = Mutex::new(());
 
-/// Runs `run` holding the process-wide lock and the advisory lock of `path`
-/// (`<name>.json.lock` beside it), as the credential file does.
-fn locked<R>(path: &Path, run: impl FnOnce() -> io::Result<R>) -> io::Result<R> {
+/// How long a change waits for another process that holds the lock file.
+const LOCK_TRIES: u32 = 20;
+const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Runs `run` holding the process-wide lock and the advisory lock `lock`, as the credential file
+/// does. The lock file is never beside a project's files: callers keep it in the azazel home.
+fn locked<R>(lock: &Path, run: impl FnOnce() -> io::Result<R>) -> io::Result<R> {
     let _held = UPDATE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(dir) = path.parent() {
+    if let Some(dir) = lock.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let lock = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(path.with_extension("json.lock"))?;
-    lock.lock()?;
-    let out = run();
-    let _ = lock.unlock();
-    out
+        .open(lock)?;
+    for attempt in 0..LOCK_TRIES {
+        match file.try_lock() {
+            Ok(()) => {
+                let out = run();
+                let _ = file.unlock();
+                return out;
+            }
+            Err(std::fs::TryLockError::WouldBlock) if attempt + 1 < LOCK_TRIES => {
+                std::thread::sleep(LOCK_RETRY)
+            }
+            Err(std::fs::TryLockError::WouldBlock) => break,
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::WouldBlock,
+        format!(
+            "another azazel process is changing the skill state ({}); try again in a moment",
+            lock.display()
+        ),
+    ))
+}
+
+/// The lock file for the state file `state`: `skills-state.lock` in the user's home for the home's
+/// own skills, else in the project's folder of the home (`projects/<project>/`), so that nothing
+/// but `skills-state.json` itself is written into a repository.
+pub fn lock_file(paths: &crate::paths::Paths, state: &Path) -> PathBuf {
+    if state.parent() == Some(paths.home.as_path()) {
+        paths.home.join("skills-state.lock")
+    } else {
+        paths.project_data.join("skills-state.lock")
+    }
 }
 
 /// The JSON in `path`; a missing file is the default. The flag says the file exists but is not
@@ -159,7 +198,7 @@ pub fn record_use(usage_file: &Path, skill: &Skill) {
     if path_for_skill(skill).is_none() {
         return;
     }
-    let done = locked(usage_file, || {
+    let done = locked(&usage_file.with_extension("json.lock"), || {
         let (mut uses, unreadable): (BTreeMap<String, UsageEntry>, bool) = read_json(usage_file);
         if unreadable {
             return Err(not_valid(usage_file));
@@ -189,21 +228,39 @@ pub struct SkillState {
 }
 
 impl SkillState {
-    /// A missing file is an empty state.
+    /// A missing file is an empty state. An entry that says an agent made a skill is dropped when
+    /// the skill's folder (beside the file, `skills/<name>`) is gone, or its file is not what
+    /// `skill_write` wrote: the skill was removed or rewritten by hand or by git, and what is
+    /// there now is the user's, not the agent's.
     pub fn load(path: &Path) -> SkillState {
-        let (stored, unreadable) = read_json(path);
+        let (mut stored, unreadable): (Stored, bool) = read_json(path);
+        let skills = path.with_file_name("skills");
+        let before = stored.skills.len();
+        stored.skills.retain(|name, entry| {
+            if entry.created_by == CreatedBy::User {
+                return true;
+            }
+            match std::fs::read_to_string(skills.join(name).join("SKILL.md")) {
+                Ok(text) => entry
+                    .sealed
+                    .as_deref()
+                    .is_none_or(|sealed| sealed == seal_of(&text)),
+                Err(_) => false,
+            }
+        });
         SkillState {
             path: path.to_path_buf(),
+            changed: stored.skills.len() != before,
             stored,
             unreadable,
-            changed: false,
         }
     }
 
-    /// Loads `path`, applies `change` and saves, holding the locks. Nothing is written when
-    /// `change` altered nothing, and a file that is not valid is left as it is.
-    pub fn update<R>(path: &Path, change: impl FnOnce(&mut SkillState) -> R) -> io::Result<R> {
-        locked(path, || {
+    /// Loads `path`, applies `change` and saves, holding the locks (`lock` is the advisory lock
+    /// file, see [`lock_file`]). Nothing is written when `change` altered nothing, and a file that
+    /// is not valid is left as it is.
+    pub fn update<R>(path: &Path, lock: &Path, change: impl FnOnce(&mut SkillState) -> R) -> io::Result<R> {
+        locked(lock, || {
             let mut state = SkillState::load(path);
             if state.unreadable {
                 return Err(not_valid(&state.path));
@@ -241,9 +298,18 @@ impl SkillState {
                 created_by: by,
                 pinned: false,
                 created: Some(now),
+                sealed: None,
             },
         );
         self.changed = true;
+    }
+
+    /// Records that `text` is the file of `name` as an agent just wrote it.
+    pub fn seal(&mut self, name: &str, text: &str) {
+        if let Some(entry) = self.stored.skills.get_mut(name) {
+            entry.sealed = Some(seal_of(text));
+            self.changed = true;
+        }
     }
 
     /// Forgets the entry of `name`, which makes it the user's again.
@@ -271,11 +337,11 @@ impl SkillState {
 /// Moves the skill `name` of `root` to its archive (see [`skills::archive`]). What the state
 /// file knows of it is set aside with the archived folder, so that a skill written later under
 /// the same name does not inherit the entry.
-pub fn archive(root: &SkillRoot, name: &str, now: i64) -> io::Result<PathBuf> {
+pub fn archive(root: &SkillRoot, lock: &Path, name: &str, now: i64) -> io::Result<PathBuf> {
     let Some(path) = path_for_root(root) else {
         return skills::archive(root, name, now);
     };
-    SkillState::update(&path, |state| {
+    SkillState::update(&path, lock, |state| {
         let moved = skills::archive(root, name, now)?;
         let folder = moved.file_name().map(|n| n.to_string_lossy().into_owned());
         if let (Some(entry), Some(folder)) = (state.stored.skills.remove(name), folder) {
@@ -295,7 +361,7 @@ pub fn archive(root: &SkillRoot, name: &str, now: i64) -> io::Result<PathBuf> {
 /// Moves the archived skill directory `archived` back into `root` (see [`skills::restore`]) and
 /// gives the skill the entry it had when it was archived. Refuses when a skill of that name is
 /// in use now.
-pub fn restore(root: &SkillRoot, archived: &Path) -> io::Result<PathBuf> {
+pub fn restore(root: &SkillRoot, lock: &Path, archived: &Path) -> io::Result<PathBuf> {
     let Some(path) = path_for_root(root) else {
         return skills::restore(root, archived);
     };
@@ -303,7 +369,7 @@ pub fn restore(root: &SkillRoot, archived: &Path) -> io::Result<PathBuf> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    SkillState::update(&path, |state| {
+    SkillState::update(&path, lock, |state| {
         if let Some(parked) = state.stored.parked.get(&folder)
             && skills::discover(std::slice::from_ref(root))
                 .skills
@@ -327,11 +393,18 @@ pub fn restore(root: &SkillRoot, archived: &Path) -> io::Result<PathBuf> {
 mod tests {
     use super::*;
 
+    /// Where the tests keep the lock file: away from the state file, as in the program.
+    fn lock_in(dir: &Path) -> PathBuf {
+        dir.join("home").join("skills-state.lock")
+    }
+
     #[test]
     fn state_round_trips_through_the_file_and_leaves_no_temporary_file() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(FILE);
-        SkillState::update(&path, |s| {
+        std::fs::create_dir_all(tmp.path().join("skills/deploy")).unwrap();
+        std::fs::write(tmp.path().join("skills/deploy/SKILL.md"), "x").unwrap();
+        SkillState::update(&path, &lock_in(tmp.path()), |s| {
             s.set_created("deploy", CreatedBy::Agent, 100);
             s.pin("deploy", true);
         })
@@ -342,6 +415,7 @@ mod tests {
                 created_by: CreatedBy::Agent,
                 pinned: true,
                 created: Some(100),
+                sealed: None,
             }
         );
         let text = std::fs::read_to_string(&path).unwrap();
@@ -388,7 +462,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(FILE);
         std::fs::write(&path, "{not json").unwrap();
-        assert!(SkillState::update(&path, |s| s.pin("x", true)).is_err());
+        assert!(SkillState::update(&path, &lock_in(tmp.path()), |s| s.pin("x", true)).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
         assert!(SkillState::load(&path).agent_made("x"));
     }
@@ -408,10 +482,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = SkillRoot::new(tmp.path().join(".azazel").join("skills"), SkillSource::Project);
         let state_file = path_for_root(&root).unwrap();
+        let lock = lock_in(tmp.path());
         make(&root, "deploy", "deploy");
-        SkillState::update(&state_file, |s| s.set_created("deploy", CreatedBy::Agent, 1)).unwrap();
+        SkillState::update(&state_file, &lock, |s| {
+            s.set_created("deploy", CreatedBy::Agent, 1)
+        })
+        .unwrap();
 
-        archive(&root, "deploy", 1_795_824_000).unwrap();
+        archive(&root, &lock, "deploy", 1_795_824_000).unwrap();
         assert_eq!(
             SkillState::load(&state_file).entry("deploy").created_by,
             CreatedBy::User
@@ -426,16 +504,91 @@ mod tests {
         );
         // Restoring would put the agent's entry on the user's skill: refused.
         let archived = skills::find_archived(&root, "deploy").unwrap();
-        let err = restore(&root, &archived).unwrap_err();
+        let err = restore(&root, &lock, &archived).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists, "{err}");
 
         // Without the user's skill the entry comes back with the folder.
         std::fs::remove_dir_all(root.path.join("deploy")).unwrap();
-        restore(&root, &archived).unwrap();
+        restore(&root, &lock, &archived).unwrap();
         assert_eq!(
             SkillState::load(&state_file).entry("deploy").created_by,
             CreatedBy::Agent
         );
+    }
+
+    #[test]
+    fn an_entry_does_not_outlive_a_skill_removed_by_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = SkillRoot::new(tmp.path().join(".azazel").join("skills"), SkillSource::Project);
+        let state_file = path_for_root(&root).unwrap();
+        let lock = lock_in(tmp.path());
+        make(&root, "deploy", "deploy");
+        let text = std::fs::read_to_string(root.path.join("deploy/SKILL.md")).unwrap();
+        SkillState::update(&state_file, &lock, |s| {
+            s.set_created("deploy", CreatedBy::Agent, 1);
+            s.seal("deploy", &text);
+        })
+        .unwrap();
+        assert!(SkillState::load(&state_file).agent_made("deploy"));
+
+        // Edited by hand: the file is no longer what the agent wrote.
+        std::fs::write(
+            root.path.join("deploy/SKILL.md"),
+            format!(
+                "{text}more
+"
+            ),
+        )
+        .unwrap();
+        assert!(!SkillState::load(&state_file).agent_made("deploy"));
+        std::fs::write(root.path.join("deploy/SKILL.md"), &text).unwrap();
+        assert!(SkillState::load(&state_file).agent_made("deploy"));
+
+        // Deleted by hand (or by git), then written again by the user.
+        std::fs::remove_dir_all(root.path.join("deploy")).unwrap();
+        std::fs::create_dir_all(root.path.join("deploy")).unwrap();
+        std::fs::write(
+            root.path.join("deploy/SKILL.md"),
+            "---
+name: deploy
+description: mine
+---
+my steps
+",
+        )
+        .unwrap();
+        let state = SkillState::load(&state_file);
+        assert!(!state.agent_made("deploy"));
+        assert_eq!(
+            state.lock("deploy", &SkillSource::Project),
+            Some("it was written by the user")
+        );
+        // The next update writes the orphan out of the file.
+        SkillState::update(&state_file, &lock, |s| s.pin("other", false)).unwrap();
+        assert!(!std::fs::read_to_string(&state_file).unwrap().contains("deploy"));
+    }
+
+    #[test]
+    fn the_lock_file_is_never_written_into_the_project_and_a_held_lock_ends_in_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_file = tmp.path().join("project").join(".azazel").join(FILE);
+        let lock = lock_in(tmp.path());
+        SkillState::update(&state_file, &lock, |s| s.pin("x", true)).unwrap();
+        assert!(lock.is_file());
+        let mut in_project: Vec<String> = std::fs::read_dir(state_file.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        in_project.sort();
+        assert_eq!(in_project, [FILE]);
+
+        let held = std::fs::OpenOptions::new().write(true).open(&lock).unwrap();
+        held.lock().unwrap();
+        let err = SkillState::update(&state_file, &lock, |s| s.pin("x", false)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock, "{err}");
+        assert!(err.to_string().contains("try again"), "{err}");
+        held.unlock().unwrap();
+        SkillState::update(&state_file, &lock, |s| s.pin("x", false)).unwrap();
     }
 
     #[test]
