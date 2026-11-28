@@ -134,6 +134,7 @@ File-writing tools ask before touching:
 
 - anything inside a `.git` directory;
 - `<project>/.azazel/config*.toml`;
+- the project's skill folders `<project>/.azazel/skills/`, `<project>/.claude/skills/` and `<project>/.agents/skills/`, the state file `<project>/.azazel/skills-state*` that says who made each skill, and copies of these folders inside `<project>/.azazel/` (an agent's worktree, `.azazel/worktrees/<id>/.azazel/skills/`). A skill's `allowed-tools` is honoured once the project is trusted, so a tool that could write one could write itself permissions. Only the `skill_write` tool may write in `.azazel/skills/`, without asking, because an agent's skill gains no permissions; it never writes the state file or the other folders. In `plan` mode these writes are refused, not asked about;
 - anything under `~/.azazel/`;
 - shell profiles: `.bashrc`, `.bash_profile`, `.zshrc`, `.zprofile`, `.profile`, `profile.ps1`, `Microsoft.PowerShell_profile.ps1`.
 

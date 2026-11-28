@@ -665,7 +665,7 @@ Starting a program and evaluating an expression (which may call functions of the
 | Tool | Input | Behaviour |
 |---|---|---|
 | `skill` | `name`, `args?` | Loads a skill: returns its directory and its instructions with `$ARGUMENTS` filled in |
-| `skill_write` | `action` (`create`, `patch` or `archive`), `name`, `description?`, `body?`, `old?`, `new?` | Creates, patches or archives a skill of this project (`.azazel/skills/<name>/SKILL.md`). Counts as a write for permissions; rules name it `skill_write(<path>)`. A patch needs the skill to have been loaded or read in the session and one match of `old`. Skills you wrote, pinned skills and built-in ones are refused. Deferred; off with `skills.agent_write = false`. See [skills agents write](skills-and-commands.md#skills-agents-write) |
+| `skill_write` | `action` (`create`, `patch` or `archive`), `name`, `description?`, `body?`, `old?`, `new?` | Creates, patches or archives a skill of this project (`.azazel/skills/<name>/SKILL.md`). Counts as a write for permissions; rules name it `skill_write(<path>)`. A patch needs the skill to have been loaded or read in the session and one match of `old`. Skills you wrote, pinned skills, built-in ones, and agent skills whose file was changed by hand (until you `azazel skills pin` them) are refused. The file tools ask before writing in skill folders. Deferred; off with `skills.agent_write = false`. See [skills agents write](skills-and-commands.md#skills-agents-write) |
 
 A skill's `allowed-tools` limits the sub-agent of a `context: fork` skill to those tools, and for any other skill allows them without a prompt until the run ends. See [skills and commands](skills-and-commands.md).
 

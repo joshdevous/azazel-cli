@@ -10,15 +10,14 @@ GitHub are its section here.
 - `azazel remote` page: when the connection to your computer keeps failing, a banner says so with a Reconnect button that retries at once. Before the banner the page retries with a growing delay of up to 15 seconds; after it, every 15 seconds give or take a fifth. A page that went quiet is probed with the new `ping` command, and a connection that never completes its handshake is replaced.
 - `azazel rpc`: the `ping` command; `request_id` on `steer` and `follow_up` (input sent again with the same one is taken once) and on the `user_input` frame; `epoch` on `attach` and its response, and `last_at` in the response; the `gap` frame of a shared terminal.
 - A loop guard notices when an agent repeats a failing call with the same result, keeps failing with one tool or goes round in a cycle, and caps web calls and sub-agent starts per prompt. After a file change the counts are cleared, so a refused call gets `stuck_after` fresh failures; after another successful `shell` or `eval` call it runs once more. A call that fails 4 × `stuck_after` times, or a cycle whose results differ every round, is refused all the same, and a wait-and-poll pair (`shell sleep` and `job output`) is never a cycle. In runs nobody watches (`-p`, `azazel goal`, `azazel mcp serve`, schedules and triggers) a refused repeated failure or cycle stops the run as failed; the first reply with a refusal gives the model one more turn, and interactive clients, or a background session with a person attached, are never stopped (a schedule's own run has no client; trigger runs and a prompt sent to a running session attach as automated) (`[guards]`: `stuck_after` now covers every tool, plus `tool_fail_after`, `cycle_after`, `max_web_per_turn`, `max_spawns_per_turn` and `stop_unattended`). `azazel rpc`'s `attach` takes `automated: true` for a program that drives a session with nobody behind it.
-- Agents can write their own skills: the `skill_write` tool creates, patches and archives skills of the project (`.azazel/skills`), asks for approval like `write`, and is on by default (`skills.agent_write = false` turns it off). It never changes skills you wrote, pinned skills or built-in ones, patches only a skill the agent has read in the session, and archives to `.azazel/skills/.archive/` instead of deleting. A new skill is loadable at once and appears in the prompt's skill list from the next session, so the prompt cache stays valid. See [skills agents write](docs/skills-and-commands.md#skills-agents-write).
+- Agents can write their own skills: the `skill_write` tool creates, patches and archives skills of the project (`.azazel/skills`), asks for approval like `write`, and is on by default (`skills.agent_write = false` turns it off). It never changes skills you wrote, pinned skills or built-in ones, patches only a skill the agent has read in the session, and archives to `.azazel/skills/.archive/` instead of deleting. With `skills.agent_write = false` the tool is gone, and `write`, `edit` and `patch` still ask before touching skill folders. Who made each skill is kept in `.azazel/skills-state.json`, guarded by a lock file in the azazel home. A new skill is loadable at once and appears in the prompt's skill list from the next session, so the prompt cache stays valid. See [skills agents write](docs/skills-and-commands.md#skills-agents-write).
 - `azazel skills list` shows who made each skill, how often it was used and when last; `--stale` lists your skills unused for `skills.stale_days` (60). New `azazel skills pin`, `unpin`, `archive` and `restore`.
 
 ### Changed
 
+- `write`, `edit` and `patch` now ask before writing in a skill folder of the project (`.azazel/skills`, `.claude/skills`, `.agents/skills`, and copies of them in agent worktrees) or to `.azazel/skills-state.json`, in every mode but `bypass`; `plan` mode refuses. A skill an agent made whose file was changed by hand stays restricted and locked against `skill_write` until you claim it with `azazel skills pin`.
+- The reason of a `Stop` hook reaches the model wrapped in `<stop-hook>`.
 - A compaction summary now ends with the file paths, URLs, commit hashes, error codes and `backticked` names the summarised part mentioned, and keeps your last two messages there word for word (`compaction.keep_user_messages`, `0` keeps none). A second summary keeps your earlier words too, harness notes are not kept as yours, and URLs lose credentials and queries and secrets are left out of the name list.
-
-### Changed
-
 - One-off requests (session names, routing ratings, quick judgements) no longer ask Anthropic, Bedrock Claude or OpenRouter Anthropic models to write a prompt-cache entry that is never read again.
 
 ### Fixed
@@ -27,6 +26,8 @@ GitHub are its section here.
 - The `azazel remote` page no longer applies a frame twice after a reconnect, and a reconnect no longer skips the frame sent just as the connection dropped. A prompt sent while the connection dropped is sent again once, not lost or doubled.
 - A browser on a shared terminal that falls behind is told to attach again instead of sitting on an open connection that brings nothing.
 - The page's reconnect delay starts over only after a connection stayed open for a few seconds, so a host that accepts and drops at once is no longer hammered.
+- Compaction no longer keeps the reasons of `Stop` hooks as your messages after a resume, and secrets are redacted before names are collected for the summary.
+- A new session lists the skills written in the previous one.
 
 ## [0.22.1] - 2026-11-27
 

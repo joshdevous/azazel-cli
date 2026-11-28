@@ -56,9 +56,9 @@ Hook arrays concatenate across config layers: hooks from `~/.azazel/config.toml`
 | `user_prompt_submit` | `UserPromptSubmit` | `prompt` | The prompt is rejected and the reason shown to you |
 | `session_start` | `SessionStart` | `source`: `startup`, `resume`, `clear` or `compact` | Cannot block |
 | `session_end` | `SessionEnd` | none | Cannot block |
-| `stop` | `Stop` | `stop_hook_active` | The lead keeps going, with the reason as a user message |
+| `stop` | `Stop` | `stop_hook_active` | The lead keeps going, with the reason as a user message wrapped in `<stop-hook>` … `</stop-hook>` |
 | `subagent_start` | `SubagentStart` | `agent_type` (the definition name) | The spawn is refused |
-| `subagent_stop` | `SubagentStop` | `stop_hook_active`, `agent_transcript_path` | The sub-agent keeps going |
+| `subagent_stop` | `SubagentStop` | `stop_hook_active`, `agent_transcript_path` | The sub-agent keeps going, with the reason wrapped in `<stop-hook>` as for `stop` |
 | `pre_compact` | `PreCompact` | `trigger`: `manual` or `auto` | A manual compaction is cancelled; an automatic one cannot be blocked |
 | `post_compact` | `PostCompact` | none | Cannot block |
 | `permission_request` | `PermissionRequest` | `tool_name`, `tool_input` | The call is denied. May also allow it without asking you |
