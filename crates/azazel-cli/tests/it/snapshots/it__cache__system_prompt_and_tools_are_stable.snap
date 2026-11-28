@@ -32,6 +32,7 @@ http
 plan_submit
 schedule
 skill
+skill_write
 task
 agent_send
 agent_stop
