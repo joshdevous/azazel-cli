@@ -429,9 +429,22 @@ config_table!(RemoteConfig {
 config_table!(GuardsConfig {
     /// Send the lead back once when it stops on changed code and ran no build or test since.
     done_check: bool = true,
-    /// Note on the result of a `shell` command that failed this many times in a row in a turn;
-    /// 0 is off.
+    /// A tool call that failed this many times in a row in a prompt gets a note, and the same
+    /// call is refused after that; 0 is off.
     stuck_after: u32 = 3,
+    /// Note on the result of a tool that failed this many times in a row in a prompt, whatever
+    /// its input; 0 is off.
+    tool_fail_after: u32 = 5,
+    /// Warn when the last calls went round the same two to four calls this many times, and refuse
+    /// at twice as many; 0 is off.
+    cycle_after: u32 = 3,
+    /// Web calls (`web_search`, `web_fetch`, `web_grep`) allowed in one prompt; 0 is no limit.
+    max_web_per_turn: u32 = 50,
+    /// Sub-agents (`task`) allowed to start in one prompt; 0 is no limit.
+    max_spawns_per_turn: u32 = 50,
+    /// In a run nobody watches (`-p`, a background session, a schedule or trigger run), end the
+    /// run as failed when the loop guard refuses a call.
+    stop_unattended: bool = true,
     /// Stop a reply that repeats one block of text three times in a row, and ask again.
     runaway: bool = true,
 });

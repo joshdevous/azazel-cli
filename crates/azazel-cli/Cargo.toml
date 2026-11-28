@@ -158,6 +158,7 @@ assert_cmd.workspace = true
 azazel-cli = { path = ".", features = ["test-support", "diagrams", "remote"] }
 agent-client-protocol.workspace = true
 dunce.workspace = true
+insta.workspace = true
 # A terminal for the tests of what the interactive UI does before it draws.
 portable-pty.workspace = true
 rmcp.workspace = true

@@ -67,7 +67,8 @@ const USER: &str = "user";
 const ASSISTANT: &str = "assistant";
 
 pub fn build_body(provider: &ProviderConfig, model: &ModelInfo, req: &Request) -> Value {
-    let mut breakpoints = MAX_CACHE_BREAKPOINTS;
+    // A request flagged `one_off` is never continued: no mark anywhere, tools included.
+    let mut breakpoints = if req.one_off { 0 } else { MAX_CACHE_BREAKPOINTS };
     let system = system_blocks(&req.system, &mut breakpoints);
     let mut tools = tool_definitions(&req.tools, &mut breakpoints);
     if defers_tools(req) {

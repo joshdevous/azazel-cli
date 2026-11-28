@@ -1,22 +1,25 @@
 //! Guards on the quality of a turn, in every permission mode: the lead that calls its work done
-//! without having run anything is sent back once (done-check), a command that keeps failing
-//! gets a note on its result (stuck), and a reply that loops is stopped as it is written
-//! (runaway, [`azazel_core::runaway`]).
+//! without having run anything is sent back once (done-check), a tool call that keeps failing or
+//! goes round in a cycle gets a note and then a refusal (loop guard, [`crate::loop_guard`]), and a
+//! reply that loops is stopped as it is written (runaway, [`azazel_core::runaway`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use azazel_agent::{Access, AgentInfo, ToolOutput};
 use azazel_ai::Block;
 use azazel_core::runaway::Runaway;
 use azazel_core::{
-    Event, EventHandler, EventKind, ExtCtx, ExtError, Extension, Level, Outcome, Registrar, StartSource, Ui,
+    Event, EventHandler, EventKind, ExtCtx, ExtError, Extension, Level, Outcome, Registrar, RegistryHandle,
+    StartSource, Ui,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::check::Checks;
 use crate::format::words;
+use crate::loop_guard::{Kind, LoopGuard, LoopLimits, Verdict};
 use crate::util::display_path;
 
 /// Files named in the done-check message.
@@ -314,8 +317,18 @@ pub fn is_check(command: &str, verify: &[String]) -> bool {
         })
 }
 
-/// Whether a `shell` result is a failure: the command could not be run, was killed or timed
-/// out, or ended with a code other than 0.
+/// Whether the call changes something: its tool's access for this input is not a read. A tool
+/// that is not found counts as a read.
+fn writes(ctx: &ExtCtx, agent: &AgentInfo, tool: &str, input: &Value) -> bool {
+    ctx.services
+        .get::<RegistryHandle>()
+        .and_then(|handle| handle.0.upgrade())
+        .and_then(|registry| registry.tools.get(agent, tool))
+        .is_some_and(|tool| !matches!(tool.access(input), Access::Read))
+}
+
+/// Whether a result is a failure: the call returned an error, or it was a command that could
+/// not be run, was killed or timed out, or ended with a code other than 0.
 fn failed(is_error: bool, details: Option<&Value>) -> bool {
     let code = details
         .and_then(|details| details.get("exit_code"))
@@ -393,54 +406,103 @@ struct Prompt {
     calls: HashMap<(String, String), (String, u64)>,
     /// The files changed since a check last ran, in the order they were first changed.
     unverified: Vec<PathBuf>,
-    /// How often in a row each command of each agent has failed: `(agent id, command)`.
-    failures: HashMap<(String, String), u32>,
+    /// What each agent has called this prompt, for the loop guard: by agent id.
+    loops: HashMap<String, LoopGuard>,
+    /// The calls the loop guard let through and has not seen end: `(agent id, call id)`.
+    running: HashMap<(String, String), Running>,
+    /// Agents the loop guard refused a call, and why; an unattended run ends at their next turn.
+    tripped: HashMap<String, String>,
     /// The lead has been sent back by the done-check.
     asked: bool,
 }
 
+/// A call the loop guard let through.
+struct Running {
+    kind: Kind,
+    /// What the guard compares: the call's input, or for `shell` its normalised command.
+    input: Value,
+    /// What [`Verdict::Warn`] said, for the result.
+    warning: Option<String>,
+}
+
 struct Guards {
     done_check: bool,
-    stuck_after: u32,
+    limits: LoopLimits,
+    stop: bool,
     verify: Vec<String>,
     prompt: Mutex<Prompt>,
     verified: Arc<Verification>,
 }
 
 impl Guards {
-    /// A `shell` call ended. Returns the note for its result when the command has now failed
-    /// `stuck_after` times in a row, or a multiple of that.
-    fn shell_ended(
-        &self,
-        agent: &str,
-        call_id: &str,
-        is_error: bool,
-        details: Option<&Value>,
-    ) -> Option<String> {
+    /// A `shell` call ended: when it was a check, the changes before it have been checked.
+    fn shell_ended(&self, agent: &str, call_id: &str) {
         let mut prompt = locked(&self.prompt);
-        let (command, edits) = prompt.calls.remove(&(agent.to_string(), call_id.to_string()))?;
+        let Some((command, edits)) = prompt.calls.remove(&(agent.to_string(), call_id.to_string())) else {
+            return;
+        };
         // A failed check still counts: it looked at the code. One that another agent's edit
         // overtook did not look at that edit, which stays open.
         if is_check(&command, &self.verify) && self.verified.checked(edits) {
             prompt.unverified.clear();
         }
-        if self.stuck_after == 0 {
-            return None;
+    }
+
+    /// A call is about to run. The loop guard may refuse it; with `stop`, an unattended run then
+    /// ends at the agent's next turn.
+    fn call_starts(
+        &self,
+        agent: &AgentInfo,
+        call_id: &str,
+        tool: &str,
+        input: &Value,
+        ctx: &ExtCtx,
+    ) -> Outcome {
+        let kind = Kind::of(tool, writes(ctx, agent, tool, input));
+        // The same command is the same call, however it is spaced and whatever shapes its output.
+        let input = match (tool, input.get("command").and_then(Value::as_str)) {
+            ("shell", Some(command)) => json!({ "command": normalise(command) }),
+            _ => input.clone(),
+        };
+        let mut prompt = locked(&self.prompt);
+        let guard = prompt
+            .loops
+            .entry(agent.id.clone())
+            .or_insert_with(|| LoopGuard::new(self.limits));
+        let warning = match guard.before(tool, kind, &input) {
+            Verdict::Go => None,
+            Verdict::Warn(warning) => Some(warning),
+            Verdict::Block(reason) => {
+                if self.stop {
+                    prompt
+                        .tripped
+                        .entry(agent.id.clone())
+                        .or_insert_with(|| reason.clone());
+                }
+                return Outcome::Block { reason };
+            }
+        };
+        prompt.running.insert(
+            (agent.id.clone(), call_id.to_string()),
+            Running { kind, input, warning },
+        );
+        Outcome::Continue
+    }
+
+    /// A call ended: puts what the loop guard has to say at the end of its result.
+    fn call_ended(&self, agent: &str, call_id: &str, tool: &str, output: &mut ToolOutput) {
+        let mut prompt = locked(&self.prompt);
+        let Some(running) = prompt.running.remove(&(agent.to_string(), call_id.to_string())) else {
+            return;
+        };
+        let failed = failed(output.is_error, output.details.as_ref());
+        let note = prompt
+            .loops
+            .get_mut(agent)
+            .and_then(|guard| guard.after(tool, running.kind, &running.input, failed));
+        for text in running.warning.into_iter().chain(note) {
+            output.content.push(Block::text(text));
         }
-        let key = (agent.to_string(), command);
-        if !failed(is_error, details) {
-            prompt.failures.remove(&key);
-            return None;
-        }
-        let count = prompt.failures.entry(key).or_insert(0);
-        *count += 1;
-        count.is_multiple_of(self.stuck_after).then(|| {
-            format!(
-                "[stuck] this command has failed {count} times in a row in this turn. Running it again \
-                 will fail the same way: form a new hypothesis about the cause and test that before \
-                 trying this again."
-            )
-        })
     }
 
     /// What the lead is told when it stops with changes nothing has checked, once per prompt.
@@ -502,32 +564,45 @@ impl EventHandler for Guards {
                 tool,
                 input,
                 ..
-            } if tool == "shell" => {
-                if let Some(command) = input.get("command").and_then(Value::as_str) {
+            } => {
+                if tool == "shell"
+                    && let Some(command) = input.get("command").and_then(Value::as_str)
+                {
                     let edits = self.verified.edits();
                     locked(&self.prompt)
                         .calls
                         .insert((agent.id.clone(), call_id.clone()), (normalise(command), edits));
                 }
+                return self.call_starts(agent, call_id, tool, input, ctx);
             }
             Event::ToolResult {
                 agent,
                 call_id,
                 tool,
                 output,
-            } if tool == "shell" => {
-                let note = self.shell_ended(&agent.id, call_id, output.is_error, output.details.as_ref());
-                if let Some(note) = note {
-                    output.content.push(Block::text(note));
+            } => {
+                if tool == "shell" {
+                    self.shell_ended(&agent.id, call_id);
                 }
+                // A goal that was claimed done has had the project's checks and the verifier run
+                // on it, whatever they said.
+                if tool == "goal_done" {
+                    let mut prompt = locked(&self.prompt);
+                    prompt.unverified.clear();
+                    let edits = self.verified.edits();
+                    self.verified.checked(edits);
+                }
+                self.call_ended(&agent.id, call_id, tool, output);
             }
-            // A goal that was claimed done has had the project's checks and the verifier run on
-            // it, whatever they said.
-            Event::ToolResult { tool, .. } if tool == "goal_done" => {
+            // An unattended run whose loop guard refused a call ends here, as it does for a
+            // spending limit: the run fails with the reason.
+            Event::TurnStart { agent } => {
                 let mut prompt = locked(&self.prompt);
-                prompt.unverified.clear();
-                let edits = self.verified.edits();
-                self.verified.checked(edits);
+                if let Some(reason) = prompt.tripped.remove(&agent.id) {
+                    return Outcome::Block {
+                        reason: format!("Stopped: {reason}"),
+                    };
+                }
             }
             Event::FileChanged { path, .. } if !is_prose(path) => {
                 self.verified.edited();
@@ -556,8 +631,12 @@ pub struct GuardsExt {
     /// `guards.done_check`. Leave it off when the application runs the project's checks itself
     /// at every stop (`verify.on_stop`).
     pub done_check: bool,
-    /// `guards.stuck_after`; 0 is off.
-    pub stuck_after: u32,
+    /// `guards.stuck_after`, `tool_fail_after`, `cycle_after`, `max_web_per_turn` and
+    /// `max_spawns_per_turn`.
+    pub limits: LoopLimits,
+    /// A refusal by the loop guard ends the run: `guards.stop_unattended` in a run nobody
+    /// watches (print mode, a background session).
+    pub stop: bool,
     /// `guards.runaway`.
     pub runaway: bool,
     /// `verify.commands`: running one of them is a check, whatever it is called.
@@ -578,13 +657,15 @@ impl Extension for GuardsExt {
         r.service(verified.clone());
         let guards = Arc::new(Guards {
             done_check: self.done_check,
-            stuck_after: self.stuck_after,
+            limits: self.limits,
+            stop: self.stop,
             verify: self.verify.clone(),
             prompt: Mutex::default(),
             verified,
         });
         for kind in [
             EventKind::SessionStart,
+            EventKind::TurnStart,
             EventKind::UserPrompt,
             EventKind::ToolCall,
             EventKind::ToolResult,

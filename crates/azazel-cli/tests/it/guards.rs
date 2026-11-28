@@ -229,7 +229,7 @@ fn the_third_failure_of_one_command_tells_the_agent_to_think_again() {
     assert!(results[3].ends_with("exit code: 3"), "{results:?}");
     assert_eq!(
         results[4],
-        "[stuck] this command has failed 3 times in a row in this turn. Running it again will fail the \
+        "[stuck] this call has failed 3 times in a row in this turn. Running it again will fail the \
          same way: form a new hypothesis about the cause and test that before trying this again."
     );
 
@@ -240,6 +240,128 @@ fn the_third_failure_of_one_command_tells_the_agent_to_think_again() {
     assert!(
         results.iter().all(|result| !result.contains("[stuck]")),
         "{results:?}"
+    );
+}
+
+fn read(id: &str, path: &str) -> Value {
+    call(id, "read", json!({ "path": path }))
+}
+
+/// Four reads of a file that is not there, then an answer.
+fn missing_file_steps() -> Value {
+    json!([
+        read("c1", "missing.txt"),
+        read("c2", "missing.txt"),
+        read("c3", "missing.txt"),
+        read("c4", "missing.txt"),
+        text("it is not there"),
+        text("unused"),
+    ])
+}
+
+#[test]
+fn the_fourth_identical_failing_call_is_refused_and_the_run_goes_on_when_nobody_is_stopped() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.run(&missing_file_steps(), &["--set", "guards.stop_unattended=false"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "it is not there");
+
+    let results = sent(&sandbox.requests()[4], "tool_result");
+    // The third failure carries a note (a block of its own); the fourth call is refused.
+    assert_eq!(results.len(), 5, "{results:?}");
+    assert!(
+        results[3].starts_with("[stuck] this call has failed 3 times"),
+        "{results:?}"
+    );
+    assert!(results[4].starts_with("loop guard:"), "{results:?}");
+    // The refused call did nothing: no file was made on its account.
+    assert!(!sandbox.path("project/missing.txt").exists());
+
+    // Off with `stuck_after = 0`.
+    let output = sandbox.run(
+        &missing_file_steps(),
+        &[
+            "--set",
+            "guards.stuck_after=0",
+            "--set",
+            "guards.stop_unattended=false",
+        ],
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let results = sent(&sandbox.requests()[4], "tool_result");
+    assert!(
+        results.iter().all(|result| !result.contains("loop guard")),
+        "{results:?}"
+    );
+}
+
+#[test]
+fn a_print_run_whose_call_the_loop_guard_refused_ends_as_failed_without_asking_the_model_again() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.run(&missing_file_steps(), &[]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("Stopped: loop guard:"),
+        "{}",
+        stderr(&output)
+    );
+    // Four requests were answered; the one that would have followed the refusal was never sent,
+    // and the script still has two steps.
+    assert_eq!(sandbox.requests().len(), 4);
+
+    // The same run with `stop_unattended` off is not stopped (see the test above).
+}
+
+#[test]
+fn a_cycle_between_two_files_gets_a_warning_on_the_third_round() {
+    let sandbox = Sandbox::new();
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(
+            sandbox.path("project").join(name),
+            format!(
+                "{name}
+"
+            ),
+        )
+        .unwrap();
+    }
+    let edit = |id: &str, path: &str| {
+        call(
+            id,
+            "edit",
+            json!({ "path": path, "edits": [{ "old": "not in the file", "new": "x" }] }),
+        )
+    };
+    // Read a, fail to edit a, read b, fail to edit b: a cycle of four calls, three times over.
+    let mut steps: Vec<Value> = Vec::new();
+    for round in 0..3 {
+        for (n, (path, writes)) in [
+            ("a.txt", false),
+            ("a.txt", true),
+            ("b.txt", false),
+            ("b.txt", true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("c{}", round * 4 + n);
+            steps.push(if writes { edit(&id, path) } else { read(&id, path) });
+        }
+    }
+    steps.push(text("giving up"));
+    let steps = Value::Array(steps);
+    let output = sandbox.run(&steps, &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let results = sent(&sandbox.requests()[12], "tool_result");
+    let warned: Vec<usize> = (0..results.len())
+        .filter(|&at| results[at].contains("[loop]"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{results:?}");
+    assert!(sandbox.path("project/a.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(sandbox.path("project/a.txt")).unwrap(),
+        "a.txt
+"
     );
 }
 

@@ -168,6 +168,7 @@ impl Side {
             messages: vec![Message::user(question)],
             hosted: vec![tool],
             origin: Some(RequestOrigin::purpose("", SEARCH_PURPOSE)),
+            one_off: true,
             ..Request::default()
         };
         let chain = [ModelSpec::Model(model.clone())];
@@ -246,6 +247,9 @@ impl Side {
                 .framed
                 .then(|| format!("{}:{}", question.agent.session_id, question.agent.id)),
             hosted: Vec::new(),
+            // An unframed question (a name, a title, a verdict) is asked once and never continued;
+            // a framed one reuses the lead's cached prefix on purpose.
+            one_off: !question.framed,
             origin: Some(RequestOrigin::purpose(
                 &question.agent.session_id,
                 question.purpose,

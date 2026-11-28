@@ -15,6 +15,7 @@ use azazel_core::{Event, ExtCtx, Outcome, Registry, StartSource};
 use azazel_tools::CoreToolsExt;
 use azazel_tools::check::ChecksExt;
 use azazel_tools::guards::{GuardsExt, Verification};
+use azazel_tools::loop_guard::LoopLimits;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -65,10 +66,25 @@ fn bench(guards: GuardsExt) -> Bench {
     Bench { dir, registry }
 }
 
+const NO_LIMITS: LoopLimits = LoopLimits {
+    same_call: 0,
+    same_tool: 0,
+    cycle: 0,
+    web_searches: 0,
+    spawns: 0,
+};
+
 fn guards() -> GuardsExt {
     GuardsExt {
         done_check: true,
-        stuck_after: 3,
+        limits: LoopLimits {
+            same_call: 3,
+            same_tool: 5,
+            cycle: 3,
+            web_searches: 50,
+            spawns: 50,
+        },
+        stop: false,
         runaway: true,
         verify: vec!["tools/ok --all".to_string()],
     }
@@ -321,7 +337,7 @@ async fn the_third_failure_of_the_same_command_carries_a_note_and_so_does_every_
     let lead = agent("lead", 0);
     bench.prompt().await;
     let plain = "out\nexit code: 1";
-    let noted = |count: u32| format!("{plain}\n[stuck] this command has failed {count} {STUCK}");
+    let noted = |count: u32| format!("{plain}\n[stuck] this call has failed {count} {STUCK}");
 
     assert_eq!(bench.shell(&lead, "c1", "cargo test -p core", 1).await, plain);
     // Another command in between, and another agent failing the same one, change nothing.
@@ -340,14 +356,37 @@ async fn the_third_failure_of_the_same_command_carries_a_note_and_so_does_every_
         plain
     );
     assert_eq!(bench.shell(&lead, "c5", "cargo test -p core", 1).await, noted(3));
-    assert_eq!(bench.shell(&lead, "c6", "cargo test -p core", 1).await, plain);
-    assert_eq!(bench.shell(&lead, "c7", "cargo test -p core", 1).await, plain);
-    assert_eq!(bench.shell(&lead, "c8", "cargo test -p core", 1).await, noted(6));
-
-    // Once it passes it is no longer stuck: the count starts again.
+    // The fourth try of a command that failed three times is refused, and nothing runs.
+    let (_, outcome) = bench
+        .emit(Event::ToolCall {
+            agent: lead.clone(),
+            call_id: "c6".into(),
+            tool: "shell".into(),
+            input: json!({ "command": "cargo test -p core" }),
+            skip_prompt: false,
+        })
+        .await;
+    assert!(
+        matches!(&outcome, Outcome::Block { reason } if reason.contains("loop guard")),
+        "{outcome:?}"
+    );
+    // Another command is still allowed, and a write lifts the refusal.
+    assert_eq!(
+        bench.shell(&lead, "c7", "cargo build", 0).await,
+        "out
+exit code: 0"
+    );
+    bench
+        .write(
+            "src/a.rs",
+            "fn a() {}
+",
+        )
+        .await;
     assert_eq!(
         bench.shell(&lead, "c9", "cargo test -p core", 0).await,
-        "out\nexit code: 0"
+        "out
+exit code: 0"
     );
     assert_eq!(bench.shell(&lead, "c10", "cargo test -p core", 1).await, plain);
     assert_eq!(bench.shell(&lead, "c11", "cargo test -p core", 1).await, plain);
@@ -360,7 +399,8 @@ async fn the_third_failure_of_the_same_command_carries_a_note_and_so_does_every_
 async fn each_guard_is_off_when_its_setting_is() {
     let off = bench(GuardsExt {
         done_check: false,
-        stuck_after: 0,
+        limits: NO_LIMITS,
+        stop: false,
         runaway: false,
         verify: Vec::new(),
     });
@@ -384,15 +424,12 @@ async fn each_guard_is_off_when_its_setting_is() {
     stuck_only.shell(&lead, "c1", "false", 1).await;
     stuck_only.shell(&lead, "c2", "false", 1).await;
     let third = stuck_only.shell(&lead, "c3", "false", 1).await;
-    assert!(
-        third.contains("[stuck] this command has failed 3 times"),
-        "{third}"
-    );
+    assert!(third.contains("[stuck] this call has failed 3 times"), "{third}");
     assert_eq!(stuck_only.lead_stops().await, None);
     assert!(stuck_only.registry.services.get::<Runaway>().is_some());
 
     let done_only = bench(GuardsExt {
-        stuck_after: 0,
+        limits: NO_LIMITS,
         ..guards()
     });
     done_only.prompt().await;
@@ -410,7 +447,8 @@ async fn the_session_knows_whether_its_changes_were_checked_whichever_guards_are
         guards(),
         GuardsExt {
             done_check: false,
-            stuck_after: 0,
+            limits: NO_LIMITS,
+            stop: false,
             runaway: false,
             verify: vec!["tools/ok --all".to_string()],
         },

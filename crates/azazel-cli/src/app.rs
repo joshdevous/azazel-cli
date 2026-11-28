@@ -1014,7 +1014,14 @@ impl App {
         let verified_on_stop = config.verify.on_stop && !config.verify.commands.is_empty();
         registry.load(&azazel_tools::guards::GuardsExt {
             done_check: config.guards.done_check && !verified_on_stop,
-            stuck_after: config.guards.stuck_after,
+            limits: azazel_tools::loop_guard::LoopLimits {
+                same_call: config.guards.stuck_after,
+                same_tool: config.guards.tool_fail_after,
+                cycle: config.guards.cycle_after,
+                web_searches: config.guards.max_web_per_turn,
+                spawns: config.guards.max_spawns_per_turn,
+            },
+            stop: config.guards.stop_unattended && (cli.print || cli.background()),
             runaway: config.guards.runaway,
             verify: config.verify.commands.clone(),
         })?;

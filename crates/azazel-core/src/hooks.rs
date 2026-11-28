@@ -1257,6 +1257,7 @@ impl Inner {
             }],
             messages: vec![Message::user(format!("{prompt}\n\nEvent:\n{}", job.payload))],
             origin: Some(azazel_ai::RequestOrigin::purpose("", "judge")),
+            one_off: true,
             ..Request::default()
         };
         let cancel = CancellationToken::new();

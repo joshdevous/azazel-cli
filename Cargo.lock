@@ -992,6 +992,7 @@ dependencies = [
  "globset",
  "ignore",
  "image",
+ "insta",
  "interprocess",
  "jiff",
  "keepawake",

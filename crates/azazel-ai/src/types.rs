@@ -450,6 +450,10 @@ pub struct Request {
     pub temperature: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_key: Option<String>,
+    /// The request is sent once and never continued (a session name, a rating, a verdict), so a
+    /// cache write would cost more than plain input and never be read: no cache marker is set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_off: bool,
     /// The service tier asked for; `None` leaves it to the provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<Tier>,

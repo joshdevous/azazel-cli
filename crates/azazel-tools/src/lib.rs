@@ -9,6 +9,7 @@ pub mod eval;
 pub mod format;
 pub mod gh;
 pub mod guards;
+pub mod loop_guard;
 #[cfg(feature = "lsp")]
 pub mod lsp;
 pub mod misc;

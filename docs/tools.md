@@ -267,13 +267,18 @@ The secret itself is never read from the scan's output, shown or sent to a model
 
 ## Guards
 
-Three guards watch the quality of a turn. They are not about permission: they run in every [mode](permissions.md), for the lead and, where it says so, for the agents it starts.
+Four guards watch the quality of a turn. They are not about permission: they run in every [mode](permissions.md), for the lead and, where it says so, for the agents it starts.
 
 ```toml
 [guards]
 done_check = true   # send the lead back when it stops on unchecked changes
-stuck_after = 3     # note on a shell command that failed this often in a row; 0 is off
-runaway = true      # stop a reply that repeats itself
+stuck_after = 3          # note on a call that failed this often in a row, then refuse it; 0 is off
+tool_fail_after = 5     # note on a tool that failed this often in a row; 0 is off
+cycle_after = 3         # warn on a cycle of calls this many rounds long; 0 is off
+max_web_per_turn = 50   # web calls per prompt; 0 is no limit
+max_spawns_per_turn = 50  # sub-agents per prompt; 0 is no limit
+stop_unattended = true  # end a print or background run when the loop guard refuses a call
+runaway = true          # stop a reply that repeats itself
 ```
 
 ### Done-check
@@ -302,6 +307,21 @@ The transcript shows `done-check: 2 files changed and nothing run since; the age
 - Prose is not checked: files ending in `.md`, `.mdx`, `.markdown`, `.txt`, `.rst`, `.adoc` or `.org` never cause the note.
 - Only changes made with `write` and `edit` are seen. What a `shell` command changes (a formatter, `sed -i`) or `ast_grep` applies is not.
 - The note comes once per prompt, after the [report of the checks on write](#the-report-when-the-lead-stops) and before a goal's check and your `stop` hooks. With `[verify] on_stop = true` azazel runs the project's checks itself at every stop, and there is no done-check.
+
+### Loop guard
+
+The loop guard watches the calls of every tool, for the lead and for each agent it starts, within one prompt:
+
+| What it sees | What happens |
+|---|---|
+| The same call (same tool, same input; for `shell`, the same command) fails `stuck_after` times in a row | A `[stuck]` note on the result. The next try of that exact call is refused with a reason that names the loop guard, and nothing runs |
+| One tool fails `tool_fail_after` times in a row with different input each time | A `[stuck]` note on the result, again at every multiple |
+| The last calls go round the same two to four calls `cycle_after` times | A `[loop]` warning on that call's result; at twice as many rounds the call is refused |
+| More than `max_web_per_turn` web calls or `max_spawns_per_turn` sub-agents in one prompt | The call is refused |
+
+A call that succeeds ends the run of failures of that call. A successful `write`, `edit`, `shell` or any other call that changes something clears the failures and the cycle history, since real progress was made; the caps count the whole prompt. Calls that succeed again and again, such as reading one file twice, are never a failure. A new prompt starts every count again.
+
+In print mode (`-p`) and in a background session, which is what schedules and triggers run as, a refused call also ends the run as failed with `Stopped: …`: print mode exits with code 1, and a background session fails and notifies as any failed run. `stop_unattended = false` keeps those runs going. An interactive session is never stopped: the model sees the refusal and the user decides.
 
 ### Stuck
 

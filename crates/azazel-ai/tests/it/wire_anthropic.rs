@@ -92,6 +92,32 @@ fn count_cache_markers(value: &Value) -> usize {
     }
 }
 
+#[test]
+fn a_one_off_request_carries_no_cache_marker_and_an_ordinary_one_keeps_them() {
+    let part = |text: &str, boundary: bool| SystemPart {
+        text: text.to_string(),
+        name: String::new(),
+        cache_boundary: boundary,
+    };
+    let mut req = request(vec![
+        Message::user("first"),
+        assistant(vec![Block::text("ok")]),
+        Message::user("second"),
+    ]);
+    req.system = vec![part("identity", true)];
+    req.tools = vec![ToolSpec {
+        name: "read".into(),
+        description: "Read".into(),
+        schema: json!({"type": "object"}),
+        defer: false,
+    }];
+    // System, tools and the last user message are marked.
+    assert!(count_cache_markers(&build(&req)) >= 2);
+
+    req.one_off = true;
+    assert_eq!(count_cache_markers(&build(&req)), 0);
+}
+
 fn decode(bytes: &[u8]) -> Vec<StreamEvent> {
     let mut decoder = anthropic::decoder(&provider(), &model(MANUAL_MODEL));
     decode_sse(bytes, decoder.as_mut())

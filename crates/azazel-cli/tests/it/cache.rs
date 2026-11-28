@@ -230,6 +230,80 @@ fn what_changes_between_requests_follows_the_conversation_and_the_system_prompt_
     assert_eq!(tails[2].len(), 1, "{:?}", tails[2]);
 }
 
+/// The system prompt and the tool list are the biggest part of every request, so their size is
+/// what a user pays for on each one. This snapshot changes on purpose whenever either does: that
+/// is the point at which the cost of the change gets reviewed. The wording is not what is held.
+#[test]
+fn system_prompt_and_tools_are_stable() {
+    let script = json!({ "lead": [reply("one", json!({})), reply("two", json!({}))] });
+    let mut client = Client::start(&script, &[], |project| {
+        std::fs::write(
+            project.join("AGENTS.md"),
+            "Keep it short.
+",
+        )
+        .unwrap();
+    });
+    client.prompt("first");
+    client.prompt("second");
+    let requests = client.requests();
+    assert_eq!(requests.len(), 2);
+    // A second prompt in the session sends the same system prompt and tools, byte for byte.
+    assert_eq!(
+        requests[0]["system"].to_string(),
+        requests[1]["system"].to_string()
+    );
+    assert_eq!(requests[0]["tools"].to_string(), requests[1]["tools"].to_string());
+
+    let project = azazel_core::paths::canonical(&client.project())
+        .display()
+        .to_string();
+    let home = client.dir.path().join("home");
+    let home = azazel_core::paths::canonical(&home).display().to_string();
+    let mut shown = String::new();
+    for (name, text) in parts(&requests[0]["system"]) {
+        let text = text
+            .replace(&project, "<project>")
+            .replace(&home, "<home>")
+            .replace("<project>\\", "<project>/");
+        // Lines that name the machine, not the prompt.
+        let text: Vec<&str> = text
+            .lines()
+            .filter(|line| {
+                !["- OS:", "- Shell:", "Date:"]
+                    .iter()
+                    .any(|p| line.trim_start().starts_with(p))
+            })
+            .collect();
+        shown.push_str(&format!(
+            "## {name} ({} bytes)
+{}
+
+",
+            text.iter().map(|l| l.len() + 1).sum::<usize>(),
+            text.join(
+                "
+"
+            )
+        ));
+    }
+    shown.push_str(
+        "# tools
+",
+    );
+    for tool in requests[0]["tools"].as_array().unwrap() {
+        let schema = tool["schema"].to_string();
+        shown.push_str(&format!(
+            "{}: {} description bytes, {} schema bytes
+",
+            tool["name"].as_str().unwrap(),
+            tool["description"].as_str().unwrap_or_default().len(),
+            schema.len()
+        ));
+    }
+    insta::assert_snapshot!(shown);
+}
+
 #[test]
 fn cost_reports_the_hit_rate_and_names_the_part_that_made_a_request_miss_the_cache() {
     let script = json!({ "lead": [

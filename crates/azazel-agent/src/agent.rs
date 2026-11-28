@@ -1274,6 +1274,7 @@ impl Core {
             }],
             messages: vec![Message::user(prompt)],
             origin: Some(RequestOrigin::purpose(&self.info.session_id, "compaction")),
+            one_off: true,
             ..Request::default()
         };
         let (_, mut stream) = self.router.stream(summariser, &request, cancel.clone()).await?;
@@ -1373,6 +1374,7 @@ impl Core {
             max_output: None,
             temperature: None,
             cache_key: Some(format!("{}:{}", self.info.session_id, self.info.id)),
+            one_off: false,
             // The tier is the session's, so every agent's own requests carry it; summaries and
             // other side requests stay at the provider's default.
             tier: self.router.tier(),

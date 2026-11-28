@@ -359,7 +359,15 @@ settings! {
         "guards.done_check": Switch, "Check before done",
             "Send the lead back once when it stops on changed code and ran no build or test since.";
         "guards.stuck_after": Number, "Stuck after",
-            "Add a note to a shell command that failed this many times in a row in a turn; 0 is off.";
+            "Add a note to a tool call that failed this many times in a row in a prompt, and refuse the same call after it; 0 is off.";
+        "guards.tool_fail_after": Number, "Tool failing after",
+            "Add a note when one tool failed this many times in a row in a prompt, whatever its input; 0 is off.";
+        "guards.cycle_after": Number, "Cycle after",
+            "Warn when the last calls went round the same two to four calls this many times, and refuse at twice as many; 0 is off.";
+        "guards.max_web_per_turn": Number, "Web calls per prompt", "Most web_search, web_fetch and web_grep calls in one prompt; 0 is no limit.";
+        "guards.max_spawns_per_turn": Number, "Sub-agents per prompt", "Most sub-agents (task) started in one prompt; 0 is no limit.";
+        "guards.stop_unattended": Switch, "Stop unattended runs",
+            "End a print-mode, background, schedule or trigger run as failed when the loop guard refuses a call.";
         "guards.runaway": Switch, "Stop runaway replies",
             "Stop a reply that repeats one block of text three times in a row, and ask again.";
     }

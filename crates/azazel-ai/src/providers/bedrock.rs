@@ -224,7 +224,8 @@ fn converse_input(
     model: &ModelInfo,
     req: &Request,
 ) -> Result<ConverseInput, AiError> {
-    let claude = is_claude(&model.id);
+    // A one-off request is never continued, so a cache write would never be read.
+    let claude = is_claude(&model.id) && !req.one_off;
 
     let mut system = Vec::new();
     for part in req.system.iter().filter(|part| !part.text.is_empty()) {
@@ -1240,6 +1241,7 @@ mod tests {
             max_output: Some(2000),
             temperature: Some(0.5),
             cache_key: None,
+            one_off: false,
             tier: None,
             hosted: Vec::new(),
             tail: Vec::new(),
@@ -1310,6 +1312,26 @@ mod tests {
         assert_eq!(input.inference.max_tokens, Some(2000));
         assert_eq!(input.inference.temperature, Some(0.5));
         assert_eq!(input.additional, None);
+    }
+
+    #[test]
+    fn a_one_off_request_gets_no_cache_points() {
+        let mut request = request();
+        request.messages.truncate(1);
+        let id = model("us.anthropic.claude-sonnet-4-5-20250929-v1:0");
+        let marked = converse_input(&config(), &id, &request).unwrap();
+        assert!(matches!(marked.system[1], SystemContentBlock::CachePoint(_)));
+
+        request.one_off = true;
+        let plain = converse_input(&config(), &id, &request).unwrap();
+        assert!(
+            plain
+                .system
+                .iter()
+                .all(|block| !matches!(block, SystemContentBlock::CachePoint(_)))
+        );
+        let tools = plain.tools.unwrap().tools;
+        assert!(tools.iter().all(|tool| !matches!(tool, Tool::CachePoint(_))));
     }
 
     #[test]

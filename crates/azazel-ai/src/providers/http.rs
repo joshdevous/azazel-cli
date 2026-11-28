@@ -484,6 +484,7 @@ pub(crate) fn prepare(req: &Request, target: &Target<'_>) -> Request {
         max_output: req.max_output,
         temperature: req.temperature,
         cache_key: req.cache_key.clone(),
+        one_off: req.one_off,
         tier: req.tier,
         hosted: req.hosted.clone(),
         tail: req.tail.clone(),

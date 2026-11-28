@@ -80,6 +80,7 @@ fn sampling_request(params: &CreateMessageRequestParams) -> Request {
         max_output: Some(params.max_tokens),
         temperature: params.temperature,
         cache_key: None,
+        one_off: true,
         tier: None,
         hosted: Vec::new(),
         tail: Vec::new(),
