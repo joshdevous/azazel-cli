@@ -567,6 +567,11 @@ async fn with_an_https_public_address_every_cookie_is_secure_whatever_host_the_p
     .await;
     assert_eq!(signed.status, 200);
     assert!(signed.headers["set-cookie"].contains("; Secure"), "{:?}", signed.headers);
+    assert_eq!(signed.headers["strict-transport-security"], "max-age=31536000");
+    // Over plain http there is none: a browser would remember a promise the server cannot keep.
+    let plain = hosted(&[]).await;
+    let health = request(plain.port(), "GET", "/health", &[], "").await;
+    assert!(!health.headers.contains_key("strict-transport-security"));
 }
 
 #[tokio::test]

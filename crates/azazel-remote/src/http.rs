@@ -67,6 +67,9 @@ pub(crate) async fn handle(
     headers.insert("x-content-type-options", value("nosniff"));
     headers.insert("referrer-policy", value("no-referrer"));
     headers.insert("content-security-policy", value(CSP));
+    if shared.speaks_https() {
+        headers.insert("strict-transport-security", value("max-age=31536000"));
+    }
     if is_api {
         headers.insert(CACHE_CONTROL, value("no-store"));
     }

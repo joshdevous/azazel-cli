@@ -177,6 +177,12 @@ impl Shared {
             })
     }
 
+    /// Whether browsers reach this server over https: it speaks TLS itself, or its public address
+    /// is https (a proxy terminates it).
+    pub fn speaks_https(&self) -> bool {
+        self.tls || self.public().is_some_and(|public| public.https)
+    }
+
     /// Whether an `Origin` header is one of this server's own pages. With accounts and a public
     /// address, that address is the only page: the local ones are for `/health` and the person at
     /// the machine, not for a browser.
