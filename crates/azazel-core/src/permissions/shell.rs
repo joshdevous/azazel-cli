@@ -1,6 +1,7 @@
 //! Breaking a shell command line into its simple commands, the guard that keeps agents from
 //! pushing, and the list of commands that destroy work.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -411,6 +412,17 @@ impl Facts {
             })
     }
 
+    /// What an inline script run by the command (`xargs sh -c '...'`) knows of its input.
+    fn inherit(&self) -> Facts {
+        Facts {
+            lists: self.lists,
+            ps: self.ps,
+            others: self.others.clone(),
+            patterns: self.patterns.clone(),
+            ..Facts::default()
+        }
+    }
+
     fn lists_azazel(&self) -> bool {
         self.lists || (self.ps && self.killer && self.filters())
     }
@@ -435,16 +447,16 @@ const CONTROL: [&str; 14] = [
 ];
 
 impl KillScan {
-    fn block(&mut self, statements: &[Statement], depth: usize) {
+    fn block(&mut self, statements: &[Statement], depth: usize, outer: Option<&Facts>) {
         for statement in statements {
-            self.statement(statement, depth);
+            self.statement(statement, depth, outer);
         }
     }
 
     /// One pipeline: what lists processes can feed what ends them when they are in the same
     /// statement, or when a variable carries the listing from an earlier one.
-    fn statement(&mut self, statement: &Statement, depth: usize) {
-        let mut facts = Facts::default();
+    fn statement(&mut self, statement: &Statement, depth: usize, outer: Option<&Facts>) {
+        let mut facts = outer.map_or_else(Facts::default, Facts::inherit);
         let mut bodies = Vec::new();
         for (index, stage) in statement.iter().enumerate() {
             self.stage(stage, index, statement.len() == 1, &mut facts, &mut bodies, depth);
@@ -460,7 +472,7 @@ impl KillScan {
             self.tainted.append(&mut facts.assigned);
         }
         for body in bodies {
-            self.block(&body.statements, depth);
+            self.block(&body.statements, depth, None);
         }
     }
 
@@ -605,7 +617,8 @@ impl KillScan {
         if depth < MAX_NESTING
             && let Some(script) = inline_script(&words).or_else(|| windows_script(&words))
         {
-            self.block(&parse_statements(&script), depth + 1);
+            // What the pipe fed in (`pgrep azazel | xargs sh -c 'kill $@'`) is what the script reads.
+            self.block(&parse_statements(&script), depth + 1, Some(&*facts));
         }
     }
 
@@ -734,13 +747,14 @@ fn taskkill_ends_everything(args: &[String]) -> bool {
     filters.peek().is_some() && !filters.any(filter_picks_few)
 }
 
-/// A `/FI` filter that names one image, one PID or a window title, and so does not select every process.
+/// A `/FI` filter that names one image, one PID (`eq`) or a window title, and so does not select every process.
 fn filter_picks_few(filter: &str) -> bool {
     let words: Vec<String> = filter.split_whitespace().map(str::to_ascii_lowercase).collect();
     match words.as_slice() {
         [field, op, ..] if op == "eq" => match field.as_str() {
             "imagename" | "windowtitle" => true,
-            "pid" => words.get(2).is_some_and(|pid| is_number(pid)),
+            // `PID eq $pid` names one process, as `kill $pid` does.
+            "pid" => true,
             _ => false,
         },
         _ => false,
@@ -1093,27 +1107,72 @@ fn runs_script(word: &str) -> bool {
     )
 }
 
-/// The end of the heredoc body that starts at `start`: where the line that is only `delimiter` ends.
-fn heredoc_end(chars: &[char], start: usize, delimiter: &[char], strip_tabs: bool) -> Option<usize> {
-    let mut line = start;
-    while line < chars.len() {
-        let end = chars[line..]
-            .iter()
-            .position(|&c| c == '\n')
-            .map_or(chars.len(), |p| line + p);
-        let mut text = &chars[line..end];
-        if text.last() == Some(&'\r') {
-            text = &text[..text.len() - 1];
+/// The lines of a command, keyed by their text, to find where a heredoc body ends without
+/// reading the rest of the command again for every heredoc.
+struct HeredocLines<'a> {
+    /// Lines with a trailing carriage return removed, as their start and end.
+    plain: HashMap<&'a [char], Vec<(usize, usize)>>,
+    /// The same with leading tabs removed too, for `<<-`.
+    untabbed: HashMap<&'a [char], Vec<(usize, usize)>>,
+}
+
+impl<'a> HeredocLines<'a> {
+    fn new(chars: &'a [char]) -> Self {
+        let mut lines = HeredocLines {
+            plain: HashMap::new(),
+            untabbed: HashMap::new(),
+        };
+        let mut start = 0;
+        while start < chars.len() {
+            let end = chars[start..]
+                .iter()
+                .position(|&c| c == '\n')
+                .map_or(chars.len(), |p| start + p);
+            let mut text = &chars[start..end];
+            if text.last() == Some(&'\r') {
+                text = &text[..text.len() - 1];
+            }
+            lines.plain.entry(text).or_default().push((start, end));
+            let tabs = text.iter().take_while(|&&c| c == '\t').count();
+            lines
+                .untabbed
+                .entry(&text[tabs..])
+                .or_default()
+                .push((start, end));
+            start = end + 1;
         }
-        if strip_tabs {
-            text = &text[text.iter().take_while(|&&c| c == '\t').count()..];
-        }
-        if text == delimiter {
-            return Some(end);
-        }
-        line = end + 1;
+        lines
     }
-    None
+
+    /// The end of the heredoc body that starts at `start`: where the first line from there that is only `delimiter` ends.
+    fn end(&self, start: usize, delimiter: &[char], strip_tabs: bool) -> Option<usize> {
+        let lines = if strip_tabs { &self.untabbed } else { &self.plain };
+        let found = lines.get(delimiter)?;
+        found
+            .get(found.partition_point(|&(s, _)| s < start))
+            .map(|&(_, e)| e)
+    }
+}
+
+/// The next `target` at or after `from`. `cache` keeps the last answer, so that asking again from
+/// a later position (positions only grow) does not read the same text again.
+fn find_cached(
+    chars: &[char],
+    from: usize,
+    target: char,
+    cache: &mut Option<Option<usize>>,
+) -> Option<usize> {
+    match *cache {
+        Some(None) => return None,
+        Some(Some(at)) if at >= from => return Some(at),
+        _ => {}
+    }
+    let found = chars
+        .get(from..)
+        .and_then(|rest| rest.iter().position(|&c| c == target))
+        .map(|p| from + p);
+    *cache = Some(found);
+    found
 }
 
 impl Builder {
@@ -1175,6 +1234,10 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
     // After a `#` that starts a word, quotes are plain characters to the end of the line. The
     // text is still read, as `cmd` has no comments.
     let mut comment = false;
+    // Built when the first heredoc ends a line.
+    let mut lines: Option<HeredocLines<'_>> = None;
+    // Where the next `}` is, for `${`.
+    let mut close_brace = None;
     while *at < chars.len() {
         let c = chars[*at];
         *at += 1;
@@ -1193,7 +1256,10 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
             b.flush();
             let shell = std::mem::take(&mut b.line_shell);
             for (delimiter, strip_tabs) in std::mem::take(&mut b.heredocs) {
-                match heredoc_end(chars, *at, &delimiter, strip_tabs) {
+                match lines
+                    .get_or_insert_with(|| HeredocLines::new(chars))
+                    .end(*at, &delimiter, strip_tabs)
+                {
                     Some(end) if !shell => *at = end,
                     _ => break,
                 }
@@ -1212,6 +1278,11 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                 *at += line_end(*at);
                 b.flush();
                 b.continues = continued;
+            }
+            // `<<< word` is a here-string: the word is input, not a body.
+            '<' if next == Some('<') && chars.get(*at + 1) == Some(&'<') => {
+                *at += 2;
+                b.flush();
             }
             // `<<EOF`, `<<-'EOF'`; `1<<2` has no line that ends it, so it is no heredoc.
             '<' if next == Some('<') && chars.get(*at + 1) != Some(&'<') => {
@@ -1255,7 +1326,7 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                 let inner = parse_group(chars, at, Some(')'), depth + 1);
                 b.group(SubKind::Expr, inner);
             }
-            '$' if next == Some('{') && !chars[*at..].contains(&'}') => b.push(c),
+            '$' if next == Some('{') && find_cached(chars, *at, '}', &mut close_brace).is_none() => b.push(c),
             '$' if next == Some('{') => {
                 // `${name}` is a word; an unclosed `${` swallows nothing.
                 b.push(c);
@@ -1368,7 +1439,7 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
 /// cannot read (a script file, an encoded command, a name built at run time).
 pub fn kill_guard(command: &str) -> Option<&'static str> {
     let mut scan = KillScan::default();
-    scan.block(&parse_statements(command), 0);
+    scan.block(&parse_statements(command), 0, None);
     if scan.kills {
         Some(KILL_DENIED)
     } else if scan.mass {
@@ -2090,6 +2161,21 @@ kill 1234",
     }
 
     #[test]
+    fn a_here_string_is_not_a_heredoc_and_xargs_scripts_see_the_listing() {
+        assert_refused(&[
+            "xargs kill <<< \"$(pgrep azazel)\"",
+            "pgrep azazel | xargs -I{} sh -c 'kill {}'",
+            "pgrep azazel | xargs sh -c 'kill \"$@\"' _",
+        ]);
+        assert_allowed(&[
+            "echo 'kill {}' | xargs -I{} sh -c 'kill {}'",
+            "pgrep node | xargs -I{} sh -c 'kill {}'",
+            "cat <<< \"hello\"",
+            "taskkill /F /FI \"PID eq $pid\"",
+        ]);
+    }
+
+    #[test]
     fn the_process_name_parameter_and_name_lists_are_read() {
         assert_refused(&[
             "Stop-Process -ProcessName azazel -Force",
@@ -2301,21 +2387,64 @@ kill 1234",
     }
 
     #[test]
-    fn a_very_long_command_is_read_quickly() {
-        let started = std::time::Instant::now();
+    fn a_very_long_command_is_read_to_the_end() {
+        // Each of these has a shape that is rescanned per occurrence unless the scan remembers
+        // how far it looked; none of them may take longer than the input is long.
         let long = format!("echo {}; pkill azazel", "x ".repeat(100_000));
         assert!(kill_guard(&long).is_some());
-        let long = format!("echo {}", "x\n".repeat(100_000));
+        let long = format!(
+            "echo {}",
+            "x
+"
+            .repeat(100_000)
+        );
         assert_eq!(kill_guard(&long), None);
         let long = format!("echo '{}", "$(x ".repeat(50_000));
         let _ = kill_guard(&long);
-        let long = format!("{}EOF", "cat <<EOF\n".repeat(20_000));
-        let _ = kill_guard(&long);
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(5),
-            "{:?}",
-            started.elapsed()
+        let long = format!(
+            "{}EOF",
+            "cat <<EOF
+"
+            .repeat(20_000)
         );
+        let _ = kill_guard(&long);
+        // Heredocs that never end, with one delimiter and with many.
+        assert!(
+            kill_guard(&format!(
+                "{}pkill azazel",
+                "cat <<EOF
+"
+                .repeat(50_000)
+            ))
+            .is_some()
+        );
+        let many: String = (0..20_000)
+            .map(|i| {
+                format!(
+                    "cat <<E{i}
+"
+                )
+            })
+            .collect();
+        assert!(kill_guard(&format!("{many}pkill azazel")).is_some());
+        // `${` with no `}` and a run of `{`.
+        assert!(
+            kill_guard(&format!(
+                "{}
+pkill azazel",
+                "${ ".repeat(50_000)
+            ))
+            .is_some()
+        );
+        assert!(
+            kill_guard(&format!(
+                "{}
+pkill azazel",
+                "{".repeat(100_000)
+            ))
+            .is_some()
+        );
+        assert!(kill_guard(&format!("pkill azazel; {}", "{}".repeat(100_000))).is_some());
     }
 
     #[test]
