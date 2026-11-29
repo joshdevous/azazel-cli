@@ -91,6 +91,15 @@ impl Rules {
         Ok(azazel_core::paths::canonical(&path))
     }
 
+    /// The setting that lists the folders browsers may use, as the person who runs the server knows it.
+    fn setting(&self) -> &'static str {
+        if self.confirm_in_request {
+            "[serve] workspaces"
+        } else {
+            "[remote] folders"
+        }
+    }
+
     fn name(&self, path: &Path) -> String {
         crate::tui::display_path(path, self.user_home.as_deref())
     }
@@ -281,8 +290,9 @@ impl Rules {
         let dir = self.folder(under)?;
         if !self.browsable(&dir, &roots) {
             return Err(StartError::Refused(format!(
-                "{} is not open to browsers; add it, or a folder above it, to `[remote] folders`",
-                self.name(&dir)
+                "{} is not open to browsers; add it, or a folder above it, to `{}`",
+                self.name(&dir),
+                self.setting()
             )));
         }
         let mut inside: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -303,7 +313,12 @@ impl Rules {
             parent,
             folders: inside
                 .into_iter()
-                .map(|path| self.entry(azazel_core::paths::canonical(&path), FolderKind::Dir, true))
+                .map(|path| {
+                    // A link inside a folder that leads out of it is shown, but not started in.
+                    let path = azazel_core::paths::canonical(&path);
+                    let startable = self.browsable(&path, &roots);
+                    self.entry(path, FolderKind::Dir, startable)
+                })
                 .collect(),
             anywhere: self.anywhere,
         })
@@ -617,6 +632,57 @@ mod tests {
             given.folders(Some(&scratch.path().display().to_string())),
             Err(StartError::Refused(_))
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_out_of_the_workspaces_is_listed_but_not_startable() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("azazel");
+        let work = scratch.path().join("work");
+        let outside = scratch.path().join("outside");
+        for dir in [&home, &work, &outside, &work.join("real")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, work.join("link")).unwrap();
+        let given = rules(&home, scratch.path(), &[&work], false);
+        let inside = given.folders(Some(&work.display().to_string())).unwrap();
+        let startable = |name: &str| {
+            inside
+                .folders
+                .iter()
+                .find(|folder| Path::new(&folder.path).file_name().is_some_and(|n| n == name))
+                .map(|folder| folder.startable)
+        };
+        assert_eq!(startable("real"), Some(true));
+        assert_eq!(startable("outside"), None);
+        assert_eq!(startable("link"), Some(false));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_names_the_setting_of_the_server_that_refused() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("azazel");
+        let work = scratch.path().join("work");
+        let elsewhere = scratch.path().join("elsewhere");
+        for dir in [&home, &work, &elsewhere] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let mut given = rules(&home, scratch.path(), &[&work], false);
+        let refused = |why: StartError| match why {
+            StartError::Refused(text) => text,
+            other => panic!("{other:?}"),
+        };
+        let text = refused(given.admit(&new(&elsewhere), None).await.unwrap_err());
+        assert!(text.contains("[remote] folders"), "{text}");
+        given.confirm_in_request = true;
+        let text = refused(given.admit(&new(&elsewhere), None).await.unwrap_err());
+        assert!(
+            text.contains("[serve] workspaces") && !text.contains("[remote]"),
+            "{text}"
+        );
+        let text = refused(given.folders(Some(&elsewhere.display().to_string())).unwrap_err());
+        assert!(text.contains("[serve] workspaces"), "{text}");
     }
 
     #[test]
