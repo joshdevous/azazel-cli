@@ -696,7 +696,13 @@ impl KillScan {
                     let upper = upper.strip_prefix("SIG").unwrap_or(&upper);
                     is_number(v)
                         || SIGNALS.contains(&upper)
-                        || (v.starts_with('$') && args.get(i + 2).is_some_and(|t| !t.starts_with('-')))
+                        || (v.starts_with('$')
+                            && args.get(i + 2).is_some_and(|t| {
+                                !t.starts_with('-')
+                                    || t == "--"
+                                    || t[1..].starts_with('$')
+                                    || (t.len() > 1 && is_number(&t[1..]))
+                            }))
                 };
                 let signal_free: Vec<String> = if name == "kill" {
                     let mut skip = false;
@@ -2770,6 +2776,15 @@ kill 1234",
     }
 
     #[test]
+    fn a_refusal_from_a_script_file_names_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("k.sh"), b"pkill azazel").unwrap();
+        let text = kill_refusal_in("bash k.sh", Some(dir.path())).unwrap();
+        assert!(text.ends_with(" (found in the script file k.sh)"), "{text}");
+        assert!(!kill_refusal_in("pkill azazel", Some(dir.path())).unwrap().contains("script file"));
+    }
+
+    #[test]
     fn many_brace_groups_are_read_fast_and_never_fail_open() {
         assert_refused(&["killall {x,a}{x,z}{x,a}{x,z}{x,e}{x,l}{x,}{x,}{x,}"]);
         assert_refused(&["pkill 'aza{1,1}zel'"]);
@@ -3891,7 +3906,14 @@ pkill azazel",
             "kill -n $n -Force",
             "kill -n AZAZEL.EXE 1",
         ]);
-        assert_allowed(&["kill -n KILL 1234", "kill -n $n 1234", "kill -n SIGTERM 5"]);
+        assert_allowed(&[
+            "kill -n KILL 1234",
+            "kill -n $n 1234",
+            "kill -n SIGTERM 5",
+            "kill -n $sig -- $pid",
+            "kill -n $sig -$pgid",
+            "kill -n $sig -123",
+        ]);
     }
 
     #[test]
