@@ -2,7 +2,6 @@
 import { goto } from '$app/navigation';
 import { api, ApiError, pairSecret } from '$lib/api';
 import { rememberReturn, safeNext, takeReturn } from '$lib/return-path';
-import { serverMoved } from '$lib/recover';
 import type { Me, TerminalTheme } from '$lib/protocol';
 import {
 	ACCENTS,
@@ -204,9 +203,9 @@ class App {
 		}
 	}
 
-	/** After the socket came back: a server of another version means this page's code is old. */
-	async checkVersion() {
-		if (await serverMoved(this.loadedVersion, () => api.me())) this.reloadWanted = true;
+	/** A host announced its version (the first frame of a socket): another one than ours wants a reload. */
+	seenVersion(version: string) {
+		if (this.loadedVersion && version !== this.loadedVersion) this.reloadWanted = true;
 	}
 	/** The page runs old code; the layout reloads it as soon as nothing is being written or answered. */
 	reloadWanted = $state(false);

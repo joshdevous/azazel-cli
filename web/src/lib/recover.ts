@@ -93,20 +93,3 @@ export async function reloadIfBuildChanged(
 
 /** The page may reload itself only while nobody is writing a message or answering a request. */
 export const reloadHeld = (composing: boolean, requests: number) => composing || requests > 0;
-
-/**
- * Whether the server answers with another version than the one this page was loaded under (it was
- * restarted after an upgrade). Pages are built into the server, so the old code is now talking to a
- * newer host. False when either side cannot say.
- */
-export async function serverMoved(
-	known: string | undefined,
-	me: () => Promise<{ version: string }>
-): Promise<boolean> {
-	if (!known) return false;
-	try {
-		return (await me()).version !== known;
-	} catch {
-		return false;
-	}
-}

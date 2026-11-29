@@ -58,6 +58,8 @@ export interface SessionOptions {
 	onToast?: (t: Toast) => void;
 	/** The terminal's theme, when the session reports it (`get_theme`) or it changes (a `theme` frame). */
 	onTheme?: (t: TerminalTheme) => void;
+	/** The version the host announced when the socket opened (every connection, so a restart shows). */
+	onHello?: (version: string) => void;
 	/** Apply frames at once instead of once per tick (tests). */
 	sync?: boolean;
 }
@@ -114,6 +116,7 @@ export class Session {
 				this.statusDetail = d;
 				if (s !== 'open') this.browser.detached();
 			},
+			onHello: o.onHello,
 			onAttached: (a, resync) => void this.onAttached(a, resync)
 		});
 		this.browser = new BrowserLive((c) => this.client.send<BrowserState | null>(c));

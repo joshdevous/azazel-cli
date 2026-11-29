@@ -51,7 +51,8 @@
 	const session = new Session({
 		id: page.params.id as string,
 		onToast: (t) => toasts.push(t.text, t.level, t.ms),
-		onTheme: (t) => app.setTerminalTheme(t)
+		onTheme: (t) => app.setTerminalTheme(t),
+		onHello: (v) => app.seenVersion(v)
 	});
 	setSession(session);
 	onMount(() => {
@@ -73,17 +74,6 @@
 			if (ui.session === session) ui.session = null;
 			session.stop();
 		};
-	});
-
-	// The server may have been restarted as another version while the socket was down.
-	let wasDown = false;
-	$effect(() => {
-		const s = session.status;
-		if (s === 'reconnecting' || s === 'offline') wasDown = true;
-		else if (s === 'open' && wasDown) {
-			wasDown = false;
-			void app.checkVersion();
-		}
 	});
 
 	const info = $derived(sessions.list.find((s) => s.id === id));

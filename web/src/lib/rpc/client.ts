@@ -37,6 +37,8 @@ export interface ClientOptions {
 	onFrame: (frame: AnyFrame) => void;
 	/** Called after `attach` succeeded. `resync` is true when the page must rebuild from the snapshot. */
 	onAttached: (attached: AttachedRemote, resync: boolean) => void;
+	/** The version the host announced in its first frame, on every connection. */
+	onHello?: (version: string) => void;
 	onStatus: (status: Status, detail?: string) => void;
 	factory?: SocketFactory;
 	timers?: Timers;
@@ -357,6 +359,7 @@ export class RpcClient {
 			return;
 		}
 		if (frame.type === 'hello') {
+			this.o.onHello?.(frame.version);
 			this.attach(socket);
 			return;
 		}
@@ -401,8 +404,11 @@ export class RpcClient {
 			},
 			reject: (err) => {
 				if (socket !== this.socket) return;
-				if (this.watchdog !== null) this.timers.clearTimeout(this.watchdog);
-				this.watchdog = null;
+				// Refused: no later "offline" may replace the reason shown.
+				for (const name of ['watchdog', 'grace'] as const) {
+					if (this[name] !== null) this.timers.clearTimeout(this[name]);
+					this[name] = null;
+				}
 				this.set('closed', err.message);
 			}
 		});

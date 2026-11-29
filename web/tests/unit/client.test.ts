@@ -49,6 +49,7 @@ function harness(since: () => { at: number; epoch?: string } | null = () => null
 	};
 	const statuses: Status[] = [];
 	const frames: AnyFrame[] = [];
+	const versions: string[] = [];
 	const attached: { resync: boolean; gap?: boolean }[] = [];
 	const client = new RpcClient({
 		url: 'ws://x/api/ws/s1',
@@ -61,6 +62,7 @@ function harness(since: () => { at: number; epoch?: string } | null = () => null
 		timers,
 		backoff: (n) => 100 * 2 ** n,
 		onFrame: (f) => frames.push(f),
+		onHello: (v) => versions.push(v),
 		onAttached: (a, resync) => attached.push({ resync, gap: a.gap }),
 		onStatus: (s) => statuses.push(s)
 	});
@@ -74,10 +76,58 @@ function harness(since: () => { at: number; epoch?: string } | null = () => null
 			data: { host: 'h', pid: 1, session_id: 's', session_file: 'f', ...data }
 		});
 	};
-	return { client, sockets, timeouts, statuses, frames, attached, hello, accept, clock };
+	return { client, sockets, timeouts, statuses, frames, attached, versions, hello, accept, clock };
 }
 
 describe('reconnect', () => {
+	it('reports the host version on every connection, the reset and gap path included', () => {
+		const h = harness();
+		h.client.connect();
+		h.hello(h.sockets[0]);
+		h.accept(h.sockets[0]);
+		h.sockets[0].recv({ type: 'gap' });
+		h.hello(h.sockets[1]);
+		expect(h.versions).toEqual(['x', 'x']);
+	});
+
+	it('does not let the grace timer replace the reason an attach was refused', () => {
+		const h = harness();
+		h.client.connect();
+		h.client.reset();
+		h.hello(h.sockets[1]);
+		const attach = h.sockets[1].sent.at(-1)!;
+		h.sockets[1].recv({
+			type: 'response',
+			id: attach.id,
+			success: false,
+			error: 'No such session'
+		});
+		expect(h.client.status).toBe('closed');
+		expect(h.timeouts).toEqual([]);
+	});
+
+	it('opens one socket for two nudges', () => {
+		const h = harness();
+		h.client.connect();
+		h.sockets[0].drop();
+		h.client.nudge();
+		h.client.nudge();
+		expect(h.sockets).toHaveLength(2);
+	});
+
+	it('settles the commands it held when it is closed', async () => {
+		const h = harness();
+		h.client.connect();
+		h.hello(h.sockets[0]);
+		h.accept(h.sockets[0]);
+		const settled: string[] = [];
+		const p = h.client.send({ type: 'abort' }).catch((e) => settled.push(e.code));
+		h.sockets[0].drop();
+		h.client.close();
+		await p;
+		expect(settled).toEqual(['disconnected']);
+	});
+
 	it('attaches after hello and routes responses to the command that asked', async () => {
 		const h = harness();
 		h.client.connect();
