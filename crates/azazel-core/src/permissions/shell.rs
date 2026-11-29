@@ -1232,7 +1232,9 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                 }
             }
             '(' if depth < MAX_GROUPS => {
-                if b.in_word && !b.word.is_empty() {
+                // `foreach(`, `if(` and the like are the keyword and its condition, not a call.
+                let keyword = CONTROL.contains(&b.word.to_ascii_lowercase().as_str());
+                if b.in_word && !b.word.is_empty() && !keyword {
                     // A method call: `$_.Kill()`.
                     b.word.push('(');
                     let inner = parse_group(chars, at, Some(')'), depth + 1);
@@ -2001,6 +2003,18 @@ mod tests {
         for command in commands {
             assert_eq!(kill_guard(command), None, "should allow: {command}");
         }
+    }
+
+    #[test]
+    fn control_keywords_glued_to_a_parenthesis_are_still_keywords() {
+        assert_refused(&[
+            "foreach($p in Get-Process){ $p.Kill() }",
+            "if($true){ gps | spps }",
+            "while($true){ Stop-Process -Name azazel }",
+            "switch($x){ 1 { Stop-Process -Name azazel } }",
+            "foreach($p in Get-Process azazel){ $p.Kill() }",
+        ]);
+        assert_allowed(&["foreach($p in Get-Process node){ $p.Kill() }", "if($true){ echo hi }"]);
     }
 
     #[test]
