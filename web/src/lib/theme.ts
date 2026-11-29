@@ -326,7 +326,7 @@ export const SURFACES = [
 ];
 /**
  * Where `recede-foreground` is written: the page, a card, a dialog, the sidebar and the composer.
- * Not on a wash: a settled step is never under a hovered row's fill.
+ * Not on a wash: a row recedes only at rest; hovered or open, it takes the button's own colour.
  */
 const PLAIN = ['background', 'card', 'popover', 'sidebar', 'composer'];
 

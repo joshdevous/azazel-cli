@@ -61,18 +61,21 @@
 					? 'text-recede-foreground'
 					: 'text-muted-foreground'}"
 			>
-				<RowIcon class={failures ? 'text-destructive' : running ? 'text-brand' : ''} />
+				<RowIcon class={running ? 'text-brand' : failures ? 'text-destructive' : ''} />
 				<!-- One call: the verb, then what it worked on, which gives way first. A run: its words alone. -->
+				<!-- At rest the label takes the row's colour, which recedes in a settled turn; on hover it
+				     follows the button to the ink, so it is never dim on the wash. -->
 				<span
-					class="{one ? 'shrink-0' : 'min-w-0 flex-1 truncate text-left'} {failures
-						? 'text-destructive-text'
-						: running
-							? 'shimmer'
+					class="{one ? 'shrink-0' : 'min-w-0 flex-1 truncate text-left'} {running
+						? 'shimmer'
+						: failures
+							? 'text-destructive-text'
 							: settled
-								? 'text-recede-foreground'
+								? ''
 								: 'text-foreground'}"
 					data-row-text>{label}</span
 				>
+				{#if running}<span class="sr-only">running</span>{/if}
 				{#if one}
 					<span class="min-w-0 flex-1 truncate text-left font-mono text-xs">{target}</span>
 				{/if}
