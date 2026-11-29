@@ -587,8 +587,26 @@ impl KillScan {
             "pkill" | "killall" => {
                 let takes_value: &[&str] = if name == "pkill" {
                     &[
-                        "-u", "-U", "-g", "-G", "-P", "-s", "-t", "-T", "-F", "-c", "--euid", "--uid", "--pgroup",
-                        "--group", "--parent", "--session", "--terminal", "--signal", "--pidfile", "--ns",
+                        "-u",
+                        "-U",
+                        "-g",
+                        "-G",
+                        "-P",
+                        "-s",
+                        "-t",
+                        "-T",
+                        "-F",
+                        "-c",
+                        "--euid",
+                        "--uid",
+                        "--pgroup",
+                        "--group",
+                        "--parent",
+                        "--session",
+                        "--terminal",
+                        "--signal",
+                        "--pidfile",
+                        "--ns",
                     ]
                 } else {
                     &["-u", "-s", "-y", "-o"]
@@ -1401,7 +1419,9 @@ fn computed(name: &str) -> bool {
         .windows(2)
         .any(|w| w[0] == '$' && (w[1].is_alphanumeric() || matches!(w[1], '_' | '{' | '(' | '@' | '*')));
     // Batch parameters and loop variables: `%1`, `%%i`.
-    let batch = chars.windows(2).any(|w| w[0] == '%' && (w[1].is_ascii_digit() || w[1] == '%'))
+    let batch = chars
+        .windows(2)
+        .any(|w| w[0] == '%' && (w[1].is_ascii_digit() || w[1] == '%'))
         && chars.iter().any(|c| c.is_alphanumeric());
     let delimited = |d: char| {
         name.split(d).skip(1).enumerate().any(|(i, part)| {
@@ -1432,8 +1452,17 @@ fn encoded_command(words: &[String]) -> Option<Option<String>> {
             let own = "command".starts_with(&s) || "file".starts_with(&s);
             value = matches!(
                 s.as_str(),
-                "executionpolicy" | "ep" | "windowstyle" | "w" | "inputformat" | "outputformat"
-                    | "configurationname" | "workingdirectory" | "wd" | "version" | "v"
+                "executionpolicy"
+                    | "ep"
+                    | "windowstyle"
+                    | "w"
+                    | "inputformat"
+                    | "outputformat"
+                    | "configurationname"
+                    | "workingdirectory"
+                    | "wd"
+                    | "version"
+                    | "v"
             );
             (!own).then_some(s)
         })
