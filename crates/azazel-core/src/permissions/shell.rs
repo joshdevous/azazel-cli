@@ -1230,7 +1230,10 @@ fn expand_braces(word: &str) -> Vec<String> {
     const GROUPS: usize = 16;
     const WORDS: usize = 256;
     let mut parts: Vec<Vec<&str>> = Vec::new();
+    // `rest` is the unread tail of `word`; text since the last group is one part, so a word of
+    // 20,000 `{x}` costs one pass and no product.
     let mut rest = word;
+    let mut literal = 0;
     let mut truncated = false;
     let mut quantifier = false;
     while let Some(open) = rest.find('{') {
@@ -1242,25 +1245,23 @@ fn expand_braces(word: &str) -> Vec<String> {
         let plain = !body.contains(|c: char| {
             c.is_whitespace() || matches!(c, '{' | '\'' | '"' | '$' | ';' | '(' | ')' | '|' | '&')
         });
+        let at = word.len() - rest.len();
         if plain && body.contains(',') && body.len() <= 256 {
             quantifier |= body.chars().all(|c| c.is_ascii_digit() || c == ',');
             if parts.len() / 2 >= GROUPS {
                 truncated = true;
                 break;
             }
-            parts.push(vec![&rest[..open]]);
+            parts.push(vec![&word[literal..at + open]]);
             parts.push(body.split(',').collect());
-            rest = &rest[open + len + 2..];
-        } else {
-            // Not a group: keep it as text and look past it.
-            parts.push(vec![&rest[..open + len + 2]]);
-            rest = &rest[open + len + 2..];
+            literal = at + open + len + 2;
         }
+        rest = &rest[open + len + 2..];
     }
-    if parts.len() < 2 && !truncated {
+    if parts.is_empty() && !truncated {
         return vec![word.to_string()];
     }
-    parts.push(vec![rest]);
+    parts.push(vec![&word[literal..]]);
     let mut words = vec![String::new()];
     for alternatives in parts {
         let mut next = Vec::new();
@@ -3840,5 +3841,11 @@ pkill azazel",
             "pwsh /home/me/build.ps1 -e prod",
             "pwsh -wd /f -Command \"Get-Date\"",
         ]);
+    }
+
+    #[test]
+    fn a_word_of_many_plain_braces_is_read_without_expanding() {
+        assert_allowed(&[&"{x}".repeat(20_000), &"${x}".repeat(20_000)]);
+        assert_refused(&[&format!("pkill {} azazel", "{x}".repeat(20_000))]);
     }
 }
