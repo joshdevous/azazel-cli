@@ -2925,7 +2925,9 @@ test.describe('a long transcript', () => {
 			const last = stack.writeLongSession(40);
 			writeFileSync(
 				join(stack.dir, 'script.json'),
-				JSON.stringify({ lead: [{ reply: { text: 'unused' } }] })
+				JSON.stringify({
+					lead: [{ reply: { text: 'Sent from the bottom, and it landed there.' } }]
+				})
 			);
 			await resumeEarlier(page, stack);
 			await expect(page.getByRole('paragraph').filter({ hasText: last })).toBeVisible();
@@ -2934,8 +2936,9 @@ test.describe('a long transcript', () => {
 				timeout: 5_000
 			});
 			const turns = page.locator('[data-turn]');
+			// Three pages of five turns, the first of them with the question that opened the session.
+			await expect.poll(() => turns.count()).toBeGreaterThan(8);
 			const count = await turns.count();
-			expect(count).toBeGreaterThan(8);
 			const visibility = (i: number) =>
 				turns.nth(i).evaluate((el) => getComputedStyle(el).contentVisibility);
 			// The settled turns up front are skipped; the last ones never.
@@ -2948,13 +2951,20 @@ test.describe('a long transcript', () => {
 			await turns.nth(3).scrollIntoViewIfNeeded();
 			const box = await turns.nth(3).boundingBox();
 			expect(box?.height ?? 0).toBeGreaterThan(20);
-			// Back at the bottom: it is pinned there.
-			await page.locator('[data-transcript]').evaluate((el) => (el.scrollTop = el.scrollHeight));
+			// Back at the bottom the reader is pinned: a reply that arrives is followed to its end.
+			const scroller = page.locator('[data-transcript]');
+			await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight));
 			await expect(page.getByRole('paragraph').filter({ hasText: last })).toBeVisible();
-			const gap = await page
-				.locator('[data-transcript]')
-				.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
-			expect(Math.abs(gap)).toBeLessThanOrEqual(1);
+			const composer = page.getByRole('combobox', { name: 'Message' });
+			await composer.fill('and now?');
+			await composer.press('Enter');
+			const reply = page
+				.getByRole('paragraph')
+				.filter({ hasText: 'Sent from the bottom, and it landed there.' });
+			await expect(reply).toBeVisible();
+			await expect
+				.poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+				.toBeLessThanOrEqual(1);
 		} finally {
 			await stack.stop();
 		}
@@ -3087,13 +3097,20 @@ test.describe('the keyboard on a phone', () => {
 		});
 		const stack = new Stack();
 		try {
-			await stack.start('auto');
-			await page.goto(stack.pair);
-			await page.goto(`http://127.0.0.1:${stack.port}/s/${stack.sessionId}`);
+			// A transcript that scrolls inside the 500 px shell: without the scroll that follows the
+			// keyboard the last message would end up under it.
+			await stack.start('auto', false, ['--set', `remote.folders=['${stack.project}']`]);
+			const final = stack.writeLongSession(40);
+			// Pairs in the page, as the other tests do, before it leaves for the session.
+			await resumeEarlier(page, stack);
 			const box = page.getByRole('combobox', { name: 'Message' });
 			await expect(box).toBeVisible();
-			const last = page.getByRole('paragraph').filter({ hasText: 'Wrote and verified hello.txt.' });
+			const last = page.getByRole('paragraph').filter({ hasText: final });
 			await expect(last).toBeVisible();
+			const scroller = page.locator('[data-transcript]');
+			expect(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(
+				200
+			);
 			await page.evaluate(() => (window as unknown as { openKeyboard: () => void }).openKeyboard());
 			await expect(page.locator('html')).toHaveAttribute('data-keyboard', '');
 			await expect
@@ -3103,8 +3120,15 @@ test.describe('the keyboard on a phone', () => {
 				})
 				.toBeLessThanOrEqual(500);
 			await expect(last).toBeInViewport();
-			const lastBox = await last.boundingBox();
-			expect((lastBox?.y ?? 9999) + (lastBox?.height ?? 0)).toBeLessThanOrEqual(500);
+			await expect
+				.poll(async () => {
+					const b = await last.boundingBox();
+					return (b?.y ?? 9999) + (b?.height ?? 0);
+				})
+				.toBeLessThanOrEqual(500);
+			await expect
+				.poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+				.toBeLessThanOrEqual(1);
 		} finally {
 			await stack.stop();
 		}
