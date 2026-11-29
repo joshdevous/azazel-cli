@@ -123,7 +123,7 @@
 							<StateDot state={s.state} />
 							<span class="sr-only">{STATE_LABEL[s.state] ?? s.state}</span>
 							{#if folder}
-								<span class="grid min-w-0 flex-1 gap-0.5 leading-4">
+								<span class="grid min-w-0 flex-1 gap-0.5">
 									<span class="truncate" data-row-text>{titleOf(s)}</span>
 									<span class="truncate text-xs font-normal text-muted-foreground"
 										>{basename(s.cwd)}</span

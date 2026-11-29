@@ -213,9 +213,13 @@
 @media (max-width: 767px) and (pointer: coarse) {
 	:root {
 		--text-2xs: 0.75rem;
+		--text-2xs--line-height: 1.125rem;
 		--text-xs: 0.8125rem;
+		--text-xs--line-height: 1.125rem;
 		--text-sm: 0.9375rem;
+		--text-sm--line-height: 1.375rem;
 		--text-base: 1rem;
+		--text-base--line-height: 1.5rem;
 	}
 }
 

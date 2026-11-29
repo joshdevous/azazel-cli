@@ -86,14 +86,25 @@ const TALL: View[] = [
 	{ name: '1024x1360', width: 1024, height: 1360, scale: 1 }
 ];
 
-/** Declares a test of `view`: a zoomed one gets a browser that draws every CSS pixel `scale` times. */
+/**
+ * Declares a test of `view`: a zoomed one gets a browser that draws every CSS pixel `scale` times,
+ * and the phone one a touch screen, so that its pointer is coarse and the phone type sizes apply
+ * (they need a width under 768px and a coarse pointer).
+ */
 function at(view: View, title: string, body: Parameters<typeof test>[2]) {
-	if (view.scale === 1) return test(title, body);
+	const phone = view.width === 390;
+	if (view.scale === 1 && !phone) return test(title, body);
 	test.describe(() => {
 		test.use({
 			viewport: { width: view.width, height: view.height },
-			deviceScaleFactor: view.scale
+			deviceScaleFactor: view.scale,
+			hasTouch: phone
 		});
+		// On a touch screen a bare Enter adds a line; these tests send with it, as a keyboard does.
+		if (phone)
+			test.beforeEach(async ({ page }) => {
+				await page.addInitScript(() => localStorage.setItem('azazel-enter', 'send'));
+			});
 		test(title, body);
 	});
 }
@@ -674,6 +685,11 @@ function audit(scope: string): Measured {
 async function settle(page: Page) {
 	await page.evaluate(async () => {
 		const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+		// A face is fetched when text uses it; a screen with no code on it (a coarse pointer hides the
+		// key hints) would leave Geist Mono unrequested, and the font check below would call it missing.
+		await Promise.all(
+			['Geist Variable', 'Geist Mono Variable'].map((f) => document.fonts.load(`14px "${f}"`))
+		);
 		await document.fonts.ready;
 		for (let quiet = 0; quiet < 3;) {
 			await frame();
@@ -2178,15 +2194,19 @@ for (const view of [...VIEWS, ...TALL])
 					await expect(panel).toHaveAttribute('data-status', 'you');
 					await expect(panel.getByRole('status')).toHaveText('Holding');
 					await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address);
-					await expect(
-						panel
-							.getByRole('application')
-							.getByRole('textbox', { name: "Type into the agent's page" })
-					).toBeFocused();
+					// A touch screen would cover half the picture with its keyboard: there the field
+					// takes it at the first tap on the picture, and the note says so.
+					const keys = panel
+						.getByRole('application')
+						.getByRole('textbox', { name: "Type into the agent's page" });
+					if (view.width === 390) {
+						await expect(panel.locator('[data-browser-hint]')).toContainText('Tap the picture');
+						await expect(keys).not.toBeFocused();
+					} else await expect(keys).toBeFocused();
 					// The address row and the note took room from the picture: the page is laid out anew.
 					const holding = await capture('holding', true);
 					expect(holding.buttons.map((b) => b.name)).toEqual(['Hand back', 'Sign in']);
-					expect(holding.focused, 'the keyboard is on the picture').toBe(true);
+					expect(holding.focused, 'the keyboard is on the picture').toBe(view.width !== 390);
 					expect(
 						Object.keys(holding.parts),
 						'the header, the address, the picture, the note'
