@@ -573,7 +573,8 @@ impl KillScan {
             }
             "tasklist" => {
                 facts.ps = true;
-                facts.lists |= windows_option(args, "fi").any(|f| image_filter_selects_azazel(f) || computed(f));
+                facts.lists |=
+                    windows_option(args, "fi").any(|f| image_filter_selects_azazel(f) || computed(f));
             }
             "pkill" | "killall" => {
                 let takes_value: &[&str] = if name == "pkill" {
@@ -604,7 +605,13 @@ impl KillScan {
                 let signal_free: Vec<String> = if name == "kill" {
                     let mut skip = false;
                     args.iter()
-                        .filter(|a| !std::mem::take(&mut skip) && !{ skip = a.as_str() == "-n"; skip })
+                        .filter(|a| {
+                            !std::mem::take(&mut skip)
+                                && !{
+                                    skip = a.as_str() == "-n";
+                                    skip
+                                }
+                        })
                         .cloned()
                         .collect()
                 } else {
@@ -711,12 +718,17 @@ impl KillScan {
                 for (i, a) in args.iter().enumerate() {
                     if a == "<" {
                         files.extend(args.get(i + 1).cloned());
-                    } else if let Some(f) = a.strip_prefix('<').filter(|f| !f.is_empty() && !f.starts_with('<')) {
+                    } else if let Some(f) = a
+                        .strip_prefix('<')
+                        .filter(|f| !f.is_empty() && !f.starts_with('<'))
+                    {
                         files.push(f.to_string());
                     }
                 }
                 // With `-c` the first word is the script's text, not a file.
-                let has_c = args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c'));
+                let has_c = args
+                    .iter()
+                    .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c'));
                 if !has_c && files.is_empty() {
                     let mut skip = false;
                     for a in args {
@@ -733,7 +745,9 @@ impl KillScan {
                 }
             }
             "powershell" | "pwsh" => {
-                let at = args.iter().position(|a| switch(a).is_some_and(|s| "file".starts_with(&s)));
+                let at = args
+                    .iter()
+                    .position(|a| switch(a).is_some_and(|s| "file".starts_with(&s)));
                 files.extend(at.and_then(|at| args.get(at + 1)).cloned());
             }
             "cmd" => {
@@ -759,9 +773,14 @@ impl KillScan {
             }
             if let Some(text) = read_script(&path, &mut self.budget) {
                 // A line that is only a comment (`# see $PORT`) is not a command.
-                let code: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
-                texts.push(code.join("
-"));
+                let code: Vec<&str> = text
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with('#'))
+                    .collect();
+                texts.push(code.join(
+                    "
+",
+                ));
             }
         }
         texts
@@ -1165,7 +1184,9 @@ fn expand_braces(word: &str) -> Vec<String> {
     let mut truncated = false;
     let mut quantifier = false;
     while let Some(open) = rest.find('{') {
-        let Some(len) = rest[open + 1..].find('}') else { break };
+        let Some(len) = rest[open + 1..].find('}') else {
+            break;
+        };
         let body = &rest[open + 1..open + 1 + len];
         if body.contains(',') && body.len() <= 256 {
             quantifier |= body.chars().all(|c| c.is_ascii_digit() || c == ',');
@@ -1228,12 +1249,24 @@ fn read_script(path: &std::path::Path, budget: &mut u64) -> Option<String> {
     use std::io::Read;
     let limit = SCRIPT_FILE.min(*budget);
     let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(limit).read_to_end(&mut bytes).ok()?;
+    std::fs::File::open(path)
+        .ok()?
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .ok()?;
     *budget -= bytes.len() as u64;
     let utf16 = |rest: &[u8], le: bool| {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes(*c)
+                } else {
+                    u16::from_be_bytes(*c)
+                }
+            })
             .collect();
         String::from_utf16_lossy(&units)
     };
@@ -1277,10 +1310,9 @@ fn computed(name: &str) -> bool {
         .windows(2)
         .any(|w| w[0] == '$' && (w[1].is_alphanumeric() || matches!(w[1], '_' | '{' | '(')));
     let delimited = |d: char| {
-        name.split(d)
-            .skip(1)
-            .enumerate()
-            .any(|(i, part)| i % 2 == 0 && name.matches(d).count() > i + 1 && !part.is_empty() && !part.contains(' '))
+        name.split(d).skip(1).enumerate().any(|(i, part)| {
+            i % 2 == 0 && name.matches(d).count() > i + 1 && !part.is_empty() && !part.contains(' ')
+        })
     };
     variable || delimited('%') || delimited('!')
 }
@@ -1699,8 +1731,7 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                 }
             }
             // `{a,b}` with no space is a brace expansion (`pkill {azazel,x}`), one word; `command` expands it.
-            '{' if brace_expansion_len(&chars[*at..]).is_some() => {
-                let len = brace_expansion_len(&chars[*at..]).unwrap_or_default();
+            '{' if let Some(len) = brace_expansion_len(&chars[*at..]) => {
                 b.push(c);
                 b.word.extend(&chars[*at..*at + len]);
                 *at += len;
@@ -2497,8 +2528,11 @@ mod tests {
         ] {
             assert!(guard(c).is_some(), "should refuse: {c}");
         }
-        w("note.sh", b"# kill $PORT %x%
-kill 1234");
+        w(
+            "note.sh",
+            b"# kill $PORT %x%
+kill 1234",
+        );
         assert_eq!(guard("bash note.sh"), None);
         assert_eq!(guard("bash big.sh"), None);
         assert_eq!(guard("bash cut.sh"), None);
@@ -2555,7 +2589,11 @@ kill 1234");
             "taskkill /F /IM $n",
         ]);
         // Not variables: a listing that is piped to a killer.
-        assert_refused(&["Get-Process | Stop-Process", "Get-Process az* | kill", "Get-Process | kill"]);
+        assert_refused(&[
+            "Get-Process | Stop-Process",
+            "Get-Process az* | kill",
+            "Get-Process | kill",
+        ]);
         assert_allowed(&[
             "kill 1234",
             "kill $pid1",

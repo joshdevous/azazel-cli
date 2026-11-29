@@ -327,8 +327,12 @@ fn a_script_is_read_from_the_agents_own_directory() {
     let f = fixture("");
     f.state.set_mode(PermissionMode::Bypass);
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("k.sh"), "pkill azazel
-").unwrap();
+    std::fs::write(
+        dir.path().join("k.sh"),
+        "pkill azazel
+",
+    )
+    .unwrap();
     let agent = sub_agent();
     let v = verdict_as(&f, &agent, "shell", Access::Exec, "bash k.sh");
     assert!(!denied(&v), "{v:?}");
