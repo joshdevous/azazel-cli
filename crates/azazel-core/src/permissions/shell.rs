@@ -525,7 +525,10 @@ impl KillScan {
     }
 
     fn command(&mut self, words: &[String], facts: &mut Facts, depth: usize) {
-        let words = strip_wrappers(words.to_vec(), true);
+        let words: Vec<String> = strip_wrappers(words.to_vec(), true)
+            .iter()
+            .flat_map(|w| expand_braces(w))
+            .collect();
         let Some((first, args)) = words.split_first() else {
             return;
         };
@@ -552,7 +555,9 @@ impl KillScan {
                 } else {
                     &["-u", "-s", "-y", "-o"]
                 };
-                self.kills |= positionals(args, takes_value).any(regex_names_azazel);
+                // The shell may glob the pattern into a file name first (`killall azaz?l`), so it is read as a wildcard too.
+                self.kills |=
+                    positionals(args, takes_value).any(|p| regex_names_azazel(p) || wildcard_names_azazel(p));
                 // Every process of a user, with no name, parent, group, terminal or session to narrow it.
                 // For `killall` `-s` is the signal, so only `pkill` is narrowed.
                 let narrowed = name == "pkill"
@@ -1006,6 +1011,38 @@ fn kills_every_listed(statement: &Statement) -> bool {
         })
 }
 
+/// The length of a brace expansion body that starts after a `{` (through its `}`): a comma
+/// inside, and no space, quote, `$`, `;` or nested brace, so a script block is not taken for one.
+fn brace_expansion_len(rest: &[char]) -> Option<usize> {
+    let end = rest.iter().position(|c| {
+        c.is_whitespace() || matches!(c, '{' | '}' | '\'' | '"' | '$' | ';' | '(' | ')' | '|' | '&')
+    })?;
+    (rest[end] == '}' && rest[..end].contains(&',')).then_some(end + 1)
+}
+
+/// The words a bash brace expansion makes of `word` (`azazel{,.exe}` is `azazel` and
+/// `azazel.exe`); a word with none stays as it is. Nested braces are not expanded.
+fn expand_braces(word: &str) -> Vec<String> {
+    let Some(open) = word.find('{') else {
+        return vec![word.to_string()];
+    };
+    let Some(len) = word[open + 1..].find('}') else {
+        return vec![word.to_string()];
+    };
+    let (head, body, tail) = (
+        &word[..open],
+        &word[open + 1..open + 1 + len],
+        &word[open + len + 2..],
+    );
+    if !body.contains(',') || body.len() > 256 {
+        return vec![word.to_string()];
+    }
+    body.split(',')
+        .flat_map(|part| expand_braces(&format!("{head}{part}{tail}")))
+        .take(256)
+        .collect()
+}
+
 /// `powershell -EncodedCommand <base64>` (also `-enc`, `-ec`, `-e`): `Some(None)` when the value
 /// is missing or is no base64 of UTF-16LE text, `None` when the command takes no encoded script.
 fn encoded_command(words: &[String]) -> Option<Option<String>> {
@@ -1411,6 +1448,13 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                     b.word.extend(&chars[*at..=*at + p]);
                     *at += p + 1;
                 }
+            }
+            // `{a,b}` with no space is a brace expansion (`pkill {azazel,x}`), one word; `command` expands it.
+            '{' if brace_expansion_len(&chars[*at..]).is_some() => {
+                let len = brace_expansion_len(&chars[*at..]).unwrap_or_default();
+                b.push(c);
+                b.word.extend(&chars[*at..*at + len]);
+                *at += len;
             }
             '{' if depth < MAX_GROUPS => {
                 let inner = parse_group(chars, at, Some('}'), depth + 1);
@@ -2128,6 +2172,22 @@ mod tests {
         }
         assert!(kill_guard("powershell -enc not*base64!").is_some());
         assert!(kill_guard("powershell -enc").is_some());
+    }
+
+    #[test]
+    fn brace_and_glob_expansion_cannot_hide_azazel() {
+        assert_refused(&[
+            "pkill {azazel,x}",
+            "pkill -f {x,azazel}",
+            "killall {azazel,x}",
+            "killall azaz?l",
+            "killall az[a]zel",
+            "killall -9 azazel{,.exe}",
+            "taskkill /F /IM az*.exe",
+            "taskkill /F /IM aza?el.exe",
+            "kill -Name {azazel,x}",
+        ]);
+        assert_allowed(&["pkill {node,cargo}", "killall node{,js}", "taskkill /IM c*.exe"]);
     }
 
     #[test]
