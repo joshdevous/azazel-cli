@@ -771,7 +771,9 @@ async function reach(target: Locator, what: string): Promise<Reached> {
 		};
 	};
 	const before = await target.evaluate(place);
-	await target.scrollIntoViewIfNeeded();
+	// Centred, not flush with the edge: a scroll position snaps to a device pixel, so a box brought
+	// to the very edge of its scroller can end a fraction of a pixel under it.
+	await target.evaluate((el) => el.scrollIntoView({ block: 'center' }));
 	const { hidden, ...now } = await target.evaluate(place);
 	const seen = { hiddenBefore: before.hidden, ...now };
 	const said = `${what}: ${JSON.stringify(seen)}`;
