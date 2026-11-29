@@ -392,6 +392,17 @@ export function lastSeen(a: Pick<AttachedRemote, 'cursor' | 'epoch' | 'last_at'>
 	return a.cursor ? a.cursor - 1 : null;
 }
 
+/** A running command shows its last lines: `tool_end` replaces them, and a long run would grow without end. */
+const LIVE_LINES = 2000;
+function lastLines(text: string): string {
+	let at = text.length;
+	for (let n = 0; n < LIVE_LINES; n++) {
+		at = at > 0 ? text.lastIndexOf('\n', at - 1) : -1;
+		if (at < 0) return text;
+	}
+	return text.slice(at + 1);
+}
+
 /** Applies one frame. Unknown frame types change nothing. */
 export function reduce(m: Model, frame: AnyFrame): Model {
 	const at = typeof frame.at === 'number' ? frame.at : null;
@@ -435,7 +446,9 @@ export function reduce(m: Model, frame: AnyFrame): Model {
 			return upsertTool(base, agent, f.call_id as string, '', (t) => ({
 				...t,
 				status: t.status === 'pending' ? 'running' : t.status,
-				live: f.replace || !t.live ? (f.text as string) : `${t.live}\n${f.text as string}`
+				live: lastLines(
+					f.replace || !t.live ? (f.text as string) : `${t.live}\n${f.text as string}`
+				)
 			}));
 		case 'tool_end': {
 			const o = toolOutput(f.output);

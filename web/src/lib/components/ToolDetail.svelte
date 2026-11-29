@@ -6,6 +6,8 @@
 	import { diffStats, prettyInput, previewDiff, toolKind, toolLabel } from '$lib/tools';
 	import { highlightCode, loadLanguage } from '$lib/markdown';
 	import { duration } from '$lib/format';
+	import { clip } from '$lib/clip';
+	import { Button } from '$lib/components/ui/button';
 	import DiffView from './DiffView.svelte';
 	import * as CodeBlock from '$lib/components/ui/code-block';
 	import { Badge } from '$lib/components/ui/badge';
@@ -18,6 +20,11 @@
 	const diff = $derived(tool.diff ?? previewDiff(tool.name, tool.input));
 	const stats = $derived(diffStats(diff));
 	const body = $derived(tool.output || tool.live);
+	// A long output shows its start and its end; the rest is a click away. Clipped before anything is
+	// drawn, so the page never makes a DOM for tens of thousands of lines.
+	let showAll = $state(false);
+	const clipped = $derived(clip(body));
+	const hidden = $derived(clipped.hiddenChars > 0 && !showAll);
 	const failed = $derived(tool.status === 'error');
 	const running = $derived(tool.status === 'running' || tool.status === 'pending');
 	const command = $derived(
@@ -109,12 +116,27 @@
 	{#if body}
 		<div class="group/out relative border-t" data-tool-output>
 			<CodeBlock.Content
-				code={body}
+				code={hidden ? undefined : body}
 				class="{TALL} pt-2.5! focus-visible:inset-ring-2 focus-visible:inset-ring-ring/50 {failed
 					? 'text-destructive-text'
 					: 'text-muted-foreground'}"
 				aria-label={failed ? 'Error' : tool.output ? 'Output' : 'Output so far'}
-			/>
+				data-clipped={hidden || undefined}
+			>
+				{#if hidden}
+					<span>{clipped.head}</span>
+					<Button
+						variant="outline"
+						size="xs"
+						class="my-1.5 justify-self-start font-sans"
+						onclick={() => (showAll = true)}
+						>{clipped.hiddenLines > 0
+							? `Show ${clipped.hiddenLines.toLocaleString('en-US')} more lines`
+							: `Show ${clipped.hiddenChars.toLocaleString('en-US')} more characters`}</Button
+					>
+					<span>{clipped.tail}</span>
+				{/if}
+			</CodeBlock.Content>
 			<CodeBlock.CopyButton value={body} aria-label="Copy the output" class={floating} />
 		</div>
 	{:else if running}

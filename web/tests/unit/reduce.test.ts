@@ -496,4 +496,28 @@ describe('resuming from the last frame seen', () => {
 		expect(m.turn).toBe(1);
 		expect(lastSeen({ cursor: 0 })).toBeNull();
 	});
+	it('keeps only the last 2,000 lines of a command that is still running', () => {
+		const start = {
+			type: 'tool_start',
+			agent: 'lead',
+			call_id: 'c1',
+			name: 'shell',
+			input: {}
+		} as AnyFrame;
+		const update = (text: string, replace = false) =>
+			({
+				type: 'tool_update',
+				agent: 'lead',
+				call_id: 'c1',
+				name: 'shell',
+				text,
+				replace
+			}) as AnyFrame;
+		let m = [start, update('line 1')].reduce(reduce, emptyModel());
+		for (let i = 2; i <= 2500; i++) m = reduce(m, update(`line ${i}`));
+		const live = (m.items.find((i) => i.kind === 'tool') as ToolItem).live.split('\n');
+		expect(live).toHaveLength(2000);
+		expect(live[0]).toBe('line 501');
+		expect(live.at(-1)).toBe('line 2500');
+	});
 });
