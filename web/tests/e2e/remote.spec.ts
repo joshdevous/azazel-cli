@@ -836,7 +836,7 @@ test('the page says when it cannot reach the computer, and Reconnect brings it b
 	await expect(page.locator('[data-request="approval"]')).toBeVisible();
 });
 
-test('a read of 20,000 lines shows its start and end, a click shows the rest, and Copy takes it all', async ({
+test('a read that returns 256 KB of a 20,000-line file shows its start and end, a click shows the rest, and Copy takes it all', async ({
 	browser
 }) => {
 	const stack = new Stack();

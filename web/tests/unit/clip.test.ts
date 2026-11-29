@@ -41,4 +41,30 @@ describe('clipping tool output for display', () => {
 		expect(c.tail.endsWith('b')).toBe(true);
 		expect(c.hiddenChars).toBeGreaterThan(0);
 	});
+
+	it('leaves 321 lines clipped, with one line hidden', () => {
+		const c = clip(lines(321));
+		expect(c.hiddenLines).toBe(1);
+		expect(c.head.split('\n')).toHaveLength(80);
+		expect(c.tail.split('\n')).toHaveLength(240);
+	});
+
+	it('does not cut a surrogate pair in two', () => {
+		const text = '\u{1F600}'.repeat(1000);
+		const c = clip(text, { maxChars: 1001 });
+		for (const part of [c.head, c.tail]) expect(part).toMatch(/^(?:.)*$/u);
+		expect(c.hiddenChars).toBe(text.length - c.head.length - c.tail.length);
+	});
+
+	it('counts the line a character cut leaves whole after a line break as hidden', () => {
+		const text = `${'a'.repeat(249)}\n${'b'.repeat(4)}\n${'c'.repeat(5000)}`;
+		const c = clip(text, { maxChars: 1000 });
+		expect(c.head.endsWith('\n')).toBe(true);
+		expect(c.hiddenLines).toBe(1);
+	});
+
+	it('counts no hidden line for a text that ends in a line break and is only cut by characters', () => {
+		const text = `${'x'.repeat(5000)}\n`;
+		expect(clip(text, { maxChars: 1000 }).hiddenLines).toBe(0);
+	});
 });

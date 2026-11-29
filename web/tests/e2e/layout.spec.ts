@@ -2945,8 +2945,8 @@ test.describe('a long transcript', () => {
 			await page.locator('[data-transcript]').evaluate((el) => (el.scrollTop = 0));
 			expect(await visibility(0)).toBe('auto');
 			for (const i of [count - 1, count - 2]) expect(await visibility(i)).toBe('visible');
-			await expect(turns.nth(count - 1)).toHaveAttribute('data-settled', 'false');
-			await expect(turns.nth(0)).toHaveAttribute('data-settled', 'true');
+			await expect(turns.nth(count - 1)).toHaveAttribute('data-skippable', 'false');
+			await expect(turns.nth(0)).toHaveAttribute('data-skippable', 'true');
 			// A turn that was scrolled to has boxes, and each one is as tall as it is.
 			await turns.nth(3).scrollIntoViewIfNeeded();
 			const box = await turns.nth(3).boundingBox();
@@ -3079,7 +3079,7 @@ for (const theme of THEMES)
 					).toBeVisible();
 					await loadEarlierTwice(page);
 					await expect(page.locator('[data-transcript]')).toHaveAttribute('data-cv', 'true');
-					const turn = page.locator('[data-turn][data-settled=true]').nth(2);
+					const turn = page.locator('[data-turn][data-skippable=true]').nth(2);
 					await turn.scrollIntoViewIfNeeded();
 					await expect(turn.locator('[data-steps]')).toBeVisible();
 					await turn.evaluate((el) => el.setAttribute('data-audit', ''));

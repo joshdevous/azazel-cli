@@ -131,7 +131,7 @@
 						class="my-1.5 justify-self-start font-sans"
 						onclick={() => (showAll = true)}
 						>{clipped.hiddenLines > 0
-							? `Show ${clipped.hiddenLines.toLocaleString('en-US')} more lines`
+							? `Show ${clipped.hiddenLines.toLocaleString('en-US')} more ${clipped.hiddenLines === 1 ? 'line' : 'lines'}`
 							: `Show ${clipped.hiddenChars.toLocaleString('en-US')} more characters`}</Button
 					>
 					<span>{clipped.tail}</span>

@@ -280,7 +280,7 @@
 					class="flex flex-col gap-4"
 					use:keepPlace
 					data-turn
-					data-settled={settledAt(turn, ti)}
+					data-skippable={settledAt(turn, ti)}
 					style:contain-intrinsic-size="auto {estimateTurnHeight(turn, perLine)}px"
 				>
 					{#each turn.parts as item, j (item.id)}
