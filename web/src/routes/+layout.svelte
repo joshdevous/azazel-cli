@@ -10,6 +10,7 @@
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
 	import { viewport } from '$lib/media.svelte';
+	import { watchKeyboard } from '$lib/keyboard.svelte';
 	import { toasts } from '$lib/toasts.svelte';
 	import { aboveToasts, toastArea } from '$lib/toast-area.svelte';
 	import { newChat } from '$lib/newchat.svelte';
@@ -36,12 +37,16 @@
 		app.applyTheme();
 		ui.init();
 		viewport.init();
+		const stopKeyboard = watchKeyboard();
 		void app.init();
 		const onHash = () => {
 			if (location.hash.startsWith('#pair=')) void app.init();
 		};
 		addEventListener('hashchange', onHash);
-		return () => removeEventListener('hashchange', onHash);
+		return () => {
+			removeEventListener('hashchange', onHash);
+			stopKeyboard();
+		};
 	});
 
 	function onkeydown(e: KeyboardEvent) {
@@ -82,10 +87,10 @@
 	<Sidebar.Provider
 		open={!ui.collapsed}
 		onOpenChange={(open) => ui.setCollapsed(!open)}
-		class="h-dvh min-h-0"
+		class="h-[calc(100dvh-var(--keyboard-inset,0px))] min-h-0"
 	>
 		<AppSidebar />
-		<Sidebar.Inset class="h-dvh min-w-0 overflow-hidden">
+		<Sidebar.Inset class="h-[calc(100dvh-var(--keyboard-inset,0px))] min-w-0 overflow-hidden">
 			{#if app.fullAccess}
 				<div
 					class="flex shrink-0 items-center justify-center gap-2 border-b bg-destructive/10 px-4 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] text-center text-xs font-medium"

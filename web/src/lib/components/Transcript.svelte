@@ -23,7 +23,8 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Terminal from '@lucide/svelte/icons/terminal';
 	import { tokens } from '$lib/format';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
+	import { keyboard } from '$lib/keyboard.svelte';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
 
@@ -116,6 +117,12 @@
 		if (sig === last) return;
 		last = sig;
 		if (pinned) void toBottom();
+	});
+
+	// The soft keyboard shrinks the shell, and with it this box: a reader at the bottom stays there.
+	$effect(() => {
+		void keyboard.inset;
+		if (untrack(() => pinned)) void toBottom();
 	});
 
 	// A screen reader gets finished replies, not every delta.
