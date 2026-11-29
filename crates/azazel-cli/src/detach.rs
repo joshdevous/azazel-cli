@@ -231,8 +231,10 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
         // A server that was given its account in the environment must not pass it on. winsafe's
         // `CreateProcess` frees its copy of an environment list before it makes the call (0.0.29),
         // so a list cannot be trusted; std's `Command` removes the variables instead.
-        // shortcut: this one starts the session with every inheritable handle of the server;
-        // upgrade when a caller reads the server's output through a pipe and waits for it to end
+        // shortcut: this one starts the session with every inheritable handle of the server (its
+        // sockets are not among them: mio makes the listener with WSA_FLAG_NO_HANDLE_INHERIT and an
+        // accepted socket takes that over); upgrade when a caller reads the server's output through
+        // a pipe and waits for it to end
         if clean_env(std::env::vars_os()).is_some() {
             use std::os::windows::process::CommandExt;
             let make = |flags: CREATE| {

@@ -63,6 +63,22 @@ mod tests {
     }
 
     #[test]
+    fn only_the_files_the_build_names_by_content_may_be_kept_for_a_year() {
+        // The embedded test build has no `_app/immutable/` file, so the rule is tried on a made one.
+        let asset = |path| Asset {
+            path,
+            mime: "text/javascript",
+            gz: &[],
+            etag: "\"x\"",
+        };
+        assert_eq!(
+            cache_control(&asset("_app/immutable/chunks/a.js")),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(cache_control(&asset("_app/version.json")), "no-cache");
+    }
+
+    #[test]
     fn an_asset_inflates_to_what_was_embedded() {
         let index = find("/").unwrap();
         let text = String::from_utf8(inflate(index)).unwrap();
