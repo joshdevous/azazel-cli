@@ -344,8 +344,9 @@ impl Rules {
         let name = self.name(&dir);
         if !allowed {
             return Err(StartError::Refused(format!(
-                "{name} is not open to browsers: add it, or a folder above it, to `[remote] folders` on \
-                 the computer that runs azazel remote"
+                "{name} is not open to browsers: add it, or a folder above it, to `{}` on \
+                 the computer that runs the server",
+                self.setting()
             )));
         }
         if trusted {
