@@ -286,6 +286,10 @@ const AZAZEL_NAMES: [&str; 2] = ["azazel", "azazel.exe"];
 /// Whether the image or process name `pattern` (with wildcards) can be azazel.
 fn wildcard_names_azazel(pattern: &str) -> bool {
     let pattern = pattern.trim_matches(['\'', '"']);
+    if !pattern.contains(['*', '?', '[', '{']) {
+        // No wildcard: no glob to compile.
+        return AZAZEL_NAMES.iter().any(|name| name.eq_ignore_ascii_case(pattern));
+    }
     globset::GlobBuilder::new(pattern)
         .case_insensitive(true)
         .build()
@@ -605,10 +609,18 @@ impl KillScan {
 
     /// Whether the statement reads a variable that an earlier listing by azazel's name filled.
     fn reads_tainted(&self, facts: &Facts) -> bool {
-        self.tainted.iter().any(|name| {
-            Regex::new(&format!(r"(?i)\$\{{?{}\b", regex::escape(name)))
-                .is_ok_and(|re| facts.words.iter().any(|w| re.is_match(w)))
-        })
+        // `$p`, `${p}` and `$p.Id`: the name after a `$`, ending at a character a name cannot hold.
+        let reads = |word: &str, name: &str| {
+            word.match_indices('$').any(|(at, _)| {
+                let rest = word[at + 1..].trim_start_matches('{');
+                rest.get(..name.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(name))
+                    && !rest[name.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
+            })
+        };
+        self.tainted
+            .iter()
+            .any(|name| facts.words.iter().any(|word| reads(word, name)))
     }
 }
 
