@@ -549,10 +549,13 @@ impl KillScan {
             }
             "get-process" | "gps" | "ps" => {
                 facts.ps = true;
-                if name != "ps" {
-                    let named = args.iter().filter(|a| !a.starts_with('-')).map(String::as_str);
-                    facts.lists |= named.chain(powershell_names(args)).any(wildcard_names_azazel);
-                }
+                // `Get-Process cargo,azazel`, `ps azazel` (the PowerShell alias), `ps -C azazel`.
+                let named = args
+                    .iter()
+                    .filter(|a| !a.starts_with('-'))
+                    .flat_map(|a| a.split(','))
+                    .filter(|a| !a.is_empty());
+                facts.lists |= named.chain(powershell_names(args)).any(wildcard_names_azazel);
             }
             "get-ciminstance" | "get-wmiobject" | "gcim" | "gwmi" => {
                 facts.ps = true;
@@ -1890,6 +1893,23 @@ mod tests {
             "tasklist | grep -i azazel | awk '{print $2}' | xargs -I{} taskkill //F //PID {}",
         ]);
         assert_allowed(&["pgrep node | xargs -I{} kill -9 {}", "echo {} | wc -l"]);
+    }
+
+    #[test]
+    fn listings_named_by_a_word_or_an_option_are_filters() {
+        assert_refused(&[
+            "ps azazel | Stop-Process -Force",
+            "ps azazel | kill",
+            "Get-Process cargo,azazel | Stop-Process",
+            "gps azazel,rustc | kill",
+            "ps -C azazel -o pid= | xargs kill",
+            "kill $(ps -C azazel -o pid=)",
+        ]);
+        assert_allowed(&[
+            "ps node | Stop-Process",
+            "Get-Process cargo,rustc | Stop-Process",
+            "ps -C node -o pid= | xargs kill",
+        ]);
     }
 
     fn risk(command: &str) -> Option<&'static str> {
