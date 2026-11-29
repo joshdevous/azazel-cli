@@ -1081,7 +1081,7 @@ test('the Code tab lists what the session changed with its diff, and opens a fil
 	const row = code.getByRole('button', { name: /hello\.txt/ });
 	await expect(row).toBeVisible();
 	await row.click();
-	await expect(code.locator('[data-diff]')).toContainText('hello from azazel');
+	await expect(code.locator('[data-code-diff]')).toContainText('hello from azazel');
 	await code.getByRole('button', { name: 'Open the file' }).click();
 	await expect(code.locator('[data-viewer] .cm-content')).toContainText('hello from azazel');
 	await code.getByRole('button', { name: 'Back to the list' }).click();

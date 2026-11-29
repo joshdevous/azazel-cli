@@ -3261,7 +3261,7 @@ for (const view of VIEWS)
 					'diff',
 					async () => {
 						await code.getByRole('button', { name: /hello\.txt/ }).click();
-						await expect(code.locator('[data-diff]')).toContainText('hello from azazel');
+						await expect(code.locator('[data-code-diff]')).toContainText('hello from azazel');
 					}
 				],
 				[
