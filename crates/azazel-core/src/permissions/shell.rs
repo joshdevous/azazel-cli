@@ -904,43 +904,84 @@ fn foreach_ends_everything(statement: &Statement) -> bool {
             .all(|s| s.iter().all(|stage| ends_given_processes(&stage_words(stage))))
 }
 
-/// `kill -9 $(ps -eo pid=)`: a killer handed the ids of every process.
-fn kills_every_listed(statement: &Statement) -> bool {
-    // `ps` with options only, or the BSD `aux` forms: no PID, command name or user to narrow it.
-    let every_ps = |words: &[String]| match words.split_first() {
-        Some((first, args)) if program(first) == "ps" => {
-            let mut every = true;
-            let mut value = false;
-            for a in args {
-                if std::mem::take(&mut value) {
-                    continue;
-                }
-                if a.starts_with('-') {
-                    // `-o pid=` and `-eo pid=` take the format as a value.
-                    value = a.ends_with('o');
-                    every &= !(a.starts_with("-p")
-                        || a.starts_with("-C")
-                        || a.starts_with("--")
-                        || a == "-s"
-                        || a == "-g");
-                } else {
-                    every &= a.chars().all(|c| "auxwfe".contains(c));
-                }
-            }
-            every
+/// `ps` with options only, or the BSD `aux` forms: no PID, command name or user to narrow it.
+fn ps_lists_every(words: &[String]) -> bool {
+    let Some((first, args)) = words.split_first() else {
+        return false;
+    };
+    if program(first) != "ps" {
+        return false;
+    }
+    let mut every = true;
+    let mut value = false;
+    for a in args {
+        if std::mem::take(&mut value) {
+            continue;
+        }
+        if a.starts_with('-') {
+            // `-o pid=` and `-eo pid=` take the format as a value.
+            value = a.ends_with('o');
+            every &= !(a.starts_with("-p")
+                || a.starts_with("-C")
+                || a.starts_with("--")
+                || a == "-s"
+                || a == "-g");
+        } else {
+            every &= a.chars().all(|c| "auxwfe".contains(c));
+        }
+    }
+    every
+}
+
+/// A stage that only reshapes the text of a listing and picks nothing: `cut`, `tr`, `sort`,
+/// `awk '{print $2}'` and `sed 's/ .*//'` (a pattern or an address would pick).
+fn reshapes_listing(words: &[String]) -> bool {
+    let Some((first, args)) = words.split_first() else {
+        return false;
+    };
+    let program_text = || args.iter().find(|a| !a.starts_with('-'));
+    match program(&first.to_ascii_lowercase()) {
+        "cut" | "tr" | "sort" => true,
+        "awk" => program_text().is_some_and(|a| a.trim_start().starts_with('{')),
+        "sed" => program_text().is_some_and(|a| a.starts_with('s')),
+        _ => false,
+    }
+}
+
+/// A listing of every process (`ps aux`) that only reshapes (`awk '{print $2}'`, `cut`, `tr`) on
+/// its way to the end of the statement.
+fn lists_every_reshaped(statement: &[Stage]) -> bool {
+    match statement.split_first() {
+        Some((head, rest)) => {
+            ps_lists_every(&stage_words(head)) && rest.iter().all(|s| reshapes_listing(&stage_words(s)))
+        }
+        None => false,
+    }
+}
+
+/// `ps -eo pid= | xargs kill -9`, `ps aux | awk '{print $2}' | xargs kill`: the ids of every
+/// process piped into a killer.
+fn pipes_every_to_killer(statement: &Statement) -> bool {
+    match statement.split_last() {
+        Some((last, init)) if !init.is_empty() => {
+            ends_given_processes(&strip_wrappers(stage_words(last), true)) && lists_every_reshaped(init)
         }
         _ => false,
-    };
-    statement.iter().any(|stage| {
-        ends_given_processes(&stage_words(stage))
-            && stage.iter().any(|item| match item {
-                Item::Sub(sub) if sub.kind == SubKind::Expr => sub
-                    .statements
-                    .iter()
-                    .any(|s| matches!(s.as_slice(), [one] if every_ps(&stage_words(one)))),
-                _ => false,
-            })
-    })
+    }
+}
+
+/// `kill -9 $(ps -eo pid=)`, `kill -9 $(ps aux | awk '{print $2}')`: a killer handed the ids of every process.
+fn kills_every_listed(statement: &Statement) -> bool {
+    pipes_every_to_killer(statement)
+        || statement.iter().any(|stage| {
+            ends_given_processes(&stage_words(stage))
+                && stage.iter().any(|item| match item {
+                    Item::Sub(sub) if sub.kind == SubKind::Expr => {
+                        sub.statements.iter().any(|s| lists_every_reshaped(s))
+                    }
+                    _ => false,
+                })
+        })
 }
 
 /// The script of `cmd /c <script>`, `powershell -Command <script>` and `Invoke-Expression`.
@@ -2014,7 +2055,10 @@ mod tests {
             "switch($x){ 1 { Stop-Process -Name azazel } }",
             "foreach($p in Get-Process azazel){ $p.Kill() }",
         ]);
-        assert_allowed(&["foreach($p in Get-Process node){ $p.Kill() }", "if($true){ echo hi }"]);
+        assert_allowed(&[
+            "foreach($p in Get-Process node){ $p.Kill() }",
+            "if($true){ echo hi }",
+        ]);
     }
 
     #[test]
@@ -2170,6 +2214,16 @@ mod tests {
             "(Get-Process node) | Stop-Process",
             "foreach ($p in Get-Process node) { $p.Kill() }",
             "kill -9 $(ps -o pid= -p 1234)",
+            "lsof -ti:3000 | xargs kill -9",
+            "docker kill $(docker ps -q)",
+            "ps -p 1234 -o pid= | xargs kill",
+            "ps aux | awk '/node/ {print $2}' | xargs kill -9",
+        ]);
+        assert_refused(&[
+            "ps -eo pid= | xargs kill -9",
+            "kill -9 $(ps aux | awk '{print $2}')",
+            "ps aux | awk '{print $2}' | xargs -r kill -9",
+            "ps -e -o pid= | cut -d' ' -f1 | xargs kill",
         ]);
     }
 
@@ -2325,10 +2379,7 @@ mod tests {
             "try{ Stop-Process -Name azazel }catch{}",
             "if($x){ echo }else{Stop-Process -Name azazel}",
         ]);
-        assert_allowed(&[
-            "git show stash@{0}",
-            "find . -name '*.rs' -exec grep -l foo {} +",
-        ]);
+        assert_allowed(&["git show stash@{0}", "find . -name '*.rs' -exec grep -l foo {} +"]);
     }
 
     #[test]
