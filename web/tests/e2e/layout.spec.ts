@@ -1234,6 +1234,15 @@ for (const view of VIEWS)
 				await box.fill('');
 				// An error, in one line, and the button that closes it.
 				const closeToast = page.getByRole('button', { name: 'Close toast' });
+				// An error lives 10 s and a warning 5 s; the screenshots below can take longer than that on a
+				// loaded machine, and a toast that left by itself breaks the counts. Stretch those two timers
+				// (the page uses no others of that length) and close the toasts by hand, as the test does.
+				await page.evaluate(() => {
+					const real = window.setTimeout.bind(window);
+					(window as unknown as { realSetTimeout: typeof real }).realSetTimeout = real;
+					window.setTimeout = ((fn: TimerHandler, ms?: number, ...a: unknown[]) =>
+						real(fn, ms === 10_000 || ms === 5_000 ? 600_000 : ms, ...a)) as typeof window.setTimeout;
+				});
 				await box.fill('/export pdf');
 				await box.press('Enter');
 				await expect(toast).toHaveText(/Export as markdown, html or jsonl\./);
@@ -1258,6 +1267,10 @@ for (const view of VIEWS)
 				await toastsClear(page, 'toast-warning');
 				await closeToast.click();
 				await expect(toast).toHaveCount(0);
+				await page.evaluate(() => {
+					const w = window as unknown as { realSetTimeout: typeof window.setTimeout };
+					window.setTimeout = w.realSetTimeout;
+				});
 				await box.fill('');
 
 				// Search, a new chat, the resume picker.
