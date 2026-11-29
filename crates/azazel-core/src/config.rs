@@ -1119,7 +1119,7 @@ impl Default for Config {
 }
 
 /// Top-level tables; an `AZAZEL_<TABLE>__<KEY>` environment variable overrides a key in one of them.
-pub const TABLES: [&str; 45] = [
+pub const TABLES: [&str; 46] = [
     "roles",
     "providers",
     "models",
