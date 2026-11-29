@@ -1110,7 +1110,7 @@ test('the Code tab refuses a path outside the folder and shows no secret file', 
 			`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/ws/${encodeURIComponent(sid)}`
 		);
 		await new Promise((ok) => (ws.onopen = ok));
-		const ask = (n: number, path: string) =>
+		const send = (n: number, cmd: Record<string, unknown>) =>
 			new Promise<{ success: boolean; error?: string }>((done) => {
 				const on = (e: MessageEvent) => {
 					const f = JSON.parse(e.data);
@@ -1120,8 +1120,12 @@ test('the Code tab refuses a path outside the folder and shows no secret file', 
 					}
 				};
 				ws.addEventListener('message', on);
-				ws.send(JSON.stringify({ id: n, type: 'read_file', path }));
+				ws.send(JSON.stringify({ id: n, ...cmd }));
 			});
+		const ask = (n: number, path: string) => send(n, { type: 'read_file', path });
+		// A socket is a client of the session only once it has attached, as the page does.
+		const attached = await send(9000, { type: 'attach', replay: 'none' });
+		if (!attached.success) throw new Error(`attach failed: ${attached.error}`);
 		const out = [
 			await ask(9001, '../outside.txt'),
 			await ask(9002, '.env'),
