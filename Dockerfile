@@ -22,6 +22,8 @@ COPY web/ ./
 RUN bun run build
 
 FROM rust:${RUST_VERSION}-bookworm AS build
+# An ARG declared before the first FROM is visible to FROM lines only; declare it again to use it here.
+ARG RUST_VERSION
 # The image has this toolchain; naming it keeps rustup from fetching the rustfmt and clippy
 # components that rust-toolchain.toml lists.
 ENV RUSTUP_TOOLCHAIN=${RUST_VERSION}

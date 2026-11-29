@@ -159,8 +159,8 @@ jobs:
   # The container image of `azazel serve` (docs/hosted.md): built as the Dockerfile says, without
   # pushing, then started with a throwaway account that signs in over HTTP (tests/docker/smoke.sh).
   # It builds the page and the binary inside the image, so it waits for no other job. Layers go to
-  # the Actions cache, and the cargo and target directories of the build step (cache mounts, which
-  # layers do not hold) are saved by hand, keyed on the lockfiles.
+  # the Actions cache; the cargo cache mounts of the build step are not saved, so each run compiles
+  # the dependencies again. The compose files under deploy/ are checked for syntax with a throwaway .env.
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -168,23 +168,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v4
         id: buildx
-      - uses: actions/cache@v4
-        id: mounts
-        with:
-          path: cache-mounts
-          key: docker-mounts-${{ hashFiles('Cargo.lock', 'Dockerfile') }}
-          restore-keys: docker-mounts-
-      - uses: reproducible-containers/buildkit-cache-dance@v3
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          cache-dir: cache-mounts
-          skip-extraction: ${{ steps.mounts.outputs.cache-hit }}
-          cache-map: |
-            {
-              "cargo-registry": "/usr/local/cargo/registry",
-              "cargo-git": "/usr/local/cargo/git",
-              "cargo-target": "/src/target"
-            }
       - uses: docker/build-push-action@v7
         with:
           context: .
@@ -194,6 +177,15 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - run: tests/docker/smoke.sh azazel:ci
+      - name: Check the compose files
+        run: |
+          printf '%s
+' AZAZEL_ADMIN_USER=ci AZAZEL_ADMIN_PASSWORD=ci-password-123 AZAZEL_DOMAIN=azazel.example.com ACME_EMAIL=ci@example.com > .env
+          for d in deploy/caddy deploy/traefik deploy/nginx-proxy-manager; do
+            cp .env "$d/.env"
+            docker compose -f "$d/compose.yaml" config -q
+          done
+          docker compose -f compose.yaml config -q
 
   # The binary the end-to-end tests drive: a build with the scripted provider (`test-support`) and
   # `remote`, made beside the check job so the browser tests need not wait for all of it. It builds
