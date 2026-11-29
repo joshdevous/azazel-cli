@@ -7,7 +7,7 @@ GitHub are its section here.
 
 ### Added
 
-- A Docker image for `azazel serve` (`Dockerfile`, `compose.yaml`, `.env.example`): `docker compose up -d --build` runs the server with the account from your `.env`, its data in one volume; CI builds the image and signs in to it. See docs/hosted.md.
+- A Docker image for `azazel serve` (`Dockerfile`, `compose.yaml`, `.env.example`): `docker compose up -d --build` runs the server with the account from your `.env`, its data in one volume; CI builds the image and signs in to it. `deploy/` has ready setups behind a reverse proxy with HTTPS: Caddy, Traefik and Nginx Proxy Manager. See docs/hosted.md.
 
 ### Changed
 

@@ -65,7 +65,7 @@ proxy at `172.30.0.2`, HTTPS from Let's Encrypt, `AZAZEL_SERVE__PUBLIC_URL=https
 DNS at the machine, and run `docker compose up -d --build`. Ports 80 and 443 must reach it. Azazel sends HSTS
 itself, so leave it off in the proxy.
 
-- **Caddy** (`deploy/caddy`): a short Caddyfile. WebSockets, the `Host` header and the redirect from http need
+- **Caddy** (`deploy/caddy`): a 13-line Caddyfile. WebSockets, the `Host` header and the redirect from http need
   no setting; Caddy ignores client `X-Forwarded-*` headers unless told otherwise, so do not set its `trusted_proxies`.
 - **Traefik** (`deploy/traefik`): configuration through labels on the `azazel` service. Traefik reads the Docker
   socket (mounted read-only; a socket proxy is safer). The compose file raises the `websecure` read timeout to 300
@@ -142,13 +142,16 @@ without `--insecure-http`, the container refuses to start and says what is missi
 
 The image sets `AZAZEL_HOME=/data/azazel`, `AZAZEL_SERVE__BIND=0.0.0.0`, `AZAZEL_SERVE__WORKSPACES=/data/workspaces`
 and `AZAZEL_IN_CONTAINER=1`; any `[serve]` key can be set the same way as `AZAZEL_SERVE__<KEY>`. A health check asks
-`/health` every 30 seconds, and `docker ps` shows `healthy` once the server is up.
+`/health` every 30 seconds (every 2 seconds during the first 10), and `docker ps` shows `healthy` once the server is up.
 
 The same without compose:
 
+Set `AZAZEL_ADMIN_PASSWORD` in your shell first (`read -rs AZAZEL_ADMIN_PASSWORD; export AZAZEL_ADMIN_PASSWORD`); `-e`
+without a value passes it on without putting it in the command line.
+
 ```sh
 docker build -t azazel .
-docker run -d --name azazel -p 127.0.0.1:7420:7420 -v azazel-data:/data   -e AZAZEL_ADMIN_USER=owner -e AZAZEL_ADMIN_PASSWORD   -e AZAZEL_SERVE__PUBLIC_URL=http://localhost:7420   azazel azazel serve --insecure-http
+docker run -d --name azazel -p 127.0.0.1:7420:7420   -v azazel-data:/data   -e AZAZEL_ADMIN_USER=owner -e AZAZEL_ADMIN_PASSWORD   -e AZAZEL_SERVE__PUBLIC_URL=http://localhost:7420   azazel azazel serve --insecure-http
 ```
 
 Every compose file here is the project `azazel`, so the data volume is `azazel_azazel-data` in all of them (`docker volume ls`). Back it up to keep the account, the sign-ins and the work. To change the password, run
@@ -161,7 +164,7 @@ throwaway account, waits for it to be healthy, signs in over HTTP and checks `/a
 
 ## Updating
 
-`azazel update` is refused when `AZAZEL_IN_CONTAINER` is set: pull or build the new image and start it again
+`azazel update` is refused when `AZAZEL_IN_CONTAINER` is set: rebuild the image (no image is published) and start it again
 (`docker compose up -d --build`); `/data` keeps everything.
 
 ## Settings
