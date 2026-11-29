@@ -626,22 +626,41 @@ impl Accounts {
             cancel: CancellationToken::new(),
             renewed: false,
         };
-        let (stored, agent) = (record.clone(), agent.to_string());
-        self.blocking(move |accounts| {
-            let mut state = accounts.lock();
-            let _file = accounts.file_lock()?;
-            accounts.sync(&mut state)?;
-            Self::succeeded(&mut state, from);
-            state.sessions.push(Live { hash, record: stored });
-            accounts.note(&mut state, true, from, &agent, "");
-            accounts.persist(&mut state)
-        })
-        .await
-        .map_err(failed)?;
+        let (stored, agent, verified) = (record.clone(), agent.to_string(), account.hash.clone());
+        self.blocking(move |accounts| accounts.push_session(&verified, hash, stored, from, &agent))
+            .await?;
         Ok(SignIn {
             token,
             session: record,
         })
+    }
+
+    /// The last step of a sign-in: keeps the session, unless the password changed since `verified`
+    /// (the hash the password was checked against) was read. The password change signs every
+    /// session out under the same lock, so a sign-in that was checked against the old password
+    /// must not outlive it.
+    fn push_session(
+        &self,
+        verified: &str,
+        hash: String,
+        record: SessionRecord,
+        from: IpAddr,
+        agent: &str,
+    ) -> Result<(), SignInError> {
+        let failed = |e: io::Error| SignInError::Failed(e.to_string());
+        let mut state = self.lock();
+        let file = self.file_lock().map_err(failed)?;
+        let current = self.load_account().map_err(failed)?;
+        if current.is_none_or(|account| account.hash != verified) {
+            drop(file);
+            drop(state);
+            return Err(self.fail(from, agent, "the password changed during the sign-in"));
+        }
+        self.sync(&mut state).map_err(failed)?;
+        Self::succeeded(&mut state, from);
+        state.sessions.push(Live { hash, record });
+        self.note(&mut state, true, from, agent, "");
+        self.persist(&mut state).map_err(failed)
     }
 
     /// Counts an attempt from `from` before it is judged, so that attempts made at once are counted
@@ -867,6 +886,11 @@ impl Accounts {
         let mut state = self.lock();
         let _file = self.file_lock()?;
         self.sync(&mut state)?;
+        self.drop_sessions(&mut state, keep)
+    }
+
+    /// The part of [`Accounts::revoke_except`] that runs with the mutex and the file lock held.
+    fn drop_sessions(&self, state: &mut State, keep: Option<&str>) -> io::Result<()> {
         state.sessions.retain(|live| {
             let kept = Some(live.record.id.as_str()) == keep;
             if !kept {
@@ -874,7 +898,7 @@ impl Accounts {
             }
             kept
         });
-        self.persist(&mut state)
+        self.persist(state)
     }
 
     pub fn revoke_all(&self) -> io::Result<()> {
@@ -929,18 +953,18 @@ impl Accounts {
         self.store_password(hash_password(new)?, None)
     }
 
-    /// Keeps `hash` as the password and signs every session out but `keep`.
+    /// Keeps `hash` as the password and signs every session out but `keep`, in one hold of the
+    /// lock: a sign-in cannot add a session between the two (see [`Accounts::push_session`]).
     fn store_password(&self, hash: String, keep: Option<&str>) -> Result<(), AccountError> {
-        {
-            let _state = self.lock();
-            let _file = self.file_lock()?;
-            let mut account = self
-                .load_account()?
-                .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
-            account.hash = hash;
-            self.save_account(&account)?;
-        }
-        Ok(self.revoke_except(keep)?)
+        let mut state = self.lock();
+        let _file = self.file_lock()?;
+        let mut account = self
+            .load_account()?
+            .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+        account.hash = hash;
+        self.save_account(&account)?;
+        self.sync(&mut state)?;
+        Ok(self.drop_sessions(&mut state, keep)?)
     }
 }
 
@@ -1273,6 +1297,33 @@ mod tests {
         assert_eq!(mine.history().len(), HISTORY.min(60));
         let seeded = Accounts::open(dir.path(), clock, Duration::from_secs(3600)).unwrap();
         assert!(!seeded.seed("owner", "another long password").unwrap());
+    }
+
+    #[test]
+    fn a_sign_in_checked_against_the_old_password_does_not_outlive_a_password_change() {
+        let (accounts, _, _dir) = store();
+        let verified = accounts.load_account().unwrap().unwrap().hash;
+        let session = |id: &str| SessionRecord {
+            id: id.into(),
+            created: accounts.clock.now(),
+            last_used: accounts.clock.now(),
+            expires: accounts.clock.now() + Duration::from_secs(60),
+            agent: String::new(),
+            address: String::new(),
+            cancel: CancellationToken::new(),
+            renewed: false,
+        };
+        // The password was verified, then `azazel serve password` ran, then the sign-in finished.
+        accounts.reset_password("a new long password").unwrap();
+        let result = accounts.push_session(&verified, "h1".into(), session("stale"), ME, "t");
+        assert_eq!(result, Err(SignInError::Wrong));
+        assert!(accounts.sessions().is_empty());
+        // Against the current password it is kept.
+        let current = accounts.load_account().unwrap().unwrap().hash;
+        accounts
+            .push_session(&current, "h2".into(), session("fresh"), ME, "t")
+            .unwrap();
+        assert_eq!(accounts.sessions().len(), 1);
     }
 
     #[tokio::test]
