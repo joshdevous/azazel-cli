@@ -6,7 +6,8 @@
 	import '@fontsource-variable/geist-mono';
 	import '../app.css';
 	import { onMount, type Snippet } from 'svelte';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
+	import { loadBar } from '$lib/load-bar.svelte';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
 	import { viewport } from '$lib/media.svelte';
@@ -62,6 +63,8 @@
 		};
 	});
 
+	$effect(() => loadBar.set(navigating.to !== null));
+
 	function onkeydown(e: KeyboardEvent) {
 		if (app.auth !== 'ok') return;
 		const sc = shortcutFor(e, mac);
@@ -97,6 +100,16 @@
 <svelte:window {onkeydown} />
 
 <svelte:boundary onerror={(e) => isStaleChunk(e) && reloadOnce()}>
+	{#if loadBar.visible}
+		<div
+			class="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden"
+			role="progressbar"
+			aria-label="Loading"
+			data-load-bar
+		>
+			<div class="load-bar h-full w-full bg-brand"></div>
+		</div>
+	{/if}
 	{#if app.auth === 'ok'}
 		<Sidebar.Provider
 			open={!ui.collapsed}

@@ -2,6 +2,7 @@
 	// The message box, an InputGroup: the text on top, and under it the attach button, the session's
 	// model, thinking and mode, then Stop and Send. `/` at the start opens the command menu, `@` a list of agents and files.
 	// While the agent works a message either steers it or waits in the queue, and Stop is held.
+	import { overflowFade } from '$lib/overflow-fade';
 	import type { Session } from '$lib/session/session.svelte';
 	import type { Image } from '$lib/protocol';
 	import { MODES, THINKING_LEVELS } from '$lib/protocol';
@@ -443,7 +444,7 @@
 		{/if}
 
 		{#if images.length}
-			<ul class="mb-2 flex gap-3 overflow-x-auto pt-2 pr-2">
+			<ul class="mb-2 flex gap-3 overflow-x-auto pt-2 pr-2" {@attach overflowFade}>
 				{#each images as im, i (i)}
 					<li class="relative shrink-0">
 						<img

@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Answers every kind of ui_request: ask, form, confirm, select, input, plan. A choice is a
 	// RadioGroup or Checkboxes as choice cards (a Field inside its Label), several questions are Tabs.
+	import { overflowFade } from '$lib/overflow-fade';
 	import type { OpenRequest } from '$lib/session/reduce';
 	import type { Question } from '$lib/protocol';
 	import { answerOf, emptyDraft, type Answer, type Draft } from '$lib/answers';
@@ -240,7 +241,10 @@
 		{:else if q && d}
 			{#if multiple}
 				<Tabs.Root value={String(tab)} onValueChange={(v) => (tab = Number(v))}>
-					<Tabs.List class="scroll-thin max-w-full justify-start overflow-x-auto">
+					<Tabs.List
+						class="scroll-thin max-w-full justify-start overflow-x-auto"
+						{@attach overflowFade}
+					>
 						{#each questions as qq, i (i)}
 							<Tabs.Trigger value={String(i)} class="flex-none">
 								{#if answerOf(qq, drafts[i] ?? emptyDraft(qq)) !== null}

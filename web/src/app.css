@@ -429,6 +429,41 @@
 	}
 }
 
+/* A row that scrolls sideways fades out on the side that has more (src/lib/overflow-fade.ts). The
+   fade is a mask, so it follows any background. */
+[data-fade-start],
+[data-fade-end] {
+	--fade: 1.5rem;
+	--fade-l: 0px;
+	--fade-r: 0px;
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		#000 var(--fade-l),
+		#000 calc(100% - var(--fade-r)),
+		transparent
+	);
+}
+[data-fade-start] {
+	--fade-l: var(--fade);
+}
+[data-fade-end] {
+	--fade-r: var(--fade);
+}
+
+/* The bar over a route that takes a moment to load (src/lib/load-bar.svelte.ts). */
+@keyframes load-bar {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(100%);
+	}
+}
+.load-bar {
+	animation: load-bar 1.2s var(--ease-drawer) infinite;
+}
+
 /* Live state: text that waits, with a highlight sweeping through it, in place of a spinner. */
 @utility shimmer {
 	color: var(--muted-foreground);
@@ -460,6 +495,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+	.load-bar {
+		animation: none;
+		transform: none;
+	}
 	.shimmer {
 		animation: none;
 		background-image: none;
