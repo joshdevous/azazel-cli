@@ -631,10 +631,17 @@ impl KillScan {
             }
             "stop-process" | "spps" | "kill" => {
                 // `kill -n <signal>` is a signal option, not `-Name`; `kill -n azazel` is.
-                let signal = |v: &str| {
-                    v.starts_with('$')
-                        || is_number(v)
-                        || (!v.is_empty() && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+                // Only a number, a known signal name, or a variable with a target after it is a signal.
+                let signal = |i: usize, v: &str| {
+                    const SIGNALS: [&str; 14] = [
+                        "HUP", "INT", "QUIT", "KILL", "TERM", "STOP", "CONT", "USR1", "USR2", "ALRM", "PIPE",
+                        "CHLD", "TSTP", "ABRT",
+                    ];
+                    let upper = v.to_ascii_uppercase();
+                    let upper = upper.strip_prefix("SIG").unwrap_or(&upper);
+                    is_number(v)
+                        || SIGNALS.contains(&upper)
+                        || (v.starts_with('$') && args.get(i + 2).is_some())
                 };
                 let signal_free: Vec<String> = if name == "kill" {
                     let mut skip = false;
@@ -644,7 +651,7 @@ impl KillScan {
                             if std::mem::take(&mut skip) {
                                 return false;
                             }
-                            skip = a.as_str() == "-n" && args.get(i + 1).is_some_and(|v| signal(v));
+                            skip = a.as_str() == "-n" && args.get(i + 1).is_some_and(|v| signal(*i, v));
                             !skip
                         })
                         .map(|(_, a)| a.clone())
@@ -3800,5 +3807,16 @@ pkill azazel",
             "xargs -I{} echo {}",
             "kill $(lsof -ti :3000)",
         ]);
+    }
+
+    #[test]
+    fn kill_n_takes_only_real_signals() {
+        assert_refused(&[
+            "kill -n AZAZEL",
+            "kill -n azazel",
+            "kill -n $n",
+            "kill -n AZAZEL.EXE 1",
+        ]);
+        assert_allowed(&["kill -n KILL 1234", "kill -n $n 1234", "kill -n SIGTERM 5"]);
     }
 }
