@@ -804,10 +804,9 @@ impl KillScan {
                 }
             }
             "powershell" | "pwsh" => {
-                let at = args
-                    .iter()
-                    .position(|a| switch(a).is_some_and(|s| "file".starts_with(&s)));
-                files.extend(at.and_then(|at| args.get(at + 1)).cloned());
+                if let Some(PsRun::File(at) | PsRun::Script(at)) = powershell_run(args) {
+                    files.extend(args.get(at).cloned());
+                }
             }
             "cmd" => {
                 let at = args
@@ -1288,9 +1287,60 @@ fn expand_braces(word: &str) -> Vec<String> {
 }
 
 /// The lowercase name of a Windows or PowerShell switch (`-File`, `/c`, `--x`, en and em dash).
+/// A word with a path in it (`/home/me/build.ps1`) is no switch.
 fn switch(arg: &str) -> Option<String> {
     let name = arg.trim_start_matches(['-', '/', '\u{2013}', '\u{2014}']);
-    (name.len() < arg.len() && !name.is_empty()).then(|| name.to_ascii_lowercase())
+    let head = name.split(':').next().unwrap_or(name);
+    (name.len() < arg.len() && !name.is_empty() && !head.contains(['/', '\\', '.']))
+        .then(|| name.to_ascii_lowercase())
+}
+
+/// What PowerShell runs: the index of the first word of the script (`-Command`), the file
+/// (`-File`), the encoded text, or a bare script file.
+enum PsRun {
+    Command(usize),
+    File(usize),
+    Encoded(usize),
+    Script(usize),
+}
+
+/// Walks the arguments of `pwsh`/`powershell` as PowerShell does: a switch matches by prefix, and
+/// the switches that take a value (`-WorkingDirectory /c`, `-ExecutionPolicy bypass`) hide it.
+fn powershell_run(args: &[String]) -> Option<PsRun> {
+    const VALUED: [&str; 8] = [
+        "executionpolicy",
+        "windowstyle",
+        "workingdirectory",
+        "configurationname",
+        "outputformat",
+        "inputformat",
+        "psconsolefile",
+        "settingsfile",
+    ];
+    let mut i = 0;
+    while i < args.len() {
+        let Some(name) = switch(&args[i]) else {
+            return Some(PsRun::Script(i));
+        };
+        let (head, inline) = match name.split_once(':') {
+            Some((head, _)) => (head, true),
+            None => (name.as_str(), false),
+        };
+        if "command".starts_with(head) {
+            return Some(PsRun::Command(i + 1));
+        }
+        if "file".starts_with(head) {
+            return Some(PsRun::File(i + 1));
+        }
+        if "encodedcommand".starts_with(head) || head == "ec" {
+            return Some(PsRun::Encoded(i + 1));
+        }
+        let valued = matches!(head, "ep" | "wd" | "v" | "w")
+            || (head.len() > 1 && VALUED.iter().any(|full| full.starts_with(head)))
+            || (head.len() > 1 && "version".starts_with(head));
+        i += if valued && !inline { 2 } else { 1 };
+    }
+    None
 }
 
 /// Bytes of script files read for one command line, and of one file.
@@ -1447,35 +1497,10 @@ fn encoded_command(words: &[String]) -> Option<Option<String>> {
     if !matches!(program(&first.to_ascii_lowercase()), "powershell" | "pwsh") {
         return None;
     }
-    // Everything after -Command or -File belongs to that script or file, not to PowerShell.
-    // The scan stops at the first argument that is no switch and no switch's value: that is a script file.
-    let mut value = false;
-    let at = args
-        .iter()
-        .map_while(|a| {
-            if std::mem::take(&mut value) {
-                return Some(String::new());
-            }
-            let s = switch(a)?;
-            let own = "command".starts_with(&s) || "file".starts_with(&s);
-            value = matches!(
-                s.as_str(),
-                "executionpolicy"
-                    | "ep"
-                    | "windowstyle"
-                    | "w"
-                    | "inputformat"
-                    | "outputformat"
-                    | "configurationname"
-                    | "workingdirectory"
-                    | "wd"
-                    | "version"
-                    | "v"
-            );
-            (!own).then_some(s)
-        })
-        .position(|s| !s.is_empty() && ("encodedcommand".starts_with(&s) || s == "ec"))?;
-    let decoded = args.get(at + 1).and_then(|value| {
+    let Some(PsRun::Encoded(at)) = powershell_run(args) else {
+        return None;
+    };
+    let decoded = args.get(at).and_then(|value| {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(value.trim())
             .ok()?;
@@ -1503,44 +1528,11 @@ fn windows_script(words: &[String]) -> Option<String> {
             })?;
             Some(args[at + 1..].join(" "))
         }
-        "powershell" | "pwsh" => {
-            let command = args
-                .iter()
-                .position(|a| switch(a).is_some_and(|s| "command".starts_with(&s)));
-            Some(match command {
-                Some(at) => args[at + 1..].join(" "),
-                None => {
-                    // The script is what is left once the options and their values are gone.
-                    let mut script = Vec::new();
-                    let mut skip = false;
-                    for arg in args {
-                        let option = arg.to_ascii_lowercase();
-                        if std::mem::take(&mut skip) {
-                            continue;
-                        }
-                        if option.starts_with('-') {
-                            skip = matches!(
-                                option.as_str(),
-                                "-executionpolicy"
-                                    | "-ep"
-                                    | "-windowstyle"
-                                    | "-w"
-                                    | "-inputformat"
-                                    | "-outputformat"
-                                    | "-configurationname"
-                                    | "-workingdirectory"
-                                    | "-wd"
-                                    | "-version"
-                                    | "-v"
-                            );
-                        } else {
-                            script.push(arg.as_str());
-                        }
-                    }
-                    script.join(" ")
-                }
-            })
-        }
+        "powershell" | "pwsh" => match powershell_run(args)? {
+            PsRun::Command(at) => Some(args.get(at..)?.join(" ")),
+            PsRun::Script(at) => Some(args[at..].join(" ")),
+            PsRun::File(_) | PsRun::Encoded(_) => None,
+        },
         "invoke-expression" | "iex" => Some(args.join(" ")),
         _ => None,
     }
@@ -3829,5 +3821,24 @@ pkill azazel",
             "nohup $(x) taskkill //IM azazel.exe",
         ]);
         assert_allowed(&["env $(cat .env | xargs) pkill node"]);
+    }
+
+    #[test]
+    fn powershell_switches_with_values_are_walked_as_powershell_does() {
+        let enc = |script: &str| {
+            use base64::Engine;
+            let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        };
+        let kill = enc("Stop-Process -Name azazel");
+        assert_refused(&[
+            "pwsh -WorkingDirectory /c -Command \"Stop-Process -Name azazel\"",
+            &format!("powershell -exec bypass -enc {kill}"),
+            &format!("powershell -win hidden -enc {kill}"),
+        ]);
+        assert_allowed(&[
+            "pwsh /home/me/build.ps1 -e prod",
+            "pwsh -wd /f -Command \"Get-Date\"",
+        ]);
     }
 }
