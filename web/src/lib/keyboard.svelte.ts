@@ -3,10 +3,17 @@
 // stays above the keys. Chrome's `resizes-content` shrinks `innerHeight` too: the inset is then 0,
 // and nothing is taken off twice.
 
-type Viewport = { innerHeight: number; vvHeight: number; vvOffsetTop: number };
+type Viewport = { innerHeight: number; vvHeight: number; vvOffsetTop: number; scale?: number };
 
-/** The height the keyboard covers at the bottom, in px; 0 for a gap under `min` (a browser bar, not keys). */
-export function keyboardInset({ innerHeight, vvHeight, vvOffsetTop }: Viewport, min = 80): number {
+/**
+ * The height the keyboard covers at the bottom, in px; 0 for a gap under `min` (a browser bar, not keys)
+ * and while pinch-zoomed, when the visual viewport is innerHeight / scale tall without any keys.
+ */
+export function keyboardInset(
+	{ innerHeight, vvHeight, vvOffsetTop, scale = 1 }: Viewport,
+	min = 80
+): number {
+	if (Math.abs(scale - 1) > 0.01) return 0;
 	const inset = innerHeight - vvHeight - vvOffsetTop;
 	return inset >= min ? inset : 0;
 }
@@ -23,8 +30,11 @@ export function watchKeyboard(): () => void {
 		const inset = keyboardInset({
 			innerHeight: window.innerHeight,
 			vvHeight: vv.height,
-			vvOffsetTop: vv.offsetTop
+			vvOffsetTop: vv.offsetTop,
+			scale: vv.scale
 		});
+		// A visual-viewport scroll fires often; most of them leave the inset as it was.
+		if (inset === keyboard.inset) return;
 		keyboard.inset = inset;
 		root.style.setProperty('--keyboard-inset', `${inset}px`);
 		if (inset > 0) root.dataset.keyboard = '';

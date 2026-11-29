@@ -18,4 +18,10 @@ describe('the height the soft keyboard takes', () => {
 	it('is never negative, pinch-zoomed or not', () => {
 		expect(keyboardInset({ innerHeight: 800, vvHeight: 900, vvOffsetTop: 0 })).toBe(0);
 	});
+	it('is 0 while pinch-zoomed: the visual viewport shrinks to innerHeight / scale, no keys involved', () => {
+		expect(keyboardInset({ innerHeight: 900, vvHeight: 600, vvOffsetTop: 0, scale: 1.5 })).toBe(0);
+	});
+	it('still counts the keyboard at a scale of 1', () => {
+		expect(keyboardInset({ innerHeight: 844, vvHeight: 500, vvOffsetTop: 0, scale: 1 })).toBe(344);
+	});
 });
