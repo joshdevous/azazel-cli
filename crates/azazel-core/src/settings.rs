@@ -597,7 +597,7 @@ settings! {
         "remote.allow_bypass": Switch, "Allow bypass", "Let a browser with control access switch to the bypass mode, and start sessions in any folder without asking here.";
         "remote.full_access": Switch, "Full access", "Let a browser with control access do everything the terminal can: shell commands, files, settings, sign-ins, trust and any folder. Use it only on a machine and with links you trust.";
         "remote.view_browser": Switch, "View links watch the browser", "Let a view link watch the agent's browser live too. The picture is not redacted, so by default only a control link may.";
-        "remote.view_files": Switch, "View links read files", "Let a view link browse and read the files of the session's folder in the Code tab. Secret files are never shown; by default only a control link may.";
+        "remote.view_files": Switch, "View links read files", "Let a view link browse and read the files of the session's folder in the Code tab. Files that hold credentials are never shown; by default only a control link may.";
         "remote.folders": List, "Folders for new chats", "Folders a browser may start sessions in, and the folders inside them, beside the projects sessions have worked in.";
     }
     Advanced / "Updates" {
