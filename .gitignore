@@ -8,3 +8,6 @@ tmp/
 /.azazel/
 .azazel/worktrees/
 .azazel/config.local.toml
+
+# Local settings of the Docker setup (docs/hosted.md).
+.env

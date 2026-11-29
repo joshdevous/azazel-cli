@@ -7,8 +7,8 @@ files and the folders under `[serve] workspaces` and the projects sessions have 
 machine can be started in; a project there that is not [trusted](remote.md#starting-a-session-from-the-browser) is
 started only when the request confirms it with `trust: true`.
 
-This page covers the server and its account. The web page's sign-in form, the container image and its compose
-file come later; until then sign in with `POST /api/login` ([routes](remote.md#routes)).
+This page covers the server, its account and the container image. The web page's sign-in form comes later; until
+then sign in with `POST /api/login` ([routes](remote.md#routes)).
 
 ## Starting it
 
@@ -90,9 +90,52 @@ the account routes in [remote](remote.md#routes).
 Every request that changes something must say where it comes from with `Origin` (a program that sends a Bearer
 token needs none), and so must every WebSocket upgrade.
 
+## Run it with Docker
+
+The repository has a `Dockerfile` and a `compose.yaml`. The image builds the web page and `azazel serve` itself, on
+Debian 12, and runs as an unprivileged user (uid 1000). It has `git`, `gh`, `ssh`, `rg` and `fd`, which agents
+use; `--build-arg VARIANT=full` adds Chromium, Python, Node.js and a C toolchain. Everything azazel, git and `gh`
+keep is under `/data`, a volume: sessions, sign-ins, the account, `gh` and git settings and the workspaces in
+`/data/workspaces`. Nothing secret is in the image: the account comes from the environment when the container
+starts.
+
+```sh
+cp .env.example .env
+# edit .env: AZAZEL_ADMIN_USER, AZAZEL_ADMIN_PASSWORD and AZAZEL_SERVE__PUBLIC_URL
+docker compose up -d --build
+docker compose ps
+```
+
+`compose.yaml` publishes the page on `127.0.0.1:7420` only, over plain HTTP (it starts `azazel serve
+--insecure-http`), so nothing is reachable from other machines until you change it. To serve other people, put a
+reverse proxy with HTTPS in front: the file has a commented `caddy` service that gets its certificate by itself.
+Set `AZAZEL_SERVE__PUBLIC_URL` to the `https://` address and `AZAZEL_SERVE__TRUSTED_PROXIES` to the proxy's network
+(see [behind a reverse proxy](#behind-a-reverse-proxy)), and remove `--insecure-http`. Without a proxy and
+without `--insecure-http`, the container refuses to start and says what is missing.
+
+The image sets `AZAZEL_HOME=/data/azazel`, `AZAZEL_SERVE__BIND=0.0.0.0`, `AZAZEL_SERVE__WORKSPACES=/data/workspaces`
+and `AZAZEL_IN_CONTAINER=1`; any `[serve]` key can be set the same way as `AZAZEL_SERVE__<KEY>`. A health check asks
+`/health` every 30 seconds, and `docker ps` shows `healthy` once the server is up.
+
+The same without compose:
+
+```sh
+docker build -t azazel .
+docker run -d --name azazel -p 127.0.0.1:7420:7420 -v azazel-data:/data   -e AZAZEL_ADMIN_USER=owner -e AZAZEL_ADMIN_PASSWORD   -e AZAZEL_SERVE__PUBLIC_URL=http://localhost:7420   azazel azazel serve --insecure-http
+```
+
+Back up the `azazel-data` volume to keep the account, the sign-ins and the work. To change the password, run
+`docker exec -i azazel azazel serve password`. The agents run inside the container as the same user as the
+server, so they can read everything under `/data`, `gh`'s token and your provider credentials included; give
+`gh` a fine-grained token limited to the repositories they need. The Docker socket is never mounted.
+
+`tests/docker/smoke.sh <image>` is what CI runs against every build of the image: it starts a container with a
+throwaway account, waits for it to be healthy, signs in over HTTP and checks `/api/me`.
+
 ## Updating
 
-`azazel update` is refused when `AZAZEL_IN_CONTAINER` is set: pull the new image and start it again.
+`azazel update` is refused when `AZAZEL_IN_CONTAINER` is set: pull or build the new image and start it again
+(`docker compose up -d --build`); `/data` keeps everything.
 
 ## Settings
 

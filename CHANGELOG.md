@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- A Docker image for `azazel serve` (`Dockerfile`, `compose.yaml`, `.env.example`): `docker compose up -d --build` runs the server with the account from your `.env`, its data in one volume; CI builds the image and signs in to it. See docs/hosted.md.
+
 ### Changed
 
 - The remote page has a quieter, tighter look. Finished turns recede, live steps shimmer instead of spinning, and text is larger on phones.

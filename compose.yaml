@@ -1,0 +1,45 @@
+# azazel as a server. Copy .env.example to .env, set the account and the address, then:
+#
+#   docker compose up -d --build
+#
+# This file publishes the page on 127.0.0.1 only, over plain HTTP, which is why the command has
+# `--insecure-http`. To serve it to others, put a reverse proxy with HTTPS in front (the commented
+# `caddy` service below) and read docs/hosted.md first.
+services:
+  azazel:
+    build: .
+    image: azazel:local
+    restart: unless-stopped
+    command: ["azazel", "serve", "--insecure-http"]
+    environment:
+      AZAZEL_ADMIN_USER: ${AZAZEL_ADMIN_USER:?set AZAZEL_ADMIN_USER in .env}
+      AZAZEL_ADMIN_PASSWORD: ${AZAZEL_ADMIN_PASSWORD:-}
+      AZAZEL_SERVE__PUBLIC_URL: ${AZAZEL_SERVE__PUBLIC_URL:-http://localhost:7420}
+      AZAZEL_SERVE__TRUSTED_PROXIES: ${AZAZEL_SERVE__TRUSTED_PROXIES:-[]}
+    ports:
+      - "127.0.0.1:7420:7420"
+    volumes:
+      # Sessions, credentials, the gh and git settings and the workspaces. To keep the workspaces
+      # on another disk, mount it over /data/workspaces as a second volume.
+      - azazel-data:/data
+
+  # With HTTPS in front: delete `ports` and `command` above, set AZAZEL_SERVE__PUBLIC_URL to
+  # https://$AZAZEL_DOMAIN and AZAZEL_SERVE__TRUSTED_PROXIES to ["172.30.0.0/24"] in .env, and
+  # uncomment this service and the `networks` block. Caddy gets its certificate by itself.
+  #
+  # caddy:
+  #   image: caddy:2
+  #   restart: unless-stopped
+  #   command: caddy reverse-proxy --from ${AZAZEL_DOMAIN} --to azazel:7420
+  #   ports: ["80:80", "443:443"]
+  #   volumes: ["caddy-data:/data"]
+
+# networks:
+#   default:
+#     ipam:
+#       config:
+#         - subnet: 172.30.0.0/24
+
+volumes:
+  azazel-data:
+  # caddy-data:
