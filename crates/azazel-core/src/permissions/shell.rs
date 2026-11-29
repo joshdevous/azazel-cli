@@ -331,8 +331,8 @@ fn windows_option<'a>(args: &'a [String], flag: &str) -> impl Iterator<Item = &'
     })
 }
 
-/// The values of a PowerShell `-Name` parameter, which may be shortened (`-n`), written
-/// `-Name:value` and given a comma-separated list.
+/// The values of a PowerShell `-Name` or `-ProcessName` parameter, which may be shortened
+/// (`-n`, `-Pro`), written `-Name:value` and given a comma-separated list (`-Name cargo, azazel`).
 fn powershell_names(args: &[String]) -> Vec<&str> {
     let mut values = Vec::new();
     for (i, arg) in args.iter().enumerate() {
@@ -340,14 +340,24 @@ fn powershell_names(args: &[String]) -> Vec<&str> {
             continue;
         };
         let (key, inline) = match param.split_once(':') {
-            Some((key, value)) => (key, Some(value)),
-            None => (param, None),
+            Some((key, value)) => (key.to_ascii_lowercase(), Some(value)),
+            None => (param.to_ascii_lowercase(), None),
         };
-        if key.is_empty() || !"name".starts_with(&key.to_ascii_lowercase()) {
+        let is_name = !key.is_empty()
+            && ("name".starts_with(&key) || (key.len() >= 2 && "processname".starts_with(&key)));
+        if !is_name {
             continue;
         }
-        if let Some(value) = inline.or_else(|| args.get(i + 1).map(String::as_str)) {
-            values.extend(value.split(','));
+        let mut at = if inline.is_some() { i } else { i + 1 };
+        let mut value = inline.or_else(|| args.get(at).map(String::as_str));
+        while let Some(v) = value {
+            values.extend(v.split(',').filter(|v| !v.is_empty()));
+            // A list goes on while a value ends in a comma or the next one starts with one.
+            if !v.ends_with(',') && !args.get(at + 1).is_some_and(|next| next.starts_with(',')) {
+                break;
+            }
+            at += 1;
+            value = args.get(at).map(String::as_str);
         }
     }
     values
@@ -1198,6 +1208,39 @@ mod tests {
             assert!(!posix, "POSIX should allow: {command}");
             assert!(!powershell, "PowerShell should allow: {command}");
         }
+    }
+
+    /// Every reading (POSIX shell and PowerShell) must refuse each of `commands`.
+    fn assert_refused(commands: &[&str]) {
+        for command in commands {
+            let (posix, powershell) = kills(command);
+            assert!(posix, "POSIX should refuse: {command}");
+            assert!(powershell, "PowerShell should refuse: {command}");
+        }
+    }
+
+    /// Every reading must allow each of `commands`.
+    fn assert_allowed(commands: &[&str]) {
+        for command in commands {
+            let (posix, powershell) = kills(command);
+            assert!(!posix, "POSIX should allow: {command}");
+            assert!(!powershell, "PowerShell should allow: {command}");
+        }
+    }
+
+    #[test]
+    fn the_process_name_parameter_and_name_lists_are_read() {
+        assert_refused(&[
+            "Stop-Process -ProcessName azazel -Force",
+            "kill -ProcessName azazel",
+            "Stop-Process -Name cargo, azazel",
+            "Stop-Process -Name cargo,  azazel -Force",
+            "powershell -Command \"Stop-Process -ProcessName azazel\"",
+        ]);
+        assert_allowed(&[
+            "Stop-Process -ProcessName node -Force",
+            "Stop-Process -Name cargo, node",
+        ]);
     }
 
     fn risk(command: &str) -> Option<&'static str> {
