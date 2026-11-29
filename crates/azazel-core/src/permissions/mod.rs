@@ -464,8 +464,8 @@ impl PermissionState {
     /// Whether the call ends processes by a name that can match azazel. It holds for every
     /// agent, the lead included: the lead and the user's sessions are azazel processes too.
     fn kill_refusal(call: &Call<'_>) -> Option<&'static str> {
-        let (analysis, command) = (call.shell?, call.command?);
-        shell::kills_azazel(command, analysis).then_some(shell::KILL_DENIED)
+        call.shell?;
+        shell::kill_guard(call.command?)
     }
 
     pub fn mode(&self) -> PermissionMode {

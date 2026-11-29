@@ -16,6 +16,9 @@ pub const TRIGGER_PUSH_DENIED: &str =
 /// What an agent is told when its command would end processes by a name that can match azazel.
 pub const KILL_DENIED: &str = "this command ends processes by name, and the name can match azazel itself, which would end your session and every agent in it. Kill the process by the PID of the one you started (`taskkill /PID <pid>`, `kill <pid>`, `Stop-Process -Id <pid>`), wait for it to finish, or build into another target dir instead of freeing a locked binary.";
 
+/// What an agent is told when its command would end every process, azazel's included.
+pub const MASS_KILL_DENIED: &str = "this command ends every process, azazel's among them, which would end your session and every agent in it. Kill the one process you started by its id (`taskkill /PID <pid>`, `kill <pid>`, `Stop-Process -Id <pid>`).";
+
 /// One command as the shell would execute it, without leading assignments or wrappers such as
 /// `sudo` and `env`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,16 +322,18 @@ fn image_filter_selects_azazel(filter: &str) -> bool {
     }
 }
 
-/// The values of the option `flag` (`im` for `/IM`, `-IM` and `//IM`) of a Windows command.
-fn windows_option<'a>(args: &'a [String], flag: &str) -> impl Iterator<Item = &'a str> {
-    let flag = flag.to_ascii_lowercase();
-    args.windows(2).filter_map(move |pair| {
-        let name = pair[0].to_ascii_lowercase();
-        let is_flag = name
-            .strip_prefix(['/', '-'])
-            .is_some_and(|n| n.trim_start_matches('/') == flag);
-        is_flag.then_some(pair[1].as_str())
-    })
+/// Whether `arg` is the option `flag` (`im` for `/IM`, `-IM` and `//IM`) of a Windows command.
+fn is_windows_flag(arg: &str, flag: &str) -> bool {
+    arg.to_ascii_lowercase()
+        .strip_prefix(['/', '-'])
+        .is_some_and(|n| n.trim_start_matches('/') == flag)
+}
+
+/// The values of the option `flag` of a Windows command.
+fn windows_option<'a>(args: &'a [String], flag: &'a str) -> impl Iterator<Item = &'a str> {
+    args.windows(2)
+        .filter(move |pair| is_windows_flag(&pair[0], flag))
+        .map(|pair| pair[1].as_str())
 }
 
 /// The values of a PowerShell `-Name` or `-ProcessName` parameter, which may be shortened
@@ -371,41 +376,161 @@ fn query_selects_azazel(text: &str) -> bool {
         .any(|c| wildcard_names_azazel(&c[1].replace('%', "*").replace('_', "?")))
 }
 
-/// What the commands of one command line do about processes. Ending processes by a name needs
-/// the name in the command that ends them, or a command that lists them by it in the same line.
+/// What the commands of one statement (a pipeline and what it holds) do about processes. Ending
+/// processes by a name needs the name in the command that ends them, or a command that lists
+/// them by it in the same statement.
+#[derive(Default)]
+struct Facts {
+    /// A command lists processes by a name that can be azazel (`pgrep azazel`, `Get-Process azazel*`).
+    lists: bool,
+    /// A command lists processes, which a filter may narrow to azazel (`ps`, `Get-Process`).
+    ps: bool,
+    /// A command ends the processes it is given, and not only ones named by a literal number.
+    killer: bool,
+    /// The words of the other commands: a filter among them (`grep`, `awk`, a script block) may name azazel.
+    others: Vec<String>,
+    /// The patterns of `grep` and its kind, which are regular expressions.
+    patterns: Vec<String>,
+    /// Every word, to see which variables a killer reads.
+    words: Vec<String>,
+    /// The variables the statement sets (`$p = ...`, `p=$(...)`, `foreach ($p in ...)`).
+    assigned: Vec<String>,
+}
+
+impl Facts {
+    /// Whether a command that is no listing and no killer names azazel, or can match its name.
+    fn filters(&self) -> bool {
+        static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w*?.%-]+").expect("static regex"));
+        self.patterns.iter().any(|p| regex_names_azazel(p))
+            || self.others.iter().any(|word| {
+                word.to_ascii_lowercase().contains("azazel")
+                    || TOKEN.find_iter(word).any(|t| {
+                        // A bare `%` is the alias of `ForEach-Object`, not a wildcard.
+                        t.as_str() != "%" && wildcard_names_azazel(&t.as_str().replace('%', "*"))
+                    })
+            })
+    }
+
+    fn lists_azazel(&self) -> bool {
+        self.lists || (self.ps && self.killer && self.filters())
+    }
+}
+
 #[derive(Default)]
 struct KillScan {
     /// A command ends processes by a name that can be azazel.
     kills: bool,
-    /// A command lists processes by such a name (`pgrep azazel`, `Get-Process azazel*`).
-    lists: bool,
-    /// A command lists processes, which a filter may narrow to azazel (`ps`, `Get-Process`).
-    ps: bool,
-    /// A filter (`grep`, `Select-String`, a script block) names azazel.
-    filters: bool,
-    /// A command ends the processes it is given (`kill`, `Stop-Process`, `.Kill()`).
-    killer: bool,
+    /// A command ends every process.
+    mass: bool,
+    /// Variables that hold what a listing by azazel's name found.
+    tainted: Vec<String>,
 }
 
+/// The words that start a statement and are not its command.
+const LEADING: [&str; 8] = ["do", "then", "else", "elif", "if", "while", "until", "!"];
+/// The words after which a `{ }` is a body, a statement list of its own, not a script block.
+const CONTROL: [&str; 14] = [
+    "if", "elseif", "else", "while", "for", "foreach", "until", "switch", "try", "catch", "finally", "do",
+    "function", "filter",
+];
+
 impl KillScan {
-    fn kills_azazel(&self) -> bool {
-        self.kills || (self.killer && (self.lists || (self.ps && self.filters)))
+    fn block(&mut self, statements: &[Statement], depth: usize) {
+        for statement in statements {
+            self.statement(statement, depth);
+        }
     }
 
-    fn command(&mut self, words: &[String], depth: usize) {
+    /// One pipeline: what lists processes can feed what ends them when they are in the same
+    /// statement, or when a variable carries the listing from an earlier one.
+    fn statement(&mut self, statement: &Statement, depth: usize) {
+        let mut facts = Facts::default();
+        let mut bodies = Vec::new();
+        for (index, stage) in statement.iter().enumerate() {
+            self.stage(stage, index, statement.len() == 1, &mut facts, &mut bodies, depth);
+        }
+        self.mass |= ends_everything(statement);
+        let by_name =
+            facts.lists || (facts.ps && (facts.killer || !facts.assigned.is_empty()) && facts.filters());
+        if facts.killer && (facts.lists_azazel() || self.reads_tainted(&facts)) {
+            self.kills = true;
+        }
+        if by_name {
+            self.tainted.append(&mut facts.assigned);
+        }
+        for body in bodies {
+            self.block(&body.statements, depth);
+        }
+    }
+
+    fn stage<'a>(
+        &mut self,
+        stage: &'a Stage,
+        index: usize,
+        solo: bool,
+        facts: &mut Facts,
+        bodies: &mut Vec<&'a Sub>,
+        depth: usize,
+    ) {
+        let raw: Vec<String> = stage
+            .iter()
+            .filter_map(|item| match item {
+                Item::Word(word) => Some(word.clone()),
+                Item::Sub(_) => None,
+            })
+            .collect();
+        let control = index == 0
+            && raw
+                .first()
+                .is_some_and(|w| CONTROL.contains(&w.to_ascii_lowercase().as_str()));
+        for item in stage {
+            let Item::Sub(sub) = item else { continue };
+            let body = match sub.kind {
+                SubKind::Brace => control || (raw.is_empty() && solo),
+                SubKind::Paren => raw.is_empty() && solo,
+                SubKind::Expr => false,
+            };
+            if body {
+                bodies.push(sub);
+            } else {
+                for statement in &sub.statements {
+                    for (i, inner) in statement.iter().enumerate() {
+                        self.stage(inner, i, statement.len() == 1, facts, bodies, depth);
+                    }
+                }
+            }
+        }
+        facts.words.extend(raw.iter().cloned());
+        facts.killer |= raw.iter().any(|w| {
+            let w = w.to_ascii_lowercase();
+            w.ends_with(".kill(") || w.ends_with(".terminate(")
+        });
+        let words = normalise(raw, facts);
+        if !words.is_empty() {
+            self.command(&words, facts, depth);
+        }
+    }
+
+    fn command(&mut self, words: &[String], facts: &mut Facts, depth: usize) {
         let words = strip_wrappers(words.to_vec());
         let Some((first, args)) = words.split_first() else {
             return;
         };
         let name = program(&first.to_ascii_lowercase()).to_string();
+        let mut other = false;
         match name.as_str() {
             "taskkill" => {
                 self.kills |= windows_option(args, "im").any(wildcard_names_azazel)
                     || windows_option(args, "fi").any(image_filter_selects_azazel);
+                self.mass |= taskkill_ends_everything(args);
+                // A PID that is not a number written out was found by something else.
+                facts.killer |= args.iter().enumerate().any(|(i, a)| {
+                    is_windows_flag(a, "pid") && !args.get(i + 1).is_some_and(|pid| is_number(pid))
+                });
             }
             "tasklist" => {
-                self.ps = true;
-                self.lists |= windows_option(args, "fi").any(image_filter_selects_azazel);
+                facts.ps = true;
+                facts.lists |= windows_option(args, "fi").any(image_filter_selects_azazel);
             }
             "pkill" | "killall" => {
                 let takes_value: &[&str] = if name == "pkill" {
@@ -414,72 +539,251 @@ impl KillScan {
                     &["-u", "-s", "-y", "-o"]
                 };
                 self.kills |= positionals(args, takes_value).any(regex_names_azazel);
+                // Every process of a user, with no name to narrow it.
+                self.mass |= args.iter().any(|a| a == "-u" || a == "-U")
+                    && positionals(args, takes_value).next().is_none();
             }
             "pgrep" | "pidof" => {
                 let takes_value: &[&str] =
                     &["-u", "-U", "-g", "-G", "-P", "-s", "-t", "-T", "-F", "-c", "-o"];
-                self.lists |= positionals(args, takes_value).any(regex_names_azazel);
+                facts.lists |= positionals(args, takes_value).any(regex_names_azazel);
             }
             "stop-process" | "spps" | "kill" => {
-                self.killer = true;
                 self.kills |= powershell_names(args).into_iter().any(wildcard_names_azazel);
+                // `kill -9 -1` and `kill -- -1` signal every process the user may.
+                self.mass |= name == "kill" && args.iter().skip(1).any(|a| a == "-1");
+                facts.killer |= !only_numbers(args);
             }
             "get-process" | "gps" | "ps" => {
-                self.ps = true;
+                facts.ps = true;
                 if name != "ps" {
                     let named = args.iter().filter(|a| !a.starts_with('-')).map(String::as_str);
-                    self.lists |= named.chain(powershell_names(args)).any(wildcard_names_azazel);
+                    facts.lists |= named.chain(powershell_names(args)).any(wildcard_names_azazel);
                 }
             }
             "get-ciminstance" | "get-wmiobject" | "gcim" | "gwmi" => {
-                self.ps = true;
-                self.lists |= query_selects_azazel(&args.join(" "));
+                facts.ps = true;
+                facts.lists |= query_selects_azazel(&args.join(" "));
             }
             "wmic" => {
                 let text = args.join(" ").to_ascii_lowercase();
-                if text.contains("process") && query_selects_azazel(&text) {
-                    self.kills |= text.contains("delete") || text.contains("terminate");
-                    self.lists = true;
+                if text.contains("process") {
+                    let ends = text.contains("delete") || text.contains("terminate");
+                    if query_selects_azazel(&text) {
+                        self.kills |= ends;
+                        facts.lists = true;
+                    } else {
+                        self.mass |= ends && !text.contains("where");
+                    }
                 }
             }
             "invoke-cimmethod" | "icim" | "remove-ciminstance" | "invoke-wmimethod" | "remove-wmiobject" => {
-                self.killer = true
+                facts.killer = true
             }
             "grep" | "egrep" | "fgrep" | "rg" | "select-string" | "sls" | "findstr" => {
-                self.filters |= args
-                    .iter()
-                    .filter(|a| !a.starts_with('-'))
-                    .any(|a| regex_names_azazel(a));
+                other = true;
+                facts
+                    .patterns
+                    .extend(args.iter().filter(|a| !a.starts_with('-')).cloned());
             }
-            _ => {}
+            _ => other = true,
+        }
+        if other {
+            facts.others.extend(words.iter().cloned());
         }
         if depth < MAX_NESTING
             && let Some(script) = inline_script(&words).or_else(|| windows_script(&words))
         {
-            self.text(&script, depth + 1);
+            self.block(&parse_statements(&script), depth + 1);
         }
     }
 
-    /// A command line that was not parsed: each piece of [`segments`] is read as a command.
-    fn text(&mut self, text: &str, depth: usize) {
-        static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w*?.%-]+").expect("static regex"));
-        let lower = text.to_ascii_lowercase();
-        self.killer |= lower.contains(".kill(") || lower.contains(".terminate(");
-        // A script block (`Where-Object { $_.Name -like 'azaz*' }`) cannot be read piece by
-        // piece: any word of the text that can be the name will do.
-        self.filters |= TOKEN
-            .find_iter(text)
-            .any(|t| wildcard_names_azazel(&t.as_str().replace('%', "*")));
-        for words in segments(text) {
-            self.command(&words, depth);
-            // A word with a command inside it.
-            for word in words.iter().filter(|w| w.contains("$(")) {
-                if depth < MAX_NESTING {
-                    self.text(word, depth + 1);
+    /// Whether the statement reads a variable that an earlier listing by azazel's name filled.
+    fn reads_tainted(&self, facts: &Facts) -> bool {
+        self.tainted.iter().any(|name| {
+            Regex::new(&format!(r"(?i)\$\{{?{}\b", regex::escape(name)))
+                .is_ok_and(|re| facts.words.iter().any(|w| re.is_match(w)))
+        })
+    }
+}
+
+/// Drops what leads a command without being it: `do`, `then`, `if`; `$p =`, `p=` and `$p in`,
+/// which are noted as set variables; a `for p in` list.
+fn normalise(mut words: Vec<String>, facts: &mut Facts) -> Vec<String> {
+    let name = |word: &str| {
+        word.trim_start_matches('$')
+            .trim_end_matches('+')
+            .to_ascii_lowercase()
+    };
+    while words
+        .first()
+        .is_some_and(|w| LEADING.contains(&w.to_ascii_lowercase().as_str()))
+    {
+        words.remove(0);
+    }
+    if words.first().is_some_and(|w| w.eq_ignore_ascii_case("for")) && words.get(2).is_some_and(|w| w == "in")
+    {
+        facts.assigned.push(name(&words[1]));
+        words.clear();
+    }
+    while let Some(first) = words.first().cloned() {
+        let dollar = first.starts_with('$');
+        let variable = |text: &str| {
+            let n = name(text);
+            !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | ':'))
+        };
+        if let Some((var, rest)) = first.split_once('=')
+            && variable(var)
+        {
+            facts.assigned.push(name(var));
+            // `$p=Get-Process x` runs what follows; `A=1 cmd` has a value in front of the command.
+            if dollar && !rest.is_empty() {
+                words[0] = rest.to_string();
+                break;
+            }
+            words.remove(0);
+        } else if dollar
+            && matches!(words.get(1).map(String::as_str), Some("=" | "+=" | "in"))
+            && variable(&first)
+        {
+            facts.assigned.push(name(&first));
+            words.drain(..2);
+        } else {
+            break;
+        }
+    }
+    words
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether every process `kill` and `Stop-Process` are given is a number written out
+/// (`kill 1234`, `Stop-Process -Id 42,43`). None given means the pipe feeds them.
+fn only_numbers(args: &[String]) -> bool {
+    let mut targets = Vec::new();
+    for arg in args {
+        match arg.strip_prefix('-') {
+            None => targets.extend(arg.split(',')),
+            Some(param) => {
+                if let Some((key, value)) = param.split_once(':')
+                    && key.eq_ignore_ascii_case("id")
+                {
+                    targets.extend(value.split(','));
                 }
             }
         }
     }
+    targets.retain(|t| !t.is_empty());
+    !targets.is_empty() && targets.into_iter().all(is_number)
+}
+
+/// `taskkill` with a filter and no image name or PID: it ends everything the filter selects,
+/// which is every process unless the filter names an image.
+fn taskkill_ends_everything(args: &[String]) -> bool {
+    let has = |flag: &str| args.iter().any(|a| is_windows_flag(a, flag));
+    if has("pid") || has("im") {
+        return false;
+    }
+    let mut filters = windows_option(args, "fi").peekable();
+    filters.peek().is_some()
+        && !filters.any(|f| {
+            let words: Vec<String> = f.split_whitespace().map(str::to_ascii_lowercase).collect();
+            words.windows(2).any(|w| w[0] == "imagename" && w[1] == "eq")
+        })
+}
+
+/// Whether the command ends the processes it is given: `Stop-Process`, `kill`, `Invoke-CimMethod
+/// -MethodName Terminate`, `$_.Kill()`.
+fn ends_given_processes(words: &[String]) -> bool {
+    let Some((first, args)) = words.split_first() else {
+        return false;
+    };
+    let first = first.to_ascii_lowercase();
+    match program(&first) {
+        "stop-process" | "spps" | "kill" | "remove-ciminstance" | "remove-wmiobject" => true,
+        "invoke-cimmethod" | "icim" | "invoke-wmimethod" => {
+            args.join(" ").to_ascii_lowercase().contains("terminate")
+        }
+        _ => first.ends_with(".kill(") || first.ends_with(".terminate("),
+    }
+}
+
+fn stage_words(stage: &Stage) -> Vec<String> {
+    stage
+        .iter()
+        .filter_map(|item| match item {
+            Item::Word(word) => Some(word.clone()),
+            Item::Sub(_) => None,
+        })
+        .collect()
+}
+
+/// A pipeline that lists every process (`Get-Process`, `Get-CimInstance Win32_Process`, with
+/// nothing to narrow it) and ends what comes out of it, in `Stop-Process`, `ForEach-Object
+/// { $_.Kill() }` or a CIM method. Anything between that picks (`Where-Object`) is a filter.
+fn ends_everything(statement: &Statement) -> bool {
+    let Some((head, rest)) = statement.split_first() else {
+        return false;
+    };
+    let words = stage_words(head);
+    let Some((first, args)) = words.split_first() else {
+        return false;
+    };
+    let every = match program(&first.to_ascii_lowercase()) {
+        "get-process" | "gps" => {
+            powershell_names(args).is_empty()
+                && args.iter().enumerate().all(|(i, a)| {
+                    a.starts_with('-')
+                        || (i > 0
+                            && matches!(args[i - 1].to_ascii_lowercase().as_str(), "-erroraction" | "-ea"))
+                })
+        }
+        "get-ciminstance" | "get-wmiobject" | "gcim" | "gwmi" => {
+            args.iter().any(|a| a.eq_ignore_ascii_case("win32_process"))
+                && !args.iter().any(|a| {
+                    let a = a.to_ascii_lowercase();
+                    a.starts_with("-f") || a.starts_with("-q")
+                })
+        }
+        _ => false,
+    };
+    if !every {
+        return false;
+    }
+    let mut ends = false;
+    for stage in rest {
+        let words = stage_words(stage);
+        let first = words.first().map(|w| w.to_ascii_lowercase()).unwrap_or_default();
+        if ends_given_processes(&words) {
+            ends = true;
+        } else if matches!(first.as_str(), "%" | "foreach" | "foreach-object") {
+            // The block ends each process, with nothing that picks.
+            let subs: Vec<&Sub> = stage
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Sub(sub) => Some(sub),
+                    Item::Word(_) => None,
+                })
+                .collect();
+            let pure = !subs.is_empty()
+                && subs
+                    .iter()
+                    .flat_map(|sub| &sub.statements)
+                    .all(|s| s.iter().all(|stage| ends_given_processes(&stage_words(stage))));
+            if !pure {
+                return false;
+            }
+            ends = true;
+        } else if !matches!(
+            first.as_str(),
+            "sort" | "sort-object" | "select" | "select-object"
+        ) {
+            return false;
+        }
+    }
+    ends
 }
 
 /// The script of `cmd /c <script>`, `powershell -Command <script>` and `Invoke-Expression`.
@@ -515,69 +819,202 @@ fn windows_script(words: &[String]) -> Option<String> {
     }
 }
 
-/// The pieces of a command line cut at `| ; & ( ) { }` and line ends outside quotes, as words
-/// with their quotes removed. PowerShell, `cmd` and a shell that did not parse read alike.
-fn segments(text: &str) -> Vec<Vec<String>> {
-    let mut out = Vec::new();
-    let mut segment: Vec<String> = Vec::new();
-    let mut word = String::new();
-    let mut in_word = false;
-    let mut quote: Option<char> = None;
-    let mut quote_at = 0;
-    for (at, c) in text.char_indices() {
-        if let Some(q) = quote {
+#[derive(Clone, Copy, PartialEq)]
+enum SubKind {
+    /// `$( )`, backticks and the arguments of a method: part of the command they stand in.
+    Expr,
+    /// `( )`.
+    Paren,
+    /// `{ }`.
+    Brace,
+}
+
+struct Sub {
+    kind: SubKind,
+    statements: Vec<Statement>,
+}
+
+enum Item {
+    Word(String),
+    Sub(Sub),
+}
+
+/// The words of one command of a pipeline, with the groups inside it.
+type Stage = Vec<Item>;
+/// The commands of a pipeline, cut at `|`.
+type Statement = Vec<Stage>;
+
+/// How deep groups may nest before their brackets are read as plain characters.
+const MAX_GROUPS: usize = 32;
+
+#[derive(Default)]
+struct Builder {
+    out: Vec<Statement>,
+    statement: Statement,
+    stage: Stage,
+    word: String,
+    in_word: bool,
+    quoted: bool,
+}
+
+impl Builder {
+    fn flush(&mut self) {
+        if !std::mem::take(&mut self.in_word) {
+            return;
+        }
+        let word = std::mem::take(&mut self.word);
+        if std::mem::take(&mut self.quoted) && word.contains("$(") {
+            // A command inside a string: read it too.
+            let inner = parse_statements(&word);
+            self.stage.push(Item::Word(word));
+            self.stage.push(Item::Sub(Sub {
+                kind: SubKind::Expr,
+                statements: inner,
+            }));
+        } else {
+            self.stage.push(Item::Word(word));
+        }
+    }
+
+    fn end_stage(&mut self) {
+        self.flush();
+        if !self.stage.is_empty() {
+            self.statement.push(std::mem::take(&mut self.stage));
+        }
+    }
+
+    fn end_statement(&mut self) {
+        self.end_stage();
+        if !self.statement.is_empty() {
+            self.out.push(std::mem::take(&mut self.statement));
+        }
+    }
+
+    fn group(&mut self, kind: SubKind, statements: Vec<Statement>) {
+        self.flush();
+        self.stage.push(Item::Sub(Sub { kind, statements }));
+    }
+
+    fn push(&mut self, c: char) {
+        self.word.push(c);
+        self.in_word = true;
+    }
+}
+
+/// A command line cut into statements (at `; & && || ` and line ends), pipelines (at `|`), the
+/// words of each command with their quotes removed, and the groups inside them. POSIX shells,
+/// PowerShell and `cmd` read alike for what the kill guard needs.
+fn parse_statements(text: &str) -> Vec<Statement> {
+    let chars: Vec<char> = text.chars().collect();
+    parse_group(&chars, &mut 0, None, 0)
+}
+
+fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize) -> Vec<Statement> {
+    let mut b = Builder::default();
+    let mut quote: Option<(char, usize)> = None;
+    while *at < chars.len() {
+        let c = chars[*at];
+        *at += 1;
+        if let Some((q, _)) = quote {
             if c == q {
                 quote = None;
             } else {
-                word.push(c);
+                b.word.push(c);
             }
             continue;
         }
-        let ends_segment = matches!(c, '|' | ';' | '&' | '\n' | '(' | ')' | '{' | '}');
-        if c == '\'' || c == '"' {
-            quote = Some(c);
-            quote_at = at + 1;
-            in_word = true;
-        } else if c.is_whitespace() || ends_segment {
-            if std::mem::take(&mut in_word) {
-                segment.push(std::mem::take(&mut word));
+        let next = chars.get(*at).copied();
+        match c {
+            '\'' | '"' => {
+                quote = Some((c, *at));
+                b.in_word = true;
+                b.quoted = true;
             }
-            if ends_segment && !segment.is_empty() {
-                out.push(std::mem::take(&mut segment));
+            '$' if next == Some('(') && depth < MAX_GROUPS => {
+                *at += 1;
+                let inner = parse_group(chars, at, Some(')'), depth + 1);
+                b.group(SubKind::Expr, inner);
             }
-        } else {
-            word.push(c);
-            in_word = true;
+            '$' if next == Some('{') => {
+                // `${name}` is a word.
+                b.push(c);
+                while *at < chars.len() {
+                    let d = chars[*at];
+                    *at += 1;
+                    b.word.push(d);
+                    if d == '}' {
+                        break;
+                    }
+                }
+            }
+            '`' if depth < MAX_GROUPS => {
+                let end = chars[*at..]
+                    .iter()
+                    .position(|&d| d == '`')
+                    .map_or(chars.len(), |p| *at + p);
+                let inner = parse_group(&chars[*at..end], &mut 0, None, depth + 1);
+                *at = (end + 1).min(chars.len());
+                b.group(SubKind::Expr, inner);
+            }
+            '(' if depth < MAX_GROUPS => {
+                if b.in_word && !b.word.is_empty() {
+                    // A method call: `$_.Kill()`.
+                    b.word.push('(');
+                    let inner = parse_group(chars, at, Some(')'), depth + 1);
+                    b.group(SubKind::Expr, inner);
+                } else {
+                    let inner = parse_group(chars, at, Some(')'), depth + 1);
+                    b.group(SubKind::Paren, inner);
+                }
+            }
+            '{' if depth < MAX_GROUPS => {
+                let inner = parse_group(chars, at, Some('}'), depth + 1);
+                b.group(SubKind::Brace, inner);
+            }
+            ')' | '}' => {
+                b.end_statement();
+                if Some(c) == close {
+                    return b.out;
+                }
+            }
+            '|' if next == Some('|') => {
+                *at += 1;
+                b.end_statement();
+            }
+            '|' => b.end_stage(),
+            // `2>&1` and `&>` are redirections, not the end of a command.
+            '&' if next == Some('>') || (*at >= 2 && chars[*at - 2] == '>') => b.push(c),
+            ';' | '&' | '\n' => b.end_statement(),
+            c if c.is_whitespace() => b.flush(),
+            _ => b.push(c),
         }
     }
-    if in_word {
-        segment.push(word);
-    }
-    if !segment.is_empty() {
-        out.push(segment);
-    }
+    b.end_statement();
     // A quote that never closes may hide a command the shell would run: read what follows it too.
-    if quote.is_some() {
-        out.extend(segments(&text[quote_at..]));
+    if let Some((_, start)) = quote {
+        let rest = parse_group(&chars[start..], &mut 0, None, depth + 1);
+        b.out.extend(rest);
     }
-    out
+    b.out
 }
 
-/// Whether running `command` would end processes by a name that can match azazel: `taskkill /IM
-/// azazel.exe`, `pkill azazel`, `Stop-Process -Name azazel*`, `kill $(pgrep azazel)`, `Get-Process
-/// azazel | Stop-Process`, `wmic process where name='azazel.exe' delete`. A command line that
-/// was not parsed (PowerShell, or a script the shell parser refused) is cut into commands by
-/// [`segments`] and read the same way. Ending a process by its id is not matched.
-pub fn kills_azazel(command: &str, analysis: &ShellAnalysis) -> bool {
+/// What a command line is refused for, if it would end processes by a name that can match
+/// azazel (`taskkill /IM azazel.exe`, `pkill azazel`, `Stop-Process -Name azazel*`, `kill $(pgrep
+/// azazel)`, `Get-Process azazel | Stop-Process`, `wmic process where name='azazel.exe' delete`)
+/// or every process (`Get-Process | Stop-Process`, `kill -9 -1`, `taskkill /F /FI "STATUS eq
+/// running"`). The listing and the killer have to be in one statement, or a variable carries the
+/// listing over. Ending a process by its id, written out, is not matched; nor is what the guard
+/// cannot read (a script file, an encoded command, a name built at run time).
+pub fn kill_guard(command: &str) -> Option<&'static str> {
     let mut scan = KillScan::default();
-    if analysis.parsed {
-        for c in &analysis.commands {
-            scan.command(&c.words, 0);
-        }
+    scan.block(&parse_statements(command), 0);
+    if scan.kills {
+        Some(KILL_DENIED)
+    } else if scan.mass {
+        Some(MASS_KILL_DENIED)
     } else {
-        scan.text(command, 0);
+        None
     }
-    scan.kills_azazel()
 }
 
 /// A flag cluster (`-rf`) that contains one of `letters`, or one of the long forms.
@@ -1082,10 +1519,10 @@ mod tests {
         }
     }
 
-    /// Whether `command` kills azazel by name, as a POSIX shell and as PowerShell read it.
-    fn kills(command: &str) -> (bool, bool) {
-        let kills = |posix| kills_azazel(command, &analyze(command, posix));
-        (kills(true), kills(false))
+    /// What the guard says about `command`, as a POSIX shell and as PowerShell read it.
+    fn kills(command: &str) -> (Option<&'static str>, Option<&'static str>) {
+        let kills = || kill_guard(command);
+        (kills(), kills())
     }
 
     #[test]
@@ -1141,7 +1578,7 @@ mod tests {
             "cmd /c \"powershell -Command Stop-Process -Name azazel*\"",
             "sudo pkill azazel",
         ] {
-            assert!(kills(command).1, "PowerShell should refuse: {command}");
+            assert_refused(&[command]);
         }
     }
 
@@ -1166,7 +1603,7 @@ mod tests {
             "echo 'unterminated; taskkill /F /IM azazel.exe",
             "pkill azazel 'unterminated",
         ] {
-            assert!(kills(command).0, "POSIX should refuse: {command}");
+            assert_refused(&[command]);
         }
     }
 
@@ -1205,8 +1642,8 @@ mod tests {
             "git log --grep azazel",
         ] {
             let (posix, powershell) = kills(command);
-            assert!(!posix, "POSIX should allow: {command}");
-            assert!(!powershell, "PowerShell should allow: {command}");
+            assert!(posix.is_none(), "POSIX should allow: {command}");
+            assert!(powershell.is_none(), "PowerShell should allow: {command}");
         }
     }
 
@@ -1214,8 +1651,8 @@ mod tests {
     fn assert_refused(commands: &[&str]) {
         for command in commands {
             let (posix, powershell) = kills(command);
-            assert!(posix, "POSIX should refuse: {command}");
-            assert!(powershell, "PowerShell should refuse: {command}");
+            assert!(posix.is_some(), "POSIX should refuse: {command}");
+            assert!(powershell.is_some(), "PowerShell should refuse: {command}");
         }
     }
 
@@ -1223,8 +1660,8 @@ mod tests {
     fn assert_allowed(commands: &[&str]) {
         for command in commands {
             let (posix, powershell) = kills(command);
-            assert!(!posix, "POSIX should allow: {command}");
-            assert!(!powershell, "PowerShell should allow: {command}");
+            assert!(posix.is_none(), "POSIX should allow: {command}");
+            assert!(powershell.is_none(), "PowerShell should allow: {command}");
         }
     }
 
@@ -1240,6 +1677,98 @@ mod tests {
         assert_allowed(&[
             "Stop-Process -ProcessName node -Force",
             "Stop-Process -Name cargo, node",
+        ]);
+    }
+
+    #[test]
+    fn a_listing_behind_an_assignment_or_a_loop_is_read() {
+        assert_refused(&[
+            "$p = Get-Process -Name azazel -ErrorAction SilentlyContinue; if ($p) { $p | Stop-Process -Force }",
+            "foreach ($p in Get-Process azazel) { $p.Kill() }",
+            "$p=Get-Process azazel; $p | Stop-Process",
+            "p=$(pgrep azazel); kill $p",
+        ]);
+        assert_allowed(&["$p = Get-Process node; $p | Stop-Process"]);
+    }
+
+    #[test]
+    fn taskkill_fed_with_ids_found_by_name_is_refused() {
+        assert_refused(&[
+            "tasklist | grep -i azazel | awk '{print $2}' | xargs -n1 taskkill //F //PID",
+            "taskkill //F //PID $(tasklist //FI \"IMAGENAME eq azazel.exe\" //FO CSV //NH | cut -d, -f2)",
+            "Get-Process azazel | % { taskkill /PID $_.Id /F }",
+        ]);
+        assert_allowed(&["taskkill /PID 1234 /F", "taskkill //F //PID 1234"]);
+    }
+
+    #[test]
+    fn a_filter_in_the_pipeline_that_names_azazel_counts_in_both_readings() {
+        assert_refused(&[
+            "ps aux | awk '/azazel/ {print $2}' | xargs kill -9",
+            "ps aux | sed -n '/azazel/p' | cut -d' ' -f2 | xargs kill",
+            "ps -ef | grep azazel | awk '{print $2}' | xargs -r kill -9",
+            "kill $(ps aux | awk '/azazel/ {print $2}')",
+        ]);
+        assert_allowed(&["ps aux | awk '/node/ {print $2}' | xargs kill -9"]);
+    }
+
+    #[test]
+    fn only_the_pipeline_that_feeds_the_killer_counts() {
+        assert_allowed(&[
+            "kill 1234 && ps aux | grep azazel",
+            "pgrep azazel; kill $SERVER_PID",
+            "Get-Process azazel; Stop-Process -Id 42",
+            "Get-Process node | Stop-Process; .\\target\\debug\\azazel.exe --version",
+            "ps aux | grep azazel || kill $SERVER_PID",
+            "kill 1234 5678; pgrep azazel",
+        ]);
+        assert_refused(&[
+            "pgrep azazel 2>&1 | xargs kill",
+            "pgrep azazel | xargs kill && echo done",
+            "echo start; pgrep azazel | xargs kill",
+        ]);
+    }
+
+    #[test]
+    fn ending_every_process_is_refused_with_its_own_text() {
+        for command in [
+            "Get-Process | Stop-Process",
+            "Get-Process | % { $_.Kill() }",
+            "Get-Process | ForEach-Object { Stop-Process -Id $_.Id }",
+            "if ($true) { gps | spps }",
+            "Get-CimInstance Win32_Process | Invoke-CimMethod -MethodName Terminate",
+            "taskkill /F /FI \"STATUS eq running\"",
+            "taskkill //F //FI \"IMAGENAME ne azazel.exe\"",
+            "wmic process delete",
+            "wmic process call terminate",
+            "kill -9 -1",
+            "kill -- -1",
+            "pkill -u $USER",
+            "killall -u x",
+            "sudo pkill -9 -U 1000",
+        ] {
+            for (reading, refusal) in [("POSIX", kills(command).0), ("PowerShell", kills(command).1)] {
+                assert_eq!(
+                    refusal,
+                    Some(MASS_KILL_DENIED),
+                    "{reading} should refuse as a mass kill: {command}"
+                );
+            }
+        }
+        assert_allowed(&[
+            "Get-Process node | Stop-Process",
+            "Get-Process | Where-Object CPU -gt 100 | Stop-Process",
+            "taskkill /IM cargo.exe",
+            "taskkill /FI \"IMAGENAME eq node.exe\" /F",
+            "taskkill /F /FI \"IMAGENAME eq node.exe\" /FI \"STATUS eq running\"",
+            "wmic process where name='cargo.exe' delete",
+            "kill -9 1234",
+            "kill -9 -1234",
+            "pkill -u $USER node",
+            "pkill -P 1234",
+            "killall -u x node",
+            "Get-Process",
+            "Get-Process | Sort-Object CPU",
         ]);
     }
 
