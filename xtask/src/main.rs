@@ -56,10 +56,7 @@ fn main() -> ExitCode {
 }
 
 fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default()
+    xtask::workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
 /// Where cargo puts what it builds: `CARGO_TARGET_DIR` when it is set (agent worktrees share the

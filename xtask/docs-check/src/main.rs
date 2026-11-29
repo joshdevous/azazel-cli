@@ -176,12 +176,7 @@ fn gather(root: &Path) -> Result<Code> {
 }
 
 fn workspace_root() -> PathBuf {
-    // This package is `xtask/docs-check` in the workspace.
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .map(Path::to_path_buf)
-        .unwrap_or_default()
+    xtask::workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")))
 }
 
 /// Runs the check on the workspace and fails with the list of findings.
