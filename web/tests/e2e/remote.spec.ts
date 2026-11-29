@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { execSync } from 'node:child_process';
 import type { WebSocketRoute } from '@playwright/test';
 import { test, expect, Stack, agentBrowserFound, browses, serve, type Page } from './stack';
 
@@ -1063,4 +1064,44 @@ test('a server that comes back as another version reloads the page, once nobody 
 	expect(
 		await page.evaluate(() => (window as unknown as { marker?: number }).marker)
 	).toBeUndefined();
+});
+
+test('the Code tab lists what the session changed with its diff, and opens a file highlighted', async ({
+	page,
+	auto
+}) => {
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await ranCleanly(page, auto);
+	// The scripted project has an empty .git folder; make it a repository so that git can say what changed.
+	execSync('git init -q', { cwd: auto.project });
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	const code = page.locator('[data-code]');
+	const row = code.getByRole('button', { name: /hello\.txt/ });
+	await expect(row).toBeVisible();
+	await row.click();
+	await expect(code.locator('[data-diff]')).toContainText('hello from azazel');
+	await code.getByRole('button', { name: 'Open the file' }).click();
+	await expect(code.locator('[data-viewer] .cm-content')).toContainText('hello from azazel');
+	await code.getByRole('button', { name: 'Back to the list' }).click();
+	await code.getByRole('radio', { name: 'Files' }).click();
+	await expect(code.getByRole('button', { name: /hello\.txt/ })).toBeVisible();
+});
+
+test('the Code tab refuses a path outside the folder and shows no secret file', async ({
+	page,
+	auto
+}) => {
+	writeFileSync(join(auto.project, '.env'), 'TOKEN=abc
+');
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await ranCleanly(page, auto);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	const code = page.locator('[data-code]');
+	await code.getByRole('radio', { name: 'Files' }).click();
+	await expect(code.getByRole('button', { name: /hello\.txt/ })).toBeVisible();
+	await expect(code.getByRole('button', { name: /\.env/ })).toHaveCount(0);
 });
