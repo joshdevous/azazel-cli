@@ -258,8 +258,13 @@ impl AgentEnv {
     /// [`vars`](Self::vars) for a process that runs in `cwd`: in a worktree it also says where the
     /// build output goes.
     pub fn vars_in(&self, cwd: Option<&Path>) -> Vec<(String, String)> {
+        self.vars_in_with(cwd, &|name| std::env::var_os(name).is_some())
+    }
+
+    /// [`vars_in`](Self::vars_in) with `is_set` saying which variables the environment has.
+    fn vars_in_with(&self, cwd: Option<&Path>, is_set: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
         let mut vars = self.vars_without_guard();
-        vars.extend(self.build_cache(cwd, &|name| std::env::var_os(name).is_some()));
+        vars.extend(self.build_cache(cwd, is_set));
         vars.extend(
             self.guard
                 .read()
@@ -273,13 +278,17 @@ impl AgentEnv {
     /// What a process of the agent at `depth` gets: the lead (depth 0) may push, so it goes
     /// without the push guard.
     pub fn for_agent(&self, depth: u32, cwd: &Path) -> Vec<(String, String)> {
+        self.for_agent_with(depth, cwd, &|name| std::env::var_os(name).is_some())
+    }
+
+    fn for_agent_with(&self, depth: u32, cwd: &Path, is_set: &dyn Fn(&str) -> bool) -> Vec<(String, String)> {
         match depth {
             0 => {
                 let mut vars = self.vars_without_guard();
-                vars.extend(self.build_cache(Some(cwd), &|name| std::env::var_os(name).is_some()));
+                vars.extend(self.build_cache(Some(cwd), is_set));
                 vars
             }
-            _ => self.vars_in(Some(cwd)),
+            _ => self.vars_in_with(Some(cwd), is_set),
         }
     }
 
@@ -1066,6 +1075,8 @@ mod tests {
         .unwrap();
         let dir = worktree_of(main.path());
         let deeper = dir.join("src");
+        // Whatever the caller exports, as if nothing were set.
+        let none = |_: &str| false;
         let env = AgentEnv::default();
         env.set_worktree_target(WorktreeTarget::Shared, false);
         let target = main.path().join("target").display().to_string();
@@ -1074,14 +1085,17 @@ mod tests {
                 .find(|(n, _)| n == "CARGO_TARGET_DIR")
                 .map(|(_, v)| v)
         };
-        assert_eq!(found(env.for_agent(1, &deeper)), Some(target.clone()));
-        assert_eq!(found(env.vars_in(Some(&dir))), Some(target));
+        assert_eq!(found(env.for_agent_with(1, &deeper, &none)), Some(target.clone()));
+        assert_eq!(found(env.vars_in_with(Some(&dir), &none)), Some(target));
         // The main checkout itself, and a project that is not Cargo's, keep their own.
-        assert_eq!(found(env.for_agent(1, main.path())), None);
+        assert_eq!(found(env.for_agent_with(1, main.path(), &none)), None);
         let other = tempfile::tempdir().unwrap();
-        assert_eq!(found(env.for_agent(1, &worktree_of(other.path()))), None);
+        assert_eq!(
+            found(env.for_agent_with(1, &worktree_of(other.path()), &none)),
+            None
+        );
         env.set_worktree_target(WorktreeTarget::Own, true);
-        assert_eq!(found(env.for_agent(1, &dir)), None);
+        assert_eq!(found(env.for_agent_with(1, &dir, &none)), None);
     }
 
     #[test]

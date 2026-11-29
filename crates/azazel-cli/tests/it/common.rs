@@ -156,7 +156,10 @@ pub fn stop_background_hosts(home: &Path) {
     let listed = azazel(&["ps", "--json"])
         .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
         .unwrap_or_default();
-    for row in listed.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
+    for row in listed
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+    {
         if let Some(id) = row["id"].as_str() {
             let _ = azazel(&["kill", id]);
         }
