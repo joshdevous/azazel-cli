@@ -510,7 +510,8 @@ impl KillScan {
                 Item::Sub(sub)
                     if !spaced.is_empty()
                         && (sub.kind == SubKind::Expr || sub.kind == SubKind::Paren)
-                        && !matches!(stage.get(i.wrapping_sub(1)), Some(Item::Word(w)) if w.ends_with('(')) =>
+                        // After `A=$(x)` the substitution is a value, and a quoted `"$(x)"` is already one word.
+                    && !matches!(stage.get(i.wrapping_sub(1)), Some(Item::Word(w)) if w.ends_with(['(', '=']) || w.contains("$(")) =>
                 {
                     spaced.push("$SUB".to_string());
                 }
@@ -600,18 +601,24 @@ impl KillScan {
                 facts.lists |= positionals(args, takes_value).any(|p| regex_names_azazel(p) || computed(p));
             }
             "stop-process" | "spps" | "kill" => {
-                // `kill -n <signal>` is a signal option, not `-Name`.
+                // `kill -n <signal>` is a signal option, not `-Name`; `kill -n azazel` is.
+                let signal = |v: &str| {
+                    v.starts_with('$')
+                        || is_number(v)
+                        || (!v.is_empty() && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+                };
                 let signal_free: Vec<String> = if name == "kill" {
                     let mut skip = false;
                     args.iter()
-                        .filter(|a| {
-                            !std::mem::take(&mut skip)
-                                && !{
-                                    skip = a.as_str() == "-n";
-                                    skip
-                                }
+                        .enumerate()
+                        .filter(|(i, a)| {
+                            if std::mem::take(&mut skip) {
+                                return false;
+                            }
+                            skip = a.as_str() == "-n" && args.get(i + 1).is_some_and(|v| signal(v));
+                            !skip
                         })
-                        .cloned()
+                        .map(|(_, a)| a.clone())
                         .collect()
                 } else {
                     args.to_vec()
@@ -3356,5 +3363,21 @@ pkill azazel",
             "pkill {azazel,x}",
         ]);
         assert_allowed(&["cp {a,b} dir"]);
+    }
+
+    #[test]
+    fn a_substitution_after_an_assignment_is_not_the_command() {
+        assert_refused(&[
+            "FOO=$(date) pkill azazel",
+            "FOO=\"$(date)\" pkill azazel",
+            "env A=$(x) taskkill //F //IM azazel.exe",
+        ]);
+        assert_allowed(&["pkill -u \"$(id -u)\" node", "pkill -P \"$(cat ppid)\"", "pkill -P $(cat ppid)"]);
+    }
+
+    #[test]
+    fn kill_n_is_a_signal_only_when_it_looks_like_one() {
+        assert_refused(&["kill -n azazel"]);
+        assert_allowed(&["kill -n \"$SIGNUM\" $pid", "kill -n 9 1234", "kill -n KILL 1234"]);
     }
 }
