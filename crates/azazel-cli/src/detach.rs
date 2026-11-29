@@ -134,11 +134,16 @@ pub(crate) fn quoted(arg: &str) -> String {
 }
 
 /// A background process that was just started.
+#[cfg(unix)]
 struct Started {
-    #[cfg(unix)]
     child: Box<dyn process_wrap::tokio::ChildWrapper>,
-    #[cfg(windows)]
-    process: winsafe::guard::CloseHandlePiGuard,
+}
+
+/// A background process that was just started.
+#[cfg(windows)]
+enum Started {
+    Guard(winsafe::guard::CloseHandlePiGuard),
+    Child(std::process::Child),
 }
 
 impl Started {
@@ -150,10 +155,13 @@ impl Started {
         }
         #[cfg(windows)]
         {
-            !matches!(
-                self.process.hProcess.WaitForSingleObject(Some(0)),
-                Ok(winsafe::co::WAIT::TIMEOUT)
-            )
+            match self {
+                Started::Guard(process) => !matches!(
+                    process.hProcess.WaitForSingleObject(Some(0)),
+                    Ok(winsafe::co::WAIT::TIMEOUT)
+                ),
+                Started::Child(child) => !matches!(child.try_wait(), Ok(None)),
+            }
         }
     }
 }
@@ -220,22 +228,35 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
             line.push(' ');
             line.push_str(&quoted(arg));
         }
-        // An empty list is "inherit"; a list is the whole environment, which is needed only to
-        // leave something out.
-        let mut env: Vec<(String, String)> = clean_env(std::env::vars_os())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(name, value)| {
-                (
-                    name.to_string_lossy().into_owned(),
-                    value.to_string_lossy().into_owned(),
-                )
-            })
-            .collect();
-        // Windows wants the block sorted by name, ignoring case; a program started with an unsorted
-        // one may not find `SystemRoot` and fail to start.
-        env.sort_by_key(|(name, _)| name.to_uppercase());
-        let env: Vec<(&str, &str)> = env.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+        // A server that was given its account in the environment must not pass it on. winsafe's
+        // `CreateProcess` frees its copy of an environment list before it makes the call (0.0.29),
+        // so a list cannot be trusted; std's `Command` removes the variables instead.
+        // shortcut: this one starts the session with every inheritable handle of the server;
+        // upgrade when a caller reads the server's output through a pipe and waits for it to end
+        if clean_env(std::env::vars_os()).is_some() {
+            use std::os::windows::process::CommandExt;
+            let make = |flags: CREATE| {
+                let mut command = std::process::Command::new(&program);
+                command
+                    .args(args)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .creation_flags(flags.raw());
+                for name in SERVER_SECRETS {
+                    command.env_remove(name);
+                }
+                command.spawn()
+            };
+            let base = CREATE::NO_WINDOW | CREATE::NEW_PROCESS_GROUP;
+            let child = match make(base | CREATE::BREAKAWAY_FROM_JOB) {
+                // Access denied: the job does not let the session leave it.
+                Err(e) if e.raw_os_error() == Some(5) => make(base),
+                other => other,
+            }
+            .map_err(|e| e.to_string())?;
+            return Ok(Started::Child(child));
+        }
         let create = |flags: CREATE| {
             let mut startup = winsafe::STARTUPINFO::default();
             winsafe::CreateProcess(
@@ -245,7 +266,7 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
                 None,
                 false,
                 flags,
-                &env,
+                &[],
                 None,
                 &mut startup,
             )
@@ -266,7 +287,7 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
             other => other,
         }
         .map_err(|e| e.to_string())?;
-        Ok(Started { process })
+        Ok(Started::Guard(process))
     }
 }
 
