@@ -12,6 +12,7 @@ GitHub are its section here.
 
 ### Fixed
 
+- Stopping agents or ending a session no longer deletes a worktree or branch that holds commits on no other branch, or uncommitted changes. They are kept and the report or session note says where; `worktree_discard` keeps such a branch and gives the `git branch -D` command.
 - Code-first mode no longer hides the team tools (`spawn`, `wait` and the rest) from the lead: they stay in its tool list in full, so the lead can still hand work to sub-agents.
 
 ### Changed

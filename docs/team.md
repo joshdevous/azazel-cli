@@ -293,9 +293,9 @@ With `isolation: worktree` (in the definition, or per agent in a `task` call) th
 
 1. Azazel runs `git worktree add <project>/.azazel/worktrees/<id> -b azazel/<session>/<id> HEAD`. The project must be a git repository with at least one commit; otherwise the spawn fails with `isolation: worktree requires a git repository`.
 2. The agent's working directory is the worktree. If the main tree had uncommitted changes, its report starts with `worktree started from HEAD; uncommitted changes were not visible`.
-3. When the agent finishes, its changes are saved as `<id>.patch` in the project's artifacts directory and the report ends with the diffstat and the patch path. A worktree without changes is removed at once.
-4. `worktree_apply` applies the patch to the main tree with `git apply --3way` and removes the worktree and branch. The changes arrive as ordinary uncommitted modifications; nothing is committed. On a conflict the conflict markers are left in the files, the conflicting paths are returned, and the worktree is kept.
-5. `worktree_discard` removes the worktree and branch without applying anything.
+3. When the agent finishes, its changes are saved as `<id>.patch` in the project's artifacts directory and the report ends with the diffstat and the patch path. A worktree without changes and without commits of its own is removed at once; one whose branch has commits that are on no other branch is kept, and the report says where.
+4. `worktree_apply` applies the patch to the main tree with `git apply --3way` and removes the worktree and branch (the branch stays when it has commits the main tree's history lacks). The changes arrive as ordinary uncommitted modifications; nothing is committed. On a conflict the conflict markers are left in the files, the conflicting paths are returned, and the worktree is kept.
+5. `worktree_discard` removes the worktree and branch without applying anything. A branch with commits that are on no other branch is kept, and the result gives the `git branch -D <name>` command that deletes it.
 
 ### Build output of worktrees
 
@@ -306,7 +306,7 @@ A worktree has no `target/` yet, so every agent's first build would start from s
 
 `cargo clean` and `cargo xtask prune` in the main checkout act on the shared directory.
 
-Worktrees still present when the session ends are removed. Add `.azazel/worktrees/` to your `.gitignore`.
+Worktrees still present when the session ends are removed, except those whose branch has commits that are on no other branch or whose directory has uncommitted changes: those are kept, and a `worktree_kept` note in the session says where. Add `.azazel/worktrees/` to your `.gitignore`.
 
 ## Controlling agents from the TUI
 
