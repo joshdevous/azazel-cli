@@ -1989,7 +1989,7 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ending_the_session_removes_the_clean_worktree_of_an_agent_still_at_work() {
-    let mut bench = Bench::new(4, true).await;
+    let bench = Bench::new(4, true).await;
     bench.lead_calls("t1", "task", json!({ "agents": [{ "agent": "editor", "prompt": "wait", "model": "mock/e", "isolation": "worktree", "name": "idle" }] }));
     bench.mock.push("lead", MockStep::text("done"));
     bench
