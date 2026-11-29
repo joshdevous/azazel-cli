@@ -467,7 +467,7 @@ impl PermissionState {
         // Only a call that carries a shell analysis is a command line; `command` alone may be the
         // program name of another tool's call.
         call.shell?;
-        shell::kill_guard_in(call.command?, Some(&self.cwd))
+        shell::kill_guard_in(call.command?, Some(&self.cwd_of(call.agent)))
     }
 
     pub fn mode(&self) -> PermissionMode {

@@ -323,6 +323,21 @@ fn killing_azazel_by_name_is_refused_for_every_agent_in_every_mode() {
 }
 
 #[test]
+fn a_script_is_read_from_the_agents_own_directory() {
+    let f = fixture("");
+    f.state.set_mode(PermissionMode::Bypass);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("k.sh"), "pkill azazel
+").unwrap();
+    let agent = sub_agent();
+    let v = verdict_as(&f, &agent, "shell", Access::Exec, "bash k.sh");
+    assert!(!denied(&v), "{v:?}");
+    f.state.set_agent_cwd(&agent.id, dir.path().to_path_buf());
+    let v = verdict_as(&f, &agent, "shell", Access::Exec, "bash k.sh");
+    assert!(matches!(&v, Verdict::Deny(r) if r == shell::KILL_DENIED), "{v:?}");
+}
+
+#[test]
 fn a_session_started_in_a_folder_works_in_that_folder_and_asks_before_leaving_it() {
     use Access::*;
     let f = fixture_in("[permissions]\nadditional_dirs = [\"../extra\"]\n", "web");
