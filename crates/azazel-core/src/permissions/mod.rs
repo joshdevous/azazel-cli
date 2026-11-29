@@ -1,7 +1,7 @@
 //! Permission rules, modes and the decision an agent's tool call gets.
 
-mod kill_floor;
 pub mod gate;
+mod kill_floor;
 pub mod plan;
 mod secrets;
 pub mod shell;

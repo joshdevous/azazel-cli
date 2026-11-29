@@ -680,7 +680,10 @@ impl KillScan {
                         if std::mem::take(&mut pid_value) {
                             return false;
                         }
-                        pid_value = matches!(a.to_ascii_lowercase().as_str(), "-id" | "-p" | "--pid" | "--ppid" | "-g" | "-s" | "-t");
+                        pid_value = matches!(
+                            a.to_ascii_lowercase().as_str(),
+                            "-id" | "-p" | "--pid" | "--ppid" | "-g" | "-s" | "-t"
+                        );
                         !a.starts_with('-')
                     })
                     .flat_map(|a| a.split(','))
@@ -3867,7 +3870,10 @@ pkill azazel",
 
     #[test]
     fn ps_options_with_id_values_do_not_name_a_process() {
-        assert_allowed(&["ps --ppid $x -o pid= | xargs kill", "ps -t $tty -o pid= | xargs kill"]);
+        assert_allowed(&[
+            "ps --ppid $x -o pid= | xargs kill",
+            "ps -t $tty -o pid= | xargs kill",
+        ]);
         assert_refused(&["ps -C azazel -o pid= | xargs kill"]);
     }
 }
