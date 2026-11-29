@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts the azazel image with a throwaway account, waits until it is healthy, signs in over HTTP and
 # checks what the account may reach. Used by the `docker` job of ci.yml; run it by hand with
-#   docker build -t azazel:ci . && tests/docker/smoke.sh azazel:ci
+#   docker build -t azazel:ci . && bash tests/docker/smoke.sh azazel:ci
 set -euo pipefail
 
 image=${1:?usage: smoke.sh <image>}

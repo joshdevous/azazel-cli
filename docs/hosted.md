@@ -156,7 +156,7 @@ Back up the `azazel-data` volume to keep the account, the sign-ins and the work.
 server, so they can read everything under `/data`, `gh`'s token and your provider credentials included; give
 `gh` a fine-grained token limited to the repositories they need. The Docker socket is never mounted.
 
-`tests/docker/smoke.sh <image>` is what CI runs against every build of the image: it starts a container with a
+`bash tests/docker/smoke.sh <image>` is what CI runs against every build of the image: it starts a container with a
 throwaway account, waits for it to be healthy, signs in over HTTP and checks `/api/me`.
 
 ## Updating

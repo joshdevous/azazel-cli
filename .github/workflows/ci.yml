@@ -176,7 +176,7 @@ jobs:
           tags: azazel:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - run: tests/docker/smoke.sh azazel:ci
+      - run: bash tests/docker/smoke.sh azazel:ci
       - name: Check the compose files
         run: |
           printf '%s\n' AZAZEL_ADMIN_USER=ci AZAZEL_ADMIN_PASSWORD=ci-password-123 AZAZEL_DOMAIN=azazel.example.com ACME_EMAIL=ci@example.com > .env
