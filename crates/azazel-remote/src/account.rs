@@ -46,7 +46,8 @@ const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
 const CODE_FREE: u32 = 5;
 const CODE_DELAY: Duration = Duration::from_secs(30);
 const CODE_DELAY_MAX: Duration = Duration::from_secs(3600);
-/// Sign-ins the history keeps.
+/// Sign-ins the history keeps, and failures it keeps: each kind has its own count, so that a
+/// flood of failed guesses cannot push the owner's sign-ins out of the list.
 const HISTORY: usize = 50;
 /// The shortest two-step secret taken (RFC 4226 asks for 128 bits).
 const MIN_TOTP_SECRET: usize = 16;
@@ -524,8 +525,10 @@ impl Accounts {
             agent: tidy(agent),
             why: why.to_string(),
         });
-        while state.history.len() > HISTORY {
-            state.history.pop_front();
+        if state.history.iter().filter(|h| h.ok == ok).count() > HISTORY
+            && let Some(n) = state.history.iter().position(|h| h.ok == ok)
+        {
+            state.history.remove(n);
         }
     }
 
@@ -1478,7 +1481,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_history_keeps_the_last_fifty_sign_ins() {
+    async fn the_history_keeps_the_last_fifty_of_each_kind() {
         let (accounts, clock, _dir) = store();
         for n in 0..55u32 {
             clock.advance(Duration::from_secs(61));
@@ -1491,8 +1494,23 @@ mod tests {
             .await;
         }
         let history = accounts.history();
-        assert_eq!(history.len(), HISTORY);
+        assert_eq!(history.len(), 55);
         assert!(history[0].at > history[1].at);
         assert!(history.iter().any(|h| h.ok) && history.iter().any(|h| !h.ok));
+    }
+
+    #[tokio::test]
+    async fn failures_do_not_push_successes_out_of_the_history() {
+        let (accounts, clock, _dir) = store();
+        for _ in 0..3 {
+            clock.advance(MINUTE);
+            sign_in(&accounts, "owner", PASSWORD, ME).await.unwrap();
+        }
+        for _ in 0..HISTORY + 20 {
+            accounts.fail(ME, "t", "wrong");
+        }
+        let history = accounts.history();
+        assert_eq!(history.iter().filter(|h| h.ok).count(), 3);
+        assert_eq!(history.iter().filter(|h| !h.ok).count(), HISTORY);
     }
 }
