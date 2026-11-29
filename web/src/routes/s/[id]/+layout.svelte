@@ -75,6 +75,17 @@
 		};
 	});
 
+	// The server may have been restarted as another version while the socket was down.
+	let wasDown = false;
+	$effect(() => {
+		const s = session.status;
+		if (s === 'reconnecting' || s === 'offline') wasDown = true;
+		else if (s === 'open' && wasDown) {
+			wasDown = false;
+			void app.checkVersion();
+		}
+	});
+
 	const info = $derived(sessions.list.find((s) => s.id === id));
 	const title = $derived(
 		session.state?.name ?? info?.name ?? basename(session.state?.cwd ?? info?.cwd ?? id)

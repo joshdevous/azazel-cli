@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isStaleChunk, reloadOnce } from '$lib/recover';
+import { isStaleChunk, reloadOnce, serverMoved } from '$lib/recover';
 
 const store = () => {
 	const m = new Map<string, string>();
@@ -54,5 +54,17 @@ describe('a page left open across an upgrade', () => {
 		let reloads = 0;
 		expect(reloadOnce(() => reloads++, broken)).toBe(false);
 		expect(reloads).toBe(0);
+	});
+});
+
+describe('a server that came back as another version', () => {
+	const me = (version: string) => () => Promise.resolve({ version });
+	it('is noticed when the version differs from the one the page loaded with', async () => {
+		expect(await serverMoved('0.23.0', me('0.24.0'))).toBe(true);
+		expect(await serverMoved('0.23.0', me('0.23.0'))).toBe(false);
+	});
+	it('is not guessed when the page does not know its own version or the server cannot say', async () => {
+		expect(await serverMoved(undefined, me('0.24.0'))).toBe(false);
+		expect(await serverMoved('0.23.0', () => Promise.reject(new Error('down')))).toBe(false);
 	});
 });

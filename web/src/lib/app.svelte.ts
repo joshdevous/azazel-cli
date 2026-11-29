@@ -1,5 +1,8 @@
 // Page-wide state: who this device is, the theme and the other choices of Settings > General.
+import { goto } from '$app/navigation';
 import { api, ApiError, pairSecret } from '$lib/api';
+import { rememberReturn, safeNext, takeReturn } from '$lib/return-path';
+import { reloadOnce, serverMoved } from '$lib/recover';
 import type { Me, TerminalTheme } from '$lib/protocol';
 import {
 	ACCENTS,
@@ -56,6 +59,8 @@ const oneOf = <T extends string>(v: string | null, all: readonly T[], or: T): T 
 class App {
 	me = $state<Me | null>(null);
 	auth = $state<Auth>('checking');
+	/** The server's version when this page first heard from it: the code in this tab is that version's. */
+	private loadedVersion: string | undefined;
 	error = $state<string | null>(null);
 
 	theme = $state<ThemeChoice>('dark');
@@ -168,6 +173,8 @@ class App {
 	async init() {
 		this.auth = 'checking';
 		const secret = pairSecret(location.hash);
+		// `?next=/s/<id>` on a link says where to land; only a path of this site counts.
+		const asked = safeNext(new URL(location.href).searchParams.get('next'));
 		try {
 			if (secret) {
 				this.auth = 'pairing';
@@ -177,10 +184,17 @@ class App {
 			} else {
 				this.me = await api.me();
 			}
+			this.loadedVersion ??= this.me.version;
 			this.auth = 'ok';
+			if (secret) {
+				const to = asked ?? takeReturn();
+				if (to) await goto(to, { replaceState: true });
+			}
 		} catch (e) {
 			this.me = null;
 			if (e instanceof ApiError && (e.status === 401 || e.status === 429)) {
+				// Signing in again lands here, not on the list.
+				if (!secret) rememberReturn(location.pathname + location.search);
 				this.auth = 'needs-link';
 				this.error = secret ? e.message : null;
 			} else {
@@ -188,6 +202,11 @@ class App {
 				this.error = e instanceof Error ? e.message : String(e);
 			}
 		}
+	}
+
+	/** After the socket came back: a server of another version means this page's code is old. */
+	async checkVersion() {
+		if (await serverMoved(this.loadedVersion, () => api.me())) reloadOnce();
 	}
 
 	get canControl() {
