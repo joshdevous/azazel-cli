@@ -1002,6 +1002,20 @@ test('a file that is gone on the same build shows the fallback at once, without 
 	expect(await page.evaluate(() => (window as unknown as { marker?: number }).marker)).toBe(1);
 });
 
+test('a declined reload leaves the failed import to reject', async ({ page, auto }) => {
+	await page.goto(auto.pair);
+	await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
+	// Vite waits for the listeners and rethrows unless one calls preventDefault. The build is the
+	// same, so no reload is tried, and the page must not claim the error as handled.
+	const prevented = await page.evaluate(async () => {
+		const e = new Event('vite:preloadError', { cancelable: true });
+		dispatchEvent(e);
+		await new Promise((r) => setTimeout(r, 200));
+		return e.defaultPrevented;
+	});
+	expect(prevented).toBe(false);
+});
+
 test('a render error shows the fallback with a Reload button', async ({ page, auto }) => {
 	// The host answers the list with something that is not a list: the list throws while drawing.
 	await page.route('**/api/sessions', (route) => route.fulfill({ json: { sessions: {} } }));
