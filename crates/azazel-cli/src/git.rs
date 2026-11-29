@@ -297,6 +297,38 @@ async fn untracked(top: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// One file's changes against `HEAD`, as a path from the top of the repository, without
+/// diffing the rest of the tree; `None` when the file is unchanged.
+pub async fn file_against_head(top: &Path, relative: &str) -> Result<Option<FileDiff>, String> {
+    let base = base(top).await?;
+    let spec = format!(":(top,literal){relative}");
+    let tracked = run(
+        top,
+        &[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            &base,
+            "--",
+            &spec,
+        ],
+    )
+    .await?;
+    if let Some(found) = split(&tracked).into_iter().next() {
+        return Ok(Some(found));
+    }
+    let new = run(
+        top,
+        &["ls-files", "--others", "--exclude-standard", "-z", "--", &spec],
+    )
+    .await?;
+    Ok(new
+        .split(' ')
+        .any(|p| p.trim_end_matches('/') == relative)
+        .then(|| untracked_diff(top, relative)))
+}
+
 /// The working tree against `HEAD`, one entry per file: changes to tracked files, staged or not,
 /// then untracked files as additions.
 pub async fn working_tree(top: &Path) -> Result<Vec<FileDiff>, String> {

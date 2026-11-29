@@ -244,8 +244,24 @@ pub(crate) async fn session_diff(
     } else {
         format!("{prefix}/")
     };
+    if let Some(wanted) = path {
+        // One file: only that file is diffed, not the tree.
+        let wanted = wanted.replace('\\', "/");
+        let inside = format!("{prefix}{wanted}");
+        let allowed = resolve(root, &wanted, is_secret).is_ok();
+        let patch = match allowed {
+            true => crate::git::file_against_head(&top, &inside)
+                .await?
+                .map(|d| d.text),
+            false => None,
+        };
+        return Ok(SessionChanges {
+            git: true,
+            files: Vec::new(),
+            patch,
+        });
+    }
     let mut files = Vec::new();
-    let mut patch = None;
     for diff in crate::git::working_tree(&top).await? {
         // A rename is `old → new`; the new name is the file.
         let name = diff.path.rsplit(" → ").next().unwrap_or(&diff.path);
@@ -261,9 +277,6 @@ pub(crate) async fn session_diff(
         if leaves || is_secret(&written) {
             continue;
         }
-        if path.is_some_and(|wanted| wanted.replace('\\', "/") == inside) {
-            patch = Some(diff.text.clone());
-        }
         files.push(ChangedFile {
             path: inside.to_string(),
             status: diff.status.to_string(),
@@ -277,7 +290,7 @@ pub(crate) async fn session_diff(
     Ok(SessionChanges {
         git: true,
         files,
-        patch,
+        patch: None,
     })
 }
 
