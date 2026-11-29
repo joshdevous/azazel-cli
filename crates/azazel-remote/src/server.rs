@@ -21,6 +21,9 @@ use crate::proxy::TrustedProxies;
 use crate::ws::Keepalive;
 use crate::{Access, Link, Login, Options, Sessions};
 
+/// How long a connection may wait for its client to take what was written to it. A client that
+/// asks and never reads would otherwise keep its place among the connections for ever.
+const WRITE_STALL: Duration = Duration::from_secs(30);
 /// How many ports from the configured one are tried when it is taken.
 const PORT_TRIES: u16 = 10;
 /// Sessions one device may start a minute.
@@ -85,6 +88,8 @@ pub(crate) struct Shared {
     pub starts: Mutex<HashMap<String, Window>>,
     pub cancel: CancellationToken,
     pub keepalive: Keepalive,
+    /// How long a write may make no progress before the connection is dropped.
+    pub write_stall: Duration,
 }
 
 impl Shared {
@@ -224,7 +229,31 @@ pub struct Server {
 impl Server {
     /// Binds the port of `options` (or the next nine when it is taken) and starts serving.
     pub async fn start(options: Options, sessions: Arc<dyn Sessions>) -> io::Result<Server> {
-        Server::start_with_clock(options, sessions, Arc::new(SystemClock), Keepalive::default()).await
+        Server::start_with_clock(
+            options,
+            sessions,
+            Arc::new(SystemClock),
+            Keepalive::default(),
+            WRITE_STALL,
+        )
+        .await
+    }
+
+    /// Like [`Server::start`], with its own time a client may leave an answer unread. For tests.
+    #[doc(hidden)]
+    pub async fn start_with_write_stall(
+        options: Options,
+        sessions: Arc<dyn Sessions>,
+        write_stall: Duration,
+    ) -> io::Result<Server> {
+        Server::start_with_clock(
+            options,
+            sessions,
+            Arc::new(SystemClock),
+            Keepalive::default(),
+            write_stall,
+        )
+        .await
     }
 
     /// Like [`Server::start`], with its own timing for the pings that find a vanished client:
@@ -241,7 +270,7 @@ impl Server {
             every: ping_every,
             wait: answer_within,
         };
-        Server::start_with_clock(options, sessions, Arc::new(SystemClock), keepalive).await
+        Server::start_with_clock(options, sessions, Arc::new(SystemClock), keepalive, WRITE_STALL).await
     }
 
     pub(crate) async fn start_with_clock(
@@ -249,6 +278,7 @@ impl Server {
         sessions: Arc<dyn Sessions>,
         clock: Arc<dyn Clock>,
         keepalive: Keepalive,
+        write_stall: Duration,
     ) -> io::Result<Server> {
         let public = match options.public_url.as_deref().filter(|url| !url.trim().is_empty()) {
             Some(url) => Some(parse_public(url).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?),
@@ -312,6 +342,7 @@ impl Server {
             starts: Mutex::new(HashMap::new()),
             cancel: CancellationToken::new(),
             keepalive,
+            write_stall,
         });
         let acceptor = options.tls.map(tokio_rustls::TlsAcceptor::from);
         let task = tokio::spawn(accept(listener, shared.clone(), acceptor));
@@ -433,6 +464,7 @@ where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let cancel = shared.cancel.clone();
+    let stall = shared.write_stall;
     let service = service_fn(move |req| {
         let (shared, place) = (shared.clone(), place.clone());
         async move { Ok::<_, std::convert::Infallible>(crate::http::handle(shared, peer, place, req).await) }
@@ -440,10 +472,102 @@ where
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(std::time::Duration::from_secs(10))
-        .serve_connection(TokioIo::new(stream), service)
+        .serve_connection(TokioIo::new(Stalled::new(stream, stall)), service)
         .with_upgrades();
     tokio::select! {
         _ = cancel.cancelled() => {}
         _ = connection => {}
+    }
+}
+
+/// A stream whose writes fail when they make no progress for `limit`: the client is not reading.
+struct Stalled<S> {
+    inner: S,
+    limit: Duration,
+    /// Runs while a write waits.
+    timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<S> Stalled<S> {
+    fn new(inner: S, limit: Duration) -> Stalled<S> {
+        Stalled {
+            inner,
+            limit,
+            timer: None,
+        }
+    }
+
+    /// Passes on the result of a write, and times the wait when there is one.
+    fn timed<T>(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+        result: std::task::Poll<io::Result<T>>,
+    ) -> std::task::Poll<io::Result<T>> {
+        use std::task::Poll;
+        if result.is_ready() {
+            self.timer = None;
+            return result;
+        }
+        let limit = self.limit;
+        let timer = self
+            .timer
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(limit)));
+        match timer.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the client does not read",
+            ))),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Stalled<S> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Stalled<S> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<io::Result<usize>> {
+        let result = std::pin::Pin::new(&mut self.inner).poll_write(cx, buf);
+        self.timed(cx, result)
+    }
+
+    fn poll_write_vectored(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> std::task::Poll<io::Result<usize>> {
+        let result = std::pin::Pin::new(&mut self.inner).poll_write_vectored(cx, bufs);
+        self.timed(cx, result)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        let result = std::pin::Pin::new(&mut self.inner).poll_flush(cx);
+        self.timed(cx, result)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        let result = std::pin::Pin::new(&mut self.inner).poll_shutdown(cx);
+        self.timed(cx, result)
     }
 }

@@ -277,6 +277,35 @@ async fn a_client_that_answers_pings_stays_connected() {
 }
 
 #[tokio::test]
+async fn a_client_that_never_reads_the_answers_loses_its_connection() {
+    let (fake, _received) = Fake::new();
+    let server = Server::start_with_write_stall(options(), fake, Duration::from_millis(300))
+        .await
+        .unwrap();
+    let (mut read, mut write) = tokio::net::TcpStream::connect(("127.0.0.1", server.port()))
+        .await
+        .unwrap()
+        .into_split();
+    // Pipelined requests keep coming and nothing reads the answers. Once the buffers between the
+    // two are full the server's write stalls, and a server that drops the connection then makes
+    // the writer fail.
+    let writer = tokio::spawn(async move {
+        let request = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".repeat(2_000);
+        loop {
+            write.write_all(&request).await?;
+        }
+        #[allow(unreachable_code)]
+        Ok::<(), std::io::Error>(())
+    });
+    let ended = tokio::time::timeout(WAIT, writer).await;
+    let _ = read.read_u8().await;
+    assert!(
+        matches!(ended, Ok(Ok(Err(_)))),
+        "the server kept a client that does not read: {ended:?}"
+    );
+}
+
+#[tokio::test]
 async fn one_address_holds_at_most_64_connections_and_an_open_socket_counts() {
     let (server, ..) = server().await;
     let port = server.port();

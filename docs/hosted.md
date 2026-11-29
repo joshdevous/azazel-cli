@@ -82,7 +82,8 @@ the account routes in [remote](remote.md#routes).
   password when you change it counts against the same limits as a sign-in.
 - After 10 failures in a row from one address, that address is turned away for 15 minutes. The account itself
   is never locked, so somebody guessing cannot keep you out.
-- At most 64 connections at once from one client address (a proxy of yours is not counted), and 1024 in all; an open WebSocket counts as a connection.
+- At most 64 connections at once from one client address (an IPv6 client counts as its /64, a proxy of yours is not counted), and 1024 in all; an open WebSocket counts as a connection.
+- A connection whose client does not read what the server wrote is dropped after 30 seconds, so a client that asks and never reads cannot hold a place.
 - At most 4 passwords are checked at once, whoever asks, so a flood of guesses cannot use up the machine's memory.
 - A wrong user name and a wrong password get the same answer, and the password is checked either way.
 

@@ -160,7 +160,17 @@ impl Drop for Permit {
     }
 }
 
-/// How many connections each client address holds open, sockets included.
+/// What the limits count an address as: a v4-mapped v6 address is the v4 one, and a v6 address is
+/// its /64, which is what one subscriber is given and can rotate through at will.
+pub(crate) fn client_key(from: IpAddr) -> IpAddr {
+    match from.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !0u128 << 64).into()),
+        v4 => v4,
+    }
+}
+
+/// How many connections each client address holds open, sockets included. The address is its
+/// [`client_key`], so that one subscriber's /64 shares its places.
 #[derive(Debug, Default)]
 pub(crate) struct Peers(HashMap<IpAddr, usize>);
 
@@ -174,6 +184,7 @@ pub(crate) struct PeerPermit {
 
 impl Peers {
     pub fn acquire(peers: &Arc<Mutex<Peers>>, peer: IpAddr) -> Option<PeerPermit> {
+        let peer = client_key(peer);
         let mut inner = peers.lock().unwrap_or_else(|e| e.into_inner());
         let count = inner.0.entry(peer).or_insert(0);
         if *count >= PER_PEER {
@@ -239,6 +250,25 @@ mod tests {
         drop(held);
         assert!(Peers::acquire(&peers, here).is_some());
         assert!(peers.lock().unwrap().0.len() <= 1);
+    }
+
+    #[test]
+    fn the_addresses_of_one_v6_64_share_the_places_of_one_client() {
+        let peers = Arc::new(Mutex::new(Peers::default()));
+        let at = |last: u16| -> IpAddr { format!("2001:db8:1:2::{last:x}").parse().unwrap() };
+        let held: Vec<_> = (0..PER_PEER)
+            .map(|n| Peers::acquire(&peers, at(n as u16 + 1)).expect("room"))
+            .collect();
+        // 16 more addresses of the same /64 find the places taken; another /64 does not.
+        assert!((100..116).all(|n| Peers::acquire(&peers, at(n)).is_none()));
+        assert!(Peers::acquire(&peers, "2001:db8:1:3::1".parse().unwrap()).is_some());
+        // A v4-mapped address is its v4 one.
+        let mapped: IpAddr = "::ffff:10.0.0.9".parse().unwrap();
+        let v4: Vec<_> = (0..PER_PEER)
+            .map(|_| Peers::acquire(&peers, "10.0.0.9".parse().unwrap()).expect("room"))
+            .collect();
+        assert!(Peers::acquire(&peers, mapped).is_none());
+        drop((held, v4));
     }
 
     #[test]

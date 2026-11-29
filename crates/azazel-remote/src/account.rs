@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use crate::limits::{Clock, Window, since_epoch};
+use crate::limits::{Clock, Window, client_key, since_epoch};
 use crate::totp;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -180,15 +180,6 @@ struct StoredHistory {
 struct Live {
     hash: String,
     record: SessionRecord,
-}
-
-/// What the limits count an address as: a v4-mapped v6 address is the v4 one, and a v6 address is
-/// its /64, which is what one subscriber is given and can rotate through at will.
-fn client_key(from: IpAddr) -> IpAddr {
-    match from.to_canonical() {
-        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !0u128 << 64).into()),
-        v4 => v4,
-    }
 }
 
 /// What the limits know of one client address.
