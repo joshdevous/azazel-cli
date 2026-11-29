@@ -31,6 +31,7 @@
 	let loadedChanges = $state(false);
 	let openDiff = $state<string | null>(null);
 	let patch = $state<string | null>(null);
+	let patchError = $state(false);
 
 	async function loadChanges() {
 		try {
@@ -53,9 +54,11 @@
 		}
 		openDiff = path;
 		patch = null;
+		patchError = false;
 		try {
 			patch = (await session.sessionDiff(path)).patch ?? '';
 		} catch (e) {
+			patchError = true;
 			patch = e instanceof Error ? e.message : String(e);
 		}
 	}
@@ -96,6 +99,7 @@
 	let cm: EditorView | null = null;
 
 	async function show(path: string) {
+		error = null;
 		note = null;
 		current = null;
 		try {
@@ -117,7 +121,8 @@
 				current = { path, range: { ...first, text, len: first.size } };
 			} else current = { path, range: first };
 		} catch (e) {
-			note = e instanceof Error ? e.message : String(e);
+			// The list is what is shown when a file did not open, so the message goes there.
+			error = e instanceof Error ? e.message : String(e);
 		}
 	}
 	async function step(by: number) {
@@ -125,8 +130,12 @@
 		const { path, range } = current;
 		const at = by > 0 ? range.offset + range.len : Math.max(0, range.offset - RANGE);
 		if (at >= range.size) return;
-		const next = await session.readFile(path, at);
-		current = { path, range: { ...next, lines: range.lines, sha256: range.sha256 } };
+		try {
+			const next = await session.readFile(path, at);
+			current = { path, range: { ...next, lines: range.lines, sha256: range.sha256 } };
+		} catch (e) {
+			note = e instanceof Error ? e.message : String(e);
+		}
 	}
 	$effect(() => {
 		const c = current;
@@ -254,6 +263,7 @@
 							{#if openDiff === f.path}
 								<div class="my-1" data-code-diff>
 									{#if patch === null}<p class="p-2 text-xs text-muted-foreground">Loading…</p>
+									{:else if patchError}<p class="p-2 text-xs text-destructive" role="alert">{patch}</p>
 									{:else if patch}<DiffView diff={patch} file={f.path} />
 									{:else}<p class="p-2 text-xs text-muted-foreground">No patch to show.</p>{/if}
 									<Button variant="outline" size="sm" class="mt-1" onclick={() => show(f.path)}
