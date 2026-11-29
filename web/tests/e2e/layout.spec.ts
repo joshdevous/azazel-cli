@@ -1237,14 +1237,15 @@ for (const view of VIEWS)
 				const closeToast = page.getByRole('button', { name: 'Close toast' });
 				// An error lives 10 s and a warning 5 s; the screenshots below can take longer than that on a
 				// loaded machine, and a toast that left by itself breaks the counts. Stretch those two timers
-				// (the page uses no others of that length) and close the toasts by hand, as the test does.
+				// and close the toasts by hand, as the test does. A hover pauses a toast and restarts its timer
+				// with the time left (4.2 s, say), so every timer from 1 s to 10 s is stretched while this runs.
 				await page.evaluate(() => {
 					const real = window.setTimeout.bind(window);
 					(window as unknown as { realSetTimeout: typeof real }).realSetTimeout = real;
 					window.setTimeout = ((fn: TimerHandler, ms?: number, ...a: unknown[]) =>
 						real(
 							fn,
-							ms === 10_000 || ms === 5_000 ? 600_000 : ms,
+							ms !== undefined && ms >= 1_000 && ms <= 10_000 ? 600_000 : ms,
 							...a
 						)) as typeof window.setTimeout;
 				});
