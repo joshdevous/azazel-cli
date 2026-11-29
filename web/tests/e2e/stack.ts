@@ -7,6 +7,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync
@@ -278,6 +279,70 @@ export class Stack {
 		this.end(this.sessionId);
 	}
 
+	/**
+	 * Ends the session the stack started with and appends `turns` turns to its file on disk: a
+	 * message, a reply with a command that printed `lines` lines, and a closing reply each. The
+	 * session that resumes it has a long transcript to load. Returns the text of the last reply.
+	 */
+	writeLongSession(turns: number, lines = 3) {
+		this.endSession();
+		const found = (dir: string): string[] =>
+			readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+				e.isDirectory()
+					? found(join(dir, e.name))
+					: e.name.endsWith('.jsonl') && dir.endsWith('sessions')
+						? [join(dir, e.name)]
+						: []
+			);
+		const [file] = found(join(this.dir, 'home', 'projects'));
+		const rows = readFileSync(file, 'utf8').trimEnd().split('\n');
+		let parent: string = JSON.parse(rows[rows.length - 1]).id;
+		let n = 0;
+		const add = (message: unknown) => {
+			const id = `long${(n++).toString(16).padStart(6, '0')}`;
+			rows.push(
+				JSON.stringify({
+					id,
+					parentId: parent,
+					timestamp: new Date(Date.UTC(2026, 10, 28, 9, 0, n)).toISOString(),
+					type: 'message',
+					message
+				})
+			);
+			parent = id;
+		};
+		const text = (t: string) => [{ type: 'text', text: t }];
+		for (let i = 1; i <= turns; i++) {
+			add({ role: 'user', content: text(`Question number ${i}`) });
+			add({
+				role: 'assistant',
+				content: [
+					{ type: 'text', text: `Looking at it, step ${i}.` },
+					{
+						type: 'tool_call',
+						id: `long-call-${i}`,
+						name: 'shell',
+						input: { command: `echo ${i}` }
+					}
+				]
+			});
+			add({
+				role: 'tool',
+				content: [
+					{
+						type: 'tool_result',
+						call_id: `long-call-${i}`,
+						content: text(Array.from({ length: lines }, (_, k) => `out ${i}.${k}`).join('\n')),
+						is_error: false
+					}
+				]
+			});
+			add({ role: 'assistant', content: text(`Answer number ${i}.`) });
+		}
+		writeFileSync(file, rows.join('\n') + '\n');
+		return `Answer number ${turns}.`;
+	}
+
 	async stop() {
 		if (this.child) {
 			this.child.stdin!.write('q\n');
@@ -298,6 +363,22 @@ export class Stack {
 			console.warn(`could not remove ${this.dir}: ${e}`);
 		}
 	}
+}
+
+/** Resumes the session that `stack.endSession()` left, from the sidebar, and waits for its transcript. */
+export async function resumeEarlier(page: Page, stack: Stack) {
+	await page.goto(stack.pair);
+	await page.getByRole('button', { name: 'Resume a session' }).first().click();
+	const sheet = page.getByRole('dialog', { name: 'Resume a session' });
+	const seen = stack.heardSoFar();
+	await sheet
+		.getByRole('list', { name: 'Earlier sessions' })
+		.getByRole('button', { name: /create hello/ })
+		.click();
+	// The folder of the earlier session is not trusted: the computer is asked, as for New chat.
+	await stack.heardLine('which is not trusted', seen);
+	stack.type('y');
+	await page.waitForURL(/\/s\/[^/]+$/);
 }
 
 export const test = base.extend<{ manual: Stack; auto: Stack }>({

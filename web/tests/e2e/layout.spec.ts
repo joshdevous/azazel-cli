@@ -52,7 +52,16 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import type { BrowserContext, Locator } from '@playwright/test';
-import { test, expect, Stack, agentBrowserFound, browses, serve, type Page } from './stack';
+import {
+	test,
+	expect,
+	Stack,
+	agentBrowserFound,
+	browses,
+	resumeEarlier,
+	serve,
+	type Page
+} from './stack';
 
 const SHOTS =
 	process.env.AZAZEL_LAYOUT_SHOTS ??
@@ -2889,5 +2898,104 @@ test.describe('reduced motion', () => {
 			expect(await label.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe('none');
 			await expect(label).toHaveCSS('color', await colourOf(page, 'var(--muted-foreground)'));
 		});
+	});
+});
+
+// A long session: settled turns off screen are skipped by the renderer, the last ones are not.
+// A skipped subtree has no boxes, so what is measured is scrolled into view first.
+test.describe('a long transcript', () => {
+	test.use({ viewport: { width: 1440, height: 900 } });
+	test('skips settled turns off screen, draws the tail, and keeps the bottom pinned', async ({
+		page
+	}) => {
+		const stack = new Stack();
+		try {
+			await stack.start('auto', false, ['--set', `remote.folders=['${stack.project}']`]);
+			const last = stack.writeLongSession(40);
+			writeFileSync(
+				join(stack.dir, 'script.json'),
+				JSON.stringify({ lead: [{ reply: { text: 'unused' } }] })
+			);
+			await resumeEarlier(page, stack);
+			await expect(page.getByRole('paragraph').filter({ hasText: last })).toBeVisible();
+			const earlier = page.getByRole('button', { name: 'Load earlier messages' });
+			await earlier.click();
+			await expect(page.locator('[data-turn]').first()).toBeAttached();
+			const more = page.getByRole('button', { name: 'Load earlier messages' });
+			if (await more.isVisible()) await more.click();
+			await expect(page.locator('[data-transcript]')).toHaveAttribute('data-cv', 'true', {
+				timeout: 5_000
+			});
+			const turns = page.locator('[data-turn]');
+			const count = await turns.count();
+			expect(count).toBeGreaterThan(8);
+			const visibility = (i: number) =>
+				turns.nth(i).evaluate((el) => getComputedStyle(el).contentVisibility);
+			// The settled turns up front are skipped; the last ones never.
+			await page.locator('[data-transcript]').evaluate((el) => (el.scrollTop = 0));
+			expect(await visibility(0)).toBe('auto');
+			for (const i of [count - 1, count - 2]) expect(await visibility(i)).toBe('visible');
+			await expect(turns.nth(count - 1)).toHaveAttribute('data-settled', 'false');
+			await expect(turns.nth(0)).toHaveAttribute('data-settled', 'true');
+			// A turn that was scrolled to has boxes, and each one is as tall as it is.
+			await turns.nth(3).scrollIntoViewIfNeeded();
+			const box = await turns.nth(3).boundingBox();
+			expect(box?.height ?? 0).toBeGreaterThan(20);
+			// Back at the bottom: it is pinned there.
+			await page.locator('[data-transcript]').evaluate((el) => (el.scrollTop = el.scrollHeight));
+			await expect(page.getByRole('paragraph').filter({ hasText: last })).toBeVisible();
+			const gap = await page
+				.locator('[data-transcript]')
+				.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+			expect(Math.abs(gap)).toBeLessThanOrEqual(1);
+		} finally {
+			await stack.stop();
+		}
+	});
+});
+
+// The soft keyboard: the visual viewport shrinks to 500 px and the composer stays above its edge.
+test.describe('the keyboard on a phone', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+	test('keeps the composer above the keyboard and the last message in view', async ({ page }) => {
+		await page.addInitScript(() => {
+			const target = new EventTarget();
+			const vv = {
+				height: window.innerHeight,
+				offsetTop: 0,
+				width: window.innerWidth,
+				scale: 1,
+				addEventListener: target.addEventListener.bind(target),
+				removeEventListener: target.removeEventListener.bind(target)
+			};
+			Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+			(window as unknown as { openKeyboard: () => void }).openKeyboard = () => {
+				vv.height = 500;
+				target.dispatchEvent(new Event('resize'));
+			};
+		});
+		const stack = new Stack();
+		try {
+			await stack.start('auto');
+			await page.goto(stack.pair);
+			await page.goto(`http://127.0.0.1:${stack.port}/s/${stack.sessionId}`);
+			const box = page.getByRole('combobox', { name: 'Message' });
+			await expect(box).toBeVisible();
+			const last = page.getByRole('paragraph').filter({ hasText: 'Wrote and verified hello.txt.' });
+			await expect(last).toBeVisible();
+			await page.evaluate(() => (window as unknown as { openKeyboard: () => void }).openKeyboard());
+			await expect(page.locator('html')).toHaveAttribute('data-keyboard', '');
+			await expect
+				.poll(async () => {
+					const b = await box.boundingBox();
+					return b ? b.y + b.height : 9999;
+				})
+				.toBeLessThanOrEqual(500);
+			await expect(last).toBeInViewport();
+			const lastBox = await last.boundingBox();
+			expect((lastBox?.y ?? 9999) + (lastBox?.height ?? 0)).toBeLessThanOrEqual(500);
+		} finally {
+			await stack.stop();
+		}
 	});
 });

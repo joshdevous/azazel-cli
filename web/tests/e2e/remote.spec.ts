@@ -835,3 +835,51 @@ test('the page says when it cannot reach the computer, and Reconnect brings it b
 	await expect(banner).toBeHidden({ timeout: 3_000 });
 	await expect(page.locator('[data-request="approval"]')).toBeVisible();
 });
+
+test('a read of 20,000 lines shows its start and end, a click shows the rest, and Copy takes it all', async ({
+	browser
+}) => {
+	const stack = new Stack();
+	try {
+		mkdirSync(join(stack.project, '.git'), { recursive: true });
+		const lines = Array.from({ length: 20_000 }, (_, i) => `row ${i + 1}`);
+		writeFileSync(join(stack.project, 'big.txt'), `${lines.join('\n')}\n`);
+		await stack.start('auto', false, [], {
+			lead: [
+				{
+					reply: {
+						tool_calls: [{ id: 'r1', name: 'read', input: { path: 'big.txt', limit: 20_000 } }]
+					}
+				},
+				{ reply: { text: 'Read it.' } }
+			]
+		});
+		const context = await browser.newContext({
+			permissions: ['clipboard-read', 'clipboard-write']
+		});
+		const page = await context.newPage();
+		await page.goto(stack.pair);
+		await page.locator('[data-session-list]:visible a').first().click();
+		await page.waitForURL(/\/s\/[^/]+$/);
+		await page.getByRole('button', { name: /^Read big.txt/ }).click();
+		const output = page.locator('[data-tool="read"] [data-tool-output] pre');
+		await expect(output).toHaveAttribute('data-clipped', 'true');
+		const shown = async () => (await output.innerText()).split('\n').length;
+		// Head, tail and the line the button stands on: no more than 320 lines and the button.
+		expect(await shown()).toBeLessThanOrEqual(322);
+		const more = page.getByRole('button', { name: /^Show [\d,]+ more lines$/ });
+		await expect(more).toBeVisible();
+		await page.getByRole('button', { name: 'Copy the output' }).click();
+		const copied = await page.evaluate(() => navigator.clipboard.readText());
+		// The read tool stops at 256 KB, so the page is handed the first few thousand lines of the file.
+		const total = copied.trimEnd().split('\n').length;
+		expect(total).toBeGreaterThan(2000);
+		expect(copied).toContain('row 1000');
+		await more.click();
+		await expect(more).toHaveCount(0);
+		expect((await output.innerText()).trimEnd().split('\n').length).toBe(total);
+		await context.close();
+	} finally {
+		await stack.stop();
+	}
+});
