@@ -151,7 +151,7 @@ docker build -t azazel .
 docker run -d --name azazel -p 127.0.0.1:7420:7420 -v azazel-data:/data   -e AZAZEL_ADMIN_USER=owner -e AZAZEL_ADMIN_PASSWORD   -e AZAZEL_SERVE__PUBLIC_URL=http://localhost:7420   azazel azazel serve --insecure-http
 ```
 
-Back up the `azazel-data` volume to keep the account, the sign-ins and the work. To change the password, run
+Every compose file here is the project `azazel`, so the data volume is `azazel_azazel-data` in all of them (`docker volume ls`). Back it up to keep the account, the sign-ins and the work. To change the password, run
 `docker exec -i azazel azazel serve password`. The agents run inside the container as the same user as the
 server, so they can read everything under `/data`, `gh`'s token and your provider credentials included; give
 `gh` a fine-grained token limited to the repositories they need. The Docker socket is never mounted.
