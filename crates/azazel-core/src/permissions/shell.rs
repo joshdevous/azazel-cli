@@ -608,7 +608,9 @@ impl KillScan {
         self.command_tail(&unexpanded, facts, depth);
         // `$SHELL -c 'pkill azazel'`: the dropped variable may be a shell, so its `-c` takes a script.
         if words.first().is_some_and(|w| bare_variable(&unquote(w)))
-            && unexpanded.first().is_some_and(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'))
+            && unexpanded
+                .first()
+                .is_some_and(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'))
         {
             let as_shell: Vec<String> = std::iter::once("sh".to_string()).chain(unexpanded).collect();
             self.command_tail(&as_shell, facts, depth);
@@ -781,7 +783,7 @@ impl KillScan {
             facts.others.extend(words.iter().cloned());
         }
         if depth < MAX_NESTING {
-            for (file, script) in self.script_files(&unexpanded) {
+            for (file, script) in self.script_files(unexpanded) {
                 let before = (self.kills, self.opaque, self.mass);
                 self.block(&parse_statements(&script), depth + 1, None);
                 if before != (self.kills, self.opaque, self.mass) && self.refused_in.is_none() {
@@ -789,7 +791,7 @@ impl KillScan {
                 }
             }
         }
-        if let Some(decoded) = encoded_command(&unexpanded) {
+        if let Some(decoded) = encoded_command(unexpanded) {
             // A command the guard cannot read, or is too deep to read, could be a kill: refuse it.
             match decoded {
                 Some(script) if depth < MAX_NESTING => {
@@ -800,7 +802,7 @@ impl KillScan {
             }
         }
         if depth < MAX_NESTING
-            && let Some(script) = inline_script(&unexpanded).or_else(|| windows_script(&unexpanded))
+            && let Some(script) = inline_script(unexpanded).or_else(|| windows_script(unexpanded))
         {
             // What the pipe fed in (`pgrep azazel | xargs sh -c 'kill $@'`) is what the script reads.
             self.block(&parse_statements(&script), depth + 1, Some(&*facts));
@@ -1412,7 +1414,9 @@ fn powershell_run(args: &[String]) -> Option<PsRun> {
         // `-in` is `-Interactive`; InputFormat needs `-inp`. `-ea` is `-EncodedArguments`.
         let valued = matches!(head, "ep" | "wd" | "v" | "w" | "o" | "of" | "if" | "ea")
             || (head.len() > 1 && "encodedarguments".starts_with(head) && head != "e")
-            || (head.len() > 1 && VALUED.iter().any(|full| full.starts_with(head)) && !"interactive".starts_with(head))
+            || (head.len() > 1
+                && VALUED.iter().any(|full| full.starts_with(head))
+                && !"interactive".starts_with(head))
             || (head.len() > 1 && "version".starts_with(head));
         i += if valued && !inline { 2 } else { 1 };
     }
@@ -2781,7 +2785,11 @@ kill 1234",
         std::fs::write(dir.path().join("k.sh"), b"pkill azazel").unwrap();
         let text = kill_refusal_in("bash k.sh", Some(dir.path())).unwrap();
         assert!(text.ends_with(" (found in the script file k.sh)"), "{text}");
-        assert!(!kill_refusal_in("pkill azazel", Some(dir.path())).unwrap().contains("script file"));
+        assert!(
+            !kill_refusal_in("pkill azazel", Some(dir.path()))
+                .unwrap()
+                .contains("script file")
+        );
     }
 
     #[test]
@@ -3936,7 +3944,10 @@ pkill azazel",
     #[test]
     fn a_variable_after_timeout_may_be_its_duration_or_the_command() {
         use base64::Engine;
-        let bytes: Vec<u8> = "Stop-Process -Name azazel".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let bytes: Vec<u8> = "Stop-Process -Name azazel"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
         let kill = base64::engine::general_purpose::STANDARD.encode(bytes);
         assert_refused(&[
             "timeout $T killall azaz?l",
