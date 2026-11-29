@@ -215,7 +215,26 @@ fn untracked_diff(top: &Path, relative: &str) -> FileDiff {
         removed: 0,
         text,
     };
-    let size = match std::fs::metadata(&path) {
+    // Not `metadata`: a link is shown as its target text, as git does, and never read through.
+    let size = match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return match std::fs::read_link(&path) {
+                Ok(target) => {
+                    let target = target.to_string_lossy().replace('\\', "/");
+                    FileDiff {
+                        file: format!("{file}  +1"),
+                        path: relative.to_string(),
+                        status: '?',
+                        added: 1,
+                        removed: 0,
+                        text: format!(
+                            "new file mode 120000\n--- /dev/null\n+++ b/{relative}\n@@ -0,0 +1 @@\n+{target}\n\\ No newline at end of file"
+                        ),
+                    }
+                }
+                Err(e) => note(format!("could not be read: {e}")),
+            };
+        }
         Ok(meta) if meta.is_file() => meta.len(),
         // A directory here is a repository of its own inside this one.
         Ok(_) => return note("a directory with its own repository; not shown".to_string()),

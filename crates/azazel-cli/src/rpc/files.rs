@@ -216,10 +216,18 @@ pub(crate) async fn session_diff(
             patch: None,
         });
     };
-    let prefix = canonical(root)
+    let root_real = canonical(root);
+    // A folder that is not below the top (a link into another repository) has no changes to show.
+    let Ok(prefix) = root_real
         .strip_prefix(canonical(&top))
         .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default();
+    else {
+        return Ok(SessionChanges {
+            git: false,
+            files: Vec::new(),
+            patch: None,
+        });
+    };
     let prefix = if prefix.is_empty() {
         prefix
     } else {
@@ -233,7 +241,10 @@ pub(crate) async fn session_diff(
         let Some(inside) = name.strip_prefix(&prefix) else {
             continue;
         };
-        if is_secret(&top.join(name)) {
+        let written = top.join(name);
+        // A link in the folder may lead out of it; the diff of one would be the file it points to.
+        let leaves = dunce::canonicalize(&written).is_ok_and(|real| !real.starts_with(&root_real));
+        if leaves || is_secret(&written) {
             continue;
         }
         if path.is_some_and(|wanted| wanted.replace('\\', "/") == inside) {
@@ -385,5 +396,50 @@ mod tests {
         let listed = list_tree(&root, "src", &secret).unwrap();
         assert_eq!(listed.path, "src");
         assert_eq!(listed.entries[0].size, Some(8));
+    }
+
+    /// A link to `target` at `link`; false when the platform refuses (Windows without the privilege).
+    fn link(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, link).is_ok();
+        #[cfg(windows)]
+        return if target.is_dir() {
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        } else {
+            std::os::windows::fs::symlink_file(target, link).is_ok()
+        };
+    }
+
+    #[tokio::test]
+    async fn an_untracked_link_out_of_the_folder_shows_no_content() {
+        let (tmp, root) = folder();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&root)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        std::fs::write(tmp.path().join("outside.txt"), "TOP SECRET").unwrap();
+        if !link(&tmp.path().join("outside.txt"), &root.join("peek.txt")) {
+            eprintln!("skipped: this platform did not allow a symlink");
+            return;
+        }
+        let changes = session_diff(&root, None, &secret).await.unwrap();
+        assert!(changes.files.iter().all(|f| f.path != "peek.txt"), "{changes:?}");
+        let one = session_diff(&root, Some("peek.txt"), &secret).await.unwrap();
+        assert!(one.patch.is_none());
+        let all = crate::git::working_tree(&canonical(&root)).await.unwrap();
+        assert!(all.iter().all(|f| !f.text.contains("TOP SECRET")));
     }
 }
