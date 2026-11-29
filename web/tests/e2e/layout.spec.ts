@@ -3128,6 +3128,26 @@ for (const theme of THEMES)
 		});
 	}
 
+// On a desktop a focused text field is no soft keyboard: the padding under the composer stays put.
+at(
+	VIEWS[3],
+	'the composer keeps its padding when a text field has focus at 1440x900',
+	async ({ page, auto }) => {
+		await page.goto(auto.pair);
+		await page.locator('[data-session-list]:visible a').first().click();
+		const box = page.getByRole('combobox', { name: 'Message' });
+		await expect(box).toBeVisible();
+		const padding = () =>
+			page.locator('[data-composer]').evaluate((el) => getComputedStyle(el).paddingBottom);
+		await box.blur();
+		const before = await padding();
+		await box.focus();
+		await expect(box).toBeFocused();
+		await expect(page.locator('html')).not.toHaveAttribute('data-typing', '');
+		expect(await padding()).toBe(before);
+	}
+);
+
 // The soft keyboard: the visual viewport shrinks to 500 px and the composer stays above its edge.
 test.describe('the keyboard on a phone', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
