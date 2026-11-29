@@ -860,6 +860,17 @@ pub async fn run_program(program: &Path, args: &[String], options: RunOptions) -
         };
         let _ = tokio::time::timeout(DRAIN_AFTER_EXIT, drain).await;
     }
+    // A command that exits before the select loop sees its last chunk would otherwise show the
+    // card nothing: flush what the pumps already sent.
+    if let Some(on_live) = &options.on_live {
+        while let Ok(chunk) = live_rx.try_recv() {
+            tail.push(&chunk);
+            changed = true;
+        }
+        if changed {
+            on_live(tail.render());
+        }
+    }
     // Whatever is still running in the group or job goes with the handle.
     let _ = child.start_kill();
     Ok(RunOutput {
