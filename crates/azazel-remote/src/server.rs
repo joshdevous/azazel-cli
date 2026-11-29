@@ -146,13 +146,16 @@ impl Shared {
     }
 
     /// Whether the sign-in cookie of a request to `host` is `Secure`: the server speaks https
-    /// itself, a trusted proxy said the client did, or `host` is the https public address.
+    /// itself, a trusted proxy said the client did, or the https public address is the server's
+    /// name. With accounts, that address is the only name a browser may use, so whatever `Host`
+    /// the proxy passes on, the browser is on https; a link-paired server keeps the per-host rule,
+    /// as its loopback hosts stay open to the person at the machine.
     pub fn secure(&self, host: &str, forwarded_https: bool) -> bool {
         self.tls
             || forwarded_https
-            || self
-                .public()
-                .is_some_and(|public| public.https && public.host == host)
+            || self.public().is_some_and(|public| {
+                public.https && (self.accounts.is_some() || public.host == host)
+            })
     }
 
     /// Whether an `Origin` header is one of this server's own pages. With accounts and a public

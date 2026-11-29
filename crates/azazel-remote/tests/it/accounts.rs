@@ -548,6 +548,28 @@ async fn the_cookie_is_secure_behind_a_trusted_proxy_that_speaks_https() {
 }
 
 #[tokio::test]
+async fn with_an_https_public_address_every_cookie_is_secure_whatever_host_the_proxy_passes() {
+    let h = hosted_with(|options| {
+        options.public_url = Some("https://azazel.example.com".into());
+        options.trusted_proxies = vec!["127.0.0.1".into()];
+    })
+    .await;
+    let body = serde_json::json!({ "user": USER, "password": PASSWORD }).to_string();
+    // A proxy that passes the loopback host and says nothing of the scheme.
+    let origin = "https://azazel.example.com";
+    let signed = request(
+        h.port(),
+        "POST",
+        "/api/login",
+        &[("X-Azazel", "1"), ("Origin", origin)],
+        &body,
+    )
+    .await;
+    assert_eq!(signed.status, 200);
+    assert!(signed.headers["set-cookie"].contains("; Secure"), "{:?}", signed.headers);
+}
+
+#[tokio::test]
 async fn a_due_cookie_is_renewed_only_by_a_request_that_passed_the_checks_and_is_not_cacheable() {
     let h = hosted(&[]).await;
     let origin = format!("http://127.0.0.1:{}", h.port());
