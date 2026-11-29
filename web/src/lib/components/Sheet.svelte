@@ -120,7 +120,7 @@
 			role="group"
 			aria-labelledby="{uid}-title"
 			class={cn(
-				'mx-auto mb-3 max-h-[56dvh] w-full gap-0 py-0 duration-(--duration-base) ease-(--ease-out) animate-in fade-in-0 slide-in-from-bottom-2',
+				'mx-auto mb-3 max-h-[calc(var(--shell-h)*0.56)] w-full gap-0 py-0 duration-(--duration-base) ease-(--ease-out) animate-in fade-in-0 slide-in-from-bottom-2',
 				attention && 'ring-ring/60',
 				className
 			)}
@@ -147,7 +147,7 @@
 			interactOutsideBehavior={closable ? 'close' : 'ignore'}
 			escapeKeydownBehavior={closable ? 'close' : 'ignore'}
 			class={cn(
-				'flex max-h-[min(82dvh,48rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg',
+				'flex max-h-[min(calc(var(--shell-h)*0.82),48rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg',
 				className
 			)}
 			{...rest}
@@ -162,7 +162,7 @@
 {:else}
 	<Drawer.Root {open} onOpenChange={change} dismissible={closable} shouldScaleBackground={false}>
 		<Drawer.Content
-			class={cn('data-[vaul-drawer-direction=bottom]:max-h-[90dvh]', className)}
+			class={cn('data-[vaul-drawer-direction=bottom]:max-h-[calc(var(--shell-h)*0.90)]', className)}
 			{...rest}
 		>
 			{@render head('drawer')}

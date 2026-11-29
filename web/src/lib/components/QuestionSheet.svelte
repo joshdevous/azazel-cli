@@ -228,7 +228,9 @@
 	<div class="grid gap-3" data-request="ui" data-kind={f.kind}>
 		{#if isPlan}
 			<p class="font-mono text-xs break-all text-muted-foreground">{f.path}</p>
-			<div class="scroll-thin max-h-[42dvh] overflow-y-auto rounded-lg border p-3">
+			<div
+				class="scroll-thin max-h-[calc(var(--shell-h)*0.42)] overflow-y-auto rounded-lg border p-3"
+			>
 				<Markdown text={String(f.plan)} />
 			</div>
 			{#if revising}

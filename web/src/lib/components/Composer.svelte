@@ -489,7 +489,7 @@
 					<Command.List
 						id="slash-menu"
 						aria-label="Commands"
-						class="scroll-thin max-h-[min(20rem,48dvh)]"
+						class="scroll-thin max-h-[min(20rem,calc(var(--shell-h)*0.48))]"
 					>
 						{#each groups as g (g.group)}
 							<Command.Group heading={g.group}>

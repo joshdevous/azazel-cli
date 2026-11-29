@@ -151,7 +151,10 @@
 					aria-label="Search roles and models"
 					bind:value={query}
 				/>
-				<Command.List class="max-h-[min(22rem,50dvh)]" aria-label="Roles and models">
+				<Command.List
+					class="max-h-[min(22rem,calc(var(--shell-h)*0.50))]"
+					aria-label="Roles and models"
+				>
 					{#if roles.length}
 						<Command.Group heading="Roles">
 							{#each roles as r (r.role)}

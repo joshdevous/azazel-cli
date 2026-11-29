@@ -34,10 +34,13 @@
 	shouldFilter={false}
 	title="Search sessions"
 	description="Find a session by its name or folder"
-	class="top-[12dvh] sm:max-w-xl"
+	class="top-[calc(var(--shell-h)*0.12)] sm:max-w-xl"
 >
 	<Command.Input placeholder="Search sessions…" aria-label="Search sessions" bind:value={query} />
-	<Command.List class="scroll-thin max-h-[min(24rem,56dvh)]" aria-label="Results">
+	<Command.List
+		class="scroll-thin max-h-[min(24rem,calc(var(--shell-h)*0.56))]"
+		aria-label="Results"
+	>
 		{#if found.length}
 			<Command.Group heading="Sessions">
 				{#each found as s (s.id)}
