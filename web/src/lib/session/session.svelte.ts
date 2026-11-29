@@ -7,7 +7,7 @@ import {
 	type Status,
 	type Timers
 } from '$lib/rpc/client';
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import { wsUrl } from '$lib/api';
 import { newId } from '$lib/ids';
 import type {
@@ -83,7 +83,9 @@ export class Session {
 	loadingEarlier = $state(false);
 	/** Counts finished tool calls that write files: the Code tab's Changes list refreshes on it. */
 	writes = $state(0);
-	private writing = new SvelteSet<string>();
+	private writing = new SvelteMap<string, string>();
+	/** Paths the agents' write and edit calls named, for a folder that is not in git. */
+	written = $state.raw<string[]>([]);
 	/** The agents' browser: its state, the live picture, and taking it over. */
 	readonly browser: BrowserLive;
 
@@ -191,8 +193,16 @@ export class Session {
 		if (f.type === 'browser_frame') return this.browser.onFrame(f);
 		if (f.type === 'browser_state') return this.browser.onState(f);
 		if (f.type === 'tool_start' && ['write', 'edit', 'patch'].includes(f.name as string))
-			this.writing.add(f.call_id as string);
-		if (f.type === 'tool_end' && this.writing.delete(f.call_id as string)) this.writes++;
+			this.writing.set(
+				f.call_id as string,
+				String((f.input as { path?: string } | null)?.path ?? '')
+			);
+		if (f.type === 'tool_end' && this.writing.has(f.call_id as string)) {
+			const path = this.writing.get(f.call_id as string) ?? '';
+			this.writing.delete(f.call_id as string);
+			if (path && !this.written.includes(path)) this.written = [...this.written, path];
+			this.writes++;
+		}
 		if (f.type === 'user_input' && typeof f.request_id === 'string') {
 			const mine = this.sent.get(f.request_id);
 			if (mine === 'local' || mine === 'echoed') return;

@@ -217,8 +217,20 @@
 					<p class="p-2 text-sm text-muted-foreground">Looking for changes…</p>
 				{:else if !git}
 					<p class="p-2 text-sm text-muted-foreground">
-						This folder is not a git repository, so there is no list of changes. Use Files.
+						This folder is not a git repository, so there are no diffs. These are the files the
+						session wrote:
 					</p>
+					<ul>
+						{#each session.written as w (w)}
+							<li>
+								<button
+									type="button"
+									class="w-full truncate rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent"
+									onclick={() => show(w)}>{w}</button
+								>
+							</li>
+						{/each}
+					</ul>
 				{:else if files.length === 0}
 					<p class="p-2 text-sm text-muted-foreground">Nothing has changed yet.</p>
 				{/if}
