@@ -404,7 +404,7 @@ impl Facts {
     /// Whether a command that is no listing and no killer names azazel, or can match its name.
     fn filters(&self) -> bool {
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w*?.%-]+").expect("static regex"));
-        self.patterns.iter().any(|p| regex_names_azazel(p))
+        self.patterns.iter().any(|p| regex_names_azazel(p) || computed(p))
             || self.others.iter().any(|word| {
                 word.to_ascii_lowercase().contains("azazel")
                     || TOKEN.find_iter(word).any(|t| {
@@ -574,11 +574,14 @@ impl KillScan {
             "tasklist" => {
                 facts.ps = true;
                 facts.lists |=
-                    windows_option(args, "fi").any(|f| image_filter_selects_azazel(f) || computed(f));
+                    windows_option(args, "fi").any(|f| image_filter_selects_azazel(f) || computed_image(f));
             }
             "pkill" | "killall" => {
                 let takes_value: &[&str] = if name == "pkill" {
-                    &["-u", "-U", "-g", "-G", "-P", "-s", "-t", "-T", "-F", "-c"]
+                    &[
+                        "-u", "-U", "-g", "-G", "-P", "-s", "-t", "-T", "-F", "-c", "--euid", "--uid", "--pgroup",
+                        "--group", "--parent", "--session", "--terminal", "--signal", "--pidfile", "--ns",
+                    ]
                 } else {
                     &["-u", "-s", "-y", "-o"]
                 };
@@ -633,9 +636,17 @@ impl KillScan {
             "get-process" | "gps" | "ps" => {
                 facts.ps = true;
                 // `Get-Process cargo,azazel`, `ps azazel` (the PowerShell alias), `ps -C azazel`.
+                // The value of `-Id`, `-p` and `--pid` is a PID, not a name.
+                let mut pid_value = false;
                 let named = args
                     .iter()
-                    .filter(|a| !a.starts_with('-'))
+                    .filter(|a| {
+                        if std::mem::take(&mut pid_value) {
+                            return false;
+                        }
+                        pid_value = matches!(a.to_ascii_lowercase().as_str(), "-id" | "-p" | "--pid");
+                        !a.starts_with('-')
+                    })
                     .flat_map(|a| a.split(','))
                     .filter(|a| !a.is_empty());
                 facts.lists |= named
@@ -1367,13 +1378,16 @@ fn computed(name: &str) -> bool {
     let chars: Vec<char> = name.chars().collect();
     let variable = chars
         .windows(2)
-        .any(|w| w[0] == '$' && (w[1].is_alphanumeric() || matches!(w[1], '_' | '{' | '(')));
+        .any(|w| w[0] == '$' && (w[1].is_alphanumeric() || matches!(w[1], '_' | '{' | '(' | '@' | '*')));
+    // Batch parameters and loop variables: `%1`, `%%i`.
+    let batch = chars.windows(2).any(|w| w[0] == '%' && (w[1].is_ascii_digit() || w[1] == '%'))
+        && chars.iter().any(|c| c.is_alphanumeric());
     let delimited = |d: char| {
         name.split(d).skip(1).enumerate().any(|(i, part)| {
             i % 2 == 0 && name.matches(d).count() > i + 1 && !part.is_empty() && !part.contains(' ')
         })
     };
-    variable || delimited('%') || delimited('!')
+    variable || batch || delimited('%') || delimited('!')
 }
 
 /// `powershell -EncodedCommand <base64>` (also `-enc`, `-ec`, `-e`): `Some(None)` when the value
@@ -1385,11 +1399,21 @@ fn encoded_command(words: &[String]) -> Option<Option<String>> {
         return None;
     }
     // Everything after -Command or -File belongs to that script or file, not to PowerShell.
+    // The scan stops at the first argument that is no switch and no switch's value: that is a script file.
+    let mut value = false;
     let at = args
         .iter()
         .map_while(|a| {
-            let s = switch(a).unwrap_or_default();
-            let own = !s.is_empty() && ("command".starts_with(&s) || "file".starts_with(&s));
+            if std::mem::take(&mut value) {
+                return Some(String::new());
+            }
+            let s = switch(a)?;
+            let own = "command".starts_with(&s) || "file".starts_with(&s);
+            value = matches!(
+                s.as_str(),
+                "executionpolicy" | "ep" | "windowstyle" | "w" | "inputformat" | "outputformat"
+                    | "configurationname" | "workingdirectory" | "wd" | "version" | "v"
+            );
             (!own).then_some(s)
         })
         .position(|s| !s.is_empty() && ("encodedcommand".starts_with(&s) || s == "ec"))?;
@@ -1422,10 +1446,9 @@ fn windows_script(words: &[String]) -> Option<String> {
             Some(args[at + 1..].join(" "))
         }
         "powershell" | "pwsh" => {
-            let command = args.iter().position(|a| {
-                let a = a.to_ascii_lowercase();
-                a.len() >= 2 && "-command".starts_with(&a)
-            });
+            let command = args
+                .iter()
+                .position(|a| switch(a).is_some_and(|s| "command".starts_with(&s)));
             Some(match command {
                 Some(at) => args[at + 1..].join(" "),
                 None => {
@@ -3460,6 +3483,30 @@ pkill azazel",
         for c in ["./mz.exe", "./elfbin", "bash nul.sh"] {
             assert_eq!(guard(c), None, "binary, should allow: {c}");
         }
+    }
+
+    #[test]
+    fn pid_values_are_not_names_and_computed_names_are_refused() {
+        assert_allowed(&[
+            "Get-Process -Id $p | Stop-Process",
+            "ps -p $pid -o pid= | xargs kill",
+            "ps --pid $pid | xargs kill",
+            "pkill --parent $x",
+            "tasklist /FI \"IMAGENAME eq node.exe\"",
+            "pwsh build.ps1 -e prod",
+            "pwsh -wd /e build.ps1",
+            "pwsh -File build.ps1 -e prod",
+        ]);
+        assert_refused(&[
+            "ps aux | grep \"$n\" | awk '{print $2}' | xargs kill",
+            "tasklist /FI \"IMAGENAME eq azazel.exe\" | xargs kill",
+            "tasklist /FI \"IMAGENAME eq %n%\" | xargs kill",
+            "powershell /c \"Stop-Process -Name azazel\"",
+            "pkill \"$@\"",
+            "pkill $*",
+            "taskkill /IM %1",
+            "taskkill /IM %%i",
+        ]);
     }
 
     #[test]
