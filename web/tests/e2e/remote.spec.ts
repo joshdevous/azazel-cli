@@ -1093,8 +1093,7 @@ test('the Code tab refuses a path outside the folder and shows no secret file', 
 	page,
 	auto
 }) => {
-	writeFileSync(join(auto.project, '.env'), 'TOKEN=abc
-');
+	writeFileSync(join(auto.project, '.env'), 'TOKEN=abc\n');
 	await page.goto(auto.pair);
 	await page.locator('[data-session-list]:visible a').first().click();
 	await ranCleanly(page, auto);
