@@ -49,6 +49,7 @@
 // well: its picture has to fill the room under the header there too, which it does because the
 // host lays the agent's page out for that room. All but the first need a browser for the agent to open: without
 // one on the machine only the first is measured, and the test says so in an annotation.
+import { execSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import type { BrowserContext, Locator } from '@playwright/test';
@@ -3232,6 +3233,58 @@ for (const view of VIEWS)
 			expect(m.rows, 'rows measured').toBeGreaterThan(0);
 			expect(m.texts, 'texts measured').toBeGreaterThan(0);
 			expect(m.findings.join('\n'), `${basename(dir)}: findings`).toBe('');
+		});
+
+// The Code tab: Changes with a diff open, then the Files list and a file in the viewer. A sheet on a phone.
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(view, `the code tab holds at ${view.name}, ${theme}`, async ({ page, auto }) => {
+			const dir = join(SHOTS, `${view.name}-${theme}-code`);
+			mkdirSync(dir, { recursive: true });
+			execSync('git init -q', { cwd: auto.project });
+			await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+			await page.goto(auto.pair);
+			await page.locator('[data-session-list]:visible a').first().click();
+			await expect(
+				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
+			).toBeVisible();
+			if (view.width >= 1024) {
+				await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+			} else {
+				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
+				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
+			}
+			const code = page.locator('[data-code]');
+			const states: [string, () => Promise<void>][] = [
+				['changes', async () => {}],
+				[
+					'diff',
+					async () => {
+						await code.getByRole('button', { name: /hello\.txt/ }).click();
+						await expect(code.locator('[data-diff]')).toContainText('hello from azazel');
+					}
+				],
+				[
+					'file',
+					async () => {
+						await code.getByRole('button', { name: 'Open the file' }).click();
+						await expect(code.locator('[data-viewer] .cm-content')).toContainText(
+							'hello from azazel'
+						);
+					}
+				]
+			];
+			for (const [name, go] of states) {
+				await expect(code).toBeVisible();
+				await go();
+				await settle(page);
+				await code.evaluate((el) => el.setAttribute('data-audit', ''));
+				const m = await page.evaluate(audit, '[data-audit]');
+				await page.screenshot({ path: join(dir, `${name}.png`) });
+				expect(m.rows, `${name}: rows measured`).toBeGreaterThan(0);
+				expect(m.texts, `${name}: texts measured`).toBeGreaterThan(0);
+				expect(m.findings.join('\n'), `${name}: findings`).toBe('');
+			}
 		});
 
 // The install sheet, on the phone it is for: measured like the other screens.
