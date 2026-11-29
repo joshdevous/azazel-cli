@@ -10,6 +10,7 @@ GitHub are its section here.
 - The remote page has a quieter, tighter look. Finished turns recede, live steps shimmer instead of spinning, and text is larger on phones.
 - Long sessions scroll faster on the remote page.
 - Large tool output on the remote page shows its start and end, with *Show N more lines* for the rest.
+- The remote page survives upgrades, restarts and a waking phone: it reloads itself once when a file of the page is gone or the server comes back as another version, shows a Reload screen instead of a blank page when something breaks, waits 3 failed attempts and 5 seconds before saying it cannot reach the computer, and returns a signed-out device to the session it was on. On a phone it explains once how to add the page to the home screen, and it no longer bounces.
 
 ### Fixed
 

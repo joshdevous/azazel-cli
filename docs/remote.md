@@ -114,9 +114,11 @@ question is shown at the terminal and in the browsers at once: the first answer 
 closes. A secret that an agent asks for is asked at the terminal only. A browser can send prompts, steer, queue a
 follow-up, stop the run and change the mode, model and thinking level of the shared session, and start or continue
 [background sessions](#starting-a-session-from-the-browser) beside it; other commands for the shared session answer that they
-are not available from a shared terminal session. A browser that reconnects resumes from the last frame it saw. When the connection keeps failing, the page shows a
-"Can't reach the computer." banner with a **Reconnect** button that tries again at once; the banner goes when the
+are not available from a shared terminal session. A browser that reconnects resumes from the last frame it saw. The page says "Reconnecting" first and shows the
+"Can't reach the computer." banner, with a **Reconnect** button that tries again at once, only after 3 failed attempts and 5 seconds, or after 15 seconds whatever the attempts did; coming back to the tab (focus, visible, online) starts that grace over. The banner goes when the
 connection is back. Until then the page retries on its own, with a growing delay of up to 15 seconds.
+
+A tab left open across an upgrade or restart recovers by itself: a missing file of the page, or a server that comes back as another version, reloads the page once; if the reload does not help, a "Something went wrong" screen with a **Reload** button is shown instead. A device that was signed out and opens a link of this site again returns to the session it was on (only a path of this site is followed). On a phone, the page offers once how to add it to the home screen; installed, it opens in its own window.
 
 ## From a phone: Cloudflare
 
