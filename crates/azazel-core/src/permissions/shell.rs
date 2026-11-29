@@ -550,10 +550,9 @@ impl KillScan {
     }
 
     fn command(&mut self, words: &[String], facts: &mut Facts, depth: usize) {
-        let words: Vec<String> = strip_wrappers(words.to_vec(), true)
-            .iter()
-            .flat_map(|w| expand_braces(w))
-            .collect();
+        // Scripts are read from the words as written; only the words of the command are brace-expanded.
+        let unexpanded = strip_wrappers(words.to_vec(), true);
+        let words: Vec<String> = unexpanded.iter().flat_map(|w| expand_braces(w)).collect();
         let Some((first, args)) = words.split_first() else {
             return;
         };
@@ -667,11 +666,11 @@ impl KillScan {
             facts.others.extend(words.iter().cloned());
         }
         if depth < MAX_NESTING {
-            for script in self.script_files(&words) {
+            for script in self.script_files(&unexpanded) {
                 self.block(&parse_statements(&script), depth + 1, None);
             }
         }
-        if let Some(decoded) = encoded_command(&words) {
+        if let Some(decoded) = encoded_command(&unexpanded) {
             // A command the guard cannot read, or is too deep to read, could be a kill: refuse it.
             match decoded {
                 Some(script) if depth < MAX_NESTING => {
@@ -682,7 +681,7 @@ impl KillScan {
             }
         }
         if depth < MAX_NESTING
-            && let Some(script) = inline_script(&words).or_else(|| windows_script(&words))
+            && let Some(script) = inline_script(&unexpanded).or_else(|| windows_script(&unexpanded))
         {
             // What the pipe fed in (`pgrep azazel | xargs sh -c 'kill $@'`) is what the script reads.
             self.block(&parse_statements(&script), depth + 1, Some(&*facts));
@@ -1188,7 +1187,11 @@ fn expand_braces(word: &str) -> Vec<String> {
             break;
         };
         let body = &rest[open + 1..open + 1 + len];
-        if body.contains(',') && body.len() <= 256 {
+        // The same rule as `brace_expansion_len`: script text (`{ a,b; }`) is no group.
+        let plain = !body.contains(|c: char| {
+            c.is_whitespace() || matches!(c, '{' | '\'' | '"' | '$' | ';' | '(' | ')' | '|' | '&')
+        });
+        if plain && body.contains(',') && body.len() <= 256 {
             quantifier |= body.chars().all(|c| c.is_ascii_digit() || c == ',');
             if parts.len() / 2 >= GROUPS {
                 truncated = true;
@@ -3342,5 +3345,16 @@ pkill azazel",
         assert!(risk("rm -r C:\\").is_some());
         assert_eq!(risk("Write-Output 'git reset --hard'"), None);
         assert_eq!(risk("Get-ChildItem | Remove-Item"), None);
+    }
+
+    #[test]
+    fn script_text_with_braces_and_commas_is_not_expanded_like_a_word() {
+        assert_refused(&[
+            "pwsh -Command \"try { Stop-Process -Name azazel,node } catch {}\"",
+            "powershell -Command \"Get-Process azazel | ForEach-Object { Write-Host $_.Id, $_.Name; Stop-Process -Id $_.Id }\"",
+            "bash -c 'x() { pkill azazel; echo a,b; }; x'",
+            "pkill {azazel,x}",
+        ]);
+        assert_allowed(&["cp {a,b} dir"]);
     }
 }
