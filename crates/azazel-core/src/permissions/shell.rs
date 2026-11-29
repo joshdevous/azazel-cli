@@ -187,12 +187,20 @@ fn strip_wrappers_with(
     for_kill_guard: bool,
     duration_after_substitution: bool,
 ) -> Vec<String> {
-    for _ in 0..8 {
+    // Each round consumes at least one word, so the loop is linear; `start` avoids moving words.
+    let mut start = 0;
+    loop {
+        let rest = &words[start..];
         // `$SUDO pkill azazel`: a variable in front may hold a wrapper or nothing.
-        while for_kill_guard && words.len() > 1 && bare_variable(&words[0]) {
-            words.remove(0);
-        }
-        let Some(first) = words.first() else { break };
+        let vars = if for_kill_guard {
+            let n = rest.iter().take_while(|w| bare_variable(&unquote(w))).count();
+            n.min(rest.len().saturating_sub(1))
+        } else {
+            0
+        };
+        start += vars;
+        let rest = &rest[vars..];
+        let Some(first) = rest.first() else { break };
         let takes_value: &[&str] = match program(&unquote(first)) {
             "sudo" => &["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"],
             "xargs" => &["-n", "-P", "-I", "-L", "-s", "-E", "-d", "-a"],
@@ -210,17 +218,17 @@ fn strip_wrappers_with(
         let is_env = wrapper == "env";
         let mut i = 1;
         let mut substituted = false;
-        while i < words.len() {
-            let word = words[i].as_str();
+        while i < rest.len() {
+            let word = rest[i].as_str();
             if word == "--" {
                 i += 1;
                 break;
             }
             if word.starts_with('-') || (wrapper == "start" && word.starts_with('/')) {
                 i += if takes_value.contains(&word) { 2 } else { 1 };
-            } else if (is_env && word.contains('=')) || (for_kill_guard && bare_variable(word)) {
-                // A substitution between the wrapper and its command stands for words we cannot see.
-                substituted |= word == TOO_MANY;
+            } else if (is_env && word.contains('=')) || (for_kill_guard && bare_variable(&unquote(word))) {
+                // A substitution or variable between the wrapper and its command stands for words we cannot see.
+                substituted |= for_kill_guard && (word == TOO_MANY || bare_variable(&unquote(word)));
                 i += 1;
             } else {
                 break;
@@ -228,16 +236,18 @@ fn strip_wrappers_with(
         }
         // The duration of `timeout 5 cmd` and the empty title of `start "" cmd`.
         if (wrapper == "timeout" && !(substituted && !duration_after_substitution)
-            || (wrapper == "start" && words.get(i).is_some_and(String::is_empty)))
-            && i < words.len()
+            || (wrapper == "start" && rest.get(i).is_some_and(String::is_empty)))
+            && i < rest.len()
         {
             i += 1;
         }
-        if i >= words.len() {
+        if i >= rest.len() {
+            // Nothing follows the wrapper: it is the command.
             break;
         }
-        words.drain(..i);
+        start += i;
     }
+    words.drain(..start);
     words
 }
 
@@ -590,10 +600,15 @@ impl KillScan {
         // Scripts are read from the words as written; only the words of the command are brace-expanded.
         let unexpanded = strip_wrappers(words.to_vec(), true);
         // `timeout $(x) pkill azazel`: the substitution may be the duration or a word of its own.
+        // Read once, without recursion, so the work stays linear in the words.
         let other_tail = strip_wrappers_with(words.to_vec(), true, false);
         if other_tail != unexpanded {
-            self.command(&other_tail, facts, depth);
+            self.command_tail(&other_tail, facts, depth);
         }
+        self.command_tail(&unexpanded, facts, depth);
+    }
+
+    fn command_tail(&mut self, unexpanded: &[String], facts: &mut Facts, depth: usize) {
         let words: Vec<String> = unexpanded.iter().flat_map(|w| expand_braces(w)).collect();
         let Some((first, args)) = words.split_first() else {
             return;
@@ -3885,6 +3900,23 @@ pkill azazel",
         assert_allowed(&["$EDITOR file", "sudo $OPTS pkill node"]);
         assert_refused(&["timeout $(x) pkill azazel", "timeout $((60*5)) pkill azazel"]);
         assert_allowed(&["env $(cat .env | xargs) pkill node", "timeout $(x) pkill node"]);
+    }
+
+    #[test]
+    fn a_variable_after_timeout_may_be_its_duration_or_the_command() {
+        use base64::Engine;
+        let bytes: Vec<u8> = "Stop-Process -Name azazel".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let kill = base64::engine::general_purpose::STANDARD.encode(bytes);
+        assert_refused(&[
+            "timeout $T killall azaz?l",
+            "timeout \"$T\" pkill $n",
+            "timeout $T pkill az{azel,x}",
+            &format!("timeout $T powershell -enc {kill}"),
+            "timeout $T bash -c 'killall azaz?l'",
+            "timeout --signal=$S $T killall azaz?l",
+            &("timeout $(x) ".repeat(20_000) + "pkill azazel"),
+        ]);
+        assert_allowed(&["timeout 60 cargo test", "timeout $T cargo test"]);
     }
 
     #[test]
