@@ -606,6 +606,13 @@ impl KillScan {
             self.command_tail(&other_tail, facts, depth);
         }
         self.command_tail(&unexpanded, facts, depth);
+        // `$SHELL -c 'pkill azazel'`: the dropped variable may be a shell, so its `-c` takes a script.
+        if words.first().is_some_and(|w| bare_variable(&unquote(w)))
+            && unexpanded.first().is_some_and(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'))
+        {
+            let as_shell: Vec<String> = std::iter::once("sh".to_string()).chain(unexpanded).collect();
+            self.command_tail(&as_shell, facts, depth);
+        }
     }
 
     fn command_tail(&mut self, unexpanded: &[String], facts: &mut Facts, depth: usize) {
@@ -3917,6 +3924,12 @@ pkill azazel",
             &("timeout $(x) ".repeat(20_000) + "pkill azazel"),
         ]);
         assert_allowed(&["timeout 60 cargo test", "timeout $T cargo test"]);
+    }
+
+    #[test]
+    fn a_variable_in_front_of_a_dash_c_may_be_a_shell() {
+        assert_refused(&["$SHELL -c 'pkill azazel'", "${SHELL} -lc 'pkill azazel'"]);
+        assert_allowed(&["${SHELL} -c 'echo hi'"]);
     }
 
     #[test]
