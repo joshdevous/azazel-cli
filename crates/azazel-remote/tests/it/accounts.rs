@@ -656,8 +656,12 @@ async fn changing_the_password_over_http_keeps_the_callers_session_and_signs_the
     let other = login(&h, USER, PASSWORD, &[("X-Forwarded-For", "10.1.1.2")]).await;
     let other = other.json()["token"].as_str().unwrap().to_string();
     let done = change(&h, &mine, PASSWORD, "a new long password").await;
-    assert_eq!(done.status, 204, "{}", done.text());
-    assert_eq!(account_status(&h, &mine).await, 200);
+    assert_eq!(done.status, 200, "{}", done.text());
+    // The caller is signed in again with a new token; the old one is gone with the others.
+    let renewed = done.json()["token"].as_str().unwrap().to_string();
+    assert_ne!(renewed, mine);
+    assert_eq!(account_status(&h, &mine).await, 401);
+    assert_eq!(account_status(&h, &renewed).await, 200);
     assert_eq!(account_status(&h, &other).await, 401);
     assert_eq!(login(&h, USER, PASSWORD, &[]).await.status, 401);
     assert_eq!(login(&h, USER, "a new long password", &[]).await.status, 200);

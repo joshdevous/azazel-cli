@@ -938,17 +938,17 @@ impl Accounts {
         let _ = self.sync(&mut state);
     }
 
-    /// Sets a new password when `old` is the current one, and signs out every session but `keep`,
-    /// the one that asked. The old password is guessed at like the password of a sign-in: it counts
-    /// against the limits of `from`.
+    /// Sets a new password when `old` is the current one, signs out every session, the caller's
+    /// too, and signs the caller in again with a new token (the old one may have leaked, which is
+    /// a reason to change a password). The old password is guessed at like the password of a
+    /// sign-in: it counts against the limits of `from`.
     pub async fn set_password(
         self: &Arc<Self>,
-        keep: &str,
         from: IpAddr,
         agent: &str,
         old: &str,
         new: &str,
-    ) -> Result<(), AccountError> {
+    ) -> Result<SignIn, AccountError> {
         check_password(new)?;
         let account = self
             .blocking(|accounts| accounts.load_account())
@@ -964,9 +964,29 @@ impl Accounts {
         }
         Self::succeeded(&mut self.lock(), from);
         let hash = self.hash(new).await?;
-        let keep = keep.to_string();
-        self.blocking(move |accounts| accounts.store_password(hash, Some(&keep)))
-            .await
+        let (token, stored) = self.new_session(from, agent);
+        let record = stored.record.clone();
+        self.blocking(move |accounts| accounts.store_password(hash, Some(stored)))
+            .await?;
+        Ok(SignIn { token, session: record })
+    }
+
+    /// A token for a session that starts now, and the session as the store keeps it.
+    fn new_session(&self, from: IpAddr, agent: &str) -> (String, Live) {
+        let now = self.clock.now();
+        let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+        let hash = hash_token(&token);
+        let record = SessionRecord {
+            id: hash.chars().filter(char::is_ascii_alphanumeric).take(16).collect(),
+            created: now,
+            last_used: now,
+            expires: now + self.ttl,
+            agent: tidy(agent),
+            address: from.to_string(),
+            cancel: CancellationToken::new(),
+            renewed: false,
+        };
+        (token, Live { hash, record })
     }
 
     /// Sets a new password with no questions, and signs every session out. For the person who
@@ -976,9 +996,10 @@ impl Accounts {
         self.store_password(hash_password(new)?, None)
     }
 
-    /// Keeps `hash` as the password and signs every session out but `keep`, in one hold of the
-    /// lock: a sign-in cannot add a session between the two (see [`Accounts::push_session`]).
-    fn store_password(&self, hash: String, keep: Option<&str>) -> Result<(), AccountError> {
+    /// Keeps `hash` as the password, signs every session out and then keeps `session`, if any, in
+    /// one hold of the lock: a sign-in cannot add a session between the steps (see
+    /// [`Accounts::push_session`]).
+    fn store_password(&self, hash: String, session: Option<Live>) -> Result<(), AccountError> {
         let mut state = self.lock();
         let _file = self.file_lock()?;
         let mut account = self
@@ -987,7 +1008,10 @@ impl Accounts {
         account.hash = hash;
         self.save_account(&account)?;
         self.sync(&mut state)?;
-        Ok(self.drop_sessions(&mut state, keep)?)
+        // `drop_sessions` ends every session but the new one and writes the file.
+        let keep = session.as_ref().map(|live| live.record.id.clone());
+        state.sessions.extend(session);
+        Ok(self.drop_sessions(&mut state, keep.as_deref())?)
     }
 }
 
@@ -1416,37 +1440,41 @@ mod tests {
         let mine = sign_in(&accounts, "owner", PASSWORD, ME).await.unwrap();
         let elsewhere = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
         let other = sign_in(&accounts, "owner", PASSWORD, elsewhere).await.unwrap();
-        let id = mine.session.id.as_str();
         assert_eq!(
             accounts
-                .set_password(id, ME, "t", "not it at all!", "a new long password")
-                .await,
-            Err(AccountError::Wrong)
+                .set_password(ME, "t", "not it at all!", "a new long password")
+                .await
+                .err(),
+            Some(AccountError::Wrong)
         );
         assert!(matches!(
-            accounts.set_password(id, ME, "t", PASSWORD, "short").await,
+            accounts.set_password(ME, "t", PASSWORD, "short").await,
             Err(AccountError::Invalid(_))
         ));
-        accounts
-            .set_password(id, ME, "t", PASSWORD, "a new long password")
+        let renewed = accounts
+            .set_password(ME, "t", PASSWORD, "a new long password")
             .await
             .unwrap();
-        // The session that asked stays; the others are signed out.
-        assert!(accounts.session(&mine.token).is_some());
+        // Every session ends, the caller's too; the caller is signed in again with a new token.
+        assert!(accounts.session(&mine.token).is_none());
         assert!(accounts.session(&other.token).is_none());
-        assert!(other.session.cancel.is_cancelled() && !mine.session.cancel.is_cancelled());
+        assert!(other.session.cancel.is_cancelled() && mine.session.cancel.is_cancelled());
+        assert!(accounts.session(&renewed.token).is_some());
+        assert!(!renewed.session.cancel.is_cancelled());
+        assert_eq!(accounts.sessions().len(), 1);
         // Guessing the old password is limited like signing in.
         for _ in 0..4 {
             assert_eq!(
                 accounts
-                    .set_password(id, ME, "t", "not it at all!", "another long password")
-                    .await,
-                Err(AccountError::Wrong)
+                    .set_password(ME, "t", "not it at all!", "another long password")
+                    .await
+                    .err(),
+                Some(AccountError::Wrong)
             );
         }
         assert!(matches!(
             accounts
-                .set_password(id, ME, "t", "a new long password", "another long password")
+                .set_password(ME, "t", "a new long password", "another long password")
                 .await,
             Err(AccountError::Limited { .. })
         ));

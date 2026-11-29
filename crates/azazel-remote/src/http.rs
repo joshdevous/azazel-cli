@@ -228,7 +228,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         ),
         (Method::POST, "/api/login") => login(shared, peer, forwarded_https, req).await,
         (Method::GET, "/api/account") => account_info(shared, &req).await,
-        (Method::POST, "/api/account/password") => change_password(shared, peer, req).await,
+        (Method::POST, "/api/account/password") => change_password(shared, peer, forwarded_https, req).await,
         (Method::GET, "/api/account/sessions") => account_sessions(shared, &req).await,
         (Method::DELETE, "/api/account/sessions") => revoke_sessions(shared, &req, None).await,
         (Method::DELETE, p) if p.starts_with("/api/account/sessions/") => {
@@ -742,7 +742,12 @@ async fn setup_exists(shared: &Shared) -> bool {
         .unwrap_or_default()
 }
 
-async fn change_password(shared: &Arc<Shared>, client: IpAddr, req: Request<Incoming>) -> Res {
+async fn change_password(
+    shared: &Arc<Shared>,
+    client: IpAddr,
+    forwarded_https: bool,
+    req: Request<Incoming>,
+) -> Res {
     let Some(accounts) = shared.accounts.clone() else {
         return error(404, "no such route");
     };
@@ -751,6 +756,11 @@ async fn change_password(shared: &Arc<Shared>, client: IpAddr, req: Request<Inco
         Err(res) => return *res,
     };
     let agent = header(&req, "user-agent").unwrap_or_default().to_string();
+    let secure = shared.secure(
+        &header(&req, HOST).unwrap_or_default().to_ascii_lowercase(),
+        forwarded_https,
+    );
+    let (_, cookie) = token(shared, &req).unzip();
     let bytes = match body(req).await {
         Ok(bytes) => bytes,
         Err(res) => return *res,
@@ -759,10 +769,31 @@ async fn change_password(shared: &Arc<Shared>, client: IpAddr, req: Request<Inco
         return error(400, "send {\"old\": \"…\", \"new\": \"…\"}");
     };
     match accounts
-        .set_password(&me.id, client, &agent, &wanted.old, &wanted.new)
+        .set_password(client, &agent, &wanted.old, &wanted.new)
         .await
     {
-        Ok(()) => reply(204, "application/json", Bytes::new()),
+        Ok(signed) => {
+            // Every session ended, this one too: the caller gets a new token, as a cookie when the
+            // request came on one and in the body when it came with a bearer token.
+            let mut answer = json_reply(200, json!({ "expires": rfc3339(signed.session.expires) }));
+            if cookie == Some(true) {
+                let seconds = signed
+                    .session
+                    .expires
+                    .duration_since(shared.auth.now())
+                    .map(|left| left.as_secs())
+                    .unwrap_or_default();
+                answer.headers_mut().insert(
+                    SET_COOKIE,
+                    value(&session_cookie(shared, &signed.token, seconds, secure)),
+                );
+            } else {
+                *answer.body_mut() = Full::new(Bytes::from(
+                    json!({ "expires": rfc3339(signed.session.expires), "token": signed.token }).to_string(),
+                ));
+            }
+            answer
+        }
         Err(AccountError::Invalid(why)) => error(400, &why),
         Err(AccountError::Limited { retry_after }) => {
             let seconds = retry_after.as_secs().max(1);
