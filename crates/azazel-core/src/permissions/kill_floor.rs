@@ -475,12 +475,12 @@ fn normalise(mut words: Vec<String>, facts: &mut Facts) -> Vec<String> {
             .trim_end_matches('+')
             .to_ascii_lowercase()
     };
-    while words
-        .first()
-        .is_some_and(|w| LEADING.contains(&w.to_ascii_lowercase().as_str()))
-    {
-        words.remove(0);
-    }
+    // `skip` counts the words to drop, and they go in one `drain`, so a long run costs no quadratic moves.
+    let skip = words
+        .iter()
+        .take_while(|w| LEADING.contains(&w.to_ascii_lowercase().as_str()))
+        .count();
+    words.drain(..skip);
     // `export P=...`, `local P=...`, `declare -x P=...` are assignments.
     if words.first().is_some_and(|w| {
         matches!(
@@ -488,17 +488,16 @@ fn normalise(mut words: Vec<String>, facts: &mut Facts) -> Vec<String> {
             "export" | "local" | "declare" | "typeset" | "readonly"
         )
     }) {
-        words.remove(0);
-        while words.first().is_some_and(|w| w.starts_with('-')) {
-            words.remove(0);
-        }
+        let flags = 1 + words[1..].iter().take_while(|w| w.starts_with('-')).count();
+        words.drain(..flags);
     }
     if words.first().is_some_and(|w| w.eq_ignore_ascii_case("for")) && words.get(2).is_some_and(|w| w == "in")
     {
         facts.assigned.push(name(&words[1]));
         words.clear();
     }
-    while let Some(first) = words.first().cloned() {
+    let mut at = 0;
+    while let Some(first) = words.get(at).cloned() {
         let dollar = first.starts_with('$');
         let variable = |text: &str| {
             let n = name(text);
@@ -510,20 +509,21 @@ fn normalise(mut words: Vec<String>, facts: &mut Facts) -> Vec<String> {
             facts.assigned.push(name(var));
             // `$p=Get-Process x` runs what follows; `A=1 cmd` has a value in front of the command.
             if dollar && !rest.is_empty() {
-                words[0] = rest.to_string();
+                words[at] = rest.to_string();
                 break;
             }
-            words.remove(0);
+            at += 1;
         } else if dollar
-            && matches!(words.get(1).map(String::as_str), Some("=" | "+=" | "in"))
+            && matches!(words.get(at + 1).map(String::as_str), Some("=" | "+=" | "in"))
             && variable(&first)
         {
             facts.assigned.push(name(&first));
-            words.drain(..2);
+            at += 2;
         } else {
             break;
         }
     }
+    words.drain(..at);
     // `read p q` (also behind `IFS=`) sets the names it is given (`REPLY` with none) from what is piped into it.
     if words.first().is_some_and(|w| w == "read") {
         let mut names: Vec<String> = words[1..]
