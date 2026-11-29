@@ -11,7 +11,7 @@ GitHub are its section here.
 
 ### Fixed
 
-- Agents can no longer end azazel itself by killing processes by name (`taskkill /IM azazel.exe`, `pkill azazel`, `Stop-Process -Name azazel`); kill a process by its id instead.
+- Agents can no longer end azazel itself by killing processes by name (`taskkill /IM azazel.exe`, `pkill azazel`, `Stop-Process -Name azazel`) or by ending every process (`Get-Process | Stop-Process`, `kill -9 -1`, `taskkill /F /FI "STATUS eq running"`); kill a process by its id instead.
 
 ## [0.23.0] - 2026-11-28
 

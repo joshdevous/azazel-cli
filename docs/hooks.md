@@ -85,7 +85,7 @@ Every hook also receives `session_id`, `transcript_path`, `cwd`, `agent_id` (`le
 }
 ```
 
-Where a hook runs in the life of a tool call: deny rules, the git push guard and protected paths are checked first and cannot be overridden; then `pre_tool_use` hooks; then the permission mode and rules; then, only if you would be asked, `permission_request` hooks. See [permissions](permissions.md).
+Where a hook runs in the life of a tool call: deny rules, the git push guard, the kill guard and protected paths are checked first and cannot be overridden; then `pre_tool_use` hooks; then the permission mode and rules; then, only if you would be asked, `permission_request` hooks. See [permissions](permissions.md).
 
 ## What a command hook returns
 
@@ -110,7 +110,7 @@ JSON fields:
 | `hookSpecificOutput.updatedInput` | `pre_tool_use` only: an object that replaces the tool's whole input |
 | `hookSpecificOutput.additionalContext` | Text added to the prompt (`user_prompt_submit`, `session_start`) or to the tool result (`post_tool_use`, `post_tool_use_failure`) |
 
-When one answer says several things the strictest wins: `continue: false`, then `deny`, then `block`, then `ask`, then `allow`. An `allow` never overrides a deny rule, the push guard, a protected path, a secret file or a destructive command, and a rewritten input is checked against them again. In `bypass` mode hooks still run and may still block; `ask` then has no prompt left to keep.
+When one answer says several things the strictest wins: `continue: false`, then `deny`, then `block`, then `ask`, then `allow`. An `allow` never overrides a deny rule, the push guard, the kill guard, a protected path, a secret file or a destructive command, and a rewritten input is checked against them again. In `bypass` mode hooks still run and may still block; `ask` then has no prompt left to keep.
 
 Hooks of one event run in order. The first one that blocks ends the chain; input rewrites accumulate, each hook seeing what the previous ones left.
 

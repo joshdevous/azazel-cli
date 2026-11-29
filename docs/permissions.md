@@ -34,7 +34,7 @@ see only the configured ones). A read outside those roots asks in `manual` and `
 
 ### Bypass
 
-`bypass` is for a machine or a checkout you are willing to lose: a container, a throwaway VM, a scratch clone. Nothing is asked and nothing is guarded except by your own `deny` rules and the push guard. [Hooks](hooks.md) still run and may still block a call; a hook's answer `ask` has nothing left to ask for. `[permissions] destructive = "deny"` is your refusal, like a deny rule, and holds in bypass too.
+`bypass` is for a machine or a checkout you are willing to lose: a container, a throwaway VM, a scratch clone. Nothing is asked and nothing is guarded except by your own `deny` rules, the push guard and the [kill guard](#no-killing-azazel-by-name). [Hooks](hooks.md) still run and may still block a call; a hook's answer `ask` has nothing left to ask for. `[permissions] destructive = "deny"` is your refusal, like a deny rule, and holds in bypass too.
 
 Entering it always takes a deliberate step:
 
@@ -103,7 +103,7 @@ A [program in a terminal](tools.md#programs-in-a-terminal) is started by a `shel
 The `pty` tool then types into the program and stops it. There are no rules for `pty` to write: those for `shell` decide.
 
 - `pty` `send` and `stop` are allowed where running the program is. They are matched against the command that runs in the terminal, as the `shell` call that started it was. With `allow = ["shell(npm init:*)"]` an agent starts `npm init` and answers its questions without a prompt; in `manual` mode without such a rule you are asked for each `send`, the prompt shows what would be typed, and `Allow this session` and `Always allow` add the rule for the program.
-- What is typed is held to the limits no mode lifts, as if it were a command of its own, because the program may be a shell: a `deny` rule for `shell` that matches the text refuses the call, the push guard refuses `git push`, a [destructive command](#destructive-commands) and a command that names a [secret file](#secret-files) are asked about in every mode but `bypass`, and `destructive = "deny"` refuses the first. Keys (`enter`, `ctrl+c`, arrows) are not text and are not checked.
+- What is typed is held to the limits no mode lifts, as if it were a command of its own, because the program may be a shell: a `deny` rule for `shell` that matches the text refuses the call, the push guard refuses `git push`, the kill guard refuses a command that [kills azazel by name](#no-killing-azazel-by-name), a [destructive command](#destructive-commands) and a command that names a [secret file](#secret-files) are asked about in every mode but `bypass`, and `destructive = "deny"` refuses the first. Keys (`enter`, `ctrl+c`, arrows) are not text and are not checked.
 - `pty` `read` and `list` only look: they are reads.
 - Text you type into a terminal yourself is yours and is never checked.
 
@@ -116,18 +116,19 @@ In this order; the first step that settles the call wins.
 1. A `deny` rule matches: refused, with the rule and the file it came from.
 2. The calling agent's definition restricts the tool to patterns (`tools: shell(git diff:*)`) and the call is outside them: refused.
 3. The push guard matches: refused.
-4. `[permissions] destructive = "deny"` and the call is a destructive command: refused.
-5. [Hooks](hooks.md) and [extensions](extensions.md) see the call. They can block it, rewrite its input (the rewritten call goes through steps 1–4 again), or waive the prompt.
-6. The agent is in `plan` mode and the call is not a read: refused, unless it writes a plan file or is `plan_submit`.
-7. The session is in `bypass` mode: allowed.
-8. The call writes to a protected path: it goes to step 13, whatever the mode, allow rules or a waived prompt say.
-9. An `ask` rule matches: it goes to step 13, unless a hook waived the prompt, in which case it is allowed.
-10. The mode decides, as in the table above.
-11. Every subject of the call is covered by `allow` rules: allowed.
-12. A hook waived the prompt: allowed.
-13. `permission_request` hooks may settle it. Otherwise you are asked.
+4. The kill guard matches (a command that ends processes by a name that can match azazel, or every process): refused.
+5. `[permissions] destructive = "deny"` and the call is a destructive command: refused.
+6. [Hooks](hooks.md) and [extensions](extensions.md) see the call. They can block it, rewrite its input (the rewritten call goes through steps 1–5 again), or waive the prompt.
+7. The agent is in `plan` mode and the call is not a read: refused, unless it writes a plan file or is `plan_submit`.
+8. The session is in `bypass` mode: allowed.
+9. The call writes to a protected path: it goes to step 14, whatever the mode, allow rules or a waived prompt say.
+10. An `ask` rule matches: it goes to step 14, unless a hook waived the prompt, in which case it is allowed.
+11. The mode decides, as in the table above.
+12. Every subject of the call is covered by `allow` rules: allowed.
+13. A hook waived the prompt: allowed.
+14. `permission_request` hooks may settle it. Otherwise you are asked.
 
-A [destructive command](#destructive-commands), and a call that names a [secret file](#secret-files), that steps 9 to 12 would allow goes to step 13 instead.
+A [destructive command](#destructive-commands), and a call that names a [secret file](#secret-files), that steps 10 to 13 would allow goes to step 14 instead.
 
 ## Protected paths
 
@@ -269,17 +270,31 @@ Commands you type yourself with the `!` prefix in the TUI (`!git push`) run in y
 
 ## No killing azazel by name
 
-Your own azazel sessions are processes named `azazel`, so a command that ends processes by a name that can match it would end them, and every agent in them. This is refused for every agent, the lead included, in every mode, `bypass` included; no allow rule or hook lifts it. A command is refused when it is, or contains in a pipeline, a `bash -c`, `sh -c`, `cmd /c`, `pwsh -Command` or `powershell -Command` script:
+Your own azazel sessions are processes named `azazel`, so a command that ends processes by a name that can match it, or that ends every process, would end them and every agent in them. The kill guard refuses such a command for every agent, the lead included, in every mode, `bypass` included; no allow rule or hook lifts it. It reads a command, a pipeline, a `$( )` substitution and the script of `bash -c`, `sh -c`, `cmd /c`, `pwsh -Command` and `powershell -Command`, and sees through `sudo`, `timeout`, `nice`, `exec`, `winpty` and `start`.
 
-- `taskkill` with `/IM`, `-IM` or `//IM` naming `azazel`, `azazel.exe` or a wildcard that can match it (`az*`, `a*`, `*`), or `/FI "IMAGENAME eq azazel.exe"`;
+A command is refused for its name when it is, or feeds a command that ends processes with a list made in the same statement or kept in a variable (`$p = Get-Process azazel; $p | Stop-Process`):
+
+- `taskkill` with `/IM`, `-IM` or `//IM` naming `azazel`, `azazel.exe` or a wildcard that can match it (`az*`, `a*`, `*`), or `/FI "IMAGENAME eq azazel.exe"`; or with a `/PID` that is not a number written out (`taskkill /PID $_.Id`, `xargs taskkill //PID` after `tasklist | grep azazel`);
 - `pkill` or `killall` with a pattern that matches `azazel`;
-- `Stop-Process -Name` (or `spps`, `kill -Name`) with such a name, `Get-Process azazel* | Stop-Process`, and the same with `Get-CimInstance` or `Where-Object` filters and `.Kill()`;
-- `kill $(pgrep azazel)`, `pgrep azazel | xargs kill`, `wmic process where name='azazel.exe' delete`, and `Invoke-CimMethod -MethodName Terminate` on a process query for that name.
+- `Stop-Process -Name` or `-ProcessName` (or `spps`, `kill -Name`) with such a name, `Get-Process azazel* | Stop-Process`, the same with `Get-CimInstance` or `Where-Object` filters, and `.Kill()`;
+- `kill $(pgrep azazel)`, `pgrep azazel | xargs kill`, `ps aux | awk '/azazel/ {print $2}' | xargs kill`, `wmic process where name='azazel.exe' delete`, and `Invoke-CimMethod -MethodName Terminate` on a process query for that name.
 
-A command line that could not be parsed (every PowerShell command) is cut into commands at pipes, `;`, `&`, parentheses, braces and line ends and read the same way. Killing by id (`taskkill /PID 1234`, `kill 1234`, `Stop-Process -Id 42`), other names (`pkill node`) and text that only mentions a kill (`echo taskkill /IM azazel.exe`) is not refused. The model receives:
+A command that ends every process is refused with its own message: `Get-Process | Stop-Process`, `Get-Process | % { $_.Kill() }`, `Get-CimInstance Win32_Process | Invoke-CimMethod -MethodName Terminate`, `taskkill /F /FI "STATUS eq running"` (a filter with no `/PID`, `/IM` or `IMAGENAME eq`), `wmic process delete`, `kill -9 -1`, `kill -- -1`, `pkill -u $USER` and `killall -u x`.
+
+A command line the shell parser could not read (every PowerShell command) is cut into statements at pipes, `;`, `&`, parentheses, braces and line ends and read the same way. Not refused: killing by id written out (`taskkill /PID 1234`, `kill 1234`, `Stop-Process -Id 42`), `kill $SERVER_PID` (a variable is not provably azazel), other names (`pkill node`, `Get-Process node | Stop-Process`, `taskkill /IM cargo.exe`), a listing in another statement than the kill (`pgrep azazel; kill $SERVER_PID`), and text that only mentions a kill (`echo taskkill /IM azazel.exe`).
+
+Like the push guard, it does not read what it cannot see: the Python or JavaScript of `eval`, `-EncodedCommand`, `-File` and script files, and names built at run time. It catches mistakes and is no sandbox.
+
+The model receives, for a name:
 
 ```text
 this command ends processes by name, and the name can match azazel itself, which would end your session and every agent in it. Kill the process by the PID of the one you started (`taskkill /PID <pid>`, `kill <pid>`, `Stop-Process -Id <pid>`), wait for it to finish, or build into another target dir instead of freeing a locked binary.
+```
+
+and for every process:
+
+```text
+this command ends every process, azazel's among them, which would end your session and every agent in it. Kill the one process you started by its id (`taskkill /PID <pid>`, `kill <pid>`, `Stop-Process -Id <pid>`).
 ```
 
 ## Plan mode
