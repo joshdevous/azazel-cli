@@ -1240,8 +1240,9 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                     b.group(SubKind::Paren, inner);
                 }
             }
-            // `-I{}`, `{}` and `x{a,b}` are words (an `xargs` placeholder, a brace expansion), not blocks.
-            '{' if b.in_word || next == Some('}') => {
+            // `-I{}` and `{}` are words (an `xargs` placeholder), not blocks. A `{` glued to a word
+            // (`?{ }`, `%{ }`, `try{ }`) opens a block.
+            '{' if next == Some('}') => {
                 b.push(c);
                 // Only up to a `}` on the same word; an unclosed `{` swallows nothing.
                 let close = chars[*at..]
@@ -2295,6 +2296,22 @@ mod tests {
             "tasklist | grep -i azazel | awk '{print $2}' | xargs -I{} taskkill //F //PID {}",
         ]);
         assert_allowed(&["pgrep node | xargs -I{} kill -9 {}", "echo {} | wc -l"]);
+    }
+
+    #[test]
+    fn script_blocks_glued_to_a_word_are_still_blocks() {
+        assert_refused(&[
+            "Get-Process | ?{$_.Name -like 'azazel*'} | Stop-Process",
+            "Get-Process azazel | %{ Stop-Process -Id $_.Id -Force }",
+            "Get-Process | %{ $_.Kill() }",
+            "Get-Process | %{$_.Kill()}",
+            "try{ Stop-Process -Name azazel }catch{}",
+            "if($x){ echo }else{Stop-Process -Name azazel}",
+        ]);
+        assert_allowed(&[
+            "git show stash@{0}",
+            "find . -name '*.rs' -exec grep -l foo {} +",
+        ]);
     }
 
     #[test]
