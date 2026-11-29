@@ -1347,7 +1347,9 @@ enum PsRun {
 /// Walks the arguments of `pwsh`/`powershell` as PowerShell does: a switch matches by prefix, and
 /// the switches that take a value (`-WorkingDirectory /c`, `-ExecutionPolicy bypass`) hide it.
 fn powershell_run(args: &[String]) -> Option<PsRun> {
-    const VALUED: [&str; 8] = [
+    const VALUED: [&str; 10] = [
+        "custompipename",
+        "configurationfile",
         "executionpolicy",
         "windowstyle",
         "workingdirectory",
@@ -1375,7 +1377,7 @@ fn powershell_run(args: &[String]) -> Option<PsRun> {
         if "encodedcommand".starts_with(head) || head == "ec" {
             return Some(PsRun::Encoded(i + 1));
         }
-        let valued = matches!(head, "ep" | "wd" | "v" | "w")
+        let valued = matches!(head, "ep" | "wd" | "v" | "w" | "o" | "of" | "if")
             || (head.len() > 1 && VALUED.iter().any(|full| full.starts_with(head)))
             || (head.len() > 1 && "version".starts_with(head));
         i += if valued && !inline { 2 } else { 1 };
@@ -3893,6 +3895,9 @@ pkill azazel",
             "pwsh -WorkingDirectory /c -Command \"Stop-Process -Name azazel\"",
             &format!("powershell -exec bypass -enc {kill}"),
             &format!("powershell -win hidden -enc {kill}"),
+            &format!("pwsh -of Text -enc {kill}"),
+            &format!("pwsh -if Text -o Text -enc {kill}"),
+            &format!("pwsh -CustomPipeName p -ConfigurationFile c -enc {kill}"),
         ]);
         assert_allowed(&[
             "pwsh /home/me/build.ps1 -e prod",
