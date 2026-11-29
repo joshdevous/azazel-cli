@@ -776,6 +776,7 @@ impl Inner {
             keep_worktree = keep;
             if !keep && let Err(e) = remove_worktree(&self.deps, id, worktree, false).await {
                 tracing::warn!("could not remove the worktree of {id}: {e}");
+                keep_worktree = true;
             }
         }
 
@@ -1315,7 +1316,7 @@ impl Team {
                 if let Some(risk) = worktree::at_risk(&self.inner.deps.paths.project_root, worktree).await {
                     let note = format!(
                         "kept the worktree of agent `{}` at {} (branch `{}`): {risk}; to clean up, run \
-                            `git worktree remove --force {}` and `git branch -D {}`",
+                            `git worktree remove --force \"{}\"` and `git branch -D {}`",
                         member.info.id,
                         worktree.path.display(),
                         worktree.branch,
@@ -2232,7 +2233,7 @@ impl Team {
                     Ok(kept) => kept,
                     Err(e) => {
                         return Ok(format!(
-                            "applied the changes of `{id}` to the main tree; cleanup failed: {e}"
+                            "applied the changes of `{id}` to the main tree; cleanup failed: {e}; `worktree_discard` retries it"
                         ));
                     }
                 };

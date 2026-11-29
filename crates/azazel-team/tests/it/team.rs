@@ -1873,7 +1873,7 @@ async fn ending_the_session_keeps_a_dirty_worktree() {
     bench.mock.push("e", MockStep::text("nothing"));
     bench.run("go").await;
     let dir = bench.project().join(".azazel").join("worktrees");
-    // Both finished without changes and were removed; make two fresh ones by hand through a new task.
+    // Both finished without changes and were removed; a third agent then leaves a dirty worktree.
     assert!(!dir.join("editor-1").exists());
     bench.lead_calls(
         "t2",
@@ -1985,4 +1985,23 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
         }
     }
     out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ending_the_session_removes_the_clean_worktree_of_an_agent_still_at_work() {
+    let mut bench = Bench::new(4, true).await;
+    bench.lead_calls("t1", "task", json!({ "agents": [{ "agent": "editor", "prompt": "wait", "model": "mock/e", "isolation": "worktree", "name": "idle" }] }));
+    bench.mock.push("lead", MockStep::text("done"));
+    bench
+        .mock
+        .push("e", MockStep::tools("", &[("n", "nap", json!({ "ms": 20000 }))]));
+    assert!(bench.lead.prompt(UserInput::text("go")));
+    until_state(&bench, "idle", napping).await;
+    let worktree = bench.project().join(".azazel").join("worktrees").join("idle");
+    assert!(worktree.exists());
+
+    let notes = bench.team.detach().await;
+
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(!worktree.exists());
 }

@@ -306,7 +306,7 @@ A worktree has no `target/` yet, so every agent's first build would start from s
 
 `cargo clean` and `cargo xtask prune` in the main checkout act on the shared directory.
 
-Worktrees still present when the session ends are removed, except those whose branch has commits that are on no other branch or whose directory has uncommitted changes: those are kept, and a `worktree_kept` note in the session says where. Add `.azazel/worktrees/` to your `.gitignore`.
+Worktrees still present when the session ends are removed, except those whose branch has commits that are on no other branch or whose directory has uncommitted changes: those are kept, and a `worktree_kept` note in the session says where, with the `git worktree remove --force "<path>"` and `git branch -D <branch>` commands that clean it up. A kept worktree is never pruned automatically; apply or discard it later, or run those commands. Add `.azazel/worktrees/` to your `.gitignore`.
 
 ## Controlling agents from the TUI
 
