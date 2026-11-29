@@ -1191,8 +1191,9 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                 let inner = parse_group(chars, at, Some(')'), depth + 1);
                 b.group(SubKind::Expr, inner);
             }
+            '$' if next == Some('{') && !chars[*at..].contains(&'}') => b.push(c),
             '$' if next == Some('{') => {
-                // `${name}` is a word.
+                // `${name}` is a word; an unclosed `${` swallows nothing.
                 b.push(c);
                 while *at < chars.len() {
                     let d = chars[*at];
@@ -1230,13 +1231,14 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
             // `-I{}`, `{}` and `x{a,b}` are words (an `xargs` placeholder, a brace expansion), not blocks.
             '{' if b.in_word || next == Some('}') => {
                 b.push(c);
-                while *at < chars.len() && !chars[*at].is_whitespace() {
-                    let d = chars[*at];
-                    *at += 1;
-                    b.word.push(d);
-                    if d == '}' {
-                        break;
-                    }
+                // Only up to a `}` on the same word; an unclosed `{` swallows nothing.
+                let close = chars[*at..]
+                    .iter()
+                    .take_while(|d| !d.is_whitespace())
+                    .position(|&d| d == '}');
+                if let Some(p) = close {
+                    b.word.extend(&chars[*at..=*at + p]);
+                    *at += p + 1;
                 }
             }
             '{' if depth < MAX_GROUPS => {
@@ -2149,6 +2151,59 @@ mod tests {
             "pkill -u me -g 55",
         ]);
         assert_refused(&["pkill -U 1000", "pkill -u me -x"]);
+    }
+
+    #[test]
+    fn odd_input_is_read_without_panicking_and_hides_nothing() {
+        assert_refused(&[
+            // Non-ASCII text around the command.
+            "echo 'héllo ☃'; pkill azazel",
+            "ééé ☃ && taskkill /F /IM azazel.exe",
+            "pkill azázel; pkill azazel",
+            // Unbalanced quotes, parentheses, braces and backticks.
+            "echo \"unterminated; pkill azazel",
+            "echo 'x; pkill azazel",
+            "( pkill azazel",
+            "{ pkill azazel",
+            "pkill azazel )",
+            "pkill azazel }",
+            "echo `x; pkill azazel",
+            "echo $(pkill azazel",
+            "echo ${x; pkill azazel",
+            "cat <<EOF\npkill azazel\nEOF\npkill azazel",
+        ]);
+        assert_allowed(&[
+            "echo '", "echo \"", "(", "{", ")", "}", "`", "$(", "${", "\\", "<<", "|", "",
+        ]);
+        // Nesting past MAX_GROUPS is read as plain characters and still ends.
+        let deep = format!(
+            "{}pkill azazel{}",
+            "$(".repeat(MAX_GROUPS + 8),
+            ")".repeat(MAX_GROUPS + 8)
+        );
+        let _ = kill_guard(&deep);
+        let deep = format!("{}pkill azazel", "(".repeat(MAX_GROUPS * 4));
+        let _ = kill_guard(&deep);
+        let deep = format!("{}pkill azazel", "`".repeat(MAX_GROUPS * 4));
+        let _ = kill_guard(&deep);
+    }
+
+    #[test]
+    fn a_very_long_command_is_read_quickly() {
+        let started = std::time::Instant::now();
+        let long = format!("echo {}; pkill azazel", "x ".repeat(100_000));
+        assert!(kill_guard(&long).is_some());
+        let long = format!("echo {}", "x\n".repeat(100_000));
+        assert_eq!(kill_guard(&long), None);
+        let long = format!("echo '{}", "$(x ".repeat(50_000));
+        let _ = kill_guard(&long);
+        let long = format!("{}EOF", "cat <<EOF\n".repeat(20_000));
+        let _ = kill_guard(&long);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
