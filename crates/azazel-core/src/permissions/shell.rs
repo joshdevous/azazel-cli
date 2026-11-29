@@ -105,7 +105,7 @@ fn raw_words(node: Node<'_>, source: &[u8]) -> Option<Vec<String>> {
 fn collect(node: Node<'_>, source: &[u8], depth: usize, out: &mut ShellAnalysis) -> Option<()> {
     match node.kind() {
         "command" => {
-            let raw = strip_wrappers(raw_words(node, source)?);
+            let raw = strip_wrappers(raw_words(node, source)?, false);
             if !raw.is_empty() {
                 let words: Vec<String> = raw.iter().map(|word| unquote(word)).collect();
                 if let Some(script) = inline_script(&words) {
@@ -161,9 +161,11 @@ fn program(word: &str) -> &str {
     name.strip_suffix(".exe").unwrap_or(name)
 }
 
-/// Drops leading wrappers (`sudo`, `env`, `command`, `nohup`, `time`, `xargs`, `timeout`, `nice`, `exec`, `winpty`, `start`) with their options
+/// Drops leading wrappers (`sudo`, `env`, `command`, `nohup`, `time`, `xargs`) with their options
 /// and, for `env`, its assignments. A wrapper with nothing after it is kept as the command.
-fn strip_wrappers(mut words: Vec<String>) -> Vec<String> {
+/// With `for_kill_guard` it drops `timeout`, `nice`, `exec`, `winpty` and `start` too; rule
+/// subjects do not, so `shell(timeout:*)` still matches.
+fn strip_wrappers(mut words: Vec<String>, for_kill_guard: bool) -> Vec<String> {
     for _ in 0..8 {
         let Some(first) = words.first() else { break };
         let takes_value: &[&str] = match program(&unquote(first)) {
@@ -171,11 +173,12 @@ fn strip_wrappers(mut words: Vec<String>) -> Vec<String> {
             "xargs" => &["-n", "-P", "-I", "-L", "-s", "-E", "-d", "-a"],
             "env" => &["-u", "-C", "-S"],
             "time" => &["-f", "-o"],
-            "timeout" => &["-s", "-k", "--signal", "--kill-after"],
-            "nice" => &["-n", "--adjustment"],
-            "command" | "nohup" | "exec" | "winpty" => &[],
+            "command" | "nohup" => &[],
+            "timeout" if for_kill_guard => &["-s", "-k", "--signal", "--kill-after"],
+            "nice" if for_kill_guard => &["-n", "--adjustment"],
+            "exec" | "winpty" if for_kill_guard => &[],
             // `cmd /c start /b "" program`: the options, then the title, which is empty once unquoted.
-            "start" => &[],
+            "start" if for_kill_guard => &[],
             _ => break,
         };
         let wrapper = program(&unquote(first)).to_string();
@@ -505,7 +508,7 @@ impl KillScan {
     }
 
     fn command(&mut self, words: &[String], facts: &mut Facts, depth: usize) {
-        let words = strip_wrappers(words.to_vec());
+        let words = strip_wrappers(words.to_vec(), true);
         let Some((first, args)) = words.split_first() else {
             return;
         };
@@ -1383,7 +1386,7 @@ pub fn destructive(
 
 /// The words of a piece of a command line that was not parsed, split at white space.
 fn rough_words(part: &str) -> Vec<String> {
-    let words = strip_wrappers(part.split_whitespace().map(str::to_string).collect());
+    let words = strip_wrappers(part.split_whitespace().map(str::to_string).collect(), false);
     words.iter().map(|word| unquote(word)).collect()
 }
 
@@ -1451,7 +1454,10 @@ fn pipes_download(node: Node<'_>, source: &[u8]) -> bool {
         let Some(raw) = first_command(stage).and_then(|command| raw_words(command, source)) else {
             continue;
         };
-        let words: Vec<String> = strip_wrappers(raw).iter().map(|word| unquote(word)).collect();
+        let words: Vec<String> = strip_wrappers(raw, false)
+            .iter()
+            .map(|word| unquote(word))
+            .collect();
         let Some((first, args)) = words.split_first() else {
             continue;
         };
@@ -1466,7 +1472,7 @@ fn pipes_download(node: Node<'_>, source: &[u8]) -> bool {
 /// Whether a substitution of kind `kind` below `node` runs a downloader.
 fn downloads_in(node: Node<'_>, source: &[u8], kind: &str, inside: bool) -> bool {
     if inside && node.kind() == "command" {
-        let first = raw_words(node, source).map(strip_wrappers);
+        let first = raw_words(node, source).map(|raw| strip_wrappers(raw, false));
         if first.is_some_and(|words| words.first().is_some_and(|word| downloader(&unquote(word)))) {
             return true;
         }
@@ -1964,6 +1970,16 @@ mod tests {
             "Get-Process",
             "Get-Process | Sort-Object CPU",
         ]);
+    }
+
+    #[test]
+    fn rule_subjects_keep_wrappers_the_kill_guard_alone_unwraps() {
+        let subjects = |command: &str| analyze(command, true).subjects();
+        assert_eq!(subjects("timeout 30 npm test"), ["timeout 30 npm test"]);
+        assert_eq!(subjects("bin/start server"), ["bin/start server"]);
+        assert_eq!(subjects("nice -n 5 make"), ["nice -n 5 make"]);
+        assert_eq!(subjects("sudo -u me npm test"), ["npm test"]);
+        assert_refused(&["timeout 30 pkill azazel", "start pkill azazel"]);
     }
 
     #[test]
