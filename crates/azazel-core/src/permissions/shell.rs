@@ -628,15 +628,16 @@ impl KillScan {
         {
             self.block(&parse_statements(&script), depth + 1, None);
         }
-        if depth < MAX_NESTING
-            && let Some(decoded) = encoded_command(&words)
-        {
-            // A command the guard cannot read could be a kill: refuse it.
+        if let Some(decoded) = encoded_command(&words) {
+            // A command the guard cannot read, or is too deep to read, could be a kill: refuse it.
             match decoded {
-                Some(script) => self.block(&parse_statements(&script), depth + 1, Some(&*facts)),
-                None => self.kills = true,
+                Some(script) if depth < MAX_NESTING => {
+                    self.block(&parse_statements(&script), depth + 1, Some(&*facts));
+                }
+                _ => self.kills = true,
             }
-        } else if depth < MAX_NESTING
+        }
+        if depth < MAX_NESTING
             && let Some(script) = inline_script(&words).or_else(|| windows_script(&words))
         {
             // What the pipe fed in (`pgrep azazel | xargs sh -c 'kill $@'`) is what the script reads.
@@ -1092,6 +1093,12 @@ fn expand_braces(word: &str) -> Vec<String> {
         .collect()
 }
 
+/// The lowercase name of a Windows or PowerShell switch (`-File`, `/c`, `--x`, en and em dash).
+fn switch(arg: &str) -> Option<String> {
+    let name = arg.trim_start_matches(['-', '/', '\u{2013}', '\u{2014}']);
+    (name.len() < arg.len() && !name.is_empty()).then(|| name.to_ascii_lowercase())
+}
+
 /// A process name that is a variable (`$n`, `%n%`): built at run time, so it can be azazel.
 /// A PID may be a variable (`kill $x`); only names are refused.
 fn computed(name: &str) -> bool {
@@ -1106,10 +1113,15 @@ fn encoded_command(words: &[String]) -> Option<Option<String>> {
     if !matches!(program(&first.to_ascii_lowercase()), "powershell" | "pwsh") {
         return None;
     }
-    let at = args.iter().position(|a| {
-        let a = a.to_ascii_lowercase();
-        a.len() >= 2 && ("-encodedcommand".starts_with(&a) || a == "-ec")
-    })?;
+    // Everything after -Command or -File belongs to that script or file, not to PowerShell.
+    let at = args
+        .iter()
+        .map_while(|a| {
+            let s = switch(a).unwrap_or_default();
+            let own = !s.is_empty() && ("command".starts_with(&s) || "file".starts_with(&s));
+            (!own).then_some(s)
+        })
+        .position(|s| !s.is_empty() && ("encodedcommand".starts_with(&s) || s == "ec"))?;
     let decoded = args.get(at + 1).and_then(|value| {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(value.trim())
@@ -2237,6 +2249,15 @@ mod tests {
         }
         assert!(kill_guard("powershell -enc not*base64!").is_some());
         assert!(kill_guard("powershell -enc").is_some());
+    }
+
+    #[test]
+    fn an_encoded_switch_after_a_command_does_not_hide_or_invent_a_kill() {
+        assert_refused(&["powershell -Command \"Stop-Process -Name azazel; echo\" -e aABpAA=="]);
+        assert_allowed(&[
+            "pwsh -File build.ps1 -e prod",
+            "powershell -Command Write-Output -e",
+        ]);
     }
 
     #[test]
