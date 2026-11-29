@@ -104,24 +104,38 @@ impl Shared {
 
     /// Whether a sign-in by a link or an account is the owner's: both are, as far as a device goes.
     /// The device a token is signed in as, if it is.
-    pub fn device(&self, token: &str) -> Option<Device> {
+    pub async fn device(&self, token: &str) -> Option<Device> {
         match &self.accounts {
-            Some(accounts) => accounts.session(token).map(|session| Device {
+            Some(accounts) => {
+                // The lookup may wait for the store's file lock: not on the runtime.
+                let (accounts, token) = (accounts.clone(), token.to_string());
+                let session = tokio::task::spawn_blocking(move || accounts.session(&token))
+                    .await
+                    .ok()
+                    .flatten();
+                session.map(|session| Device {
                 id: session.id,
                 access: Access::Control,
                 paired: session.created,
                 expires: session.expires,
-                cancel: session.cancel,
-            }),
+                    cancel: session.cancel,
+                })
+            }
             None => self.auth.device(token),
         }
     }
 
     /// When the sign-in of `device` ends now: later than it said at the start when the session was
     /// used since. `None` when it is gone.
-    pub fn expiry_of(&self, device: &Device) -> Option<SystemTime> {
+    pub async fn expiry_of(&self, device: &Device) -> Option<SystemTime> {
         match &self.accounts {
-            Some(accounts) => accounts.expiry_of(&device.id),
+            Some(accounts) => {
+                let (accounts, id) = (accounts.clone(), device.id.clone());
+                tokio::task::spawn_blocking(move || accounts.expiry_of(&id))
+                    .await
+                    .ok()
+                    .flatten()
+            }
             None => Some(device.expires),
         }
     }
@@ -355,7 +369,10 @@ impl Server {
                 loop {
                     tokio::select! {
                         _ = cancel.cancelled() => return,
-                        _ = tick.tick() => accounts.refresh(),
+                        _ = tick.tick() => {
+                            let accounts = accounts.clone();
+                            let _ = tokio::task::spawn_blocking(move || accounts.refresh()).await;
+                        }
                     }
                 }
             });

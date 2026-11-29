@@ -143,7 +143,7 @@ fn token(shared: &Shared, req: &Request<Incoming>) -> Option<(String, bool)> {
 
 /// The device a request is signed in as, if any. A cookie is sent by the browser on its own, so a
 /// request that rides on one must also say where it came from.
-fn authenticate(
+async fn authenticate(
     shared: &Shared,
     req: &Request<Incoming>,
     needs_origin: bool,
@@ -157,15 +157,15 @@ fn authenticate(
             "a request signed in by cookie must say where it comes from (`Origin`)",
         )));
     }
-    Ok(shared.device(&token).map(|device| (token, device)))
+    Ok(shared.device(&token).await.map(|device| (token, device)))
 }
 
-fn signed_in(
+async fn signed_in(
     shared: &Shared,
     req: &Request<Incoming>,
     needs_origin: bool,
 ) -> Result<(String, Device), Box<Res>> {
-    authenticate(shared, req, needs_origin)?.ok_or_else(|| {
+    authenticate(shared, req, needs_origin).await?.ok_or_else(|| {
         Box::new(error(
             401,
             if shared.accounts.is_some() {
@@ -222,20 +222,20 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             200,
             json!({
                 "accounts": true,
-                "exists": shared.accounts.as_ref().is_some_and(|a| a.exists()),
+                "exists": setup_exists(shared).await,
                 "version": env!("CARGO_PKG_VERSION"),
             }),
         ),
         (Method::POST, "/api/login") => login(shared, peer, forwarded_https, req).await,
-        (Method::GET, "/api/account") => account_info(shared, &req),
+        (Method::GET, "/api/account") => account_info(shared, &req).await,
         (Method::POST, "/api/account/password") => change_password(shared, peer, req).await,
-        (Method::GET, "/api/account/sessions") => account_sessions(shared, &req),
+        (Method::GET, "/api/account/sessions") => account_sessions(shared, &req).await,
         (Method::DELETE, "/api/account/sessions") => revoke_sessions(shared, &req, None).await,
         (Method::DELETE, p) if p.starts_with("/api/account/sessions/") => {
             revoke_sessions(shared, &req, Some(&p["/api/account/sessions/".len()..])).await
         }
         (Method::POST, "/api/pair") => pair(shared, peer, req).await,
-        (Method::GET, "/api/me") => match signed_in(shared, &req, false) {
+        (Method::GET, "/api/me") => match signed_in(shared, &req, false).await {
             Ok((_, device)) => json_reply(
                 200,
                 json!({
@@ -250,9 +250,9 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             ),
             Err(res) => *res,
         },
-        (Method::GET, "/api/devices") => devices(shared, &req),
-        (Method::DELETE, "/api/devices") => sign_out_all(shared, &req),
-        (Method::GET, "/api/sessions") => match signed_in(shared, &req, false) {
+        (Method::GET, "/api/devices") => devices(shared, &req).await,
+        (Method::DELETE, "/api/devices") => sign_out_all(shared, &req).await,
+        (Method::GET, "/api/sessions") => match signed_in(shared, &req, false).await {
             Ok(_) => {
                 let mut sessions = shared.sessions.list().await;
                 sessions.sort_by(|a, b| b.started.cmp(&a.started));
@@ -264,7 +264,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (Method::POST, "/api/folders") => folders(shared, req).await,
         (Method::POST, "/api/history") => history(shared, req).await,
         (Method::POST, "/api/sessions") => start(shared, req).await,
-        (Method::POST, "/api/logout") => match signed_in(shared, &req, true) {
+        (Method::POST, "/api/logout") => match signed_in(shared, &req, true).await {
             Ok((token, device)) => {
                 match shared.accounts.clone() {
                     Some(accounts) => {
@@ -277,7 +277,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             Err(res) => *res,
         },
         (Method::GET, p) if p.starts_with("/api/ws/") => {
-            socket(shared, place, &mut req, &p["/api/ws/".len()..])
+            socket(shared, place, &mut req, &p["/api/ws/".len()..]).await
         }
         (
             _,
@@ -404,7 +404,7 @@ struct LinkBody {
 }
 
 async fn links(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
-    let device = match signed_in(shared, &req, true) {
+    let device = match signed_in(shared, &req, true).await {
         Ok((_, device)) => device,
         Err(res) => return *res,
     };
@@ -429,8 +429,8 @@ async fn links(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
 
 /// The paired devices, for a device with control access. Only a short label (the first characters of
 /// the hash of the token) names one: no token or secret leaves the server.
-fn devices(shared: &Shared, req: &Request<Incoming>) -> Res {
-    let (_, me) = match signed_in(shared, req, false) {
+async fn devices(shared: &Shared, req: &Request<Incoming>) -> Res {
+    let (_, me) = match signed_in(shared, req, false).await {
         Ok(found) => found,
         Err(res) => return *res,
     };
@@ -455,8 +455,8 @@ fn devices(shared: &Shared, req: &Request<Incoming>) -> Res {
 }
 
 /// Signs every device out and voids every link, as `r` does in the server's terminal.
-fn sign_out_all(shared: &Shared, req: &Request<Incoming>) -> Res {
-    let (_, me) = match signed_in(shared, req, true) {
+async fn sign_out_all(shared: &Shared, req: &Request<Incoming>) -> Res {
+    let (_, me) = match signed_in(shared, req, true).await {
         Ok(found) => found,
         Err(res) => return *res,
     };
@@ -471,8 +471,8 @@ fn sign_out_all(shared: &Shared, req: &Request<Incoming>) -> Res {
 }
 
 /// A device that may start sessions: signed in with control access.
-fn controller(shared: &Shared, req: &Request<Incoming>) -> Result<crate::auth::Device, Box<Res>> {
-    let (_, device) = signed_in(shared, req, true)?;
+async fn controller(shared: &Shared, req: &Request<Incoming>) -> Result<crate::auth::Device, Box<Res>> {
+    let (_, device) = signed_in(shared, req, true).await?;
     if device.access != Access::Control {
         return Err(Box::new(error(
             403,
@@ -498,7 +498,7 @@ struct FoldersBody {
 }
 
 async fn folders(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
-    if let Err(res) = controller(shared, &req) {
+    if let Err(res) = controller(shared, &req).await {
         return *res;
     }
     let bytes = match body(req).await {
@@ -522,7 +522,7 @@ struct HistoryBody {
 }
 
 async fn history(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
-    if let Err(res) = controller(shared, &req) {
+    if let Err(res) = controller(shared, &req).await {
         return *res;
     }
     let bytes = match body(req).await {
@@ -540,7 +540,7 @@ async fn history(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
 }
 
 async fn start(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
-    let device = match controller(shared, &req) {
+    let device = match controller(shared, &req).await {
         Ok(device) => device,
         Err(res) => return *res,
     };
@@ -577,12 +577,12 @@ async fn start(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     }
 }
 
-fn socket(shared: &Arc<Shared>, place: Arc<Place>, req: &mut Request<Incoming>, id: &str) -> Res {
+async fn socket(shared: &Arc<Shared>, place: Arc<Place>, req: &mut Request<Incoming>, id: &str) -> Res {
     // A browser always sends `Origin` on an upgrade; with accounts one without it is refused.
     if shared.accounts.is_some() && header(req, ORIGIN).is_none() {
         return error(403, "a WebSocket must say where it comes from (`Origin`)");
     }
-    let device = match authenticate(shared, req, true) {
+    let device = match authenticate(shared, req, true).await {
         Ok(device) => device.map(|(_, device)| device),
         Err(res) => return *res,
     };
@@ -717,24 +717,36 @@ async fn login(shared: &Arc<Shared>, client: IpAddr, forwarded_https: bool, req:
     }
 }
 
-fn account_info(shared: &Shared, req: &Request<Incoming>) -> Res {
-    let Some(accounts) = &shared.accounts else {
+async fn account_info(shared: &Shared, req: &Request<Incoming>) -> Res {
+    let Some(accounts) = shared.accounts.clone() else {
         return error(404, "no such route");
     };
-    match signed_in(shared, req, false) {
-        Ok((_, me)) => json_reply(
-            200,
-            json!({ "user": accounts.user(), "session": me.id, "totp": accounts.has_totp() }),
-        ),
+    match signed_in(shared, req, false).await {
+        Ok((_, me)) => {
+            let (user, totp) = tokio::task::spawn_blocking(move || (accounts.user(), accounts.has_totp()))
+                .await
+                .unwrap_or_default();
+            json_reply(200, json!({ "user": user, "session": me.id, "totp": totp }))
+        }
         Err(res) => *res,
     }
+}
+
+/// Whether the account exists, read on a blocking thread.
+async fn setup_exists(shared: &Shared) -> bool {
+    let Some(accounts) = shared.accounts.clone() else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || accounts.exists())
+        .await
+        .unwrap_or_default()
 }
 
 async fn change_password(shared: &Arc<Shared>, client: IpAddr, req: Request<Incoming>) -> Res {
     let Some(accounts) = shared.accounts.clone() else {
         return error(404, "no such route");
     };
-    let me = match signed_in(shared, &req, true) {
+    let me = match signed_in(shared, &req, true).await {
         Ok((_, me)) => me,
         Err(res) => return *res,
     };
@@ -764,16 +776,20 @@ async fn change_password(shared: &Arc<Shared>, client: IpAddr, req: Request<Inco
     }
 }
 
-fn account_sessions(shared: &Shared, req: &Request<Incoming>) -> Res {
-    let Some(accounts) = &shared.accounts else {
+async fn account_sessions(shared: &Shared, req: &Request<Incoming>) -> Res {
+    let Some(accounts) = shared.accounts.clone() else {
         return error(404, "no such route");
     };
-    let (_, me) = match signed_in(shared, req, false) {
+    let (_, me) = match signed_in(shared, req, false).await {
         Ok(found) => found,
         Err(res) => return *res,
     };
-    let sessions: Vec<Value> = accounts
-        .sessions()
+    let store = accounts.clone();
+    let listed = tokio::task::spawn_blocking(move || (store.sessions(), store.history()))
+        .await
+        .unwrap_or_default();
+    let (listed, recent) = listed;
+    let sessions: Vec<Value> = listed
         .iter()
         .map(|s| {
             json!({
@@ -787,8 +803,7 @@ fn account_sessions(shared: &Shared, req: &Request<Incoming>) -> Res {
             })
         })
         .collect();
-    let history: Vec<Value> = accounts
-        .history()
+    let history: Vec<Value> = recent
         .iter()
         .map(|h| {
             json!({
@@ -808,7 +823,7 @@ async fn revoke_sessions(shared: &Shared, req: &Request<Incoming>, id: Option<&s
     let Some(accounts) = shared.accounts.clone() else {
         return error(404, "no such route");
     };
-    if let Err(res) = signed_in(shared, req, true) {
+    if let Err(res) = signed_in(shared, req, true).await {
         return *res;
     }
     let id = id.map(str::to_string);

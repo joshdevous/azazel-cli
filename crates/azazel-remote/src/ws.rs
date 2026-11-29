@@ -166,6 +166,7 @@ pub(crate) async fn run<S>(
                 let now = shared.auth.now();
                 let left = shared
                     .expiry_of(&device)
+                    .await
                     .and_then(|ends| ends.duration_since(now).ok())
                     .filter(|left| !left.is_zero());
                 match left {
