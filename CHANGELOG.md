@@ -11,7 +11,7 @@ GitHub are its section here.
 
 ### Changed
 
-- The kill guard now reads `powershell -EncodedCommand` scripts (and refuses ones it cannot decode, with its own message), bash brace expansion and `killall` globs, regular script files under the agent's working directory that a command runs (`bash x.sh`, `bash < x.sh`, `powershell -File x.ps1`, `cmd /c call x.bat`; never paths outside it), and refuses process names held in variables or unquoted substitutions. A PID in a variable is still allowed. Brace expansion no longer splits script text, a substitution after an assignment is no longer taken for the command, comment lines of scripts are blanked, binaries and linked files are not read, and a script that is too deeply encoded is refused with the encoded-command message.
+- The kill guard now also refuses kills hidden in `powershell -EncodedCommand` scripts (and ones it cannot decode), bash brace expansion and `killall` globs, script files under the agent's working directory that a command runs (the refusal names the file), and process names held in variables or substitutions. A PID in a variable is still allowed.
 - The remote page has a quieter, tighter look. Finished turns recede, live steps shimmer instead of spinning, and text is larger on phones.
 - Long sessions scroll faster on the remote page.
 - Large tool output on the remote page shows its start and end, with *Show N more lines* for the rest.
