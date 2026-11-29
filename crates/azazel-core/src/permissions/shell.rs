@@ -537,8 +537,12 @@ impl KillScan {
                     &["-u", "-s", "-y", "-o"]
                 };
                 self.kills |= positionals(args, takes_value).any(regex_names_azazel);
-                // Every process of a user, with no name to narrow it.
+                // Every process of a user, with no name, parent, group, terminal or session to narrow it.
+                let narrowed = args
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "-P" | "-g" | "-G" | "-t" | "-T" | "-s" | "-F"));
                 self.mass |= args.iter().any(|a| a == "-u" || a == "-U")
+                    && !narrowed
                     && positionals(args, takes_value).next().is_none();
             }
             "pgrep" | "pidof" => {
@@ -2135,6 +2139,16 @@ mod tests {
             "foreach ($p in Get-Process node) { $p.Kill() }",
             "kill -9 $(ps -o pid= -p 1234)",
         ]);
+    }
+
+    #[test]
+    fn pkill_of_a_user_narrowed_by_another_option_is_allowed() {
+        assert_allowed(&[
+            "pkill -U 1000 -P 1234",
+            "pkill -u me -t pts/1",
+            "pkill -u me -g 55",
+        ]);
+        assert_refused(&["pkill -U 1000", "pkill -u me -x"]);
     }
 
     #[test]
