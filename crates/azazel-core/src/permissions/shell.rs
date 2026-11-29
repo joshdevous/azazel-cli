@@ -720,34 +720,42 @@ impl KillScan {
         let mut files: Vec<String> = Vec::new();
         match name.as_str() {
             "bash" | "sh" | "zsh" | "dash" | "ksh" => {
-                // `<` feeds a file to the shell as its script.
+                // `<` feeds a file to the shell as its script, when no script file is named.
+                let mut stdin = Vec::new();
                 for (i, a) in args.iter().enumerate() {
                     if a == "<" {
-                        files.extend(args.get(i + 1).cloned());
+                        stdin.extend(args.get(i + 1).cloned());
                     } else if let Some(f) = a
                         .strip_prefix('<')
                         .filter(|f| !f.is_empty() && !f.starts_with('<'))
                     {
-                        files.push(f.to_string());
+                        stdin.push(f.to_string());
                     }
                 }
-                // With `-c` the first word is the script's text, not a file.
-                let has_c = args
-                    .iter()
-                    .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c'));
-                if !has_c && files.is_empty() {
-                    let mut skip = false;
-                    for a in args {
-                        if std::mem::take(&mut skip) {
-                            continue;
-                        }
-                        if matches!(a.as_str(), "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file") {
-                            skip = true;
-                        } else if !a.starts_with(['-', '+', '<', '>']) {
-                            files.push(a.clone());
-                            break;
-                        }
+                // Options stop at the first positional word; `-o` (also last in a cluster such as
+                // `-euo`) takes the next word as its value, a redirection its file. With `-c` the
+                // first positional is the script's text, not a file.
+                let mut skip = false;
+                let mut has_c = false;
+                for a in args {
+                    if std::mem::take(&mut skip) {
+                        continue;
                     }
+                    let short = a.starts_with(['-', '+']) && !a.starts_with("--");
+                    has_c |= short && a.contains('c');
+                    if matches!(a.as_str(), "--rcfile" | "--init-file" | "<" | ">" | ">>")
+                        || (short && a.ends_with(['o', 'O']))
+                    {
+                        skip = true;
+                    } else if !a.starts_with(['-', '+', '<', '>']) {
+                        if !has_c {
+                            files.push(a.clone());
+                        }
+                        break;
+                    }
+                }
+                if files.is_empty() && !has_c {
+                    files = stdin;
                 }
             }
             "powershell" | "pwsh" => {
@@ -1298,6 +1306,14 @@ fn read_script(path: &std::path::Path, budget: &mut u64) -> Option<String> {
         .read_to_end(&mut bytes)
         .ok()?;
     *budget -= bytes.len() as u64;
+    // A program (`MZ`, `ELF`) or data with NUL bytes is no script, unless it is UTF-16 text.
+    let utf16_bom = matches!(bytes.as_slice(), [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]);
+    if bytes.starts_with(b"MZ")
+        || bytes.starts_with(b"ELF")
+        || (!utf16_bom && bytes.iter().take(8192).any(|&b| b == 0))
+    {
+        return None;
+    }
     let utf16 = |rest: &[u8], le: bool| {
         let units: Vec<u16> = rest
             .as_chunks::<2>()
@@ -3421,6 +3437,29 @@ pkill azazel",
             assert!(guard(c).is_some(), "should refuse: {c}");
         }
         assert_eq!(guard("bash f.sh"), None);
+    }
+
+    #[test]
+    fn script_forms_stop_options_at_the_first_positional() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = |name: &str, body: &[u8]| std::fs::write(dir.path().join(name), body).unwrap();
+        w("kill.sh", b"pkill azazel");
+        w("build.sh", b"pkill azazel");
+        w("x.sh", b"pkill azazel");
+        w("mz.exe", b"MZ\x90\x00pkill azazel");
+        w("elfbin", b"\x7fELF\x00\x00pkill azazel");
+        w("nul.sh", b"ab\x00\npkill azazel");
+        let guard = |c: &str| kill_guard_in(c, Some(dir.path()));
+        for c in [
+            "bash kill.sh < /dev/null",
+            "bash build.sh -c release",
+            "bash -euo pipefail x.sh",
+        ] {
+            assert!(guard(c).is_some(), "should refuse: {c}");
+        }
+        for c in ["./mz.exe", "./elfbin", "bash nul.sh"] {
+            assert_eq!(guard(c), None, "binary, should allow: {c}");
+        }
     }
 
     #[test]
