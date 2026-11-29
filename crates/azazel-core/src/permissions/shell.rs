@@ -1076,26 +1076,62 @@ fn brace_expansion_len(rest: &[char]) -> Option<usize> {
 }
 
 /// The words a bash brace expansion makes of `word` (`azazel{,.exe}` is `azazel` and
-/// `azazel.exe`); a word with none stays as it is. Nested braces are not expanded.
+/// `azazel.exe`); a group of digits (`{1,2}`) may be a regex quantifier, so `word` itself is kept too. A word
+/// with no group stays as it is. Nested braces are not expanded. At most 16 groups and 256 words
+/// are expanded; a longer expansion adds the word `$`, which counts as computed, so it is refused
+/// when it is a kill target.
 fn expand_braces(word: &str) -> Vec<String> {
-    let Some(open) = word.find('{') else {
-        return vec![word.to_string()];
-    };
-    let Some(len) = word[open + 1..].find('}') else {
-        return vec![word.to_string()];
-    };
-    let (head, body, tail) = (
-        &word[..open],
-        &word[open + 1..open + 1 + len],
-        &word[open + len + 2..],
-    );
-    if !body.contains(',') || body.len() > 256 {
+    const GROUPS: usize = 16;
+    const WORDS: usize = 256;
+    let mut parts: Vec<Vec<&str>> = Vec::new();
+    let mut rest = word;
+    let mut truncated = false;
+    let mut quantifier = false;
+    while let Some(open) = rest.find('{') {
+        let Some(len) = rest[open + 1..].find('}') else { break };
+        let body = &rest[open + 1..open + 1 + len];
+        if body.contains(',') && body.len() <= 256 {
+            quantifier |= body.chars().all(|c| c.is_ascii_digit() || c == ',');
+            if parts.len() / 2 >= GROUPS {
+                truncated = true;
+                break;
+            }
+            parts.push(vec![&rest[..open]]);
+            parts.push(body.split(',').collect());
+            rest = &rest[open + len + 2..];
+        } else {
+            // Not a group: keep it as text and look past it.
+            parts.push(vec![&rest[..open + len + 2]]);
+            rest = &rest[open + len + 2..];
+        }
+    }
+    if parts.len() < 2 && !truncated {
         return vec![word.to_string()];
     }
-    body.split(',')
-        .flat_map(|part| expand_braces(&format!("{head}{part}{tail}")))
-        .take(256)
-        .collect()
+    parts.push(vec![rest]);
+    let mut words = vec![String::new()];
+    for alternatives in parts {
+        let mut next = Vec::new();
+        'product: for head in &words {
+            for alt in &alternatives {
+                if next.len() >= WORDS {
+                    truncated = true;
+                    break 'product;
+                }
+                next.push(format!("{head}{alt}"));
+            }
+        }
+        words = next;
+    }
+    // A regex quantifier (`'az{1,2}azel'`) is read as written too.
+    if quantifier {
+        words.push(word.to_string());
+    }
+    if truncated {
+        // Only the marker and the word itself: reading 256 copies of a huge word costs minutes.
+        return vec![word.to_string(), "$".to_string()];
+    }
+    words
 }
 
 /// The lowercase name of a Windows or PowerShell switch (`-File`, `/c`, `--x`, en and em dash).
@@ -2280,6 +2316,18 @@ mod tests {
             "pwsh -File build.ps1 -e prod",
             "powershell -Command Write-Output -e",
         ]);
+    }
+
+    #[test]
+    fn many_brace_groups_are_read_fast_and_never_fail_open() {
+        assert_refused(&["killall {x,a}{x,z}{x,a}{x,z}{x,e}{x,l}{x,}{x,}{x,}"]);
+        assert_refused(&["pkill 'aza{1,1}zel'"]);
+        assert_allowed(&["echo {a,b}{c,d}"]);
+        let long = "{a,b}".repeat(20_000);
+        let started = std::time::Instant::now();
+        assert_refused(&[&format!("pkill {long}")]);
+        assert_allowed(&[&format!("echo {long}")]);
+        assert!(started.elapsed().as_secs() < 5);
     }
 
     #[test]
