@@ -1,0 +1,52 @@
+<script lang="ts">
+	// What the page shows when something in it threw while drawing, or loading a file of its own
+	// failed (a server that was upgraded under an open tab). Reloading is safe: the transcript and
+	// the drafts come back from the server.
+	import Brand from './Brand.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import * as Card from '$lib/components/ui/card';
+	import * as Collapsible from '$lib/components/ui/collapsible';
+	import RotateCw from '@lucide/svelte/icons/rotate-cw';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+
+	let { error }: { error: unknown } = $props();
+	const detail = $derived(
+		error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? 'Unknown error')
+	);
+</script>
+
+<div
+	class="grid min-h-dvh place-items-center bg-background p-4 pt-[max(1rem,env(safe-area-inset-top))]"
+>
+	<Card.Root class="w-full max-w-md" data-error-fallback>
+		<Card.Header>
+			<div class="mb-4"><Brand /></div>
+			<Card.Title role="heading" aria-level={1} class="text-lg">Something went wrong.</Card.Title>
+			<Card.Description>
+				Reloading the page is safe: your conversation and your drafts come back from the computer.
+			</Card.Description>
+		</Card.Header>
+		<Card.Content>
+			<Collapsible.Root>
+				<Collapsible.Trigger>
+					{#snippet child({ props })}
+						<Button {...props} variant="ghost" size="xs" class="group -ml-2">
+							<ChevronRight
+								class="transition-transform duration-(--duration-fast) group-data-[state=open]:rotate-90"
+							/>
+							Details
+						</Button>
+					{/snippet}
+				</Collapsible.Trigger>
+				<Collapsible.Content>
+					<pre
+						class="scroll-thin mt-2 max-h-40 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap"
+						data-error-detail>{detail}</pre>
+				</Collapsible.Content>
+			</Collapsible.Root>
+		</Card.Content>
+		<Card.Footer>
+			<Button onclick={() => location.reload()}><RotateCw /> Reload</Button>
+		</Card.Footer>
+	</Card.Root>
+</div>

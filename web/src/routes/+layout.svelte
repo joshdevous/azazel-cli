@@ -11,6 +11,8 @@
 	import { ui } from '$lib/ui.svelte';
 	import { viewport } from '$lib/media.svelte';
 	import { watchKeyboard } from '$lib/keyboard.svelte';
+	import { isStaleChunk, reloadOnce } from '$lib/recover';
+	import ErrorFallback from '$lib/components/ErrorFallback.svelte';
 	import { toasts } from '$lib/toasts.svelte';
 	import { aboveToasts, toastArea } from '$lib/toast-area.svelte';
 	import { newChat } from '$lib/newchat.svelte';
@@ -39,12 +41,22 @@
 		viewport.init();
 		const stopKeyboard = watchKeyboard();
 		void app.init();
+		// A tab left open across an upgrade asks for files that are gone: load the page again, once.
+		const stale = (e: Event) => {
+			e.preventDefault();
+			reloadOnce();
+		};
+		const rejected = (e: PromiseRejectionEvent) => isStaleChunk(e.reason) && reloadOnce();
+		addEventListener('vite:preloadError', stale);
+		addEventListener('unhandledrejection', rejected);
 		const onHash = () => {
 			if (location.hash.startsWith('#pair=')) void app.init();
 		};
 		addEventListener('hashchange', onHash);
 		return () => {
 			removeEventListener('hashchange', onHash);
+			removeEventListener('vite:preloadError', stale);
+			removeEventListener('unhandledrejection', rejected);
 			stopKeyboard();
 		};
 	});
@@ -83,59 +95,65 @@
 <svelte:head><title>azazel</title></svelte:head>
 <svelte:window {onkeydown} />
 
-{#if app.auth === 'ok'}
-	<Sidebar.Provider
-		open={!ui.collapsed}
-		onOpenChange={(open) => ui.setCollapsed(!open)}
-		class="h-[calc(100dvh-var(--keyboard-inset,0px))] min-h-0"
-	>
-		<AppSidebar />
-		<Sidebar.Inset class="h-[calc(100dvh-var(--keyboard-inset,0px))] min-w-0 overflow-hidden">
-			{#if app.fullAccess}
-				<div
-					class="flex shrink-0 items-center justify-center gap-2 border-b bg-destructive/10 px-4 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] text-center text-xs font-medium"
-					role="note"
-					aria-label="Full access warning"
-					data-full-access
-					{@attach aboveToasts}
-				>
-					<ShieldAlert class="size-4 shrink-0 text-destructive" />
-					<span>Full access: this browser can do anything on this computer</span>
+<svelte:boundary onerror={(e) => isStaleChunk(e) && reloadOnce()}>
+	{#if app.auth === 'ok'}
+		<Sidebar.Provider
+			open={!ui.collapsed}
+			onOpenChange={(open) => ui.setCollapsed(!open)}
+			class="h-[calc(100dvh-var(--keyboard-inset,0px))] min-h-0"
+		>
+			<AppSidebar />
+			<Sidebar.Inset class="h-[calc(100dvh-var(--keyboard-inset,0px))] min-w-0 overflow-hidden">
+				{#if app.fullAccess}
+					<div
+						class="flex shrink-0 items-center justify-center gap-2 border-b bg-destructive/10 px-4 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] text-center text-xs font-medium"
+						role="note"
+						aria-label="Full access warning"
+						data-full-access
+						{@attach aboveToasts}
+					>
+						<ShieldAlert class="size-4 shrink-0 text-destructive" />
+						<span>Full access: this browser can do anything on this computer</span>
+					</div>
+				{/if}
+				<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+					{#key page.params.id}{@render children()}{/key}
 				</div>
-			{/if}
-			<div class="flex min-h-0 min-w-0 flex-1 flex-col">
-				{#key page.params.id}{@render children()}{/key}
+			</Sidebar.Inset>
+		</Sidebar.Provider>
+
+		<SearchPalette />
+		<SettingsWindow />
+		<PairDevice open={ui.pairing} onclose={() => (ui.pairing = false)} />
+		{#if newChat.available}<NewChat />{/if}
+		{#if resume.available}<ResumePicker />{/if}
+	{:else if app.auth === 'checking' || app.auth === 'pairing'}
+		<div class="grid h-dvh place-items-center bg-background p-6">
+			<div class="flex flex-col items-center gap-4 text-sm text-muted-foreground" role="status">
+				<Brand size={32} word={false} />
+				<span class="flex items-center gap-2"
+					><Spinner />{app.auth === 'pairing' ? 'Pairing this device…' : 'Connecting…'}</span
+				>
 			</div>
-		</Sidebar.Inset>
-	</Sidebar.Provider>
-
-	<SearchPalette />
-	<SettingsWindow />
-	<PairDevice open={ui.pairing} onclose={() => (ui.pairing = false)} />
-	{#if newChat.available}<NewChat />{/if}
-	{#if resume.available}<ResumePicker />{/if}
-{:else if app.auth === 'checking' || app.auth === 'pairing'}
-	<div class="grid h-dvh place-items-center bg-background p-6">
-		<div class="flex flex-col items-center gap-4 text-sm text-muted-foreground" role="status">
-			<Brand size={32} word={false} />
-			<span class="flex items-center gap-2"
-				><Spinner />{app.auth === 'pairing' ? 'Pairing this device…' : 'Connecting…'}</span
-			>
 		</div>
-	</div>
-{:else}
-	<Welcome
-		mode={app.auth === 'needs-link' ? 'needs-link' : 'error'}
-		error={app.error}
-		onretry={() => app.init()}
-	/>
-{/if}
+	{:else}
+		<Welcome
+			mode={app.auth === 'needs-link' ? 'needs-link' : 'error'}
+			error={app.error}
+			onretry={() => app.init()}
+		/>
+	{/if}
 
-<!-- At the top of the chat's column, under the banner and the header (src/lib/toast-area.svelte.ts):
+	<!-- At the top of the chat's column, under the banner and the header (src/lib/toast-area.svelte.ts):
      at the bottom right a toast lay on the composer's Send button, at the very top on the header. -->
-<Toaster
-	position={viewport.wide ? 'top-right' : 'top-center'}
-	offset={{ top: toastArea.top + 16, right: toastArea.right + 16 }}
-	mobileOffset={{ top: toastArea.top + 16 }}
-	closeButton
-/>
+	<Toaster
+		position={viewport.wide ? 'top-right' : 'top-center'}
+		offset={{ top: toastArea.top + 16, right: toastArea.right + 16 }}
+		mobileOffset={{ top: toastArea.top + 16 }}
+		closeButton
+	/>
+
+	{#snippet failed(error)}
+		<ErrorFallback {error} />
+	{/snippet}
+</svelte:boundary>
