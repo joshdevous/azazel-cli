@@ -195,12 +195,13 @@ export class Session {
 		if (f.type === 'tool_start' && ['write', 'edit', 'patch'].includes(f.name as string))
 			this.writing.set(
 				f.call_id as string,
-				String((f.input as { path?: string } | null)?.path ?? '')
+				JSON.stringify(writtenPaths(f.name as string, f.input, this.state?.cwd ?? ''))
 			);
 		if (f.type === 'tool_end' && this.writing.has(f.call_id as string)) {
-			const path = this.writing.get(f.call_id as string) ?? '';
+			const paths: string[] = JSON.parse(this.writing.get(f.call_id as string) ?? '[]');
 			this.writing.delete(f.call_id as string);
-			if (path && !this.written.includes(path)) this.written = [...this.written, path];
+			const fresh = paths.filter((p) => !this.written.includes(p));
+			if (fresh.length) this.written = [...this.written, ...fresh];
 			this.writes++;
 		}
 		if (f.type === 'user_input' && typeof f.request_id === 'string') {
@@ -633,4 +634,23 @@ export class Session {
 	agentStop(agent: string) {
 		return this.client.send({ type: 'agent_stop', agent });
 	}
+}
+
+/** The paths a write, edit or patch call names, relative to the session's folder `cwd` where they lie inside it. */
+function writtenPaths(tool: string, input: unknown, cwd: string): string[] {
+	const i = (input ?? {}) as { path?: string; patch_text?: string };
+	const raw =
+		tool === 'patch'
+			? (i.patch_text ?? '')
+					.split('\n')
+					.map((l) => /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/.exec(l.trim())?.[1])
+					.filter((p): p is string => !!p)
+			: i.path
+				? [i.path]
+				: [];
+	const root = cwd.replace(/\\/g, '/').replace(/\/$/, '');
+	return raw.map((p) => {
+		const q = p.trim().replace(/\\/g, '/');
+		return root && q.toLowerCase().startsWith(root.toLowerCase() + '/') ? q.slice(root.length + 1) : q;
+	});
 }
