@@ -10,6 +10,10 @@ GitHub are its section here.
 - The remote page has a read-only Code tab: the files the session changed with their diffs, and the session's folder with a viewer that opens files up to 100 MB. Secret files and paths outside the folder are never shown. View links need `[remote] view_files = true`. An untracked symlink in a diff shows its target.
 - A Docker image for `azazel serve` (`Dockerfile`, `compose.yaml`, `.env.example`): `docker compose up -d --build` runs the server with the account from your `.env`, its data in one volume; CI builds the image and signs in to it. `deploy/` has ready setups behind a reverse proxy with HTTPS: Caddy, Traefik and Nginx Proxy Manager. See docs/hosted.md.
 
+### Fixed
+
+- Code-first mode no longer hides the team tools (`spawn`, `wait` and the rest) from the lead: they stay in its tool list in full, so the lead can still hand work to sub-agents.
+
 ### Changed
 
 - Agents can no longer end azazel through kills hidden in `powershell -EncodedCommand` scripts, bash brace expansion, `killall` globs, script files they run (the refusal names the file) or process names held in variables. A PID in a variable is still allowed.
