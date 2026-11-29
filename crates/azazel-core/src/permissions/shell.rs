@@ -615,6 +615,14 @@ impl KillScan {
             facts.others.extend(words.iter().cloned());
         }
         if depth < MAX_NESTING
+            && let Some(decoded) = encoded_command(&words)
+        {
+            // A command the guard cannot read could be a kill: refuse it.
+            match decoded {
+                Some(script) => self.block(&parse_statements(&script), depth + 1, Some(&*facts)),
+                None => self.kills = true,
+            }
+        } else if depth < MAX_NESTING
             && let Some(script) = inline_script(&words).or_else(|| windows_script(&words))
         {
             // What the pipe fed in (`pgrep azazel | xargs sh -c 'kill $@'`) is what the script reads.
@@ -996,6 +1004,31 @@ fn kills_every_listed(statement: &Statement) -> bool {
                     _ => false,
                 })
         })
+}
+
+/// `powershell -EncodedCommand <base64>` (also `-enc`, `-ec`, `-e`): `Some(None)` when the value
+/// is missing or is no base64 of UTF-16LE text, `None` when the command takes no encoded script.
+fn encoded_command(words: &[String]) -> Option<Option<String>> {
+    use base64::Engine;
+    let (first, args) = words.split_first()?;
+    if !matches!(program(&first.to_ascii_lowercase()), "powershell" | "pwsh") {
+        return None;
+    }
+    let at = args.iter().position(|a| {
+        let a = a.to_ascii_lowercase();
+        a.len() >= 2 && ("-encodedcommand".starts_with(&a) || a == "-ec")
+    })?;
+    let decoded = args.get(at + 1).and_then(|value| {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(value.trim())
+            .ok()?;
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16(&units).ok()
+    });
+    Some(decoded)
 }
 
 /// The script of `cmd /c <script>`, `powershell -Command <script>` and `Invoke-Expression`.
@@ -2072,6 +2105,29 @@ mod tests {
         ] {
             assert_eq!(kill_guard(command), None, "should allow: {command}");
         }
+    }
+
+    /// A PowerShell `-EncodedCommand` value for `script`: base64 of its UTF-16LE bytes.
+    fn encoded(script: &str) -> String {
+        use base64::Engine;
+        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    #[test]
+    fn an_encoded_powershell_command_is_read_like_its_script() {
+        for flag in ["-EncodedCommand", "-enc", "-ec", "-e", "-EncodedC"] {
+            for exe in ["powershell", "pwsh -NoProfile"] {
+                let kill = format!("{exe} {flag} {}", encoded("Stop-Process -Name azazel -Force"));
+                assert!(kill_guard(&kill).is_some(), "should refuse: {kill}");
+                let mass = format!("{exe} {flag} {}", encoded("Get-Process | Stop-Process"));
+                assert_eq!(kill_guard(&mass), Some(MASS_KILL_DENIED), "{mass}");
+                let fine = format!("{exe} {flag} {}", encoded("Stop-Process -Id 1234"));
+                assert_eq!(kill_guard(&fine), None, "should allow: {fine}");
+            }
+        }
+        assert!(kill_guard("powershell -enc not*base64!").is_some());
+        assert!(kill_guard("powershell -enc").is_some());
     }
 
     #[test]
