@@ -517,7 +517,8 @@ impl KillScan {
         match name.as_str() {
             "taskkill" => {
                 self.kills |= windows_option(args, "im").any(wildcard_names_azazel)
-                    || windows_option(args, "fi").any(image_filter_selects_azazel);
+                    || windows_option(args, "fi")
+                        .any(|f| image_filter_selects_azazel(f) || title_filter_selects_azazel(f));
                 self.mass |= taskkill_ends_everything(args);
                 // A PID that is not a number written out was found by something else.
                 facts.killer |= args.iter().enumerate().any(|(i, a)| {
@@ -711,11 +712,34 @@ fn taskkill_ends_everything(args: &[String]) -> bool {
         return false;
     }
     let mut filters = windows_option(args, "fi").peekable();
-    filters.peek().is_some()
-        && !filters.any(|f| {
-            let words: Vec<String> = f.split_whitespace().map(str::to_ascii_lowercase).collect();
-            words.windows(2).any(|w| w[0] == "imagename" && w[1] == "eq")
-        })
+    filters.peek().is_some() && !filters.any(filter_picks_few)
+}
+
+/// A `/FI` filter that names one image, one PID or a window title, and so does not select every process.
+fn filter_picks_few(filter: &str) -> bool {
+    let words: Vec<String> = filter.split_whitespace().map(str::to_ascii_lowercase).collect();
+    match words.as_slice() {
+        [field, op, ..] if op == "eq" => match field.as_str() {
+            "imagename" | "windowtitle" => true,
+            "pid" => words.get(2).is_some_and(|pid| is_number(pid)),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// `WINDOWTITLE eq azazel*`: a title pattern that can be one of azazel's windows.
+fn title_filter_selects_azazel(filter: &str) -> bool {
+    let words: Vec<&str> = filter.split_whitespace().collect();
+    match words.as_slice() {
+        [field, op, value @ ..]
+            if field.eq_ignore_ascii_case("windowtitle") && op.eq_ignore_ascii_case("eq") =>
+        {
+            let title = value.join(" ");
+            title.to_ascii_lowercase().contains("azazel") || wildcard_names_azazel(&title)
+        }
+        _ => false,
+    }
 }
 
 /// Whether the command ends the processes it is given: `Stop-Process`, `kill`, `Invoke-CimMethod
@@ -1980,6 +2004,27 @@ mod tests {
         assert_eq!(subjects("nice -n 5 make"), ["nice -n 5 make"]);
         assert_eq!(subjects("sudo -u me npm test"), ["npm test"]);
         assert_refused(&["timeout 30 pkill azazel", "start pkill azazel"]);
+    }
+
+    #[test]
+    fn taskkill_filters_that_pick_one_process_are_not_a_mass_kill() {
+        assert_allowed(&[
+            "taskkill /F /FI \"PID eq 1234\"",
+            "taskkill //F //FI \"WINDOWTITLE eq dev server\"",
+            "taskkill /FI \"WINDOWTITLE eq Build*\" /F",
+        ]);
+        for command in [
+            "taskkill /F /FI \"STATUS eq running\"",
+            "taskkill /F /FI \"USERNAME eq x\"",
+            "taskkill /F /FI \"MEMUSAGE gt 0\"",
+            "taskkill /F /FI \"PID gt 0\"",
+        ] {
+            assert_eq!(kill_guard(command), Some(MASS_KILL_DENIED), "{command}");
+        }
+        assert_refused(&[
+            "taskkill /F /FI \"WINDOWTITLE eq azazel*\"",
+            "taskkill /F /FI \"WINDOWTITLE eq *azazel*\"",
+        ]);
     }
 
     #[test]
