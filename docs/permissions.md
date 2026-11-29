@@ -283,7 +283,14 @@ A command that ends every process is refused with its own message: `Get-Process 
 
 Not refused: killing by id written out (`taskkill /PID 1234`, `kill 1234`, `Stop-Process -Id 42`), `kill $SERVER_PID` (a variable is not provably azazel), other names (`pkill node`, `Get-Process node | Stop-Process`, `taskkill /IM cargo.exe`), a listing in another statement than the kill (`pgrep azazel; kill $SERVER_PID`), and text that only mentions a kill (`echo taskkill /IM azazel.exe`).
 
-Like the push guard, it does not read what it cannot see: the Python or JavaScript run by the `eval` tool (the shell's own `eval` is read), `-EncodedCommand`, `-File` and script files, names built at run time, PIDs passed through files or arrays, and bash brace expansion (`pkill {azazel,x}`). It catches mistakes and is no sandbox.
+It also reads:
+
+- `powershell -EncodedCommand`, `-enc`, `-ec` and `-e`: the base64 is decoded (UTF-16LE) and the script analysed like any other. A value that cannot be decoded is refused, as it could hide a kill.
+- Bash brace expansion (`pkill {azazel,x}`, `killall azazel{,.exe}`) and globs in a `killall` or `pkill` pattern (`killall azaz?l`).
+- A script file a command runs (`bash x.sh`, `powershell -File x.ps1`, `cmd /c x.bat`, `. ./x.ps1`, `./x.sh`) when the file exists under the working directory: its first 256 KiB are analysed. A file that is missing, too large or unreadable is not refused, since the guard cannot tell what it holds.
+- Process names that are variables (`$n = 'azazel'; Stop-Process -Name $n`, `n=azazel; pkill $n`, `taskkill /IM %n%`) are refused, as the name may be azazel. A PID in a variable is allowed (`kill $x`, `Stop-Process -Id $x`, `taskkill /PID $x`), because an agent legitimately kills the PID it captured.
+
+Like the push guard, it does not read what it cannot see: the Python or JavaScript run by the `eval` tool (the shell's own `eval` is read), script files outside the working directory or built at run time, PIDs passed through files or arrays, and names assembled in a way a variable does not show. It catches mistakes and is no sandbox.
 
 The model receives, for a name:
 

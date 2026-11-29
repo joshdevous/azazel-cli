@@ -11,6 +11,7 @@ GitHub are its section here.
 
 ### Changed
 
+- The kill guard now reads `powershell -EncodedCommand` scripts (and refuses ones it cannot decode), bash brace expansion and `killall` globs, script files under the working directory that a command runs (`bash x.sh`, `powershell -File x.ps1`, `cmd /c x.bat`), and refuses process names held in variables. A PID in a variable is still allowed.
 - The remote page has a quieter, tighter look. Finished turns recede, live steps shimmer instead of spinning, and text is larger on phones.
 - Long sessions scroll faster on the remote page.
 - Large tool output on the remote page shows its start and end, with *Show N more lines* for the rest.
