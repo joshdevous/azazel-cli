@@ -10,6 +10,10 @@ import {
 	contrast,
 	CONTROL_FLOOR,
 	failures,
+	INK_MIX,
+	INK_MIX_DARK,
+	inkOver,
+	luminance,
 	mapTheme,
 	MAPPED_VARS,
 	oklch,
@@ -92,29 +96,66 @@ describe('colour maths', () => {
 });
 
 describe('the built-in themes', () => {
-	const css = readFileSync(resolve(process.cwd(), 'src', 'app.css'), 'utf8');
-	/** The oklch values of a custom property of app.css, as [light (`:root`), dark (`.dark`)]. */
-	function fromCss(name: string): number[][] {
-		const found = [
-			...css.matchAll(new RegExp(`(?<![\\w-])--${name}:\\s*oklch\\(([^)]+)\\);`, 'g'))
-		].map((m) =>
-			m[1]
-				.split(/[\s/]+/)
-				.filter(Boolean)
-				.map((v) => (v.endsWith('%') ? Number(v.slice(0, -1)) / 100 : Number(v)))
-		);
-		return found.length === 1 ? [found[0], found[0]] : found;
+	const css = readFileSync(resolve(process.cwd(), 'src', 'app.css'), 'utf8').replace(/\r/g, '');
+	const block = (re: RegExp) => (re.exec(css) as RegExpExecArray)[1];
+	const SIDES = [block(/^:root \{([\s\S]*?)^\}/m), block(/^\.dark \{([\s\S]*?)^\}/m)];
+	const num = (v: string) => (v.endsWith('%') ? Number(v.slice(0, -1)) / 100 : Number(v));
+	const MIX = /^color-mix\(in oklab, var\(--ink\) ([\d.]+)%, var\(--canvas\)\)$/;
+
+	const decl = (name: string) => new RegExp(String.raw`(?<![\w-])--${name}:\s*([^;]+);`);
+
+	/** What a custom property of app.css is in one mode (0 light, 1 dark), as oklch numbers. */
+	function tokenValue(name: string, side: 0 | 1): number[] {
+		const m = decl(name).exec(SIDES[side]) ?? decl(name).exec(SIDES[0]);
+		if (!m) throw new Error(`--${name} is not in app.css`);
+		const v = m[1].trim();
+		const ref = /^var\(--([\w-]+)\)$/.exec(v);
+		if (ref) return tokenValue(ref[1], side);
+		const mix = MIX.exec(v);
+		if (mix) {
+			const [lc, li] = [tokenValue('canvas', side)[0], tokenValue('ink', side)[0]];
+			return [lc + (Number(mix[1]) / 100) * (li - lc), 0, 0];
+		}
+		const o = /^oklch\(([^)]+)\)$/.exec(v);
+		if (!o) throw new Error(`--${name}: ${v} is neither oklch, color-mix nor var`);
+		return o[1]
+			.split(/[\s/]+/)
+			.filter(Boolean)
+			.map(num);
+	}
+	/** The ink share `color-mix` writes for a token in one mode, or null when it is not a mix. */
+	function share(name: string, side: 0 | 1): number | null {
+		const m = decl(name).exec(SIDES[side]);
+		const mix = m && MIX.exec(m[1].trim());
+		return mix ? Number(mix[1]) : null;
 	}
 
 	it('mirror the tokens of app.css', () => {
 		for (const [name, pair] of Object.entries(TOKENS))
-			expect(fromCss(name), `--${name}`).toEqual(pair);
+			for (const side of [0, 1] as const) {
+				const want = pair[side];
+				const got = tokenValue(name, side);
+				expect(got.length, `--${name}`).toBe(want.length);
+				got.forEach((v, i) =>
+					expect(v, `--${name} ${side ? 'dark' : 'light'}`).toBeCloseTo(want[i], 4)
+				);
+			}
 	});
-	it('are the tokens of sin-api: neutral greys, one emerald accent, alpha hairlines', () => {
+	it('write the ink share of every derived neutral as theme.ts holds it', () => {
+		for (const [name, pct] of Object.entries(INK_MIX))
+			expect([share(name, 0), share(name, 1)], name).toEqual(pct);
+		for (const [name, pct] of Object.entries(INK_MIX_DARK)) {
+			expect(share(name, 0), `${name} light is a literal`).toBeNull();
+			expect(share(name, 1), name).toBe(pct);
+		}
+		expect(inkOver([3, 8])[0][0]).toBeCloseTo(0.985 + 0.03 * (0.145 - 0.985), 4);
+	});
+	it('are neutral greys derived from one canvas and one ink, an emerald accent, alpha hairlines', () => {
 		const p = builtin(false);
 		expect(toHex(p.background)).toBe(toHex(oklch(0.145, 0, 0)));
-		expect(toHex(p.card)).toBe(toHex(oklch(0.17, 0, 0)));
-		expect(toHex(p.sidebar)).toBe(toHex(oklch(0.16, 0, 0)));
+		expect(toHex(p.card)).toBe(toHex(p.background));
+		expect(toHex(p.popover)).toBe(toHex(p.background));
+		expect(toHex(p.foreground)).toBe(toHex(p.ink));
 		expect(TOKENS.border).toEqual([
 			[0, 0, 0, 0.09],
 			[1, 0, 0, 0.09]
@@ -125,6 +166,42 @@ describe('the built-in themes', () => {
 		]);
 		expect(TOKENS.ring).toEqual(TOKENS.brand);
 		for (const s of SURFACES) for (const v of TOKENS[s]) expect(v[1], s).toBe(0);
+		// every grey between the anchors, in both modes, is either mixed from them or a named literal
+		for (const side of [0, 1] as const)
+			for (const name of ['secondary', 'muted', 'accent', 'sidebar-accent']) {
+				const L = TOKENS[name][side][0];
+				const [lo, hi] = [TOKENS.canvas[side][0], TOKENS.ink[side][0]].sort((x, y) => x - y);
+				expect(L, name).toBeGreaterThan(lo);
+				expect(L, name).toBeLessThan(hi);
+			}
+		// a card and a popover are the page; only the composer is lifted off it
+		expect(TOKENS.card).toEqual(TOKENS.background);
+		expect(TOKENS.popover).toEqual(TOKENS.background);
+		expect(TOKENS.composer).not.toEqual(TOKENS.background);
+	});
+	it('has a recede tier between the text and the page, and red words that read on a wash', () => {
+		for (const light of [false, true]) {
+			const p = builtin(light);
+			const [fg, bg, rec, mut] = [
+				luminance(p.foreground),
+				luminance(p.background),
+				luminance(p['recede-foreground']),
+				luminance(p['muted-foreground'])
+			];
+			const [hi, lo] = fg > bg ? [fg, bg] : [bg, fg];
+			expect(rec, 'recede is between foreground and background').toBeGreaterThan(lo);
+			expect(rec).toBeLessThan(hi);
+			expect(rec).not.toBeCloseTo(mut, 4);
+			// the recede tier is quieter than the muted one, whichever way the page leans
+			expect(Math.abs(rec - bg)).toBeLessThan(Math.abs(mut - bg));
+			for (const s of SURFACES)
+				expect(
+					contrast(p['destructive-text'], p[s]),
+					`destructive-text on ${s}`
+				).toBeGreaterThanOrEqual(TEXT_FLOOR);
+			// the fill need not reach 4.5:1 on a wash: that is what destructive-text is for
+			expect(PAIRS.some(([f, b]) => f === 'destructive' && b === 'accent')).toBe(false);
+		}
 	});
 	it('keep every text pair at 4.5:1 and every control pair at 3:1, dark and light', () => {
 		expect(TEXT_FLOOR).toBe(4.5);

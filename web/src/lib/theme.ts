@@ -98,25 +98,61 @@ const grey = (light: number, dark: number): [Lch, Lch] => [
 	[dark, 0, 0]
 ];
 
+/** The page and the text, which every neutral of `src/app.css` is made from: [light, dark] lightness. */
+const CANVAS = [0.985, 0.145];
+const INK = [0.145, 0.96];
+
+/**
+ * A grey that is the ink mixed into the canvas, `[light %, dark %]`, as CSS writes
+ * `color-mix(in oklab, var(--ink) N%, var(--canvas))`. Two greys mix linearly in OKLab lightness, so
+ * this is exact.
+ */
+export function inkOver(pct: [number, number]): [Lch, Lch] {
+	const at = (side: 0 | 1): Lch => [
+		Math.round((CANVAS[side] + (pct[side] / 100) * (INK[side] - CANVAS[side])) * 1e4) / 1e4,
+		0,
+		0
+	];
+	return [at(0), at(1)];
+}
+
+/** The share of ink in each neutral that `src/app.css` derives in both modes, `[light %, dark %]`. */
+export const INK_MIX: Record<string, [number, number]> = {
+	secondary: [3, 8],
+	muted: [3, 8],
+	accent: [5.4, 11.7],
+	'sidebar-accent': [6.5, 9.2]
+};
+/**
+ * The neutrals that are derived in dark only: in light the sidebar is lighter than the canvas and
+ * the composer is white, which no share of ink reaches, so the stylesheet writes them out.
+ */
+export const INK_MIX_DARK: Record<string, number> = { sidebar: 1.8, composer: 5 };
+
 /**
  * The tokens of `src/app.css` that the contrast check needs, as [light (`:root`), dark (`.dark`)].
- * They are sin-api's, plus `success` and `warning`. tests/unit/theme.test.ts reads app.css and
- * fails when these and the stylesheet differ.
+ * They are sin-api's, re-derived from `canvas` and `ink`, plus `success`, `warning`,
+ * `recede-foreground` and `destructive-text`. tests/unit/theme.test.ts reads app.css and fails when
+ * these and the stylesheet differ.
  */
 export const TOKENS: Record<string, [Lch, Lch]> = {
-	background: grey(0.985, 0.145),
-	card: grey(1, 0.17),
-	popover: grey(1, 0.17),
-	sidebar: grey(0.97, 0.16),
-	muted: grey(0.96, 0.21),
-	secondary: grey(0.96, 0.21),
-	accent: grey(0.94, 0.24),
-	'sidebar-accent': grey(0.93, 0.22),
-	foreground: grey(0.145, 0.96),
-	'secondary-foreground': grey(0.145, 0.96),
+	canvas: grey(CANVAS[0], CANVAS[1]),
+	ink: grey(INK[0], INK[1]),
+	background: grey(CANVAS[0], CANVAS[1]),
+	card: grey(CANVAS[0], CANVAS[1]),
+	popover: grey(CANVAS[0], CANVAS[1]),
+	sidebar: [[0.97, 0, 0], inkOver([0, INK_MIX_DARK.sidebar])[1]],
+	composer: [[1, 0, 0], inkOver([0, INK_MIX_DARK.composer])[1]],
+	muted: inkOver(INK_MIX.muted),
+	secondary: inkOver(INK_MIX.secondary),
+	accent: inkOver(INK_MIX.accent),
+	'sidebar-accent': inkOver(INK_MIX['sidebar-accent']),
+	foreground: grey(INK[0], INK[1]),
+	'secondary-foreground': grey(INK[0], INK[1]),
 	'muted-foreground': grey(0.5, 0.66),
-	primary: grey(0.145, 0.96),
-	'primary-foreground': grey(0.985, 0.145),
+	'recede-foreground': grey(0.54, 0.62),
+	primary: grey(INK[0], INK[1]),
+	'primary-foreground': grey(CANVAS[0], CANVAS[1]),
 	border: [
 		[0, 0, 0, 0.09],
 		[1, 0, 0, 0.09]
@@ -144,6 +180,10 @@ export const TOKENS: Record<string, [Lch, Lch]> = {
 	destructive: [
 		[0.58, 0.22, 27],
 		[0.64, 0.21, 25]
+	],
+	'destructive-text': [
+		[0.5, 0.2, 27],
+		[0.72, 0.17, 22]
 	],
 	'syn-text': grey(0.3, 0.86),
 	'syn-key': [
@@ -278,13 +318,17 @@ export const SURFACES = [
 	'card',
 	'popover',
 	'sidebar',
+	'composer',
 	'muted',
 	'secondary',
 	'accent',
 	'sidebar-accent'
 ];
-/** Where red is written as words: the page, a card, a dialog. Not on a wash (see the components). */
-const PLAIN = ['background', 'card', 'popover'];
+/**
+ * Where `recede-foreground` is written: the page, a card, a dialog, the sidebar and the composer.
+ * Not on a wash: a settled step is never under a hovered row's fill.
+ */
+const PLAIN = ['background', 'card', 'popover', 'sidebar', 'composer'];
 
 const on = (fgs: string[], bgs: string[], floor: number) =>
 	fgs.flatMap((t) => bgs.map((s): [string, string, number] => [t, s, floor]));
@@ -292,7 +336,10 @@ const on = (fgs: string[], bgs: string[], floor: number) =>
 /** Every pair the page relies on: `[what is drawn, what it is drawn on, the floor]`. */
 export const PAIRS: [string, string, number][] = [
 	...on(['foreground', 'muted-foreground', 'success', 'warning'], SURFACES, TEXT_FLOOR),
-	...on(['destructive'], PLAIN, TEXT_FLOOR),
+	...on(['recede-foreground'], PLAIN, TEXT_FLOOR),
+	// red as words, on every surface including a wash; `destructive` is the fill and the mark
+	...on(['destructive-text'], SURFACES, TEXT_FLOOR),
+	...on(['destructive'], ['background', 'card', 'popover'], TEXT_FLOOR),
 	['secondary-foreground', 'secondary', TEXT_FLOOR],
 	['primary-foreground', 'primary', TEXT_FLOOR],
 	// code is drawn on the page and on a card
@@ -325,8 +372,11 @@ export function failures(p: Palette): { fg: string; bg: string; ratio: number; f
 
 /** How far each surface sits from the page in lightness (OKLab), [light, dark]: sin-api's ladder. */
 const LADDER: Record<string, [number, number]> = {
-	card: [0.015, 0.025],
-	popover: [0.015, 0.025],
+	// the canvas itself: a card and a popover are lifted by a border and a shadow, not by a fill
+	card: [0, 0],
+	popover: [0, 0],
+	// the one surface lifted off the page
+	composer: [0.015, 0.041],
 	sidebar: [-0.015, 0.015],
 	muted: [-0.025, 0.065],
 	secondary: [-0.025, 0.065],
@@ -341,11 +391,11 @@ const LADDER: Record<string, [number, number]> = {
  */
 const ROLE_VARS: Record<string, string[]> = {
 	text: ['foreground', 'secondary-foreground', 'primary'],
-	muted: ['muted-foreground'],
+	muted: ['muted-foreground', 'recede-foreground'],
 	accent: ['brand', 'ring'],
 	success: ['success'],
 	warning: ['warning'],
-	error: ['destructive'],
+	error: ['destructive', 'destructive-text'],
 	// the person's own message
 	user_bg: ['secondary'],
 	user_text: ['secondary-foreground'],
@@ -355,7 +405,10 @@ const ROLE_VARS: Record<string, string[]> = {
 
 /** Variables that hold the same colour as another: sin-api writes each out, so each is set. */
 const FOLLOWERS: Record<string, string[]> = {
+	// the anchors the derived greys are mixed from, so that tokens the terminal does not set follow it
+	background: ['canvas'],
 	foreground: [
+		'ink',
 		'card-foreground',
 		'popover-foreground',
 		'accent-foreground',

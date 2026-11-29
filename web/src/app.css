@@ -14,36 +14,50 @@
 @custom-variant data-vertical (&:where([data-orientation='vertical']));
 
 /*
- * Geist monochrome, the tokens of sin-api (src/routes/layout.css there), value for value. One accent
- * (emerald, --brand) for focus, what is running or chosen, and meter fills. --destructive is the
- * only other hue of the interface. Shape rule: status badges are pills, everything else derives
- * from --radius.
+ * The tokens of sin-api (src/routes/layout.css there) in Cloudroom's spirit: Geist monochrome, one
+ * ink over one canvas. --canvas is the page and --ink is the text; every neutral grey is the ink
+ * mixed into the canvas by a fixed share (color-mix, in OKLab, where lightness moves linearly, so
+ * src/lib/theme.ts reproduces each grey exactly). Cards and popovers are the canvas itself: they are
+ * lifted by a hairline border and a shadow, not by a lighter fill. Only --composer, the box the
+ * message is typed in, is a surface lifted off the page.
+ *
+ * One accent (emerald, --brand) for focus, what is running or chosen, and meter fills.
+ * --destructive is the only other hue of the interface, as a fill and a mark; --destructive-text is
+ * the same red as words. --success and --warning already are text colours (--brand is the fill of
+ * the emerald). Text has three tiers: --foreground, --muted-foreground, and --recede-foreground for
+ * the settled machinery of finished turns. Shape rule: status badges are pills, everything else
+ * derives from --radius.
  *
  * Code is the one exception: --syn-* colours syntax inside code blocks only.
  *
  * Light is `:root`, dark is `.dark` on <html> (the default: app.html starts with it). "Match
  * terminal" sets the same variables inline from the terminal's theme (src/lib/theme.ts), after a
- * contrast check per pair. The values are mirrored in src/lib/theme.ts (TOKENS);
+ * contrast check per pair. The values are mirrored in src/lib/theme.ts (TOKENS, INK_MIX);
  * tests/unit/theme.test.ts fails when the two drift apart or a pair drops under its floor.
  */
 :root {
 	--radius: 0.375rem;
 	--brand: oklch(0.6 0.15 162);
-	--background: oklch(0.985 0 0);
-	--foreground: oklch(0.145 0 0);
-	--card: oklch(1 0 0);
-	--card-foreground: oklch(0.145 0 0);
-	--popover: oklch(1 0 0);
-	--popover-foreground: oklch(0.145 0 0);
-	--primary: oklch(0.145 0 0);
-	--primary-foreground: oklch(0.985 0 0);
-	--secondary: oklch(0.96 0 0);
-	--secondary-foreground: oklch(0.145 0 0);
-	--muted: oklch(0.96 0 0);
+	--canvas: oklch(0.985 0 0);
+	--ink: oklch(0.145 0 0);
+	--background: var(--canvas);
+	--foreground: var(--ink);
+	--card: var(--canvas);
+	--card-foreground: var(--ink);
+	--popover: var(--canvas);
+	--popover-foreground: var(--ink);
+	--primary: var(--ink);
+	--primary-foreground: var(--canvas);
+	--secondary: color-mix(in oklab, var(--ink) 3%, var(--canvas));
+	--secondary-foreground: var(--ink);
+	--muted: color-mix(in oklab, var(--ink) 3%, var(--canvas));
 	--muted-foreground: oklch(0.5 0 0);
-	--accent: oklch(0.94 0 0);
-	--accent-foreground: oklch(0.145 0 0);
+	--recede-foreground: oklch(0.54 0 0);
+	--accent: color-mix(in oklab, var(--ink) 5.4%, var(--canvas));
+	--accent-foreground: var(--ink);
+	--composer: oklch(1 0 0);
 	--destructive: oklch(0.58 0.22 27);
+	--destructive-text: oklch(0.5 0.2 27);
 	--border: oklch(0 0 0 / 9%);
 	--input: oklch(0 0 0 / 12%);
 	--ring: oklch(0.6 0.15 162);
@@ -52,12 +66,13 @@
 	--chart-3: oklch(0.48 0 0);
 	--chart-4: oklch(0.62 0 0);
 	--chart-5: oklch(0.8 0 0);
+	/* Lighter than the canvas, which the ink cannot reach: the one grey that is a literal. */
 	--sidebar: oklch(0.97 0 0);
-	--sidebar-foreground: oklch(0.145 0 0);
-	--sidebar-primary: oklch(0.145 0 0);
-	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.93 0 0);
-	--sidebar-accent-foreground: oklch(0.145 0 0);
+	--sidebar-foreground: var(--ink);
+	--sidebar-primary: var(--ink);
+	--sidebar-primary-foreground: var(--canvas);
+	--sidebar-accent: color-mix(in oklab, var(--ink) 6.5%, var(--canvas));
+	--sidebar-accent-foreground: var(--ink);
 	--sidebar-border: oklch(0 0 0 / 9%);
 	--sidebar-ring: oklch(0.6 0.15 162);
 	--syn-text: oklch(0.3 0 0);
@@ -72,30 +87,30 @@
 	 *   --success  the emerald at text strength: --brand is 3.4:1 on the light ground, enough for a
 	 *              ring or a meter but not for a word or a small mark on a hovered row;
 	 *   --warning  amber, "this needs you": a waiting session, a queued message, a cold cache;
-	 *   --text-scale  Settings > General > Text size: every rem follows it.
+	 *   --recede-foreground  finished turns: the tool steps, "Worked for", the cost line;
+	 *   --destructive-text   red as words, on every surface including a wash;
+	 *   --text-scale  Settings > General > Text size: every rem follows it;
+	 *   --shadow-ring, --shadow-drop  the hairline and the soft drop of every shadow below.
 	 */
 	--success: oklch(0.5 0.12 162);
 	--warning: oklch(0.5 0.11 70);
 	--text-scale: 100%;
+	--shadow-ring: color-mix(in oklab, var(--ink) 9%, transparent);
+	--shadow-drop: oklch(0 0 0 / 6%);
 }
 
 .dark {
 	--brand: oklch(0.7 0.15 162);
-	--background: oklch(0.145 0 0);
-	--foreground: oklch(0.96 0 0);
-	--card: oklch(0.17 0 0);
-	--card-foreground: oklch(0.96 0 0);
-	--popover: oklch(0.17 0 0);
-	--popover-foreground: oklch(0.96 0 0);
-	--primary: oklch(0.96 0 0);
-	--primary-foreground: oklch(0.145 0 0);
-	--secondary: oklch(0.21 0 0);
-	--secondary-foreground: oklch(0.96 0 0);
-	--muted: oklch(0.21 0 0);
+	--canvas: oklch(0.145 0 0);
+	--ink: oklch(0.96 0 0);
+	--secondary: color-mix(in oklab, var(--ink) 8%, var(--canvas));
+	--muted: color-mix(in oklab, var(--ink) 8%, var(--canvas));
 	--muted-foreground: oklch(0.66 0 0);
-	--accent: oklch(0.24 0 0);
-	--accent-foreground: oklch(0.96 0 0);
+	--recede-foreground: oklch(0.62 0 0);
+	--accent: color-mix(in oklab, var(--ink) 11.7%, var(--canvas));
+	--composer: color-mix(in oklab, var(--ink) 5%, var(--canvas));
 	--destructive: oklch(0.64 0.21 25);
+	--destructive-text: oklch(0.72 0.17 22);
 	--border: oklch(1 0 0 / 9%);
 	--input: oklch(1 0 0 / 12%);
 	--ring: oklch(0.7 0.15 162);
@@ -103,12 +118,8 @@
 	--chart-3: oklch(0.62 0 0);
 	--chart-4: oklch(0.48 0 0);
 	--chart-5: oklch(0.36 0 0);
-	--sidebar: oklch(0.16 0 0);
-	--sidebar-foreground: oklch(0.96 0 0);
-	--sidebar-primary: oklch(0.96 0 0);
-	--sidebar-primary-foreground: oklch(0.145 0 0);
-	--sidebar-accent: oklch(0.22 0 0);
-	--sidebar-accent-foreground: oklch(0.96 0 0);
+	--sidebar: color-mix(in oklab, var(--ink) 1.8%, var(--canvas));
+	--sidebar-accent: color-mix(in oklab, var(--ink) 9.2%, var(--canvas));
 	--sidebar-border: oklch(1 0 0 / 9%);
 	--sidebar-ring: oklch(0.7 0.15 162);
 	--syn-text: oklch(0.86 0 0);
@@ -120,6 +131,8 @@
 
 	--success: oklch(0.7 0.15 162);
 	--warning: oklch(0.8 0.13 80);
+	--shadow-ring: color-mix(in oklab, var(--ink) 12%, transparent);
+	--shadow-drop: oklch(0 0 0 / 45%);
 }
 
 @theme inline {
@@ -163,6 +176,44 @@
 	--color-sidebar-ring: var(--sidebar-ring);
 	--color-success: var(--success);
 	--color-warning: var(--warning);
+	--color-composer: var(--composer);
+	--color-recede-foreground: var(--recede-foreground);
+	--color-destructive-text: var(--destructive-text);
+
+	/* Elevation is a hairline ring plus a soft drop. */
+	--shadow-xs: 0 0 0 1px var(--shadow-ring), 0 1px 1px var(--shadow-drop);
+	--shadow-sm: 0 0 0 1px var(--shadow-ring), 0 1px 3px var(--shadow-drop);
+	--shadow-md: 0 0 0 1px var(--shadow-ring), 0 4px 12px var(--shadow-drop);
+	--shadow-message: 0 0 0 1px var(--shadow-ring), 0 1px 2px var(--shadow-drop);
+	--shadow-lift: 0 0 0 1px var(--shadow-ring), 0 -4px 16px var(--shadow-drop);
+
+	/* Type: chrome (2xs) up to body text. Phones override the sizes through the tokens below. */
+	--text-2xs: 0.6875rem;
+	--text-2xs--line-height: 1rem;
+	--text-xs: 0.75rem;
+	--text-xs--line-height: 1rem;
+	--text-sm: 0.8125rem;
+	--text-sm--line-height: 1.25rem;
+	--text-base: 0.9375rem;
+	--text-base--line-height: 1.375rem;
+
+	/* Motion; durations are used as duration-(--duration-base). */
+	--duration-fast: 120ms;
+	--duration-base: 200ms;
+	--duration-slow: 320ms;
+	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* A phone: larger text, set on the tokens so that md: classes still resolve. text-base stays 16px,
+   which keeps iOS from zooming into the composer. */
+@media (max-width: 767px) and (pointer: coarse) {
+	:root {
+		--text-2xs: 0.75rem;
+		--text-xs: 0.8125rem;
+		--text-sm: 0.9375rem;
+		--text-base: 1rem;
+	}
 }
 
 @layer base {
@@ -343,7 +394,38 @@
 	scrollbar-color: var(--input) transparent;
 }
 
+/* Live state: text that waits, with a highlight sweeping through it, in place of a spinner. */
+@utility shimmer {
+	color: var(--muted-foreground);
+	background-image: linear-gradient(
+		100deg,
+		transparent 35%,
+		var(--foreground) 50%,
+		transparent 65%
+	);
+	background-size: 250% 100%;
+	background-repeat: no-repeat;
+	background-clip: text;
+	-webkit-background-clip: text;
+	animation: shimmer 2s steps(24) infinite;
+	will-change: background-position;
+}
+
+@keyframes shimmer {
+	from {
+		background-position: 150% 0;
+	}
+	to {
+		background-position: -50% 0;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
+	.shimmer {
+		animation: none;
+		background-image: none;
+		will-change: auto;
+	}
 	*,
 	*::before,
 	*::after {
