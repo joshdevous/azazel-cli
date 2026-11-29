@@ -163,6 +163,15 @@ fn bind_of(serve: &ServeConfig, args: &ServeArgs, tls: bool) -> Result<IpAddr, S
         .trim()
         .to_ascii_lowercase()
         .starts_with("https://");
+    // The server sees the proxy's address on every connection unless it is told to believe the
+    // proxy: all clients would share one set of sign-in limits, and anyone guessing the password
+    // would lock the owner out.
+    if behind_https && !tls && serve.trusted_proxies.is_empty() {
+        return Err(
+            "`[serve] public_url` is https:// but the server has no certificate, so a reverse proxy must be in              front of it: set `[serve] trusted_proxies` to the proxy's address (such as 172.18.0.0/16), or              give the server a certificate with `tls_cert` and `tls_key`. Without it every client looks like              the proxy, and somebody guessing the password would lock the owner out"
+                .into(),
+        );
+    }
     if !bind.is_loopback() && !tls && !behind_https && !args.insecure_http {
         return Err(format!(
             "refusing to serve on {bind} over plain HTTP: passwords would travel in the clear. Do one of: set \

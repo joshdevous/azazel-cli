@@ -228,6 +228,37 @@ fn a_public_address_over_plain_http_is_refused_unless_asked_for() {
 }
 
 #[test]
+fn an_https_public_address_with_no_certificate_needs_the_proxy_named() {
+    let sandbox = Sandbox::new();
+    let mut command = sandbox.command(&["--set", "serve.public_url=https://azazel.example.com", "--port", "0"]);
+    command
+        .env("AZAZEL_ADMIN_USER", USER)
+        .env("AZAZEL_ADMIN_PASSWORD", PASSWORD)
+        .stderr(Stdio::piped())
+        .stdout(Stdio::null());
+    let mut child = command.spawn().unwrap();
+    // Every client would be the proxy, so a guesser could lock the owner out: it must not start.
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if status.is_none() {
+        let _ = child.kill();
+    }
+    let mut text = String::new();
+    let _ = child.stderr.take().unwrap().read_to_string(&mut text);
+    let _ = child.wait();
+    assert!(status.is_some_and(|status| !status.success()), "the server started: {text}");
+    assert!(text.contains("trusted_proxies"), "{text}");
+}
+
+#[test]
 fn both_a_password_and_a_password_file_are_refused() {
     let sandbox = Sandbox::new();
     let file = sandbox.dir.path().join("password");

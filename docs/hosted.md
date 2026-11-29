@@ -31,7 +31,7 @@ A password must not cross a network in clear text. `azazel serve` refuses to lis
 127.0.0.1 or ::1 unless one of these is true, and its message names them:
 
 - `[serve] tls_cert` and `tls_key` are set (PEM files): the server speaks HTTPS itself.
-- `[serve] public_url` starts with `https://`: a reverse proxy with HTTPS is in front of it.
+- `[serve] public_url` starts with `https://`: a reverse proxy with HTTPS is in front of it. With no certificate of its own the server then also needs `[serve] trusted_proxies` (below) and refuses to start without it: otherwise every client looks like the proxy, and somebody guessing the password would lock the owner out.
 - `--insecure-http` is given, for a network you trust.
 
 Whatever the way, a bind beyond the loopback also needs `[serve] public_url`: the server checks the `Host` and
