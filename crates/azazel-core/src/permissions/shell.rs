@@ -1403,8 +1403,10 @@ fn powershell_run(args: &[String]) -> Option<PsRun> {
         if "encodedcommand".starts_with(head) || head == "ec" {
             return Some(PsRun::Encoded(i + 1));
         }
-        let valued = matches!(head, "ep" | "wd" | "v" | "w" | "o" | "of" | "if")
-            || (head.len() > 1 && VALUED.iter().any(|full| full.starts_with(head)))
+        // `-in` is `-Interactive`; InputFormat needs `-inp`. `-ea` is `-EncodedArguments`.
+        let valued = matches!(head, "ep" | "wd" | "v" | "w" | "o" | "of" | "if" | "ea")
+            || (head.len() > 1 && "encodedarguments".starts_with(head) && head != "e")
+            || (head.len() > 1 && VALUED.iter().any(|full| full.starts_with(head)) && !"interactive".starts_with(head))
             || (head.len() > 1 && "version".starts_with(head));
         i += if valued && !inline { 2 } else { 1 };
     }
@@ -3947,6 +3949,8 @@ pkill azazel",
             &format!("pwsh -of Text -enc {kill}"),
             &format!("pwsh -if Text -o Text -enc {kill}"),
             &format!("pwsh -CustomPipeName p -ConfigurationFile c -enc {kill}"),
+            &format!("pwsh -ea x -enc {kill}"),
+            &format!("pwsh -in -enc {kill}"),
         ]);
         assert_allowed(&[
             "pwsh /home/me/build.ps1 -e prod",
