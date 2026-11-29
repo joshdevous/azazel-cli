@@ -974,14 +974,6 @@ test('a server that comes back as another version reloads the page', async ({ pa
 		await route.fulfill({ response: res, json: { ...body, version: '99.0.0' } });
 	});
 	await net.cut();
-	await expect(
-		page
-			.getByRole('status')
-			.filter({ hasText: /reconnect/i })
-			.first()
-	)
-		.toBeVisible({ timeout: 30_000 })
-		.catch(() => {});
 	net.restore();
 	// The page loads again: the marker of the old document is gone.
 	await expect
