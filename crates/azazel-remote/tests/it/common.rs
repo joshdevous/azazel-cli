@@ -165,6 +165,7 @@ pub fn options() -> Options {
         allow_bypass: false,
         full_access: false,
         view_browser: false,
+        view_files: false,
         gated: |_| false,
     }
 }

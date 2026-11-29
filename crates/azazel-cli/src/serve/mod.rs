@@ -260,6 +260,7 @@ async fn start(
         allow_bypass: true,
         full_access: true,
         view_browser: true,
+        view_files: true,
         gated: azazel_core::config::is_trust_gated,
     };
     let rules = Rules {

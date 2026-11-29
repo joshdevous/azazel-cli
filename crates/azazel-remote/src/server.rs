@@ -352,6 +352,7 @@ impl Server {
                 allow_bypass: options.allow_bypass,
                 full_access: options.full_access,
                 view_browser: options.view_browser,
+                view_files: options.view_files,
                 gated: options.gated,
             },
             port: addr.port(),

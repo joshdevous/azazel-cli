@@ -905,6 +905,77 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "list_tree"
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "One level of a folder of the session, for the Code tab: `path` is relative to the\nsession's folder (none is the folder itself). Entries `.gitignore` leaves out, secret\nfiles and `.git` are not listed; symlinks are listed and never followed. Refused for a\npath outside the folder. Answers with [`TreeList`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "read_file"
+            },
+            "path": {
+              "type": "string"
+            },
+            "offset": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "len": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ],
+          "description": "Reads a text file of the session's folder in ranges, for the Code tab: `offset` and `len`\nare in bytes (`len` defaults to and is at most 1 MiB). Refused for a path outside the\nfolder, for a secret file and for a file over 100 MB (`too_large`). Answers with\n[`FileRange`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "session_diff"
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "What the session's folder changed against `HEAD`: the files without `path`, or with it\none file's patch. Secret files are left out. Outside a git repository the list is empty\nand `git` is false. Answers with [`SessionChanges`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "get_usage"
             }
           },
@@ -4612,6 +4683,194 @@
         "message"
       ],
       "description": "The data of `forget_approvals`."
+    },
+    "TreeList": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The folder, relative to the session's folder; empty for the folder itself."
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TreeEntry"
+          },
+          "description": "Folders first, then by name, at most 1000."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "There were more entries than are listed."
+        }
+      },
+      "required": [
+        "path",
+        "entries",
+        "truncated"
+      ],
+      "description": "The data of `list_tree`."
+    },
+    "TreeEntry": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TreeKind"
+        },
+        "size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Bytes; absent for a folder."
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "description": "One entry of a [`TreeList`]."
+    },
+    "TreeKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "file",
+            "dir",
+            "other"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "symlink",
+          "description": "Reported, never followed."
+        }
+      ],
+      "description": "What an entry of a folder is."
+    },
+    "FileRange": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The whole file, in bytes."
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Where `text` starts and how many bytes it covers; the next range starts at `offset + len`.\nA range ends on a character boundary, so `len` can be a few bytes under what was asked."
+        },
+        "len": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string",
+          "description": "The range as text; invalid UTF-8 is replaced with U+FFFD and `invalid_utf8` is set. Empty\nfor a binary file."
+        },
+        "binary": {
+          "type": "boolean",
+          "description": "There is a NUL in the first 8 KB: the file is not text."
+        },
+        "invalid_utf8": {
+          "type": "boolean"
+        },
+        "lines": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Lines of the whole file, and the SHA-256 of it (lowercase hex); only with the range that\nstarts at 0."
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "offset",
+        "len",
+        "text",
+        "binary",
+        "invalid_utf8"
+      ],
+      "description": "The data of `read_file`."
+    },
+    "SessionChanges": {
+      "type": "object",
+      "properties": {
+        "git": {
+          "type": "boolean",
+          "description": "Whether the folder is in a git repository."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "description": "Empty when `path` was given."
+        },
+        "patch": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The unified diff of the file `path` names, when it changed."
+        }
+      },
+      "required": [
+        "git",
+        "files"
+      ],
+      "description": "The data of `session_diff`."
+    },
+    "ChangedFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative to the session's folder."
+        },
+        "status": {
+          "type": "string",
+          "description": "As `git status` says it: `M`, `A`, `D`, `R`, or `?` for a file git does not track."
+        },
+        "added": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "status",
+        "added",
+        "removed"
+      ],
+      "description": "One file of [`SessionChanges`]."
     }
   }
 }

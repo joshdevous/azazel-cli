@@ -245,6 +245,8 @@ pub struct Options {
     pub full_access: bool,
     /// `[remote] view_browser`: a view device may watch the agents' browser.
     pub view_browser: bool,
+    /// `[remote] view_files`: a view device may read the session's files (`list_tree`, `read_file`, `session_diff`).
+    pub view_files: bool,
     /// Whether a configuration key may be set by a project only once it is trusted (and so is
     /// not for a browser to change either).
     pub gated: fn(&str) -> bool,

@@ -552,6 +552,10 @@ pub(crate) trait Source: Send + Sync + 'static {
     fn about(&self) -> About;
     /// What a browser lists: models, roles, commands, files and usage windows.
     fn listing(&self, command: &Command) -> Option<Result<Value, String>>;
+    /// The application, for the commands that read the session's folder.
+    fn app(&self) -> Option<Arc<App>> {
+        None
+    }
 }
 
 pub(crate) struct About {
@@ -614,6 +618,10 @@ impl Source for LocalSource {
             .collect();
         rows.reverse();
         rows
+    }
+
+    fn app(&self) -> Option<Arc<App>> {
+        Some(self.app.clone())
     }
 
     fn listing(&self, command: &Command) -> Option<Result<Value, String>> {
@@ -783,6 +791,12 @@ impl TerminalSessions {
                 self.source.agent_messages(&agent, before.as_deref(), limit)
             }
             Command::GetTree => self.source.tree(),
+            Command::ListTree { .. } | Command::ReadFile { .. } | Command::SessionDiff { .. } => {
+                match self.source.app() {
+                    Some(app) => crate::rpc::files_command(&app, command).await,
+                    None => Err("not available from this session".to_string()),
+                }
+            }
             Command::ListModels { .. }
             | Command::ListProviders
             | Command::ListRoles
@@ -1288,6 +1302,7 @@ fn options(config: &Config) -> Options {
         allow_bypass: remote.allow_bypass,
         full_access: remote.full_access,
         view_browser: remote.view_browser,
+        view_files: remote.view_files,
         gated: azazel_core::config::is_trust_gated,
     }
 }

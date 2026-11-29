@@ -215,6 +215,20 @@ export type Request1 =
 			type: 'list_files';
 	  }
 	| {
+			type: 'list_tree';
+			path?: string | null;
+	  }
+	| {
+			type: 'read_file';
+			path: string;
+			offset?: number | null;
+			len?: number | null;
+	  }
+	| {
+			type: 'session_diff';
+			path?: string | null;
+	  }
+	| {
 			type: 'get_usage';
 	  }
 	| {
@@ -701,6 +715,10 @@ export type CommandResult =
 			outcome: 'prompt';
 			text: string;
 	  };
+/**
+ * What an entry of a folder is.
+ */
+export type TreeKind = ('file' | 'dir' | 'other') | 'symlink';
 
 /**
  * Protocol 1 of `azazel rpc`. Each line is one JSON object: a Request from the client, or a Frame from azazel.
@@ -768,6 +786,12 @@ export interface Rpc {
 	TrustState?: TrustState;
 	DirList?: DirList;
 	Forgotten?: Forgotten;
+	TreeList?: TreeList;
+	TreeEntry?: TreeEntry;
+	TreeKind?: TreeKind;
+	FileRange?: FileRange;
+	SessionChanges?: SessionChanges;
+	ChangedFile?: ChangedFile;
 }
 /**
  * An image sent with a prompt.
@@ -1897,4 +1921,96 @@ export interface Forgotten {
 	 */
 	count: number;
 	message: string;
+}
+/**
+ * The data of `list_tree`.
+ */
+export interface TreeList {
+	/**
+	 * The folder, relative to the session's folder; empty for the folder itself.
+	 */
+	path: string;
+	/**
+	 * Folders first, then by name, at most 1000.
+	 */
+	entries: TreeEntry[];
+	/**
+	 * There were more entries than are listed.
+	 */
+	truncated: boolean;
+}
+/**
+ * One entry of a [`TreeList`].
+ */
+export interface TreeEntry {
+	name: string;
+	kind: TreeKind;
+	/**
+	 * Bytes; absent for a folder.
+	 */
+	size?: number | null;
+}
+/**
+ * The data of `read_file`.
+ */
+export interface FileRange {
+	path: string;
+	/**
+	 * The whole file, in bytes.
+	 */
+	size: number;
+	/**
+	 * Where `text` starts and how many bytes it covers; the next range starts at `offset + len`.
+	 * A range ends on a character boundary, so `len` can be a few bytes under what was asked.
+	 */
+	offset: number;
+	len: number;
+	/**
+	 * The range as text; invalid UTF-8 is replaced with U+FFFD and `invalid_utf8` is set. Empty
+	 * for a binary file.
+	 */
+	text: string;
+	/**
+	 * There is a NUL in the first 8 KB: the file is not text.
+	 */
+	binary: boolean;
+	invalid_utf8: boolean;
+	/**
+	 * Lines of the whole file, and the SHA-256 of it (lowercase hex); only with the range that
+	 * starts at 0.
+	 */
+	lines?: number | null;
+	sha256?: string | null;
+}
+/**
+ * The data of `session_diff`.
+ */
+export interface SessionChanges {
+	/**
+	 * Whether the folder is in a git repository.
+	 */
+	git: boolean;
+	/**
+	 * Empty when `path` was given.
+	 */
+	files: ChangedFile[];
+	/**
+	 * The unified diff of the file `path` names, when it changed.
+	 */
+	patch?: string | null;
+}
+/**
+ * One file of [`SessionChanges`].
+ */
+export interface ChangedFile {
+	/**
+	 * Relative to the session's folder.
+	 */
+	path: string;
+	/**
+	 * As `git status` says it: `M`, `A`, `D`, `R`, or `?` for a file git does not track.
+	 */
+	status: string;
+	added: number;
+	removed: number;
 }

@@ -433,6 +433,9 @@ config_table!(RemoteConfig {
     /// Let a view link watch the agents' browser live too. The picture is not redacted, so
     /// by default only a control link may.
     view_browser: bool = false,
+    /// Let a view link read the files of the session's folder in the Code tab. Secret files are
+    /// never shown, but the rest is source code, so by default only a control link may.
+    view_files: bool = false,
     /// Folders a browser may start sessions in, beside the projects sessions have worked in;
     /// the folders inside them too. `~` is the home directory.
     folders: Vec<String> = Vec::new(),

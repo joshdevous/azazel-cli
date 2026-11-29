@@ -74,6 +74,10 @@ const CONTROL: &[&str] = &[
     "browser_input",
     "browser_sign_in",
     "browser_open",
+    // The files of the session's folder; a view link reads them only with `Grants::view_files`.
+    "list_tree",
+    "read_file",
+    "session_diff",
 ];
 
 /// The commands a control device may send only with what they carry checked, or not at all
@@ -103,6 +107,8 @@ pub struct Grants {
     pub full_access: bool,
     /// `remote.view_browser`: a view device may watch the agents' browser (`browser_watch`).
     pub view_browser: bool,
+    /// `remote.view_files`: a view device may read the session's files.
+    pub view_files: bool,
     /// Whether a configuration key is one a project may set only once it is trusted. The server
     /// does not know the configuration, so whoever starts it says.
     pub gated: fn(&str) -> bool,
@@ -128,6 +134,7 @@ impl Default for Grants {
             allow_bypass: false,
             full_access: false,
             view_browser: false,
+            view_files: false,
             gated: nothing_is_gated,
         }
     }
@@ -305,6 +312,9 @@ pub fn check(access: Access, command: &Value, grants: Grants) -> Result<(), Stri
                 ),
                 false => Ok(()),
             };
+        }
+        if grants.view_files && matches!(kind, "list_tree" | "read_file" | "session_diff") {
+            return Ok(());
         }
         return match VIEW.contains(&kind) {
             true => Ok(()),
