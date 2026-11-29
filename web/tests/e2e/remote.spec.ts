@@ -941,7 +941,8 @@ test('a file of the page that is gone reloads once, then shows the fallback with
 	await page.goto(auto.pair);
 	await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
 	// The server was "upgraded" under this tab: the route's files no longer exist.
-	await page.route(/\/_app\/immutable\/nodes\/.*\.js$/, (route) => {
+	// Nodes 0 and 1 are the layout and the error page, which the fresh build of a real upgrade serves.
+	await page.route(/\/_app\/immutable\/nodes\/(?![01]\.).*\.js$/, (route) => {
 		nodes++;
 		return route.fulfill({ status: 404, body: 'gone' });
 	});
