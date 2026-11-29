@@ -84,10 +84,17 @@ pub(crate) async fn files_command(app: &Arc<App>, command: Command) -> Result<Va
                     .map_err(|e| e.to_string())??,
             )
         }
-        Command::ReadFile { path, offset, len } => data(
-            tokio::task::spawn_blocking(move || files::read_file(&root, &path, offset, len, &secret))
-                .await
-                .map_err(|e| e.to_string())??,
+        Command::ReadFile {
+            path,
+            offset,
+            len,
+            summary,
+        } => data(
+            tokio::task::spawn_blocking(move || {
+                files::read_file(&root, &path, offset, len, summary.unwrap_or(false), &secret)
+            })
+            .await
+            .map_err(|e| e.to_string())??,
         ),
         Command::SessionDiff { path } => data(files::session_diff(&root, path.as_deref(), &secret).await?),
         _ => Err("not a file command".to_string()),

@@ -343,6 +343,9 @@ pub enum Command {
         offset: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         len: Option<u64>,
+        /// Asks for `lines` and `sha256` (the whole file is read for them); left out otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<bool>,
     },
     /// What the session's folder changed against `HEAD`: the files without `path`, or with it
     /// one file's patch. Secret files are left out. Outside a git repository the list is empty

@@ -223,6 +223,10 @@ export type Request1 =
 			path: string;
 			offset?: number | null;
 			len?: number | null;
+			/**
+			 * Asks for `lines` and `sha256` (the whole file is read for them); left out otherwise.
+			 */
+			summary?: boolean | null;
 	  }
 	| {
 			type: 'session_diff';

@@ -121,6 +121,7 @@ pub(crate) fn read_file(
     relative: &str,
     offset: Option<u64>,
     len: Option<u64>,
+    summary: bool,
     is_secret: IsSecret<'_>,
 ) -> Result<FileRange, String> {
     let real = resolve(root, relative, is_secret)?;
@@ -180,7 +181,7 @@ pub(crate) fn read_file(
     let text = String::from_utf8_lossy(&bytes);
     range.invalid_utf8 = matches!(text, std::borrow::Cow::Owned(_));
     range.text = text.into_owned();
-    if range.offset == 0 {
+    if summary && range.offset == 0 {
         // shortcut: the file is read again, in 64 KB pieces, for its lines and hash; upgrade when a
         // 100 MB file opened over a slow disk is seen to stall the first range
         file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
@@ -311,7 +312,10 @@ mod tests {
             r"src\..\..\outside.txt",
             "src/a.txt:stream",
         ] {
-            assert!(read_file(&root, bad, None, None, &secret).is_err(), "{bad}");
+            assert!(
+                read_file(&root, bad, None, None, false, &secret).is_err(),
+                "{bad}"
+            );
             assert!(list_tree(&root, bad, &secret).is_err(), "{bad}");
         }
     }
@@ -337,7 +341,7 @@ mod tests {
                 .success()
         );
         assert!(list_tree(&root, "link", &secret).is_err());
-        assert!(read_file(&root, "link/x.txt", None, None, &secret).is_err());
+        assert!(read_file(&root, "link/x.txt", None, None, false, &secret).is_err());
         let listed = list_tree(&root, "", &secret).unwrap();
         assert!(listed.entries.iter().any(|e| e.name == "link"));
     }
@@ -346,8 +350,8 @@ mod tests {
     #[test]
     fn the_case_of_a_name_does_not_get_past_the_check() {
         let (_tmp, root) = folder();
-        assert!(read_file(&root, "SRC/A.TXT", None, None, &secret).is_ok());
-        assert!(read_file(&root, ".ENV", None, None, &secret).is_err());
+        assert!(read_file(&root, "SRC/A.TXT", None, None, false, &secret).is_ok());
+        assert!(read_file(&root, ".ENV", None, None, false, &secret).is_err());
     }
 
     #[test]
@@ -355,20 +359,20 @@ mod tests {
         let (_tmp, root) = folder();
         let listed = list_tree(&root, "", &secret).unwrap();
         assert!(listed.entries.iter().all(|e| e.name != ".env"));
-        assert!(read_file(&root, ".env", None, None, &secret).is_err());
+        assert!(read_file(&root, ".env", None, None, false, &secret).is_err());
     }
 
     #[test]
     fn a_file_is_read_in_ranges_that_end_on_characters() {
         let (_tmp, root) = folder();
         std::fs::write(root.join("u.txt"), "é".repeat(10)).unwrap();
-        let first = read_file(&root, "u.txt", Some(0), Some(5), &secret).unwrap();
+        let first = read_file(&root, "u.txt", Some(0), Some(5), true, &secret).unwrap();
         assert_eq!(first.len, 4);
         assert_eq!(first.lines, Some(1));
         assert_eq!(first.sha256.as_deref().map(str::len), Some(64));
-        let second = read_file(&root, "u.txt", Some(first.len), Some(5), &secret).unwrap();
+        let second = read_file(&root, "u.txt", Some(first.len), Some(5), true, &secret).unwrap();
         assert_eq!((second.offset, second.text.as_str()), (4, "éé"));
-        let mid = read_file(&root, "u.txt", Some(1), Some(4), &secret).unwrap();
+        let mid = read_file(&root, "u.txt", Some(1), Some(4), true, &secret).unwrap();
         assert_eq!((mid.offset, mid.text.as_str()), (2, "é"));
         assert!(!first.invalid_utf8 && !first.binary);
     }
@@ -378,9 +382,9 @@ mod tests {
         let (_tmp, root) = folder();
         std::fs::write(root.join("b.bin"), [1u8, 0, 2]).unwrap();
         std::fs::write(root.join("bad.txt"), [b'a', 0xFF, b'b']).unwrap();
-        let bin = read_file(&root, "b.bin", None, None, &secret).unwrap();
+        let bin = read_file(&root, "b.bin", None, None, false, &secret).unwrap();
         assert!(bin.binary && bin.text.is_empty());
-        let bad = read_file(&root, "bad.txt", None, None, &secret).unwrap();
+        let bad = read_file(&root, "bad.txt", None, None, false, &secret).unwrap();
         assert!(bad.invalid_utf8 && bad.text.contains('\u{FFFD}'));
     }
 
@@ -388,18 +392,18 @@ mod tests {
     fn a_range_is_bounded_and_a_file_past_the_cap_is_refused() {
         let (_tmp, root) = folder();
         std::fs::write(root.join("big.txt"), vec![b'x'; 3 * 1024 * 1024]).unwrap();
-        let range = read_file(&root, "big.txt", Some(0), Some(u64::MAX), &secret).unwrap();
+        let range = read_file(&root, "big.txt", Some(0), Some(u64::MAX), true, &secret).unwrap();
         assert_eq!(range.len, MAX_RANGE_BYTES);
         let huge = std::fs::File::create(root.join("huge.log")).unwrap();
         huge.set_len(MAX_FILE_BYTES + 1).unwrap();
-        let refused = read_file(&root, "huge.log", None, None, &secret).unwrap_err();
+        let refused = read_file(&root, "huge.log", None, None, false, &secret).unwrap_err();
         assert!(refused.starts_with("too_large"), "{refused}");
     }
 
     #[test]
     fn a_folder_is_no_file_and_a_file_is_no_folder() {
         let (_tmp, root) = folder();
-        assert!(read_file(&root, "src", None, None, &secret).is_err());
+        assert!(read_file(&root, "src", None, None, false, &secret).is_err());
         assert!(list_tree(&root, "src/a.txt", &secret).is_err());
         let listed = list_tree(&root, "src", &secret).unwrap();
         assert_eq!(listed.path, "src");
@@ -463,7 +467,7 @@ mod tests {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let root2 = root.clone();
-        std::thread::spawn(move || tx.send(read_file(&root2, "pipe", None, None, &secret)));
+        std::thread::spawn(move || tx.send(read_file(&root2, "pipe", None, None, false, &secret)));
         let got = rx
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("read_file blocked on a FIFO");
@@ -476,7 +480,10 @@ mod tests {
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::write(root.join(".git/config"), "[core]").unwrap();
         for bad in [".git", ".git/config", "src/../.git/config", ".GIT/config"] {
-            assert!(read_file(&root, bad, None, None, &secret).is_err(), "{bad}");
+            assert!(
+                read_file(&root, bad, None, None, false, &secret).is_err(),
+                "{bad}"
+            );
             assert!(list_tree(&root, bad, &secret).is_err(), "{bad}");
         }
     }

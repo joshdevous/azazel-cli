@@ -459,7 +459,7 @@ export class Session {
 		return this.client.send<TreeList>({ type: 'list_tree', path: path || null });
 	}
 	readFile(path: string, offset: number, len?: number) {
-		return this.client.send<FileRange>({ type: 'read_file', path, offset, len: len ?? null });
+		return this.client.send<FileRange>({ type: 'read_file', path, offset, len: len ?? null, summary: offset === 0 ? true : null });
 	}
 	sessionDiff(path?: string) {
 		return this.client.send<SessionChanges>({ type: 'session_diff', path: path ?? null });

@@ -944,6 +944,13 @@
               ],
               "format": "uint64",
               "minimum": 0
+            },
+            "summary": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Asks for `lines` and `sha256` (the whole file is read for them); left out otherwise."
             }
           },
           "required": [
