@@ -222,7 +222,7 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
         }
         // An empty list is "inherit"; a list is the whole environment, which is needed only to
         // leave something out.
-        let env: Vec<(String, String)> = clean_env(std::env::vars_os())
+        let mut env: Vec<(String, String)> = clean_env(std::env::vars_os())
             .unwrap_or_default()
             .into_iter()
             .map(|(name, value)| {
@@ -232,6 +232,9 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
                 )
             })
             .collect();
+        // Windows wants the block sorted by name, ignoring case; a program started with an unsorted
+        // one may not find `SystemRoot` and fail to start.
+        env.sort_by_key(|(name, _)| name.to_uppercase());
         let env: Vec<(&str, &str)> = env.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
         let create = |flags: CREATE| {
             let mut startup = winsafe::STARTUPINFO::default();

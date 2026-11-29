@@ -395,3 +395,66 @@ fn sessions_lists_and_revokes_them_from_outside() {
     let after = sandbox.run(&["sessions"], "");
     assert!(String::from_utf8_lossy(&after.stdout).contains("nobody is signed in"));
 }
+
+/// A folder of the workspaces that is not trusted is refused with `needs_trust` until the request
+/// says `trust: true`; the session then runs, and what its shell sees of the server's environment
+/// has no account variable in it.
+#[test]
+fn an_untrusted_workspace_needs_trust_and_its_session_does_not_inherit_the_admin_variables() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.dir.path().join("workspaces/app");
+    std::fs::create_dir_all(project.join(".azazel")).unwrap();
+    let script = serde_json::json!({ "lead": [
+        { "reply": { "tool_calls": [{ "id": "c1", "name": "shell", "input": { "command": "env > seen-env.txt" } }] } },
+        { "reply": { "text": "done" } },
+    ] });
+    let script_file = sandbox.dir.path().join("script.json");
+    std::fs::write(&script_file, script.to_string()).unwrap();
+    // The password file variable cannot be set beside the password; the unit test of `clean_env`
+    // covers it.
+    let mut command = sandbox.command(&[]);
+    command
+        .env("AZAZEL_ADMIN_USER", USER)
+        .env("AZAZEL_ADMIN_PASSWORD", PASSWORD)
+        .env("AZAZEL_MOCK_SCRIPT", &script_file);
+    let server = Server::start(command);
+    let token = server.login(USER, PASSWORD).1.unwrap();
+    let origin = format!("http://127.0.0.1:{}", server.port);
+    let bearer = format!("Bearer {token}");
+    let headers = [
+        ("X-Azazel", "1"),
+        ("Origin", origin.as_str()),
+        ("Authorization", bearer.as_str()),
+    ];
+    let mut wanted = serde_json::json!({ "cwd": project, "prompt": "show the environment", "mode": "auto" });
+    let (status, body) = server.request("POST", "/api/sessions", &headers, &wanted.to_string());
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["needs_trust"],
+        true
+    );
+    wanted["trust"] = true.into();
+    let (status, body) = server.request("POST", "/api/sessions", &headers, &wanted.to_string());
+    assert_eq!(status, 200, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let dump = project.join("seen-env.txt");
+    eventually("the session's shell writing its environment", || {
+        std::fs::metadata(&dump).is_ok_and(|meta| meta.len() > 0)
+    });
+    let seen = std::fs::read_to_string(&dump).unwrap();
+    assert!(
+        seen.contains("AZAZEL_HOME="),
+        "the dump is not an environment: {seen}"
+    );
+    for name in ["AZAZEL_ADMIN_USER", "AZAZEL_ADMIN_PASSWORD"] {
+        assert!(!seen.contains(name), "{name} reached the session:\n{seen}");
+    }
+    assert!(!seen.contains(PASSWORD));
+    let _ = Command::new(assert_cmd::cargo::cargo_bin("azazel"))
+        .env("AZAZEL_HOME", sandbox.dir.path().join("home"))
+        .args(["stop", &id])
+        .output();
+}
