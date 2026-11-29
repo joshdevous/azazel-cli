@@ -2901,6 +2901,17 @@ test.describe('reduced motion', () => {
 	});
 });
 
+/**
+ * Loads the two earlier pages of a long session (the page opens on questions 36 to 40). Each click
+ * waits for a message of the page it brought, so that the second one finds its button again.
+ */
+async function loadEarlierTwice(page: Page) {
+	for (const question of ['Question number 31', 'Question number 26']) {
+		await page.getByRole('button', { name: 'Load earlier messages' }).click();
+		await expect(page.getByText(question, { exact: true })).toBeAttached();
+	}
+}
+
 // A long session: settled turns off screen are skipped by the renderer, the last ones are not.
 // A skipped subtree has no boxes, so what is measured is scrolled into view first.
 test.describe('a long transcript', () => {
@@ -2918,11 +2929,7 @@ test.describe('a long transcript', () => {
 			);
 			await resumeEarlier(page, stack);
 			await expect(page.getByRole('paragraph').filter({ hasText: last })).toBeVisible();
-			const earlier = page.getByRole('button', { name: 'Load earlier messages' });
-			await earlier.click();
-			await expect(page.locator('[data-turn]').first()).toBeAttached();
-			const more = page.getByRole('button', { name: 'Load earlier messages' });
-			if (await more.isVisible()) await more.click();
+			await loadEarlierTwice(page);
 			await expect(page.locator('[data-transcript]')).toHaveAttribute('data-cv', 'true', {
 				timeout: 5_000
 			});
@@ -2953,6 +2960,110 @@ test.describe('a long transcript', () => {
 		}
 	});
 });
+
+/**
+ * Runs in the page: what a turn paints beyond its own box. A turn that the renderer may skip has
+ * paint containment, which clips to its padding box; so the box of every element in it, and the
+ * ring or shadow it draws, must lie inside the turn. Returns one line per element that does not.
+ */
+function paintedOutside(turnSelector: string): { out: string[]; rings: number } {
+	const turn = document.querySelector<HTMLElement>(turnSelector);
+	if (!turn) return { out: ['no turn'], rings: 0 };
+	const box = turn.getBoundingClientRect();
+	const out: string[] = [];
+	let rings = 0;
+	const reach = (el: Element) => {
+		const r = el.getBoundingClientRect();
+		let [l, t, rt, b] = [r.left, r.top, r.right, r.bottom];
+		const shadows = getComputedStyle(el).boxShadow;
+		if (shadows !== 'none')
+			// Shadows are separated by commas outside of the parentheses of their colours.
+			for (const one of shadows.split(/,(?![^(]*\))/)) {
+				if (one.includes('inset')) continue;
+				const [ox, oy, blur = 0, spread = 0] = (one.match(/-?[\d.]+px/g) ?? []).map(parseFloat);
+				l = Math.min(l, r.left + ox - blur - spread);
+				rt = Math.max(rt, r.right + ox + blur + spread);
+				t = Math.min(t, r.top + oy - blur - spread);
+				b = Math.max(b, r.bottom + oy + blur + spread);
+				if (spread > 0) rings++;
+			}
+		return { l, t, rt, b };
+	};
+	for (const el of Array.from(turn.querySelectorAll('*'))) {
+		const r = el.getBoundingClientRect();
+		if (r.width < 1 || r.height < 1 || !el.checkVisibility({ checkVisibilityCSS: true })) continue;
+		// What an ancestor inside the turn clips is not painted anyway.
+		let hidden = false;
+		for (let p = el.parentElement; p && p !== turn; p = p.parentElement)
+			if (getComputedStyle(p).overflow !== 'visible') hidden = true;
+		if (hidden) continue;
+		const m = reach(el);
+		const by = Math.max(box.left - m.l, m.rt - box.right, box.top - m.t, m.b - box.bottom);
+		if (by > 0.5) {
+			const said = (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 24);
+			out.push(
+				`${el.tagName.toLowerCase()} "${said}" is painted ${Math.round(by * 10) / 10}px outside its turn`
+			);
+		}
+	}
+	return { out, rings };
+}
+
+for (const theme of THEMES)
+	for (const [width, height] of [
+		[390, 844],
+		[1440, 900]
+	]) {
+		test.describe(`a settled turn at ${width}, ${theme}`, () => {
+			test.use({ viewport: { width, height }, hasTouch: width === 390 });
+			test('paints nothing outside its box, where the renderer clips it', async ({ page }) => {
+				const stack = new Stack();
+				try {
+					await stack.start('auto', false, ['--set', `remote.folders=['${stack.project}']`]);
+					stack.writeLongSession(40);
+					writeFileSync(
+						join(stack.dir, 'script.json'),
+						JSON.stringify({ lead: [{ reply: { text: 'unused' } }] })
+					);
+					await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+					await resumeEarlier(page, stack);
+					await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
+					await expect(
+						page.getByRole('paragraph').filter({ hasText: 'Answer number 40.' })
+					).toBeVisible();
+					await loadEarlierTwice(page);
+					await expect(page.locator('[data-transcript]')).toHaveAttribute('data-cv', 'true');
+					const turn = page.locator('[data-turn][data-settled=true]').nth(2);
+					await turn.scrollIntoViewIfNeeded();
+					await expect(turn.locator('[data-steps]')).toBeVisible();
+					await turn.evaluate((el) => el.setAttribute('data-audit', ''));
+					expect(await turn.evaluate((el) => getComputedStyle(el).contentVisibility)).toBe('auto');
+					await settle(page);
+
+					const found = await page.evaluate(audit, '[data-audit]');
+					expect(found.findings.join('\n'), 'the measured audit of the turn').toBe('');
+					const resting = await page.evaluate(paintedOutside, '[data-audit]');
+					expect(resting.out.join('\n'), 'at rest').toBe('');
+
+					// A focus ring is drawn outside the box of what has the focus: every control of the turn.
+					await page.keyboard.press('Shift');
+					const controls = turn.locator('button');
+					const n = await controls.count();
+					expect(n).toBeGreaterThan(2);
+					let rings = 0;
+					for (let i = 0; i < n; i++) {
+						await controls.nth(i).focus();
+						const focused = await page.evaluate(paintedOutside, '[data-audit]');
+						expect(focused.out.join('\n'), `button ${i} focused`).toBe('');
+						rings += focused.rings;
+					}
+					expect(rings, 'focus rings were measured').toBeGreaterThan(0);
+				} finally {
+					await stack.stop();
+				}
+			});
+		});
+	}
 
 // The soft keyboard: the visual viewport shrinks to 500 px and the composer stays above its edge.
 test.describe('the keyboard on a phone', () => {

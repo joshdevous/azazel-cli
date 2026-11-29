@@ -368,6 +368,9 @@ export class Stack {
 /** Resumes the session that `stack.endSession()` left, from the sidebar, and waits for its transcript. */
 export async function resumeEarlier(page: Page, stack: Stack) {
 	await page.goto(stack.pair);
+	// On a phone the sidebar is a sheet that has to be opened first.
+	if ((page.viewportSize()?.width ?? 1440) < 768)
+		await page.getByRole('button', { name: 'Open the sidebar' }).click();
 	await page.getByRole('button', { name: 'Resume a session' }).first().click();
 	const sheet = page.getByRole('dialog', { name: 'Resume a session' });
 	const seen = stack.heardSoFar();

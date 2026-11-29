@@ -398,9 +398,14 @@
 
 /* Settled turns off screen are skipped by the renderer. Transcript.svelte sets `data-cv` two frames
    after its first draw, and only where scroll anchoring keeps a reader's place; each turn gives its
-   own `contain-intrinsic-size`, and `auto` keeps the height it measured once it was drawn. */
+   own `contain-intrinsic-size`, and `auto` keeps the height it measured once it was drawn.
+   `auto` paints with containment, which clips at the padding box; what a turn draws past its box
+   (the wash and ring of a row pulled out by -mx-2, the ring of a bubble) needs room inside it, so
+   the turn is padded by 0.75rem (8px of -mx-2 and a 3px ring) and pulled back by the same margin: its place does not move. */
 [data-cv] > div > [data-turn][data-settled='true'] {
 	content-visibility: auto;
+	padding: 0.75rem;
+	margin: -0.75rem;
 }
 
 /* Live state: text that waits, with a highlight sweeping through it, in place of a spinner. */
