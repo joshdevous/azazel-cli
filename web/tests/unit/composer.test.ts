@@ -11,6 +11,7 @@ function fake(queue: { kind: string; text: string }[], busy = true) {
 	for (const q of queue) model = addQueued(model, q.kind as 'follow_up', q.text);
 	const prompt = vi.fn(async () => {});
 	const session = {
+		id: 's1',
 		model: { ...model, runs: { lead: { busy } } },
 		busy,
 		commands: [{ name: 'cost', description: 'What it cost' }],
@@ -24,6 +25,7 @@ function fake(queue: { kind: string; text: string }[], busy = true) {
 
 afterEach(() => {
 	cleanup();
+	sessionStorage.clear();
 	toasts.items = [];
 });
 
@@ -73,5 +75,29 @@ describe('a lone /word that is no command', () => {
 		await fireEvent.input(box, { target: { value: 'look at /trust' } });
 		await fireEvent.submit(box.closest('form') as HTMLFormElement);
 		await vi.waitFor(() => expect(prompt).toHaveBeenCalledWith('look at /trust', []));
+	});
+});
+
+describe('an unsent draft', () => {
+	it('comes back when the page is loaded again, and is gone once it is sent', async () => {
+		const { session, prompt } = fake([], false);
+		const first = render(Composer, { session, canControl: true });
+		const box = screen.getByRole('combobox', { name: 'Message' }) as HTMLTextAreaElement;
+		await fireEvent.input(box, { target: { value: 'half a thought' } });
+		first.unmount();
+		render(Composer, { session, canControl: true });
+		const again = screen.getByRole('combobox', { name: 'Message' }) as HTMLTextAreaElement;
+		expect(again.value).toBe('half a thought');
+		await fireEvent.submit(again.closest('form') as HTMLFormElement);
+		await vi.waitFor(() => expect(prompt).toHaveBeenCalled());
+		await vi.waitFor(() => expect(sessionStorage.getItem('azazel-draft:s1')).toBeNull());
+	});
+
+	it('belongs to its session', () => {
+		sessionStorage.setItem('azazel-draft:other', 'not here');
+		render(Composer, { session: fake([], false).session, canControl: true });
+		expect((screen.getByRole('combobox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe(
+			''
+		);
 	});
 });

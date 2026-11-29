@@ -3,6 +3,7 @@
 	// model, thinking and mode, then Stop and Send. `/` at the start opens the command menu, `@` a list of agents and files.
 	// While the agent works a message either steers it or waits in the queue, and Stop is held.
 	import { overflowFade } from '$lib/overflow-fade';
+	import { loadDraft, saveDraft } from '$lib/draft';
 	import type { Session } from '$lib/session/session.svelte';
 	import type { Image } from '$lib/protocol';
 	import { MODES, THINKING_LEVELS } from '$lib/protocol';
@@ -46,7 +47,10 @@
 	const HOLD_MS = 600;
 	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
 
-	let text = $state('');
+	// svelte-ignore state_referenced_locally
+	let text = $state(loadDraft(session.id));
+	// Unsent text survives a reload of the page; sending, or emptying the box, clears it.
+	$effect(() => saveDraft(session.id, text));
 	let followUp = $state(false);
 	let images = $state<(Image & { preview: string })[]>([]);
 	let sending = $state(false);
