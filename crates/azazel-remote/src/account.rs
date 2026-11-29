@@ -708,7 +708,12 @@ impl Accounts {
             && let Some(oldest) = state
                 .per_address
                 .iter()
-                .min_by_key(|(_, address)| (address.locked_until.is_some_and(|until| until > now), address.last_failure))
+                .min_by_key(|(_, address)| {
+                    (
+                        address.locked_until.is_some_and(|until| until > now),
+                        address.last_failure,
+                    )
+                })
                 .map(|(key, _)| *key)
         {
             state.per_address.remove(&oldest);
@@ -788,7 +793,8 @@ impl Accounts {
                 state.wrong_codes += 1;
                 if state.wrong_codes >= CODE_FREE {
                     let doublings = (state.wrong_codes - CODE_FREE).min(7);
-                    state.codes_refused_until = Some(now + (CODE_DELAY * 2u32.pow(doublings)).min(CODE_DELAY_MAX));
+                    state.codes_refused_until =
+                        Some(now + (CODE_DELAY * 2u32.pow(doublings)).min(CODE_DELAY_MAX));
                 }
                 drop(file);
                 drop(state);
@@ -968,7 +974,10 @@ impl Accounts {
         let record = stored.record.clone();
         self.blocking(move |accounts| accounts.store_password(hash, Some(stored)))
             .await?;
-        Ok(SignIn { token, session: record })
+        Ok(SignIn {
+            token,
+            session: record,
+        })
     }
 
     /// A token for a session that starts now, and the session as the store keeps it.
@@ -977,7 +986,11 @@ impl Accounts {
         let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
         let hash = hash_token(&token);
         let record = SessionRecord {
-            id: hash.chars().filter(char::is_ascii_alphanumeric).take(16).collect(),
+            id: hash
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .take(16)
+                .collect(),
             created: now,
             last_used: now,
             expires: now + self.ttl,
@@ -1217,7 +1230,10 @@ mod tests {
             let _ = accounts.admit(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n)));
         }
         assert!(accounts.lock().per_address.contains_key(&guesser));
-        assert!(matches!(accounts.admit(guesser), Err(SignInError::Limited { .. })));
+        assert!(matches!(
+            accounts.admit(guesser),
+            Err(SignInError::Limited { .. })
+        ));
     }
 
     #[test]

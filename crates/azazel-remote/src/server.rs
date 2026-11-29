@@ -114,10 +114,10 @@ impl Shared {
                     .ok()
                     .flatten();
                 session.map(|session| Device {
-                id: session.id,
-                access: Access::Control,
-                paired: session.created,
-                expires: session.expires,
+                    id: session.id,
+                    access: Access::Control,
+                    paired: session.created,
+                    expires: session.expires,
                     cancel: session.cancel,
                 })
             }
@@ -172,9 +172,9 @@ impl Shared {
     pub fn secure(&self, host: &str, forwarded_https: bool) -> bool {
         self.tls
             || forwarded_https
-            || self.public().is_some_and(|public| {
-                public.https && (self.accounts.is_some() || public.host == host)
-            })
+            || self
+                .public()
+                .is_some_and(|public| public.https && (self.accounts.is_some() || public.host == host))
     }
 
     /// Whether browsers reach this server over https: it speaks TLS itself, or its public address

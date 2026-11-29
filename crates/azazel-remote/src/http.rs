@@ -754,10 +754,9 @@ async fn change_password(
     let Some(accounts) = shared.accounts.clone() else {
         return error(404, "no such route");
     };
-    let me = match signed_in(shared, &req, true).await {
-        Ok((_, me)) => me,
-        Err(res) => return *res,
-    };
+    if let Err(res) = signed_in(shared, &req, true).await {
+        return *res;
+    }
     let agent = header(&req, "user-agent").unwrap_or_default().to_string();
     let secure = shared.secure(
         &header(&req, HOST).unwrap_or_default().to_ascii_lowercase(),

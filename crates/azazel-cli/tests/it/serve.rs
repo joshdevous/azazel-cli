@@ -230,7 +230,12 @@ fn a_public_address_over_plain_http_is_refused_unless_asked_for() {
 #[test]
 fn an_https_public_address_with_no_certificate_needs_the_proxy_named() {
     let sandbox = Sandbox::new();
-    let mut command = sandbox.command(&["--set", "serve.public_url=https://azazel.example.com", "--port", "0"]);
+    let mut command = sandbox.command(&[
+        "--set",
+        "serve.public_url=https://azazel.example.com",
+        "--port",
+        "0",
+    ]);
     command
         .env("AZAZEL_ADMIN_USER", USER)
         .env("AZAZEL_ADMIN_PASSWORD", PASSWORD)
@@ -254,7 +259,10 @@ fn an_https_public_address_with_no_certificate_needs_the_proxy_named() {
     let mut text = String::new();
     let _ = child.stderr.take().unwrap().read_to_string(&mut text);
     let _ = child.wait();
-    assert!(status.is_some_and(|status| !status.success()), "the server started: {text}");
+    assert!(
+        status.is_some_and(|status| !status.success()),
+        "the server started: {text}"
+    );
     assert!(text.contains("trusted_proxies"), "{text}");
 }
 
