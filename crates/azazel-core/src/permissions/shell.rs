@@ -1003,6 +1003,18 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                     b.group(SubKind::Paren, inner);
                 }
             }
+            // `-I{}`, `{}` and `x{a,b}` are words (an `xargs` placeholder, a brace expansion), not blocks.
+            '{' if b.in_word || next == Some('}') => {
+                b.push(c);
+                while *at < chars.len() && !chars[*at].is_whitespace() {
+                    let d = chars[*at];
+                    *at += 1;
+                    b.word.push(d);
+                    if d == '}' {
+                        break;
+                    }
+                }
+            }
             '{' if depth < MAX_GROUPS => {
                 let inner = parse_group(chars, at, Some('}'), depth + 1);
                 b.group(SubKind::Brace, inner);
@@ -1868,6 +1880,16 @@ mod tests {
             "kill -9 `pgrep -f azazel`",
         ]);
         assert_allowed(&["Stop-Process `\n -Name node", "Stop-Process -Name no`de"]);
+    }
+
+    #[test]
+    fn braces_that_are_part_of_a_word_do_not_hide_the_command() {
+        assert_refused(&[
+            "pgrep azazel | xargs -I{} kill -9 {}",
+            "pgrep azazel | xargs -I {} kill {}",
+            "tasklist | grep -i azazel | awk '{print $2}' | xargs -I{} taskkill //F //PID {}",
+        ]);
+        assert_allowed(&["pgrep node | xargs -I{} kill -9 {}", "echo {} | wc -l"]);
     }
 
     fn risk(command: &str) -> Option<&'static str> {
