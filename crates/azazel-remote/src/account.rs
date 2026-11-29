@@ -594,13 +594,14 @@ impl Accounts {
         agent: &str,
     ) -> Result<SignIn, SignInError> {
         let failed = |e: io::Error| SignInError::Failed(e.to_string());
+        // Counted before anything is read, so that a limited address costs the store nothing.
+        self.admit(from)?;
         let account = self
             .blocking(|accounts| accounts.load_account())
             .await
             .map_err(failed)?
             .ok_or(SignInError::NoAccount)?;
         let now = self.clock.now();
-        self.admit(from)?;
         let password_ok = self.verify(password, &account.hash).await;
         if !(password_ok && account.user == user.trim()) {
             return Err(self.failing(from, agent, "wrong user name or password").await);
@@ -698,11 +699,13 @@ impl Accounts {
             return;
         }
         state.per_address.retain(|_, address| address.matters(now));
+        // An address that is locked out is what the table is for: the ones that only made
+        // attempts go first, so that a flood of addresses cannot wash a lockout away.
         if state.per_address.len() >= MAX_ADDRESSES
             && let Some(oldest) = state
                 .per_address
                 .iter()
-                .min_by_key(|(_, address)| address.last_failure)
+                .min_by_key(|(_, address)| (address.locked_until.is_some_and(|until| until > now), address.last_failure))
                 .map(|(key, _)| *key)
         {
             state.per_address.remove(&oldest);
@@ -1170,6 +1173,24 @@ mod tests {
             assert!(accounts.admit(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))).is_ok());
         }
         assert!(matches!(accounts.admit(mapped), Err(SignInError::Limited { .. })));
+    }
+
+    #[test]
+    fn a_full_table_forgets_addresses_that_are_not_locked_before_those_that_are() {
+        let (accounts, _, _dir) = store();
+        let guesser = IpAddr::V4(Ipv4Addr::new(192, 168, 0, 1));
+        accounts.lock().per_address.insert(guesser, {
+            let mut address = Address::new(accounts.clock.now());
+            address.locked_until = Some(accounts.clock.now() + LOCKOUT);
+            // The oldest failure of all, so that age alone would evict it.
+            address.last_failure = UNIX_EPOCH;
+            address
+        });
+        for n in 0..MAX_ADDRESSES as u32 + 50 {
+            let _ = accounts.admit(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n)));
+        }
+        assert!(accounts.lock().per_address.contains_key(&guesser));
+        assert!(matches!(accounts.admit(guesser), Err(SignInError::Limited { .. })));
     }
 
     #[test]
