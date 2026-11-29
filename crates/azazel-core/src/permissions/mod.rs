@@ -464,6 +464,8 @@ impl PermissionState {
     /// Whether the call ends processes by a name that can match azazel. It holds for every
     /// agent, the lead included: the lead and the user's sessions are azazel processes too.
     fn kill_refusal(call: &Call<'_>) -> Option<&'static str> {
+        // Only a call that carries a shell analysis is a command line; `command` alone may be the
+        // program name of another tool's call.
         call.shell?;
         shell::kill_guard(call.command?)
     }
