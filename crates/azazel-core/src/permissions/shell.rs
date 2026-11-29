@@ -436,6 +436,8 @@ struct KillScan {
     mass: bool,
     /// Variables that hold what a listing by azazel's name found.
     tainted: Vec<String>,
+    /// Where a relative script file is looked for; none, and files are not read.
+    cwd: Option<std::path::PathBuf>,
 }
 
 /// The words that start a statement and are not its command.
@@ -622,6 +624,11 @@ impl KillScan {
             facts.others.extend(words.iter().cloned());
         }
         if depth < MAX_NESTING
+            && let Some(script) = self.script_file(&words)
+        {
+            self.block(&parse_statements(&script), depth + 1, None);
+        }
+        if depth < MAX_NESTING
             && let Some(decoded) = encoded_command(&words)
         {
             // A command the guard cannot read could be a kill: refuse it.
@@ -635,6 +642,46 @@ impl KillScan {
             // What the pipe fed in (`pgrep azazel | xargs sh -c 'kill $@'`) is what the script reads.
             self.block(&parse_statements(&script), depth + 1, Some(&*facts));
         }
+    }
+
+    /// The text of the script file a command runs (`bash x.sh`, `powershell -File x.ps1`,
+    /// `cmd /c x.bat`, `. ./x.ps1`) when it is under the cwd.
+    fn script_file(&self, words: &[String]) -> Option<String> {
+        let cwd = self.cwd.as_ref()?;
+        let (first, args) = words.split_first()?;
+        let name = program(&first.to_ascii_lowercase()).to_string();
+        let script_ext = |w: &str| {
+            let w = w.to_ascii_lowercase();
+            [".sh", ".ps1", ".bat", ".cmd"].iter().any(|e| w.ends_with(e))
+        };
+        let file = match name.as_str() {
+            "bash" | "sh" | "zsh" | "dash" | "ksh" => args.iter().find(|a| !a.starts_with('-')),
+            "powershell" | "pwsh" => args
+                .iter()
+                .position(|a| {
+                    let a = a.to_ascii_lowercase();
+                    a.len() >= 2 && "-file".starts_with(&a)
+                })
+                .and_then(|at| args.get(at + 1)),
+            "cmd" => args
+                .iter()
+                .position(|a| matches!(a.to_ascii_lowercase().as_str(), "/c" | "//c" | "/k" | "//k"))
+                .and_then(|at| args.get(at + 1))
+                .filter(|a| script_ext(a)),
+            "." | "source" => args.first(),
+            _ if script_ext(first) => Some(first),
+            _ => None,
+        }?;
+        // shortcut: reads the first 256 KiB of a script that exists under the cwd; a file that cannot
+        // be read (missing, too large, not text) is not refused, as the guard cannot tell what it holds.
+        use std::io::Read;
+        let mut text = String::new();
+        std::fs::File::open(cwd.join(file.trim_matches(['\'', '"'])))
+            .ok()?
+            .take(256 * 1024)
+            .read_to_string(&mut text)
+            .ok()?;
+        Some(text)
     }
 
     /// Whether the statement reads a variable that an earlier listing by azazel's name filled.
@@ -1523,7 +1570,15 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
 /// listing over. Ending a process by its id, written out, is not matched; nor is what the guard
 /// cannot read (a script file, an encoded command, a name built at run time).
 pub fn kill_guard(command: &str) -> Option<&'static str> {
-    let mut scan = KillScan::default();
+    kill_guard_in(command, None)
+}
+
+/// `kill_guard`, also reading the script files `command` runs that exist under `cwd`.
+pub fn kill_guard_in(command: &str, cwd: Option<&std::path::Path>) -> Option<&'static str> {
+    let mut scan = KillScan {
+        cwd: cwd.map(std::path::Path::to_path_buf),
+        ..KillScan::default()
+    };
     scan.block(&parse_statements(command), 0, None);
     if scan.kills {
         Some(KILL_DENIED)
@@ -2224,6 +2279,45 @@ mod tests {
             "grep 'pkill' build.sh",
             "echo 'taskkill /IM x'",
         ]);
+    }
+
+    #[test]
+    fn a_script_file_under_the_cwd_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, body) in [
+            (
+                "kill.sh",
+                "echo hi
+pkill azazel
+",
+            ),
+            ("kill.ps1", "Stop-Process -Name azazel -Force"),
+            ("kill.bat", "taskkill /F /IM azazel.exe"),
+            (
+                "fine.sh",
+                "kill 1234
+",
+            ),
+        ] {
+            std::fs::write(dir.path().join(name), body).unwrap();
+        }
+        let guard = |c: &str| kill_guard_in(c, Some(dir.path()));
+        for command in [
+            "bash kill.sh",
+            "sh -e ./kill.sh",
+            "powershell -File kill.ps1",
+            "pwsh -NoProfile -f kill.ps1",
+            "cmd /c kill.bat",
+            ". ./kill.ps1",
+            "source kill.sh",
+            "./kill.sh",
+        ] {
+            assert!(guard(command).is_some(), "should refuse: {command}");
+        }
+        for command in ["bash fine.sh", "bash missing.sh", "cmd /c echo hi", "cat kill.sh"] {
+            assert_eq!(guard(command), None, "should allow: {command}");
+        }
+        assert_eq!(kill_guard("bash kill.sh"), None);
     }
 
     #[test]
