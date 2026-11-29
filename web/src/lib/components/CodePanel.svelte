@@ -263,7 +263,9 @@
 							{#if openDiff === f.path}
 								<div class="my-1" data-code-diff>
 									{#if patch === null}<p class="p-2 text-xs text-muted-foreground">Loading…</p>
-									{:else if patchError}<p class="p-2 text-xs text-destructive" role="alert">{patch}</p>
+									{:else if patchError}<p class="p-2 text-xs text-destructive" role="alert">
+											{patch}
+										</p>
 									{:else if patch}<DiffView diff={patch} file={f.path} />
 									{:else}<p class="p-2 text-xs text-muted-foreground">No patch to show.</p>{/if}
 									<Button variant="outline" size="sm" class="mt-1" onclick={() => show(f.path)}

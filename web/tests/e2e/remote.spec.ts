@@ -1103,4 +1103,36 @@ test('the Code tab refuses a path outside the folder and shows no secret file', 
 	await code.getByRole('radio', { name: 'Files' }).click();
 	await expect(code.getByRole('button', { name: /hello\.txt/ })).toBeVisible();
 	await expect(code.getByRole('button', { name: /\.env/ })).toHaveCount(0);
+	// The page never asks for these, so ask the way it does, over the session's own socket.
+	const id = decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
+	const refusals = await page.evaluate(async (sid) => {
+		const ws = new WebSocket(
+			`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/ws/${encodeURIComponent(sid)}`
+		);
+		await new Promise((ok) => (ws.onopen = ok));
+		const ask = (n: number, path: string) =>
+			new Promise<{ success: boolean; error?: string }>((done) => {
+				const on = (e: MessageEvent) => {
+					const f = JSON.parse(e.data);
+					if (f.type === 'response' && f.id === n) {
+						ws.removeEventListener('message', on);
+						done(f);
+					}
+				};
+				ws.addEventListener('message', on);
+				ws.send(JSON.stringify({ id: n, type: 'read_file', path }));
+			});
+		const out = [
+			await ask(9001, '../outside.txt'),
+			await ask(9002, '.env'),
+			await ask(9003, 'hello.txt')
+		];
+		ws.close();
+		return out;
+	}, id);
+	expect(refusals[0].success).toBe(false);
+	expect(refusals[0].error).toContain('not inside');
+	expect(refusals[1].success).toBe(false);
+	expect(refusals[1].error).toContain('secret');
+	expect(refusals[2].success).toBe(true);
 });

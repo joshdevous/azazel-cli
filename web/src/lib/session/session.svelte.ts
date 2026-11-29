@@ -460,7 +460,13 @@ export class Session {
 		return this.client.send<TreeList>({ type: 'list_tree', path: path || null });
 	}
 	readFile(path: string, offset: number, len?: number) {
-		return this.client.send<FileRange>({ type: 'read_file', path, offset, len: len ?? null, summary: offset === 0 ? true : null });
+		return this.client.send<FileRange>({
+			type: 'read_file',
+			path,
+			offset,
+			len: len ?? null,
+			summary: offset === 0 ? true : null
+		});
 	}
 	sessionDiff(path?: string) {
 		return this.client.send<SessionChanges>({ type: 'session_diff', path: path ?? null });
@@ -643,7 +649,9 @@ function writtenPaths(tool: string, input: unknown, cwd: string): string[] {
 		tool === 'patch'
 			? (i.patch_text ?? '')
 					.split('\n')
-					.map((l) => /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/.exec(l.trim())?.[1])
+					.map(
+						(l) => /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/.exec(l.trim())?.[1]
+					)
 					.filter((p): p is string => !!p)
 			: i.path
 				? [i.path]
@@ -651,6 +659,8 @@ function writtenPaths(tool: string, input: unknown, cwd: string): string[] {
 	const root = cwd.replace(/\\/g, '/').replace(/\/$/, '');
 	return raw.map((p) => {
 		const q = p.trim().replace(/\\/g, '/');
-		return root && q.toLowerCase().startsWith(root.toLowerCase() + '/') ? q.slice(root.length + 1) : q;
+		return root && q.toLowerCase().startsWith(root.toLowerCase() + '/')
+			? q.slice(root.length + 1)
+			: q;
 	});
 }
