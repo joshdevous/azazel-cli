@@ -1536,12 +1536,6 @@ mod tests {
         }
     }
 
-    /// What the guard says about `command`, as a POSIX shell and as PowerShell read it.
-    fn kills(command: &str) -> (Option<&'static str>, Option<&'static str>) {
-        let kills = || kill_guard(command);
-        (kills(), kills())
-    }
-
     #[test]
     fn killing_azazel_by_name_is_caught_in_every_form() {
         for command in [
@@ -1600,7 +1594,7 @@ mod tests {
     }
 
     #[test]
-    fn killing_azazel_is_caught_in_a_posix_shell_too() {
+    fn killing_azazel_is_caught_in_lists_subshells_and_nested_shells() {
         for command in [
             "taskkill //F //IM azazel.exe",
             "taskkill /F /FI \"IMAGENAME eq azazel.exe\"",
@@ -1616,7 +1610,7 @@ mod tests {
             "pwsh -Command \"Stop-Process -Name azazel\"",
             "powershell -Command 'Get-Process azazel* | Stop-Process'",
             "echo ok; pkill azazel &",
-            // Not parsed: the text fallback.
+            // An unbalanced quote hides nothing.
             "echo 'unterminated; taskkill /F /IM azazel.exe",
             "pkill azazel 'unterminated",
         ] {
@@ -1658,27 +1652,21 @@ mod tests {
             "cargo run -- --kill",
             "git log --grep azazel",
         ] {
-            let (posix, powershell) = kills(command);
-            assert!(posix.is_none(), "POSIX should allow: {command}");
-            assert!(powershell.is_none(), "PowerShell should allow: {command}");
+            assert_eq!(kill_guard(command), None, "should allow: {command}");
         }
     }
 
-    /// Every reading (POSIX shell and PowerShell) must refuse each of `commands`.
+    /// The guard must refuse each of `commands`.
     fn assert_refused(commands: &[&str]) {
         for command in commands {
-            let (posix, powershell) = kills(command);
-            assert!(posix.is_some(), "POSIX should refuse: {command}");
-            assert!(powershell.is_some(), "PowerShell should refuse: {command}");
+            assert!(kill_guard(command).is_some(), "should refuse: {command}");
         }
     }
 
-    /// Every reading must allow each of `commands`.
+    /// The guard must allow each of `commands`.
     fn assert_allowed(commands: &[&str]) {
         for command in commands {
-            let (posix, powershell) = kills(command);
-            assert!(posix.is_none(), "POSIX should allow: {command}");
-            assert!(powershell.is_none(), "PowerShell should allow: {command}");
+            assert_eq!(kill_guard(command), None, "should allow: {command}");
         }
     }
 
@@ -1719,7 +1707,7 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_in_the_pipeline_that_names_azazel_counts_in_both_readings() {
+    fn a_filter_in_the_pipeline_that_names_azazel_counts() {
         assert_refused(&[
             "ps aux | awk '/azazel/ {print $2}' | xargs kill -9",
             "ps aux | sed -n '/azazel/p' | cut -d' ' -f2 | xargs kill",
@@ -1764,13 +1752,11 @@ mod tests {
             "killall -u x",
             "sudo pkill -9 -U 1000",
         ] {
-            for (reading, refusal) in [("POSIX", kills(command).0), ("PowerShell", kills(command).1)] {
-                assert_eq!(
-                    refusal,
-                    Some(MASS_KILL_DENIED),
-                    "{reading} should refuse as a mass kill: {command}"
-                );
-            }
+            assert_eq!(
+                kill_guard(command),
+                Some(MASS_KILL_DENIED),
+                "should refuse as a mass kill: {command}"
+            );
         }
         assert_allowed(&[
             "Get-Process node | Stop-Process",
