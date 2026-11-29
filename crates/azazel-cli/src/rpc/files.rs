@@ -510,6 +510,87 @@ mod tests {
         assert!(all.iter().all(|f| !f.text.contains("TOP SECRET")));
     }
 
+    fn git_in(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[tokio::test]
+    async fn a_folder_asked_for_as_a_file_returns_no_patch() {
+        let (tmp, _root) = folder();
+        let top = tmp.path().join("repo");
+        let sub = top.join("sub");
+        std::fs::create_dir_all(top.join("conf")).unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(top.join("conf/.env"), "KEY=1
+").unwrap();
+        std::fs::write(top.join("sub/a.txt"), "a
+").unwrap();
+        git_in(&top.canonicalize().unwrap(), &["init", "-q"]);
+        git_in(&top, &["add", "-A"]);
+        git_in(&top, &["commit", "-q", "-m", "one"]);
+        std::fs::write(top.join("conf/.env"), "KEY=SECRETVALUE
+").unwrap();
+        for (root, asked) in [(&top, "conf"), (&sub, ""), (&top, "")] {
+            let got = session_diff(root, Some(asked), &secret).await.unwrap();
+            assert!(got.patch.is_none(), "{asked:?}: {:?}", got.patch);
+        }
+        let env = session_diff(&top, Some("conf/.env"), &secret).await.unwrap();
+        assert!(env.patch.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_deleted_file_has_a_patch_and_an_untracked_file_too() {
+        let (tmp, _root) = folder();
+        let top = tmp.path().join("repo");
+        std::fs::create_dir_all(top.join("d")).unwrap();
+        std::fs::write(top.join("d/gone.txt"), "bye
+").unwrap();
+        std::fs::write(top.join("d/.env"), "S=1
+").unwrap();
+        git_in(&top, &["init", "-q"]);
+        git_in(&top, &["add", "-A"]);
+        git_in(&top, &["commit", "-q", "-m", "one"]);
+        std::fs::remove_file(top.join("d/gone.txt")).unwrap();
+        std::fs::remove_file(top.join("d/.env")).unwrap();
+        std::fs::write(top.join("new.txt"), "fresh
+").unwrap();
+        let gone = session_diff(&top, Some("d/gone.txt"), &secret).await.unwrap();
+        assert!(gone.patch.is_some_and(|p| p.contains("-bye")));
+        let env = session_diff(&top, Some("d/.env"), &secret).await.unwrap();
+        assert!(env.patch.is_none());
+        let git = session_diff(&top, Some(".git/config"), &secret).await.unwrap();
+        assert!(git.patch.is_none());
+        let new = session_diff(&top, Some("new.txt"), &secret).await.unwrap();
+        assert!(new.patch.is_some_and(|p| p.contains("+fresh")));
+    }
+
+    #[tokio::test]
+    async fn the_listing_of_a_sub_folder_counts_only_its_own_untracked_files() {
+        let (tmp, _root) = folder();
+        let top = tmp.path().join("repo");
+        std::fs::create_dir_all(top.join("sub")).unwrap();
+        std::fs::create_dir_all(top.join("other")).unwrap();
+        std::fs::write(top.join("sub/a.txt"), "a
+").unwrap();
+        git_in(&top, &["init", "-q"]);
+        git_in(&top, &["add", "-A"]);
+        git_in(&top, &["commit", "-q", "-m", "one"]);
+        for n in 0..320 {
+            std::fs::write(top.join(format!("other/f{n}")), "x").unwrap();
+        }
+        std::fs::write(top.join("sub/new.txt"), "n
+").unwrap();
+        let got = session_diff(&top.join("sub"), None, &secret).await.unwrap();
+        let names: Vec<_> = got.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(names, ["new.txt"]);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_fifo_is_refused_without_being_opened() {
