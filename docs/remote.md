@@ -260,7 +260,7 @@ Answer `200`:
 }
 ```
 
-`view_files` tells the page whether a view device may open the Code tab. `redact` can change the text `read_file` returns (secrets are hidden), so its `len` and `sha256` describe the file on disk, not that text.
+`view_files` tells the page whether a view device may open the Code tab.
 
 `allow_bypass` tells the page whether it may offer the `bypass` mode, and `can_start` whether it may start sessions
 (a control device of `azazel remote`; not of `/remote`). The page uses them and `access` to hide what the server would
@@ -479,6 +479,7 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
 The Code tab of the page shows what the session changed (**Changes**, each file with its diff) and the files of the session's folder, one level at a time, in a read-only viewer. It reads through `list_tree`, `read_file` and `session_diff` (see [rpc.md](rpc.md)).
 
 - **Who may.** A control link. A view link may too with `[remote] view_files = true`; it is off by default because the files are source code. Under `azazel serve` the signed-in account is the owner.
+- **Redaction.** With `remote.redact` on, secrets are hidden in the text `read_file` returns, so its `len` and `sha256` describe the file on disk, not that text.
 - **What is refused,** in every mode, `bypass` included: a path outside the session's folder (`..`, an absolute, drive-relative or UNC path, a symlink or junction that leaves the folder), secret files (the same list the tools use: `.env`, keys, credentials, `permissions.secret_paths`), anything but a regular file, and a file over 100 MB. Entries `.gitignore` leaves out are not listed.
 - **Large files** are read in ranges of at most 1 MiB, so a large log never travels as one frame. A file with a NUL in its first 8 KB is shown as binary; invalid UTF-8 is shown with replacement marks.
 

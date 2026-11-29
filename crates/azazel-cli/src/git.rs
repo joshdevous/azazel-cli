@@ -62,7 +62,12 @@ fn git(dir: &Path) -> Command {
 pub(crate) async fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
     let output = tokio::time::timeout(GIT_TIMEOUT, git(dir).args(args).output())
         .await
-        .map_err(|_| format!("git {} took longer than 30 seconds", args.first().copied().unwrap_or_default()))?
+        .map_err(|_| {
+            format!(
+                "git {} took longer than 30 seconds",
+                args.first().copied().unwrap_or_default()
+            )
+        })?
         .map_err(|e| format!("git could not be started: {e}"))?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());

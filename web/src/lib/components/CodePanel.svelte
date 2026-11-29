@@ -56,8 +56,10 @@
 		patch = null;
 		patchError = false;
 		try {
-			patch = (await session.sessionDiff(path)).patch ?? '';
+			const r = await session.sessionDiff(path);
+			if (openDiff === path) patch = r.patch ?? '';
 		} catch (e) {
+			if (openDiff !== path) return;
 			patchError = true;
 			patch = e instanceof Error ? e.message : String(e);
 		}
@@ -98,12 +100,15 @@
 	let host = $state<HTMLElement | null>(null);
 	let cm: EditorView | null = null;
 
+	let wanted = '';
 	async function show(path: string) {
 		error = null;
 		note = null;
 		current = null;
+		wanted = path;
 		try {
 			const first = await session.readFile(path, 0);
+			if (wanted !== path) return;
 			if (first.binary) {
 				current = { path, range: first };
 				note = 'This file is binary and is not shown.';
@@ -114,6 +119,7 @@
 				let at = first.offset + first.len;
 				while (at < first.size) {
 					const next = await session.readFile(path, at);
+					if (wanted !== path) return;
 					if (next.len === 0) break;
 					text += next.text;
 					at = next.offset + next.len;
@@ -121,6 +127,7 @@
 				current = { path, range: { ...first, text, len: first.size } };
 			} else current = { path, range: first };
 		} catch (e) {
+			if (wanted !== path) return;
 			// The list is what is shown when a file did not open, so the message goes there.
 			error = e instanceof Error ? e.message : String(e);
 		}
@@ -132,7 +139,9 @@
 		if (at >= range.size) return;
 		try {
 			const next = await session.readFile(path, at);
+			if (current?.path !== path) return;
 			current = { path, range: { ...next, lines: range.lines, sha256: range.sha256 } };
+			note = null;
 		} catch (e) {
 			note = e instanceof Error ? e.message : String(e);
 		}

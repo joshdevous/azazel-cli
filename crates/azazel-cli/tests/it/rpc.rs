@@ -1019,62 +1019,16 @@ fn session_diff_covers_the_subfolder_without_secrets_links_or_other_folders() {
     git_in(&repo, &["init", "-q"]);
     git_in(&repo, &["config", "user.name", "T"]);
     git_in(&repo, &["config", "user.email", "t@example.invalid"]);
-    std::fs::write(
-        project.join("a.txt"),
-        "one
-two
-three
-",
-    )
-    .unwrap();
-    std::fs::write(
-        project.join("old.txt"),
-        "keep me
-line two
-line three
-",
-    )
-    .unwrap();
-    std::fs::write(
-        project.join(".env"),
-        "A=1
-",
-    )
-    .unwrap();
-    std::fs::write(
-        repo.join("top.txt"),
-        "x
-",
-    )
-    .unwrap();
+    std::fs::write(project.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(project.join("old.txt"), "keep me\nline two\nline three\n").unwrap();
+    std::fs::write(project.join(".env"), "A=1\n").unwrap();
+    std::fs::write(repo.join("top.txt"), "x\n").unwrap();
     git_in(&repo, &["add", "-A"]);
     git_in(&repo, &["commit", "-qm", "first"]);
-    std::fs::write(
-        project.join("a.txt"),
-        "one
-TWO
-three
-",
-    )
-    .unwrap();
-    std::fs::write(
-        project.join(".env"),
-        "A=2
-",
-    )
-    .unwrap();
-    std::fs::write(
-        repo.join("top.txt"),
-        "changed
-",
-    )
-    .unwrap();
-    std::fs::write(
-        project.join("new.txt"),
-        "fresh
-",
-    )
-    .unwrap();
+    std::fs::write(project.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+    std::fs::write(project.join(".env"), "A=2\n").unwrap();
+    std::fs::write(repo.join("top.txt"), "changed\n").unwrap();
+    std::fs::write(project.join("new.txt"), "fresh\n").unwrap();
     git_in(&project, &["mv", "old.txt", "moved.txt"]);
     std::fs::write(repo.join("outside.txt"), "TOP SECRET").unwrap();
     #[cfg(unix)]

@@ -925,9 +925,11 @@ impl TerminalSessions {
                     continue;
                 }
                 // Off this browser's loop: reading files and running git take a while.
-                Ok(command @ (Command::ListTree { .. } | Command::ReadFile { .. } | Command::SessionDiff { .. }))
-                    if self.source.app().is_some() =>
-                {
+                Ok(
+                    command @ (Command::ListTree { .. }
+                    | Command::ReadFile { .. }
+                    | Command::SessionDiff { .. }),
+                ) if self.source.app().is_some() => {
                     if let Some(app) = self.source.app() {
                         let (this, out) = (self.clone(), out.clone());
                         tokio::spawn(async move {

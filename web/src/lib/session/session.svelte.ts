@@ -464,8 +464,7 @@ export class Session {
 			type: 'read_file',
 			path,
 			offset,
-			len: len ?? null,
-			summary: offset === 0 ? true : null
+			len: len ?? null
 		});
 	}
 	sessionDiff(path?: string) {
