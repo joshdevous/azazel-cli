@@ -617,6 +617,31 @@ fn normalise(mut words: Vec<String>, facts: &mut Facts) -> Vec<String> {
     {
         words.remove(0);
     }
+    // `export P=...`, `local P=...`, `declare -x P=...` are assignments.
+    if words.first().is_some_and(|w| {
+        matches!(
+            w.as_str(),
+            "export" | "local" | "declare" | "typeset" | "readonly"
+        )
+    }) {
+        words.remove(0);
+        while words.first().is_some_and(|w| w.starts_with('-')) {
+            words.remove(0);
+        }
+    }
+    // `read p q` sets the names it is given (`REPLY` with none) from what is piped into it.
+    if words.first().is_some_and(|w| w == "read") {
+        let mut names: Vec<String> = words[1..]
+            .iter()
+            .filter(|w| !w.starts_with('-'))
+            .map(|w| name(w))
+            .collect();
+        if names.is_empty() {
+            names.push("reply".to_string());
+        }
+        facts.assigned.extend(names);
+        words.clear();
+    }
     if words.first().is_some_and(|w| w.eq_ignore_ascii_case("for")) && words.get(2).is_some_and(|w| w == "in")
     {
         facts.assigned.push(name(&words[1]));
@@ -1708,6 +1733,23 @@ mod tests {
         ] {
             assert_eq!(kill_guard(command), None, "should allow: {command}");
         }
+    }
+
+    #[test]
+    fn variables_set_by_read_and_export_carry_a_listing() {
+        assert_refused(&[
+            "pgrep azazel | while read p; do kill -9 $p; done",
+            "export P=$(pgrep azazel); kill $P",
+            "local P=$(pgrep azazel); kill $P",
+            "declare -x P=$(pgrep azazel); kill $P",
+            "pgrep azazel | { read p; kill $p; }",
+            "for p in $(pgrep azazel); do kill $p; done",
+        ]);
+        assert_allowed(&[
+            "pgrep node | while read p; do kill -9 $p; done",
+            "export P=$(pgrep node); kill $P",
+            "pgrep azazel | while read p; do echo $p; done; kill $SERVER_PID",
+        ]);
     }
 
     /// The guard must refuse each of `commands`.
