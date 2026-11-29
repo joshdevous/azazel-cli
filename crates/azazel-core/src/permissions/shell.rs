@@ -451,6 +451,8 @@ struct KillScan {
     budget: u64,
     /// An encoded command that cannot be decoded.
     opaque: bool,
+    /// The first script file whose text made the command refused.
+    refused_in: Option<String>,
 }
 
 /// The word that stands for a brace expansion too long to read, and for a substitution that is
@@ -718,8 +720,12 @@ impl KillScan {
             facts.others.extend(words.iter().cloned());
         }
         if depth < MAX_NESTING {
-            for script in self.script_files(&unexpanded) {
+            for (file, script) in self.script_files(&unexpanded) {
+                let before = (self.kills, self.opaque, self.mass);
                 self.block(&parse_statements(&script), depth + 1, None);
+                if before != (self.kills, self.opaque, self.mass) && self.refused_in.is_none() {
+                    self.refused_in = Some(file);
+                }
             }
         }
         if let Some(decoded) = encoded_command(&unexpanded) {
@@ -743,7 +749,7 @@ impl KillScan {
     /// The texts of the script files a command runs (`bash x.sh`, `bash < x.sh`, `powershell -File
     /// x.ps1`, `cmd /c call x.bat`, `. ./x.ps1`, `./kill`) that are regular files under the cwd.
     /// Each file is read once per command, within a total budget.
-    fn script_files(&mut self, words: &[String]) -> Vec<String> {
+    fn script_files(&mut self, words: &[String]) -> Vec<(String, String)> {
         let Some(cwd) = self.cwd.clone() else {
             return Vec::new();
         };
@@ -830,7 +836,7 @@ impl KillScan {
                 continue;
             }
             if let Some(text) = read_script(&path, &mut self.budget) {
-                texts.push(blank_comments(&text, &file));
+                texts.push((file.clone(), blank_comments(&text, &file)));
             }
         }
         texts
@@ -1404,12 +1410,9 @@ fn read_script(path: &std::path::Path, budget: &mut u64) -> Option<String> {
     }
     file.take(limit).read_to_end(&mut bytes).ok()?;
     *budget -= bytes.len() as u64;
-    // A program (`MZ`, `ELF`) or data with NUL bytes is no script, unless it is UTF-16 text.
+    // A program or data with NUL bytes is no script, unless it is UTF-16 text.
     let utf16_bom = matches!(bytes.as_slice(), [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]);
-    if bytes.starts_with(b"MZ")
-        || bytes.starts_with(b"ELF")
-        || (!utf16_bom && bytes.iter().take(8192).any(|&b| b == 0))
-    {
+    if !utf16_bom && bytes.iter().take(8192).any(|&b| b == 0) {
         return None;
     }
     let utf16 = |rest: &[u8], le: bool| {
@@ -1937,9 +1940,21 @@ pub fn kill_guard(command: &str) -> Option<&'static str> {
 
 /// `kill_guard`, also reading the script files `command` runs that exist under `cwd`.
 pub fn kill_guard_in(command: &str, cwd: Option<&std::path::Path>) -> Option<&'static str> {
+    kill_scan(command, cwd).map(|(reason, _)| reason)
+}
+
+/// The refusal of `kill_guard_in` as text, naming the script file when its contents caused it.
+pub fn kill_refusal_in(command: &str, cwd: Option<&std::path::Path>) -> Option<String> {
+    kill_scan(command, cwd).map(|(reason, file)| match file {
+        Some(file) => format!("{reason} (found in the script file {file})"),
+        None => reason.to_string(),
+    })
+}
+
+fn kill_scan(command: &str, cwd: Option<&std::path::Path>) -> Option<(&'static str, Option<String>)> {
     // Main's analysis is a floor: nothing it refuses may be allowed by the newer, wider reading.
     if let Some(reason) = super::kill_floor::kill_guard_floor(command) {
-        return Some(reason);
+        return Some((reason, None));
     }
     let mut scan = KillScan {
         cwd: cwd.map(std::path::Path::to_path_buf),
@@ -1947,15 +1962,16 @@ pub fn kill_guard_in(command: &str, cwd: Option<&std::path::Path>) -> Option<&'s
         ..KillScan::default()
     };
     scan.block(&parse_statements(command), 0, None);
-    if scan.kills {
-        Some(KILL_DENIED)
+    let reason = if scan.kills {
+        KILL_DENIED
     } else if scan.opaque {
-        Some(ENCODED_DENIED)
+        ENCODED_DENIED
     } else if scan.mass {
-        Some(MASS_KILL_DENIED)
+        MASS_KILL_DENIED
     } else {
-        None
-    }
+        return None;
+    };
+    Some((reason, scan.refused_in))
 }
 
 /// A flag cluster (`-rf`) that contains one of `letters`, or one of the long forms.
@@ -3498,7 +3514,7 @@ pkill azazel",
     fn comment_lines_of_scripts_are_blanked_without_hiding_commands() {
         let dir = tempfile::tempdir().unwrap();
         let w = |name: &str, body: &str| std::fs::write(dir.path().join(name), body).unwrap();
-        w("a.sh", "echo a \\n# note\npkill azazel");
+        w("a.sh", "echo a \\\n# note\npkill azazel");
         w("b.bat", "#x & taskkill /F /IM azazel.exe");
         w("c.ps1", "<#\nnote\n#> Stop-Process -Name azazel");
         w("d.sh", "echo \"a\n# b\"; pkill azazel");

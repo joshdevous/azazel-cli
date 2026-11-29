@@ -338,7 +338,10 @@ fn a_script_is_read_from_the_agents_own_directory() {
     assert!(!denied(&v), "{v:?}");
     f.state.set_agent_cwd(&agent.id, dir.path().to_path_buf());
     let v = verdict_as(&f, &agent, "shell", Access::Exec, "bash k.sh");
-    assert!(matches!(&v, Verdict::Deny(r) if r == shell::KILL_DENIED), "{v:?}");
+    assert!(
+        matches!(&v, Verdict::Deny(r) if r.starts_with(shell::KILL_DENIED) && r.contains("k.sh")),
+        "{v:?}"
+    );
 }
 
 #[test]

@@ -464,11 +464,11 @@ impl PermissionState {
 
     /// Whether the call ends processes by a name that can match azazel. It holds for every
     /// agent, the lead included: the lead and the user's sessions are azazel processes too.
-    fn kill_refusal(&self, call: &Call<'_>) -> Option<&'static str> {
+    fn kill_refusal(&self, call: &Call<'_>) -> Option<String> {
         // Only a call that carries a shell analysis is a command line; `command` alone may be the
         // program name of another tool's call.
         call.shell?;
-        shell::kill_guard_in(call.command?, Some(&self.cwd_of(call.agent)))
+        shell::kill_refusal_in(call.command?, Some(&self.cwd_of(call.agent)))
     }
 
     pub fn mode(&self) -> PermissionMode {
@@ -928,7 +928,7 @@ impl PermissionState {
             return Err(refused.to_string());
         }
         if let Some(refused) = self.kill_refusal(call) {
-            return Err(refused.to_string());
+            return Err(refused);
         }
         if self.destructive == DestructivePolicy::Deny
             && let Some(risk) = self.risk(call, &ctx)
@@ -964,7 +964,7 @@ impl PermissionState {
             return Err(refused.to_string());
         }
         if let Some(refused) = self.kill_refusal(call) {
-            return Err(refused.to_string());
+            return Err(refused);
         }
         if self.destructive == DestructivePolicy::Deny
             && let Some(risk) = self.risk(call, &ctx)
