@@ -98,6 +98,8 @@ export interface Me {
 	allow_bypass: boolean;
 	/** `[remote] full_access`: this device may do anything the terminal can. */
 	full_access: boolean;
+	/** `[remote] view_files`: a view device may read the session's files. */
+	view_files?: boolean;
 	/** Whether this device may start sessions (`POST /api/sessions`). */
 	can_start?: boolean;
 	protocol: number;

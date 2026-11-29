@@ -219,6 +219,10 @@ class App {
 	get canControl() {
 		return this.me?.access === 'control';
 	}
+	/** This browser may read the session's files (the Code tab). */
+	get canReadFiles() {
+		return this.canControl || this.me?.view_files === true;
+	}
 	/** This browser may do anything on the computer: settings, rules, every command. */
 	get fullAccess() {
 		return this.me?.full_access === true;

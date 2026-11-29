@@ -21,6 +21,7 @@
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Tabs from '$lib/components/ui/tabs';
+	import * as Tooltip from '$lib/components/ui/tooltip';
 	import * as Resizable from '$lib/components/ui/resizable';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
@@ -337,9 +338,25 @@
 				<Tabs.Trigger value="agents" class="px-1.5 after:bg-brand">Agents</Tabs.Trigger>
 				<Tabs.Trigger value="usage" class="px-1.5 after:bg-brand">Usage</Tabs.Trigger>
 				<Tabs.Trigger value="browser" class="px-1.5 after:bg-brand">Browser</Tabs.Trigger>
-				<Tabs.Trigger value="code" class="px-1.5 after:bg-brand" aria-label="Code">
-					<Code />
-				</Tabs.Trigger>
+				{#if app.canReadFiles}
+					<Tooltip.Provider delayDuration={200}>
+						<Tooltip.Root>
+							<Tooltip.Trigger>
+								{#snippet child({ props })}
+									<Tabs.Trigger
+										{...props}
+										value="code"
+										class="px-1.5 after:bg-brand"
+										aria-label="Code"
+									>
+										<Code />
+									</Tabs.Trigger>
+								{/snippet}
+							</Tooltip.Trigger>
+							<Tooltip.Content side="bottom">Code</Tooltip.Content>
+						</Tooltip.Root>
+					</Tooltip.Provider>
+				{/if}
 			</Tabs.List>
 		</div>
 		<!-- The padding is each tab's own: the Browser tab has none, its picture reaches the edges. -->
@@ -437,7 +454,7 @@
 			{ value: 'agents', label: 'Agents' },
 			{ value: 'usage', label: 'Usage' },
 			{ value: 'browser', label: 'Browser' },
-			{ value: 'code', label: 'Code' }
+			...(app.canReadFiles ? [{ value: 'code' as const, label: 'Code' }] : [])
 		]}
 	/>
 	<!-- In the sheet the Browser panel reaches the edges too, past the padding of the sheet's body. -->

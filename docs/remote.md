@@ -253,11 +253,14 @@ Answer `200`:
   "expires": "2026-11-16T09:30:00Z",
   "allow_bypass": false,
   "full_access": false,
+  "view_files": false,
   "can_start": true,
   "protocol": 1,
   "version": "0.11.0"
 }
 ```
+
+`view_files` tells the page whether a view device may open the Code tab. `redact` can change the text `read_file` returns (secrets are hidden), so its `len` and `sha256` describe the file on disk, not that text.
 
 `allow_bypass` tells the page whether it may offer the `bypass` mode, and `can_start` whether it may start sessions
 (a control device of `azazel remote`; not of `/remote`). The page uses them and `access` to hide what the server would
