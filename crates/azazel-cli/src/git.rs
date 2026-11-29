@@ -350,8 +350,9 @@ async fn tree_against(top: &Path, base: &str) -> Result<Vec<FileDiff>, String> {
     }
     if hidden > 0 {
         let file = format!("{hidden} more untracked files");
+        // No path: this row is a note, and a path would be one a caller could ask for.
         files.push(FileDiff {
-            path: file.clone(),
+            path: String::new(),
             file,
             status: '?',
             added: 0,

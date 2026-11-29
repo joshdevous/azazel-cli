@@ -249,6 +249,9 @@ pub(crate) async fn session_diff(
     for diff in crate::git::working_tree(&top).await? {
         // A rename is `old → new`; the new name is the file.
         let name = diff.path.rsplit(" → ").next().unwrap_or(&diff.path);
+        if name.is_empty() {
+            continue;
+        }
         let Some(inside) = name.strip_prefix(&prefix) else {
             continue;
         };
