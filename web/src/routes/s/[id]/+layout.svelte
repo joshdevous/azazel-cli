@@ -30,6 +30,7 @@
 	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import AgentHub from '$lib/components/AgentHub.svelte';
 	import UsagePanel from '$lib/components/UsagePanel.svelte';
+	import Code from '@lucide/svelte/icons/code-xml';
 	import BrowserPanel from '$lib/components/BrowserPanel.svelte';
 	import StateDot from '$lib/components/StateDot.svelte';
 	import Sheet from '$lib/components/Sheet.svelte';
@@ -83,7 +84,12 @@
 	const waiting = $derived(session.model.requests.length > 0);
 	const stateName = $derived(waiting ? 'waiting for you' : session.busy ? 'working' : 'idle');
 	const agentId = $derived(page.params.agent ?? null);
-	let panel = $state<'agents' | 'usage' | 'browser' | null>(null);
+	// The Code tab loads when it is first chosen.
+	let codeSeen = $state(false);
+	$effect(() => {
+		if (ui.rightTab === 'code' || panel === 'code') codeSeen = true;
+	});
+	let panel = $state<'agents' | 'usage' | 'browser' | 'code' | null>(null);
 	const SIDE = 'Agents, usage and browser';
 
 	// The right pane opens and closes as the sidebar does: its width runs for 200ms while the chat
@@ -331,6 +337,9 @@
 				<Tabs.Trigger value="agents" class="px-1.5 after:bg-brand">Agents</Tabs.Trigger>
 				<Tabs.Trigger value="usage" class="px-1.5 after:bg-brand">Usage</Tabs.Trigger>
 				<Tabs.Trigger value="browser" class="px-1.5 after:bg-brand">Browser</Tabs.Trigger>
+				<Tabs.Trigger value="code" class="px-1.5 after:bg-brand" aria-label="Code">
+					<Code />
+				</Tabs.Trigger>
 			</Tabs.List>
 		</div>
 		<!-- The padding is each tab's own: the Browser tab has none, its picture reaches the edges. -->
@@ -347,6 +356,12 @@
 					active={ui.rightTab === 'browser' && ui.rightOpen}
 					fill
 				/>
+			</Tabs.Content>
+			<Tabs.Content value="code" class="h-full">
+				{#if codeSeen}{#await import('$lib/components/CodePanel.svelte') then m}<m.default
+							{session}
+							active={ui.rightTab === 'code' && ui.rightOpen}
+						/>{/await}{/if}
 			</Tabs.Content>
 		</div>
 	</Tabs.Root>
@@ -404,7 +419,13 @@
 
 <Sheet
 	open={panel !== null}
-	title={panel === 'usage' ? 'Usage' : panel === 'browser' ? 'Browser' : 'Agents'}
+	title={panel === 'usage'
+		? 'Usage'
+		: panel === 'browser'
+			? 'Browser'
+			: panel === 'code'
+				? 'Code'
+				: 'Agents'}
 	onclose={() => (panel = null)}
 >
 	<Segmented
@@ -415,11 +436,16 @@
 		options={[
 			{ value: 'agents', label: 'Agents' },
 			{ value: 'usage', label: 'Usage' },
-			{ value: 'browser', label: 'Browser' }
+			{ value: 'browser', label: 'Browser' },
+			{ value: 'code', label: 'Code' }
 		]}
 	/>
 	<!-- In the sheet the Browser panel reaches the edges too, past the padding of the sheet's body. -->
-	{#if panel === 'usage'}<UsagePanel {session} />{:else if panel === 'browser'}<BrowserPanel
+	{#if panel === 'usage'}<UsagePanel {session} />{:else if panel === 'code'}<div
+			class="-mx-4 -mb-4 h-[60vh] border-t"
+		>
+			{#await import('$lib/components/CodePanel.svelte') then m}<m.default {session} />{/await}
+		</div>{:else if panel === 'browser'}<BrowserPanel
 			{session}
 			canControl={app.canControl}
 			class="-mx-4 -mb-4 border-t"

@@ -7,7 +7,7 @@ import {
 	type Status,
 	type Timers
 } from '$lib/rpc/client';
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { wsUrl } from '$lib/api';
 import { newId } from '$lib/ids';
 import type {
@@ -83,7 +83,7 @@ export class Session {
 	loadingEarlier = $state(false);
 	/** Counts finished tool calls that write files: the Code tab's Changes list refreshes on it. */
 	writes = $state(0);
-	private writing = new Set<string>();
+	private writing = new SvelteSet<string>();
 	/** The agents' browser: its state, the live picture, and taking it over. */
 	readonly browser: BrowserLive;
 
