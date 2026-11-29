@@ -9,6 +9,10 @@ GitHub are its section here.
 
 - The remote page has a quieter, tighter look. Finished turns recede, live steps shimmer instead of spinning, and text is larger on phones.
 
+### Fixed
+
+- Agents can no longer end azazel itself by killing processes by name (`taskkill /IM azazel.exe`, `pkill azazel`, `Stop-Process -Name azazel`); kill a process by its id instead.
+
 ## [0.23.0] - 2026-11-28
 
 ### Added

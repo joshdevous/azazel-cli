@@ -1,6 +1,6 @@
 # Permissions
 
-Every tool call an agent makes passes one gate before it runs. The gate combines the session's permission mode, allow/ask/deny rules from config, and five safety guards: deny rules, protected paths, secret files, destructive commands and a guard that stops agents from pushing. When it has to ask, your answer decides. There is no OS-level sandbox: containment is this gate, [checkpoints](sessions-and-checkpoints.md) and [worktree isolation](team.md#worktree-isolation).
+Every tool call an agent makes passes one gate before it runs. The gate combines the session's permission mode, allow/ask/deny rules from config, and six safety guards: deny rules, protected paths, secret files, destructive commands, a guard that stops agents from pushing and a guard that stops them killing azazel by name. When it has to ask, your answer decides. There is no OS-level sandbox: containment is this gate, [checkpoints](sessions-and-checkpoints.md) and [worktree isolation](team.md#worktree-isolation).
 
 ## Modes
 
@@ -12,7 +12,7 @@ There are five modes. One mode governs the whole session: the lead, every sub-ag
 | `manual` (default) | You approve each action | Read-only tools on paths inside the project | Everything else | |
 | `accept-edits` | Edits flow, commands are yours | As `manual`, plus file writes inside the project | Commands, network, writes outside the project | |
 | `auto` | No approvals, every guard on | Everything | Only what a guard forces: an `ask` rule, a protected path, a secret file, a destructive command | |
-| `bypass` | No approvals, no guards | Everything, including protected paths, secret files, destructive commands and what `ask` rules name | Nothing | Only what a `deny` rule or the push guard refuses |
+| `bypass` | No approvals, no guards | Everything, including protected paths, secret files, destructive commands and what `ask` rules name | Nothing | Only what a `deny` rule, the push guard or the kill guard refuses |
 
 "Inside the project" means under the folder azazel was started in (the working directory, `--cwd`) or one of `permissions.additional_dirs`, plus directories added
 with `--add-dir <DIR>` or, for the rest of the run, `/add-dir <path>` (`/dirs` lists them all; Luau extensions
@@ -26,6 +26,7 @@ see only the configured ones). A read outside those roots asks in `manual` and `
 |---|---|---|---|---|---|
 | `deny` rule | refused | refused | refused | refused | refused |
 | [Push guard](#sub-agents-never-push) | refused | refused | refused | refused | refused |
+| [Kill guard](#no-killing-azazel-by-name) | refused | refused | refused | refused | refused |
 | `ask` rule | refused unless it is a read, which asks | asks | asks | asks | runs |
 | Write to a [protected path](#protected-paths) | refused | asks | asks | asks | runs |
 | [Secret file](#secret-files) | a read asks; a write or a command is refused | asks | asks | asks | runs |
@@ -265,6 +266,21 @@ sub-agents never push. Report that the work is ready; the lead or the user pushe
 **Environment.** Every process started on a sub-agent's behalf, and every process no single agent starts (command hooks, verify commands, `azazel.exec` in Luau extensions), runs with `GIT_TERMINAL_PROMPT=0` and extra git configuration, passed through `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>`, that rewrites the push URL of `https://`, `http://`, `ssh://`, `git://`, `git@` and `file://` remotes to `azazel-push-blocked://denied/`. A push started indirectly, by a script or a package manager, therefore fails at the transport with `azazel-push-blocked` in git's error. Fetching and pulling are not affected.
 
 Commands you type yourself with the `!` prefix in the TUI (`!git push`) run in your shell outside the gate and without this environment.
+
+## No killing azazel by name
+
+Your own azazel sessions are processes named `azazel`, so a command that ends processes by a name that can match it would end them, and every agent in them. This is refused for every agent, the lead included, in every mode, `bypass` included; no allow rule or hook lifts it. A command is refused when it is, or contains in a pipeline, a `bash -c`, `sh -c`, `cmd /c`, `pwsh -Command` or `powershell -Command` script:
+
+- `taskkill` with `/IM`, `-IM` or `//IM` naming `azazel`, `azazel.exe` or a wildcard that can match it (`az*`, `a*`, `*`), or `/FI "IMAGENAME eq azazel.exe"`;
+- `pkill` or `killall` with a pattern that matches `azazel`;
+- `Stop-Process -Name` (or `spps`, `kill -Name`) with such a name, `Get-Process azazel* | Stop-Process`, and the same with `Get-CimInstance` or `Where-Object` filters and `.Kill()`;
+- `kill $(pgrep azazel)`, `pgrep azazel | xargs kill`, `wmic process where name='azazel.exe' delete`, and `Invoke-CimMethod -MethodName Terminate` on a process query for that name.
+
+A command line that could not be parsed (every PowerShell command) is cut into commands at pipes, `;`, `&`, parentheses, braces and line ends and read the same way. Killing by id (`taskkill /PID 1234`, `kill 1234`, `Stop-Process -Id 42`), other names (`pkill node`) and text that only mentions a kill (`echo taskkill /IM azazel.exe`) is not refused. The model receives:
+
+```text
+this command ends processes by name, and the name can match azazel itself, which would end your session and every agent in it. Kill the process by the PID of the one you started (`taskkill /PID <pid>`, `kill <pid>`, `Stop-Process -Id <pid>`), wait for it to finish, or build into another target dir instead of freeing a locked binary.
+```
 
 ## Plan mode
 

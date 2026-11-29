@@ -13,6 +13,9 @@ pub const PUSH_DENIED: &str =
 pub const TRIGGER_PUSH_DENIED: &str =
     "runs started by a trigger never push. Report that the work is ready; the user pushes it.";
 
+/// What an agent is told when its command would end processes by a name that can match azazel.
+pub const KILL_DENIED: &str = "this command ends processes by name, and the name can match azazel itself, which would end your session and every agent in it. Kill the process by the PID of the one you started (`taskkill /PID <pid>`, `kill <pid>`, `Stop-Process -Id <pid>`), wait for it to finish, or build into another target dir instead of freeing a locked binary.";
+
 /// One command as the shell would execute it, without leading assignments or wrappers such as
 /// `sudo` and `env`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,6 +262,312 @@ fn is_push(words: &[String]) -> bool {
         }
         _ => false,
     }
+}
+
+/// A wildcard pattern (`*` any run, `?` one character) against a text, ignoring case.
+fn glob(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut i, mut j) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while j < t.len() {
+        if i < p.len() && p[i] == '*' {
+            star = Some((i, j));
+            i += 1;
+        } else if i < p.len() && (p[i] == '?' || p[i] == t[j]) {
+            i += 1;
+            j += 1;
+        } else if let Some((si, sj)) = star {
+            i = si + 1;
+            j = sj + 1;
+            star = Some((si, sj + 1));
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|c| *c == '*')
+}
+
+const AZAZEL_NAMES: [&str; 2] = ["azazel", "azazel.exe"];
+
+/// Whether the image or process name `pattern` (with wildcards) can be azazel.
+fn wildcard_names_azazel(pattern: &str) -> bool {
+    let pattern = pattern.trim_matches(['\'', '"']);
+    AZAZEL_NAMES.iter().any(|name| glob(pattern, name))
+}
+
+/// Whether the regular expression `pattern` (`pkill`, `pgrep`, `grep`) matches azazel, or
+/// contains its name, as a pattern for the whole command line (`pkill -f`) does.
+fn regex_names_azazel(pattern: &str) -> bool {
+    pattern.to_lowercase().contains("azazel")
+        || Regex::new(&format!("(?i){pattern}"))
+            .is_ok_and(|re| AZAZEL_NAMES.iter().any(|name| re.is_match(name)))
+}
+
+/// `IMAGENAME eq azazel.exe` as `taskkill` and `tasklist` take it in `/FI`. `ne` selects every
+/// other process, azazel among them unless it is the name that is left out.
+fn image_filter_selects_azazel(filter: &str) -> bool {
+    let words: Vec<&str> = filter.split_whitespace().collect();
+    let Some(at) = words.iter().position(|w| w.eq_ignore_ascii_case("imagename")) else {
+        return false;
+    };
+    let value = words.get(at + 2).copied().unwrap_or_default();
+    match words.get(at + 1).map(|op| op.to_ascii_lowercase()).as_deref() {
+        Some("eq") => wildcard_names_azazel(value),
+        Some("ne") => !wildcard_names_azazel(value),
+        _ => false,
+    }
+}
+
+/// The values of the option `flag` (`im` for `/IM`, `-IM` and `//IM`) of a Windows command.
+fn windows_option<'a>(args: &'a [String], flag: &str) -> impl Iterator<Item = &'a str> {
+    let flag = flag.to_ascii_lowercase();
+    args.windows(2).filter_map(move |pair| {
+        let name = pair[0].to_ascii_lowercase();
+        let is_flag = name
+            .strip_prefix(['/', '-'])
+            .is_some_and(|n| n.trim_start_matches('/') == flag);
+        is_flag.then_some(pair[1].as_str())
+    })
+}
+
+/// The values of a PowerShell `-Name` parameter, which may be shortened (`-n`), written
+/// `-Name:value` and given a comma-separated list.
+fn powershell_names(args: &[String]) -> Vec<&str> {
+    let mut values = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        let Some(param) = arg.strip_prefix('-') else {
+            continue;
+        };
+        let (key, inline) = match param.split_once(':') {
+            Some((key, value)) => (key, Some(value)),
+            None => (param, None),
+        };
+        if key.is_empty() || !"name".starts_with(&key.to_ascii_lowercase()) {
+            continue;
+        }
+        if let Some(value) = inline.or_else(|| args.get(i + 1).map(String::as_str)) {
+            values.extend(value.split(','));
+        }
+    }
+    values
+}
+
+/// Whether a `name = 'x'` or `name like 'x%'` of a WMI or CIM query can select azazel.
+fn query_selects_azazel(text: &str) -> bool {
+    static NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)\bname\s*(?:=|like)\s*["']?([^"'\s)]+)"#).expect("static regex"));
+    NAME.captures_iter(text)
+        .any(|c| wildcard_names_azazel(&c[1].replace('%', "*").replace('_', "?")))
+}
+
+/// What the commands of one command line do about processes. Ending processes by a name needs
+/// the name in the command that ends them, or a command that lists them by it in the same line.
+#[derive(Default)]
+struct KillScan {
+    /// A command ends processes by a name that can be azazel.
+    kills: bool,
+    /// A command lists processes by such a name (`pgrep azazel`, `Get-Process azazel*`).
+    lists: bool,
+    /// A command lists processes, which a filter may narrow to azazel (`ps`, `Get-Process`).
+    ps: bool,
+    /// A filter (`grep`, `Select-String`, a script block) names azazel.
+    filters: bool,
+    /// A command ends the processes it is given (`kill`, `Stop-Process`, `.Kill()`).
+    killer: bool,
+}
+
+impl KillScan {
+    fn kills_azazel(&self) -> bool {
+        self.kills || (self.killer && (self.lists || (self.ps && self.filters)))
+    }
+
+    fn command(&mut self, words: &[String], depth: usize) {
+        let words = strip_wrappers(words.to_vec());
+        let Some((first, args)) = words.split_first() else {
+            return;
+        };
+        let name = program(&first.to_ascii_lowercase()).to_string();
+        match name.as_str() {
+            "taskkill" => {
+                self.kills |= windows_option(args, "im").any(wildcard_names_azazel)
+                    || windows_option(args, "fi").any(image_filter_selects_azazel);
+            }
+            "tasklist" => {
+                self.ps = true;
+                self.lists |= windows_option(args, "fi").any(image_filter_selects_azazel);
+            }
+            "pkill" | "killall" => {
+                let takes_value: &[&str] = if name == "pkill" {
+                    &["-u", "-U", "-g", "-G", "-P", "-s", "-t", "-T", "-F", "-c"]
+                } else {
+                    &["-u", "-s", "-y", "-o"]
+                };
+                self.kills |= positionals(args, takes_value).any(regex_names_azazel);
+            }
+            "pgrep" | "pidof" => {
+                let takes_value: &[&str] =
+                    &["-u", "-U", "-g", "-G", "-P", "-s", "-t", "-T", "-F", "-c", "-o"];
+                self.lists |= positionals(args, takes_value).any(regex_names_azazel);
+            }
+            "stop-process" | "spps" | "kill" => {
+                self.killer = true;
+                self.kills |= powershell_names(args).into_iter().any(wildcard_names_azazel);
+            }
+            "get-process" | "gps" | "ps" => {
+                self.ps = true;
+                if name != "ps" {
+                    let named = args.iter().filter(|a| !a.starts_with('-')).map(String::as_str);
+                    self.lists |= named.chain(powershell_names(args)).any(wildcard_names_azazel);
+                }
+            }
+            "get-ciminstance" | "get-wmiobject" | "gcim" | "gwmi" => {
+                self.ps = true;
+                self.lists |= query_selects_azazel(&args.join(" "));
+            }
+            "wmic" => {
+                let text = args.join(" ").to_ascii_lowercase();
+                if text.contains("process") && query_selects_azazel(&text) {
+                    self.kills |= text.contains("delete") || text.contains("terminate");
+                    self.lists = true;
+                }
+            }
+            "invoke-cimmethod" | "icim" | "remove-ciminstance" | "invoke-wmimethod" | "remove-wmiobject" => {
+                self.killer = true
+            }
+            "grep" | "egrep" | "fgrep" | "rg" | "select-string" | "sls" | "findstr" => {
+                self.filters |= args
+                    .iter()
+                    .filter(|a| !a.starts_with('-'))
+                    .any(|a| regex_names_azazel(a));
+            }
+            _ => {}
+        }
+        if depth < MAX_NESTING
+            && let Some(script) = inline_script(&words).or_else(|| windows_script(&words))
+        {
+            self.text(&script, depth + 1);
+        }
+    }
+
+    /// A command line that was not parsed: each piece of [`segments`] is read as a command.
+    fn text(&mut self, text: &str, depth: usize) {
+        static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w*?.%-]+").expect("static regex"));
+        let lower = text.to_ascii_lowercase();
+        self.killer |= lower.contains(".kill(") || lower.contains(".terminate(");
+        // A script block (`Where-Object { $_.Name -like 'azaz*' }`) cannot be read piece by
+        // piece: any word of the text that can be the name will do.
+        self.filters |= TOKEN
+            .find_iter(text)
+            .any(|t| wildcard_names_azazel(&t.as_str().replace('%', "*")));
+        for words in segments(text) {
+            self.command(&words, depth);
+            // A word with a command inside it.
+            for word in words.iter().filter(|w| w.contains("$(")) {
+                if depth < MAX_NESTING {
+                    self.text(word, depth + 1);
+                }
+            }
+        }
+    }
+}
+
+/// The script of `cmd /c <script>`, `powershell -Command <script>` and `Invoke-Expression`.
+fn windows_script(words: &[String]) -> Option<String> {
+    let (first, args) = words.split_first()?;
+    match program(&first.to_ascii_lowercase()) {
+        "cmd" => {
+            let at = args.iter().position(|a| {
+                matches!(
+                    a.to_ascii_lowercase().as_str(),
+                    "/c" | "//c" | "/k" | "//k" | "/r" | "//r"
+                )
+            })?;
+            Some(args[at + 1..].join(" "))
+        }
+        "powershell" | "pwsh" => {
+            let command = args.iter().position(|a| {
+                let a = a.to_ascii_lowercase();
+                a.len() >= 2 && "-command".starts_with(&a)
+            });
+            Some(match command {
+                Some(at) => args[at + 1..].join(" "),
+                None => args
+                    .iter()
+                    .filter(|a| !a.starts_with('-'))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            })
+        }
+        "invoke-expression" | "iex" => Some(args.join(" ")),
+        _ => None,
+    }
+}
+
+/// The pieces of a command line cut at `| ; & ( ) { }` and line ends outside quotes, as words
+/// with their quotes removed. PowerShell, `cmd` and a shell that did not parse read alike.
+fn segments(text: &str) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    let mut segment: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut quote: Option<char> = None;
+    let mut quote_at = 0;
+    for (at, c) in text.char_indices() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else {
+                word.push(c);
+            }
+            continue;
+        }
+        let ends_segment = matches!(c, '|' | ';' | '&' | '\n' | '(' | ')' | '{' | '}');
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+            quote_at = at + 1;
+            in_word = true;
+        } else if c.is_whitespace() || ends_segment {
+            if std::mem::take(&mut in_word) {
+                segment.push(std::mem::take(&mut word));
+            }
+            if ends_segment && !segment.is_empty() {
+                out.push(std::mem::take(&mut segment));
+            }
+        } else {
+            word.push(c);
+            in_word = true;
+        }
+    }
+    if in_word {
+        segment.push(word);
+    }
+    if !segment.is_empty() {
+        out.push(segment);
+    }
+    // A quote that never closes may hide a command the shell would run: read what follows it too.
+    if quote.is_some() {
+        out.extend(segments(&text[quote_at..]));
+    }
+    out
+}
+
+/// Whether running `command` would end processes by a name that can match azazel: `taskkill /IM
+/// azazel.exe`, `pkill azazel`, `Stop-Process -Name azazel*`, `kill $(pgrep azazel)`, `Get-Process
+/// azazel | Stop-Process`, `wmic process where name='azazel.exe' delete`. A command line that
+/// was not parsed (PowerShell, or a script the shell parser refused) is cut into commands by
+/// [`segments`] and read the same way. Ending a process by its id is not matched.
+pub fn kills_azazel(command: &str, analysis: &ShellAnalysis) -> bool {
+    let mut scan = KillScan::default();
+    if analysis.parsed {
+        for c in &analysis.commands {
+            scan.command(&c.words, 0);
+        }
+    } else {
+        scan.text(command, 0);
+    }
+    scan.kills_azazel()
 }
 
 /// A flag cluster (`-rf`) that contains one of `letters`, or one of the long forms.
@@ -760,6 +1069,134 @@ mod tests {
             "cargo run -- push",
         ] {
             assert!(!blocked(command), "should be allowed: {command}");
+        }
+    }
+
+    /// Whether `command` kills azazel by name, as a POSIX shell and as PowerShell read it.
+    fn kills(command: &str) -> (bool, bool) {
+        let kills = |posix| kills_azazel(command, &analyze(command, posix));
+        (kills(true), kills(false))
+    }
+
+    #[test]
+    fn killing_azazel_by_name_is_caught_in_every_form() {
+        for command in [
+            "taskkill //F //IM azazel.exe",
+            "taskkill /F /IM azazel.exe",
+            "taskkill -f -im AZAZEL.EXE",
+            "taskkill /IM azazel",
+            "taskkill /F /IM az*",
+            "taskkill /F /IM a*",
+            "taskkill /F /IM *",
+            "taskkill /F /IM \"azazel*\"",
+            "taskkill /F /FI \"IMAGENAME eq azazel.exe\"",
+            "C:\\Windows\\System32\\taskkill.exe /F /IM azazel.exe",
+            "cargo build; taskkill /F /IM azazel.exe",
+            "pkill azazel",
+            "pkill -9 azazel",
+            "pkill -f azazel",
+            "pkill -f 'target/debug/azazel .*rpc'",
+            "pkill azaz",
+            "pkill -x 'azaz.*'",
+            "killall azazel",
+            "killall -9 azazel.exe",
+            "Stop-Process -Name azazel",
+            "Stop-Process -Name azazel* -Force",
+            "Stop-Process -Force -Name 'azazel'",
+            "Stop-Process -Name:azazel",
+            "Stop-Process -Name cargo,azazel",
+            "spps -Name az*",
+            "kill -Name azazel",
+            "Get-Process azazel* | Stop-Process",
+            "Get-Process -Name azazel | Stop-Process -Force",
+            "gps azazel | kill",
+            "Get-Process | Where-Object { $_.Name -like 'azaz*' } | Stop-Process",
+            "Get-Process | ? { $_.ProcessName -eq 'azazel' } | Stop-Process -Force",
+            "(Get-Process azazel).Kill()",
+            "kill $(pgrep azazel)",
+            "pgrep azazel | xargs kill",
+            "pgrep -f azazel | xargs -r kill -9",
+            "ps aux | grep azazel | awk '{print $2}' | xargs kill",
+            "wmic process where name='azazel.exe' delete",
+            "wmic process where \"name='azazel.exe'\" call terminate",
+            "Get-CimInstance Win32_Process -Filter \"Name='azazel.exe'\" | Invoke-CimMethod -MethodName Terminate",
+            "Get-WmiObject Win32_Process -Filter \"Name like 'azaz%'\" | ForEach-Object { $_.Terminate() }",
+            "bash -c 'taskkill //F //IM azazel.exe'",
+            "sh -c \"pkill azazel\"",
+            "cmd /c taskkill /F /IM azazel.exe",
+            "cmd //c \"taskkill /F /IM azazel.exe\"",
+            "pwsh -Command \"Stop-Process -Name azazel\"",
+            "powershell -NoProfile -Command \"Get-Process azazel | Stop-Process\"",
+            "powershell.exe -c 'taskkill /F /IM azazel.exe'",
+            "cmd /c \"powershell -Command Stop-Process -Name azazel*\"",
+            "sudo pkill azazel",
+        ] {
+            assert!(kills(command).1, "PowerShell should refuse: {command}");
+        }
+    }
+
+    #[test]
+    fn killing_azazel_is_caught_in_a_posix_shell_too() {
+        for command in [
+            "taskkill //F //IM azazel.exe",
+            "taskkill /F /FI \"IMAGENAME eq azazel.exe\"",
+            "cargo build && pkill -f azazel",
+            "(sleep 1; killall azazel)",
+            "kill $(pgrep azazel)",
+            "kill -9 `pgrep -f azazel`",
+            "pgrep azazel | xargs kill",
+            "ps aux | grep azazel | xargs kill -9",
+            "wmic process where name='azazel.exe' delete",
+            "bash -c 'taskkill //F //IM azazel.exe'",
+            "cmd /c taskkill /F /IM azazel.exe",
+            "pwsh -Command \"Stop-Process -Name azazel\"",
+            "powershell -Command 'Get-Process azazel* | Stop-Process'",
+            "echo ok; pkill azazel &",
+            // Not parsed: the text fallback.
+            "echo 'unterminated; taskkill /F /IM azazel.exe",
+            "pkill azazel 'unterminated",
+        ] {
+            assert!(kills(command).0, "POSIX should refuse: {command}");
+        }
+    }
+
+    #[test]
+    fn killing_by_id_or_another_name_is_not_caught() {
+        for command in [
+            "taskkill /PID 1234 /F",
+            "taskkill //F //PID 1234",
+            "taskkill /IM cargo.exe",
+            "taskkill /F /IM rustc.exe /IM cargo.exe",
+            "taskkill /F /FI \"IMAGENAME eq cargo.exe\"",
+            "Stop-Process -Id 42",
+            "Stop-Process -Id 42 -Force",
+            "Stop-Process -Name node",
+            "Get-Process node | Stop-Process",
+            "Get-Process azazel",
+            "Get-Process | Select-Object Name, Id",
+            "pkill node",
+            "pkill -f 'cargo build'",
+            "killall node",
+            "kill 1234",
+            "kill -9 1234",
+            "kill $!",
+            "pgrep azazel",
+            "pgrep node | xargs kill",
+            "wmic process where name='cargo.exe' delete",
+            "wmic process list brief",
+            "Get-CimInstance Win32_Process -Filter \"Name='cargo.exe'\" | Invoke-CimMethod -MethodName Terminate",
+            "echo taskkill /IM azazel.exe",
+            "echo 'pkill azazel'",
+            "grep azazel log | wc -l",
+            "ps aux | grep azazel",
+            "cat notes.md | grep -i 'kill azazel'",
+            "cargo build -p azazel-cli",
+            "cargo run -- --kill",
+            "git log --grep azazel",
+        ] {
+            let (posix, powershell) = kills(command);
+            assert!(!posix, "POSIX should allow: {command}");
+            assert!(!powershell, "PowerShell should allow: {command}");
         }
     }
 

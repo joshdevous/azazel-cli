@@ -461,6 +461,13 @@ impl PermissionState {
         shell::pushes(command, analysis).then_some(refused)
     }
 
+    /// Whether the call ends processes by a name that can match azazel. It holds for every
+    /// agent, the lead included: the lead and the user's sessions are azazel processes too.
+    fn kill_refusal(call: &Call<'_>) -> Option<&'static str> {
+        let (analysis, command) = (call.shell?, call.command?);
+        shell::kills_azazel(command, analysis).then_some(shell::KILL_DENIED)
+    }
+
     pub fn mode(&self) -> PermissionMode {
         *read(&self.mode)
     }
@@ -899,7 +906,7 @@ impl PermissionState {
     }
 
     /// Steps that no mode, hook or rule can override: deny rules, what the agent's definition
-    /// grants, the push guard (sub-agents, and the lead of a run a trigger started), and `destructive = "deny"`. Also reports whether the call writes
+    /// grants, the push guard (sub-agents, and the lead of a run a trigger started), the guard against killing azazel by name (every agent), and `destructive = "deny"`. Also reports whether the call writes
     /// to a protected path, which forces a prompt in every mode but `bypass`.
     pub fn precheck(&self, call: &Call<'_>) -> Result<bool, String> {
         let cwd = self.cwd_of(call.agent);
@@ -915,6 +922,9 @@ impl PermissionState {
         }
         // The lead pushes when the user asks it to; a sub-agent never does.
         if let Some(refused) = self.push_refusal(call) {
+            return Err(refused.to_string());
+        }
+        if let Some(refused) = Self::kill_refusal(call) {
             return Err(refused.to_string());
         }
         if self.destructive == DestructivePolicy::Deny
@@ -935,7 +945,7 @@ impl PermissionState {
     }
 
     /// The limits of [`PermissionState::precheck`] for text an agent types into a program in a
-    /// terminal, taken as a command line: deny rules, the push guard, and `destructive =
+    /// terminal, taken as a command line: deny rules, the push guard, the kill guard, and `destructive =
     /// "deny"`. What the agent's definition grants was settled by the program it types into.
     pub fn precheck_typed(&self, call: &Call<'_>) -> Result<(), String> {
         let cwd = self.cwd_of(call.agent);
@@ -948,6 +958,9 @@ impl PermissionState {
         }
         // The lead pushes when the user asks it to; a sub-agent never does.
         if let Some(refused) = self.push_refusal(call) {
+            return Err(refused.to_string());
+        }
+        if let Some(refused) = Self::kill_refusal(call) {
             return Err(refused.to_string());
         }
         if self.destructive == DestructivePolicy::Deny

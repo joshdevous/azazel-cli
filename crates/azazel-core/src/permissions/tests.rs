@@ -281,6 +281,48 @@ fn the_decision_table() {
 }
 
 #[test]
+fn killing_azazel_by_name_is_refused_for_every_agent_in_every_mode() {
+    use Access::*;
+    // An allow rule cannot lift the guard either.
+    let f = fixture(
+        r#"
+        [permissions]
+        allow = ["shell(taskkill:*)", "shell(pkill:*)", "shell(cargo build:*)"]
+        "#,
+    );
+    let refused = [
+        "taskkill //F //IM azazel.exe",
+        "taskkill /F /FI \"IMAGENAME eq azazel.exe\"",
+        "pkill -f azazel",
+        "kill $(pgrep azazel)",
+        "pgrep azazel | xargs kill",
+        "cargo build && bash -c 'taskkill /F /IM az*'",
+    ];
+    for mode in [
+        PermissionMode::Manual,
+        PermissionMode::AcceptEdits,
+        PermissionMode::Auto,
+        PermissionMode::Bypass,
+    ] {
+        f.state.set_mode(mode);
+        for agent in [agent(), sub_agent()] {
+            for command in refused {
+                let v = verdict_as(&f, &agent, "shell", Exec, command);
+                assert!(
+                    matches!(&v, Verdict::Deny(reason) if reason == shell::KILL_DENIED),
+                    "{mode} {}: {command}: {v:?}",
+                    agent.id
+                );
+            }
+            for command in ["taskkill /PID 1234 /F", "pkill node", "cargo build -p azazel-cli"] {
+                let v = verdict_as(&f, &agent, "shell", Exec, command);
+                assert!(!denied(&v), "{mode} {}: {command}: {v:?}", agent.id);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_session_started_in_a_folder_works_in_that_folder_and_asks_before_leaving_it() {
     use Access::*;
     let f = fixture_in("[permissions]\nadditional_dirs = [\"../extra\"]\n", "web");
