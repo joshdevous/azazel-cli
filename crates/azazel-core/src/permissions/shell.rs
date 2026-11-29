@@ -166,8 +166,14 @@ fn bare_variable(word: &str) -> bool {
     };
     match name.strip_prefix('{').and_then(|n| n.strip_suffix('}')) {
         Some(inner) => {
-            let end = inner.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(inner.len());
-            name_only(&inner[..end]) && inner[end..].chars().next().is_none_or(|c| ":-=+?#%/^,@!".contains(c))
+            let end = inner
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(inner.len());
+            name_only(&inner[..end])
+                && inner[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| ":-=+?#%/^,@!".contains(c))
         }
         None => name_only(name),
     }
@@ -4050,7 +4056,10 @@ pkill azazel",
 
     #[test]
     fn long_runs_of_leading_words_are_cheap() {
-        assert_allowed(&[&("! ".repeat(100_000) + "echo"), &("a=1 ".repeat(100_000) + "echo")]);
+        assert_allowed(&[
+            &("! ".repeat(100_000) + "echo"),
+            &("a=1 ".repeat(100_000) + "echo"),
+        ]);
     }
 
     #[test]
