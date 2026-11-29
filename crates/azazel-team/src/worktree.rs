@@ -381,8 +381,9 @@ pub async fn apply(project_root: &Path, patch: &Path) -> Result<(), ApplyError> 
     Ok(())
 }
 
-/// How many commits the worktree's branch holds that neither its base nor the main tree's `HEAD`
-/// reaches: work that exists nowhere else. A branch that does not exist holds none.
+/// How many commits the worktree's branch holds that neither its base, nor any other branch or
+/// remote-tracking branch, nor the main tree's `HEAD` reaches: work that exists nowhere else. A branch
+/// that does not exist holds none.
 pub async fn commits_ahead(project_root: &Path, worktree: &Worktree) -> Result<usize, String> {
     let reference = format!("refs/heads/{}", worktree.branch);
     let lookup = ["show-ref", "--verify", "--quiet", reference.as_str()];
@@ -393,9 +394,56 @@ pub async fn commits_ahead(project_root: &Path, worktree: &Worktree) -> Result<u
         _ => return Err(failure(&lookup, &found)),
     }
     let base = format!("^{}", worktree.base);
+    // `--exclude` matches names relative to `refs/heads/`, which is where `--branches` looks.
+    let exclude = format!("--exclude={}", worktree.branch);
+    let mut args = vec![
+        "rev-list",
+        "--count",
+        reference.as_str(),
+        base.as_str(),
+        "--not",
+        exclude.as_str(),
+        "--branches",
+        "--remotes",
+    ];
+    // HEAD counts only when it names a branch: a detached main tree is no proof that work is kept.
+    if run(project_root, &["symbolic-ref", "-q", "HEAD"])
+        .await?
+        .status
+        .success()
+    {
+        args.push("HEAD");
+    }
+    let count = git(project_root, &args).await?;
+    String::from_utf8_lossy(&count)
+        .trim()
+        .parse()
+        .map_err(|e| format!("unreadable commit count: {e}"))
+}
+
+/// How many commits a detached HEAD in the worktree holds that its base, the main tree's `HEAD` and
+/// every branch do not reach. Zero when the worktree's HEAD is on a branch (that is `commits_ahead`).
+async fn detached_commits(project_root: &Path, worktree: &Worktree) -> Result<usize, String> {
+    let dir = worktree.path.as_path();
+    if run(dir, &["symbolic-ref", "-q", "HEAD"]).await?.status.success() {
+        return Ok(0);
+    }
+    let main = git(project_root, &["rev-parse", "HEAD"]).await?;
+    let main = String::from_utf8_lossy(&main).trim().to_string();
+    let base = format!("^{}", worktree.base);
+    let main = format!("^{main}");
     let count = git(
-        project_root,
-        &["rev-list", "--count", reference.as_str(), base.as_str(), "^HEAD"],
+        dir,
+        &[
+            "rev-list",
+            "--count",
+            "HEAD",
+            base.as_str(),
+            main.as_str(),
+            "--not",
+            "--branches",
+            "--remotes",
+        ],
     )
     .await?;
     String::from_utf8_lossy(&count)
@@ -420,6 +468,13 @@ pub async fn at_risk(project_root: &Path, worktree: &Worktree) -> Option<String>
         ));
     }
     if tokio::fs::try_exists(&worktree.path).await.unwrap_or(true) {
+        match detached_commits(project_root, worktree).await {
+            Ok(0) => {}
+            Ok(n) => reasons.push(format!(
+                "its detached HEAD has {n} commit(s) that no branch holds"
+            )),
+            Err(e) => reasons.push(format!("its HEAD could not be checked: {e}")),
+        }
         match progress(worktree).await {
             Ok(seen) if !seen.changed.is_empty() => {
                 reasons.push(format!("{} file(s) have uncommitted changes", seen.changed.len()));
@@ -887,12 +942,7 @@ mod tests {
     async fn remove_keeps_a_branch_with_commits_nothing_else_has() {
         let repo = committed_repo();
         let worktree = repo.worktree("coder-1").await;
-        write(
-            &worktree.path,
-            "work.txt",
-            b"committed
-",
-        );
+        write(&worktree.path, "work.txt", b"committed\n");
         git_ok(&worktree.path, &["add", "-A"]);
         git_ok(&worktree.path, &["commit", "--quiet", "-m", "agent work"]);
 
@@ -914,18 +964,43 @@ mod tests {
         let repo = committed_repo();
         let worktree = repo.worktree("coder-1").await;
         assert_eq!(at_risk(&repo.root, &worktree).await, None);
-        write(
-            &worktree.path,
-            "scratch.txt",
-            b"x
-",
-        );
+        write(&worktree.path, "scratch.txt", b"x\n");
         assert!(
             at_risk(&repo.root, &worktree)
                 .await
                 .unwrap()
                 .contains("uncommitted")
         );
+    }
+
+    #[tokio::test]
+    async fn at_risk_sees_commits_made_on_a_detached_head_in_the_worktree() {
+        let repo = committed_repo();
+        let worktree = repo.worktree("coder-1").await;
+        git_ok(&worktree.path, &["checkout", "--quiet", "--detach"]);
+        write(&worktree.path, "loose.txt", b"loose
+");
+        git_ok(&worktree.path, &["add", "-A"]);
+        git_ok(&worktree.path, &["commit", "--quiet", "-m", "detached work"]);
+
+        assert!(at_risk(&repo.root, &worktree).await.unwrap().contains("detached"));
+    }
+
+    #[tokio::test]
+    async fn a_detached_main_tree_does_not_hide_commits_only_the_branch_holds() {
+        let repo = committed_repo();
+        let worktree = repo.worktree("coder-1").await;
+        write(&worktree.path, "work.txt", b"committed
+");
+        git_ok(&worktree.path, &["add", "-A"]);
+        git_ok(&worktree.path, &["commit", "--quiet", "-m", "agent work"]);
+        // Main moves to a detached commit that contains the agent's work: that is no branch, so the
+        // work is not safe in it.
+        repo.git(&["checkout", "--quiet", "--detach"]);
+        repo.git(&["merge", "--quiet", &worktree.branch]);
+
+        assert_eq!(commits_ahead(&repo.root, &worktree).await.unwrap(), 1);
+        assert_eq!(remove(&repo.root, &worktree).await.unwrap(), Some(1));
     }
 
     #[tokio::test]
