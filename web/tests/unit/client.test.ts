@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	backoffMs,
+	offlineNow,
 	steadyMs,
 	RpcClient,
 	type SocketLike,
@@ -147,6 +148,8 @@ describe('reconnect', () => {
 		h.accept(h.sockets[0]);
 		const p = h.client.send({ type: 'get_state' });
 		h.sockets[0].drop();
+		h.clock.now += 15_000;
+		h.timeouts.find((t) => t.ms === 15_000)!.fn(); // the grace is over: the page is offline
 		await expect(p).rejects.toThrow('Connection lost');
 		await expect(h.client.send({ type: 'get_state' })).rejects.toThrow('Not connected');
 	});
@@ -158,6 +161,8 @@ describe('reconnect', () => {
 		h.accept(h.sockets[0]);
 		const p = h.client.send({ type: 'handoff' });
 		h.client.reset();
+		h.hello(h.sockets[1]);
+		h.accept(h.sockets[1]); // back: the caller may now check what the host did
 		await expect(p).rejects.toMatchObject({ code: 'disconnected' });
 	});
 
@@ -212,6 +217,7 @@ describe('reconnect', () => {
 		const h = harness();
 		h.client.connect();
 		for (let i = 0; i < 7; i++) {
+			h.clock.now += 1_000;
 			h.sockets.at(-1)!.drop();
 			h.timeouts.at(-1)!.fn();
 		}
@@ -285,6 +291,7 @@ describe('reconnect', () => {
 		const h = harness();
 		h.client.connect();
 		for (let i = 0; i < 8; i++) {
+			h.clock.now += 1_000;
 			h.sockets.at(-1)!.drop();
 			if (i < 7) h.timeouts.at(-1)!.fn();
 		}
@@ -336,5 +343,82 @@ describe('reconnect', () => {
 		});
 		expect(g.client.status).toBe('closed');
 		expect(g.timeouts.some((t) => t.ms === 10_000)).toBe(false);
+	});
+});
+
+describe('the offline grace', () => {
+	it('says offline after 3 failures and 5 s, or after 15 s whatever the attempts did', () => {
+		expect(offlineNow(3, 4_999)).toBe(false);
+		expect(offlineNow(3, 5_000)).toBe(true);
+		expect(offlineNow(2, 14_999)).toBe(false);
+		expect(offlineNow(1, 15_000)).toBe(true);
+		expect(offlineNow(0, 0)).toBe(false);
+	});
+
+	/** Fires the timer that was set for `ms`, with the clock moved there. */
+	const wait = (h: ReturnType<typeof harness>, ms: number) => {
+		h.clock.now += ms;
+		h.timeouts.find((t) => t.ms === ms)!.fn();
+	};
+	const failTimes = (h: ReturnType<typeof harness>, n: number) => {
+		for (let i = 0; i < n; i++) {
+			h.sockets.at(-1)!.drop();
+			if (i < n - 1) h.timeouts.at(-1)!.fn();
+		}
+	};
+
+	it('stays "reconnecting" through quick failures, then turns offline when the grace has passed', () => {
+		const h = harness();
+		h.client.connect();
+		failTimes(h, 3);
+		expect(h.client.status).toBe('reconnecting');
+		wait(h, 5_000);
+		expect(h.client.status).toBe('offline');
+	});
+
+	it('turns offline after 15 s even when only one attempt failed', () => {
+		const h = harness();
+		h.client.connect();
+		failTimes(h, 1);
+		expect(h.client.status).toBe('reconnecting');
+		wait(h, 15_000);
+		expect(h.client.status).toBe('offline');
+	});
+
+	it('starts the grace over when the page is nudged (focus, visible, online)', () => {
+		const h = harness();
+		h.client.connect();
+		failTimes(h, 3);
+		wait(h, 5_000);
+		expect(h.client.status).toBe('offline');
+		h.client.nudge();
+		expect(h.client.status).toBe('reconnecting');
+		// The ladder starts from its first step again.
+		h.sockets.at(-1)!.drop();
+		expect(h.timeouts.at(-1)!.ms).toBe(100);
+	});
+
+	it('holds the error of a command that died with the socket until the page is offline or back', async () => {
+		const h = harness();
+		h.client.connect();
+		h.hello(h.sockets[0]);
+		h.accept(h.sockets[0]);
+		const settled: string[] = [];
+		const p = h.client.send({ type: 'abort' }).catch((e) => settled.push(e.code));
+		h.sockets[0].drop();
+		await Promise.resolve();
+		expect(settled).toEqual([]);
+		h.timeouts.at(-1)!.fn();
+		h.hello(h.sockets[1]);
+		h.accept(h.sockets[1]);
+		await p;
+		expect(settled).toEqual(['disconnected']);
+
+		const q = h.client.send({ type: 'abort' }).catch((e) => settled.push(e.code));
+		h.sockets[1].drop();
+		wait(h, 15_000);
+		await q;
+		expect(settled).toEqual(['disconnected', 'disconnected']);
+		expect(h.client.status).toBe('offline');
 	});
 });

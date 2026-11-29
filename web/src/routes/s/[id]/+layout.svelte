@@ -63,10 +63,12 @@
 		document.addEventListener('visibilitychange', visible);
 		addEventListener('online', visible);
 		addEventListener('pageshow', back);
+		addEventListener('focus', back);
 		return () => {
 			document.removeEventListener('visibilitychange', visible);
 			removeEventListener('online', visible);
 			removeEventListener('pageshow', back);
+			removeEventListener('focus', back);
 			stopWatching();
 			if (ui.session === session) ui.session = null;
 			session.stop();

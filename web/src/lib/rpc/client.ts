@@ -65,12 +65,25 @@ const MAX_BACKOFF_MS = 15_000;
 const STABLE_OPEN_MS = 5_000;
 /** No successful `attach` within this long: the socket is dead or stuck. */
 const ATTACH_TIMEOUT_MS = 10_000;
-/** Failed attempts in a row before the page says it cannot reach the computer. */
-const OFFLINE_AFTER = 6;
+/** Failed attempts in a row after which the retries settle at a steady pace (`steadyMs`). */
+const STEADY_AFTER = 6;
+/**
+ * The page says "offline" only after this many failed attempts and `GRACE_MS`, or after
+ * `GRACE_MAX_MS` whatever the attempts did: a phone that wakes up fails a few times in a second
+ * before its radio is back, and that is not news.
+ */
+const GRACE_ATTEMPTS = 3;
+const GRACE_MS = 5_000;
+const GRACE_MAX_MS = 15_000;
 /** Nothing heard for this long on a visible page: ask the host whether it is there. */
 const QUIET_MS = 30_000;
 /** Probes this close together are one probe. */
 const PROBE_SHARE_MS = 1_000;
+
+/** Whether `attempts` failures over `elapsedMs` since the first of them mean the host is out of reach. */
+export function offlineNow(attempts: number, elapsedMs: number): boolean {
+	return (attempts >= GRACE_ATTEMPTS && elapsedMs >= GRACE_MS) || elapsedMs >= GRACE_MAX_MS;
+}
 
 /** After the banner the retries are steady: 15 s, give or take a fifth, so pages do not line up. */
 export function steadyMs(random: () => number = Math.random): number {
@@ -104,6 +117,11 @@ export class RpcClient {
 	private watchdog: unknown = null;
 	private attachId: number | null = null;
 	private quiet: unknown = null;
+	private grace: unknown = null;
+	/** When the failures began (null: the connection was good, or has not been tried yet). */
+	private failingSince: number | null = null;
+	/** Commands that died with a socket: their error waits until the page is offline or back. */
+	private held: Pending[] = [];
 	private stopped = false;
 	private ready = false;
 	private openedAt = 0;
@@ -121,6 +139,9 @@ export class RpcClient {
 
 	private set(status: Status, detail?: string) {
 		this.status = status;
+		// A command lost with the socket says so only once the page knows how it stands: back
+		// (the caller sends it again) or out of reach.
+		if (status !== 'connecting' && status !== 'reconnecting') this.flushHeld();
 		this.o.onStatus(status, detail);
 	}
 
@@ -128,13 +149,8 @@ export class RpcClient {
 		if (this.stopped) return;
 		this.clearTimer();
 		this.ready = false;
-		this.set(
-			this.attempts === 0
-				? 'connecting'
-				: this.attempts >= OFFLINE_AFTER
-					? 'offline'
-					: 'reconnecting'
-		);
+		this.set(this.failing());
+		this.armGrace();
 		const socket = (this.o.factory ?? defaultFactory)(this.o.url);
 		this.socket = socket;
 		socket.onmessage = (ev) => this.onMessage(socket, ev.data);
@@ -152,10 +168,40 @@ export class RpcClient {
 		}, ATTACH_TIMEOUT_MS);
 	}
 
+	/** The status of a connection that is not up: "connecting" at first, then "reconnecting", then "offline". */
+	private failing(): Status {
+		if (this.failingSince === null) return 'connecting';
+		return offlineNow(this.attempts, this.timers.now() - this.failingSince)
+			? 'offline'
+			: 'reconnecting';
+	}
+
+	/** Sets a timer for the moment the grace ends, so the page says "offline" without waiting for a socket event. */
+	private armGrace() {
+		if (this.grace !== null) this.timers.clearTimeout(this.grace);
+		this.grace = null;
+		if (this.failingSince === null || this.status === 'offline') return;
+		const need = this.attempts >= GRACE_ATTEMPTS ? GRACE_MS : GRACE_MAX_MS;
+		const wait = Math.max(0, need - (this.timers.now() - this.failingSince));
+		this.grace = this.timers.setTimeout(() => {
+			this.grace = null;
+			if (this.stopped || this.ready || this.failingSince === null) return;
+			if (this.failing() === 'offline') this.set('offline');
+			else this.armGrace();
+		}, wait);
+	}
+
+	private flushHeld() {
+		const held = this.held;
+		this.held = [];
+		for (const p of held) p.reject(new CommandError('Connection lost', DISCONNECTED));
+	}
+
 	/** Connects again at once, whatever the ladder says: the user asked. */
 	retryNow() {
 		if (this.stopped) return;
 		this.attempts = 0;
+		this.failingSince = null;
 		this.reset();
 	}
 
@@ -206,13 +252,15 @@ export class RpcClient {
 	private retryLater(delay?: number) {
 		this.clearTimer();
 		const n = this.attempts++;
+		this.failingSince ??= this.timers.now();
 		const wait =
 			delay ??
-			(this.attempts >= OFFLINE_AFTER
+			(this.attempts >= STEADY_AFTER
 				? steadyMs(this.o.random)
 				: (this.o.backoff ?? ((i) => backoffMs(i, this.o.random)))(n));
+		this.set(this.failing());
+		this.armGrace();
 		this.timer = this.timers.setTimeout(() => this.connect(), wait);
-		this.set(this.attempts >= OFFLINE_AFTER ? 'offline' : 'reconnecting');
 	}
 
 	/** A socket that stayed open long enough was a real connection: the ladder starts over. */
@@ -220,16 +268,16 @@ export class RpcClient {
 		if (this.ready && this.timers.now() - this.openedAt >= STABLE_OPEN_MS) this.attempts = 0;
 	}
 
-	/** Reconnect now if the connection is down (the page became visible again, or the network came back). */
+	/**
+	 * Reconnect now if the connection is down (the page became visible or focused again, or the
+	 * network came back). The ladder and the grace before "offline" start over: what failed while
+	 * the phone slept says nothing about now.
+	 */
 	nudge() {
-		if (this.stopped || this.ready) return;
-		if (
-			this.status === 'reconnecting' ||
-			this.status === 'connecting' ||
-			this.status === 'offline'
-		) {
-			if (this.timer !== null) this.connect();
-		}
+		if (this.stopped || this.ready || this.timer === null) return;
+		this.attempts = 0;
+		this.failingSince = this.timers.now();
+		this.connect();
 	}
 
 	/** Sends a command and resolves with the response's `data`. */
@@ -273,14 +321,17 @@ export class RpcClient {
 	}
 
 	private clearTimer() {
-		for (const name of ['timer', 'watchdog', 'quiet'] as const) {
+		for (const name of ['timer', 'watchdog', 'quiet', 'grace'] as const) {
 			if (this[name] !== null) this.timers.clearTimeout(this[name]);
 			this[name] = null;
 		}
 	}
 
 	private failPending(why: string, code?: string) {
-		for (const p of this.pending.values()) p.reject(new CommandError(why, code));
+		for (const p of this.pending.values()) {
+			if (code === DISCONNECTED && !this.stopped) this.held.push(p);
+			else p.reject(new CommandError(why, code));
+		}
 		this.pending.clear();
 	}
 
@@ -338,6 +389,7 @@ export class RpcClient {
 					attached.cursor === undefined ||
 					(since.epoch !== undefined && attached.epoch !== since.epoch);
 				this.ready = true;
+				this.failingSince = null;
 				this.openedAt = this.heardAt = this.timers.now();
 				// `attempts` starts over when the socket proves stable (see `settle`), not here: a socket
 				// that attaches and dies at once would otherwise retry at full speed for ever.
