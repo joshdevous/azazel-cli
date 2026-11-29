@@ -1788,3 +1788,36 @@ async fn cancelling_a_waiting_task_call_stops_its_agents() {
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(bench.nap_cancelled.load(Ordering::SeqCst));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ending_the_session_keeps_a_worktree_whose_branch_holds_commits() {
+    let mut bench = Bench::new(4, true).await;
+    bench.lead_calls("t1", "task", json!({ "agents": [{ "agent": "editor", "prompt": "add a file", "model": "mock/e", "isolation": "worktree" }] }));
+    bench.mock.push("lead", MockStep::text("done"));
+    bench.mock.push(
+        "e",
+        MockStep::tools(
+            "",
+            &[("w", "write", json!({ "path": "kept.txt", "content": "work\n" }))],
+        ),
+    );
+    bench.mock.push("e", MockStep::text("added it"));
+    bench.run("go").await;
+
+    let project = bench.project();
+    let worktree = project.join(".azazel/worktrees/editor-1");
+    assert!(worktree.exists());
+    git(&worktree, &["add", "-A"]);
+    git(&worktree, &["commit", "-q", "-m", "agent work"]);
+
+    bench.team.stop("editor-1").unwrap();
+    bench.team.detach().await;
+
+    assert!(worktree.join("kept.txt").exists());
+    let branches = Command::new("git")
+        .args(["branch", "--list", "azazel/*"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&branches.stdout).contains("editor-1"));
+}
