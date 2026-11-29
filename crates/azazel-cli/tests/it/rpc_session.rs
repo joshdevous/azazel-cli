@@ -1037,19 +1037,26 @@ fn a_script_adds_a_prompt_part_and_acts_on_the_session() {
         std::fs::create_dir_all(home.join("extensions")).unwrap();
         std::fs::write(home.join("extensions/house.luau"), SCRIPT).unwrap();
     });
-    // What the script did when the session started is in the session file. The thinking level
-    // reaches the lead through its command queue, so the state may show it a moment later.
-    let mut state = client.state(json!({ "type": "get_state" }));
+    // What the script did when the session started is in the session file. The changes reach the
+    // lead through its command queue, so the name, the thinking level and their rows in the tree
+    // may show up a moment later: wait for all of them.
     let asked = std::time::Instant::now();
-    while state.thinking != "high" && asked.elapsed() < std::time::Duration::from_secs(10) {
+    let (state, tree) = loop {
+        let state = client.state(json!({ "type": "get_state" }));
+        let tree = client.tree();
+        let done = state.name.as_deref() == Some("named by a script")
+            && state.thinking == "high"
+            && tree.iter().any(|row| row.kind == "session_info")
+            && tree.iter().any(|row| row.kind == "thinking_change");
+        if done || asked.elapsed() > std::time::Duration::from_secs(30) {
+            break (state, tree);
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
-        state = client.state(json!({ "type": "get_state" }));
-    }
+    };
     assert_eq!(
         (state.name.as_deref(), state.thinking.as_str()),
         (Some("named by a script"), "high")
     );
-    let tree = client.tree();
     let named = tree.iter().find(|row| row.kind == "session_info").unwrap();
     assert_eq!(named.text.as_deref(), Some("named by a script"));
     assert!(tree.iter().any(|row| row.kind == "thinking_change"));
@@ -1076,7 +1083,14 @@ fn a_script_adds_a_prompt_part_and_acts_on_the_session() {
     client.until(|line| line["type"] == "compaction");
     let state = client.state(json!({ "type": "get_state" }));
     assert_eq!(state.chain, ["mock/other", "@default"]);
-    assert!(client.tree().iter().any(|row| row.kind == "model_change"));
+    let asked = std::time::Instant::now();
+    while !client.tree().iter().any(|row| row.kind == "model_change") {
+        assert!(
+            asked.elapsed() < std::time::Duration::from_secs(30),
+            "no model_change row"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     let mistake = client.error(json!({ "type": "run_command", "name": "switch", "args": "not a model" }));
     assert!(
         mistake.starts_with("/switch: azazel.session.set_model: "),
