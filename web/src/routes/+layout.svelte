@@ -122,7 +122,7 @@
 >
 	{#if loadBar.visible}
 		<div
-			class="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden"
+			class="pointer-events-none fixed inset-x-0 top-[env(safe-area-inset-top)] z-50 h-0.5 overflow-hidden"
 			role="progressbar"
 			aria-label="Loading"
 			data-load-bar

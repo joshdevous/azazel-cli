@@ -1,7 +1,7 @@
 // Page-wide state: who this device is, the theme and the other choices of Settings > General.
 import { goto } from '$app/navigation';
 import { api, ApiError, pairSecret } from '$lib/api';
-import { rememberReturn, safeNext, takeReturn } from '$lib/return-path';
+import { forgetReturn, rememberReturn, safeNext, takeReturn } from '$lib/return-path';
 import type { Me, TerminalTheme } from '$lib/protocol';
 import {
 	ACCENTS,
@@ -185,10 +185,6 @@ class App {
 			}
 			this.loadedVersion ??= this.me.version;
 			this.auth = 'ok';
-			if (secret) {
-				const to = asked ?? takeReturn();
-				if (to) await goto(to, { replaceState: true });
-			}
 		} catch (e) {
 			this.me = null;
 			if (e instanceof ApiError && (e.status === 401 || e.status === 429)) {
@@ -200,7 +196,17 @@ class App {
 				this.auth = 'error';
 				this.error = e instanceof Error ? e.message : String(e);
 			}
+			return;
 		}
+		// Outside the try: a failed navigation is not "Cannot reach azazel".
+		await this.land(secret, asked);
+	}
+
+	/** After pairing: where the link said to go, or where this device was when it was signed out. */
+	private async land(secret: string | null, asked: string | null) {
+		if (!secret) return forgetReturn(); // signed in: a path kept from an earlier sign-out is stale
+		const to = asked ?? takeReturn();
+		if (to) await goto(to, { replaceState: true }).catch(() => {});
 	}
 
 	/** A host announced its version (the first frame of a socket): another one than ours wants a reload. */
