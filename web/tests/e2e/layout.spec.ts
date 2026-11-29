@@ -3170,3 +3170,29 @@ test.describe('the keyboard on a phone', () => {
 		}
 	});
 });
+
+// The screen shown when the page failed to load a file of its own: measured like the others, with
+// its details unfolded so that the longest state is the one checked.
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(view, `the error fallback holds at ${view.name}, ${theme}`, async ({ page, auto }) => {
+			const dir = join(SHOTS, `${view.name}-${theme}-fallback`);
+			mkdirSync(dir, { recursive: true });
+			await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+			await page.goto(auto.pair);
+			await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
+			await page.route(/\/_app\/immutable\/nodes\/(?![01]\.).*\.js$/, (route) =>
+				route.fulfill({ status: 404, body: 'gone' })
+			);
+			await page.locator('[data-session-list]:visible a').first().click();
+			const fallback = page.locator('[data-error-fallback]');
+			await expect(fallback).toBeVisible({ timeout: 15_000 });
+			await fallback.getByRole('button', { name: 'Details' }).click();
+			await expect(fallback.locator('[data-error-detail]')).toBeVisible();
+			await settle(page);
+			const m = await page.evaluate(audit, '[data-error-fallback]');
+			await page.screenshot({ path: join(dir, 'fallback.png') });
+			expect(m.rows, 'rows measured').toBeGreaterThan(0);
+			expect(m.texts, 'texts measured').toBeGreaterThan(0);
+			expect(m.findings.join('\n'), `${basename(dir)}: findings`).toBe('');
+		});
