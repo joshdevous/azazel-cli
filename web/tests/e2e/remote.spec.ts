@@ -958,39 +958,34 @@ async function dropRoutes(page: Page) {
 	);
 }
 
-test('a file of the page that is gone on a new build reloads once, then shows the fallback', async ({
+test('a file of the page that is gone on a new build reloads the page, which then works', async ({
 	page,
 	auto
 }) => {
 	await page.goto(auto.pair);
 	await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
 	await page.evaluate(() => ((window as unknown as { marker: number }).marker = 1));
-	// The server was "upgraded" under this tab: another build, and the route's files are gone.
+	// The server was "upgraded" under this tab: another build, and the old route files are gone.
 	await page.route('**/_app/version.json', (route) =>
 		route.fulfill({ json: { version: 'a-newer-build' } })
 	);
-	await dropRoutes(page);
+	const gone = (route: import('@playwright/test').Route) =>
+		route.fulfill({ status: 404, body: 'gone' });
+	const pattern = /\/_app\/immutable\/nodes\/(?![01]\.).*\.js$/;
+	await page.route(pattern, gone);
+	// The new build serves its files again once the page has loaded afresh.
+	page.once('load', () => void page.unroute(pattern, gone));
 	const loaded = page.waitForEvent('load');
 	await page.locator('[data-session-list]:visible a').first().click();
 	await loaded;
-	const fallback = page.locator('[data-error-fallback]');
-	await expect(fallback).toBeVisible({ timeout: 15_000 });
-	await expect(fallback.getByRole('button', { name: 'Reload' })).toBeVisible();
+	await expect(page.locator('[data-request], [data-composer]').first()).toBeVisible({
+		timeout: 15_000
+	});
+	await expect(page.locator('[data-error-fallback]')).toHaveCount(0);
 	// The reload happened: the marker of the old document is gone.
 	expect(
 		await page.evaluate(() => (window as unknown as { marker?: number }).marker)
 	).toBeUndefined();
-	// The second failure is shown, not retried: no further load comes.
-	let more = 0;
-	page.on('load', () => more++);
-	await page.evaluate(
-		() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-	);
-	expect(more).toBe(0);
-	// Details are folded away until asked for.
-	await expect(fallback.locator('[data-error-detail]')).toBeHidden();
-	await fallback.getByRole('button', { name: 'Details' }).click();
-	await expect(fallback.locator('[data-error-detail]')).toBeVisible();
 });
 
 test('a file that is gone on the same build shows the fallback at once, without a reload', async ({
