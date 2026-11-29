@@ -18,13 +18,16 @@ import type {
 	CommandResult,
 	CommandRow,
 	Decision,
+	FileRange,
 	Image,
 	BrowserState,
 	ModelRow,
 	Roles,
 	Row,
+	SessionChanges,
 	State,
-	TerminalTheme
+	TerminalTheme,
+	TreeList
 } from '$lib/protocol';
 import type { TreeEntry } from './tree';
 import { BrowserLive } from '$lib/browser/live.svelte';
@@ -78,6 +81,9 @@ export class Session {
 	commands = $state.raw<CommandRow[]>([]);
 	files = $state.raw<string[] | null>(null);
 	loadingEarlier = $state(false);
+	/** Counts finished tool calls that write files: the Code tab's Changes list refreshes on it. */
+	writes = $state(0);
+	private writing = new Set<string>();
 	/** The agents' browser: its state, the live picture, and taking it over. */
 	readonly browser: BrowserLive;
 
@@ -184,6 +190,9 @@ export class Session {
 		// come and never kept, so they do not wait for the tick of the transcript.
 		if (f.type === 'browser_frame') return this.browser.onFrame(f);
 		if (f.type === 'browser_state') return this.browser.onState(f);
+		if (f.type === 'tool_start' && ['write', 'edit', 'patch'].includes(f.name as string))
+			this.writing.add(f.call_id as string);
+		if (f.type === 'tool_end' && this.writing.delete(f.call_id as string)) this.writes++;
 		if (f.type === 'user_input' && typeof f.request_id === 'string') {
 			const mine = this.sent.get(f.request_id);
 			if (mine === 'local' || mine === 'echoed') return;
@@ -436,6 +445,16 @@ export class Session {
 		if (state) this.model = withState(this.model, state);
 		else await this.refreshState().catch(() => {});
 	}
+	listTree(path?: string) {
+		return this.client.send<TreeList>({ type: 'list_tree', path: path || null });
+	}
+	readFile(path: string, offset: number, len?: number) {
+		return this.client.send<FileRange>({ type: 'read_file', path, offset, len: len ?? null });
+	}
+	sessionDiff(path?: string) {
+		return this.client.send<SessionChanges>({ type: 'session_diff', path: path ?? null });
+	}
+
 	async loadFiles() {
 		if (this.files) return;
 		this.files = await this.client.send<string[]>({ type: 'list_files' });

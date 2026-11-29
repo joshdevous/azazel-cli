@@ -3,6 +3,11 @@
 import type { Frame, Request, Attached, Snapshot, MessageRow, ThemeColors } from './rpc';
 
 export type {
+	TreeList,
+	TreeEntry,
+	FileRange,
+	SessionChanges,
+	ChangedFile,
 	Frame,
 	Request,
 	State,
