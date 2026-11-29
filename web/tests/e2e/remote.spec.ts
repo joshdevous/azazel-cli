@@ -883,3 +883,52 @@ test('a read that returns 256 KB of a 20,000-line file shows its start and end, 
 		await stack.stop();
 	}
 });
+
+test.describe('on a phone that has not installed the page', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+	test('the install sheet comes once, with steps, and not again after Got it', async ({
+		page,
+		auto
+	}) => {
+		// Only the first load of this tab: the reload must find the mark Got it left.
+		await page.addInitScript(() => {
+			if (sessionStorage.getItem('first-load')) return;
+			sessionStorage.setItem('first-load', '1');
+			localStorage.removeItem('azazel-install-seen');
+		});
+		await page.goto(auto.pair);
+		const sheet = page.getByRole('dialog', { name: 'Keep azazel on your home screen' });
+		await expect(sheet).toBeVisible();
+		await expect(sheet.getByRole('listitem').first()).toBeVisible();
+		await sheet.getByRole('button', { name: 'Got it' }).click();
+		await expect(sheet).toBeHidden();
+		await page.reload();
+		await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
+		await expect(sheet).toHaveCount(0);
+	});
+});
+
+test('a device that is signed out returns to the session it was opened on after pairing again', async ({
+	browser,
+	auto
+}) => {
+	const context = await browser.newContext();
+	const page = await context.newPage();
+	const origin = new URL(auto.pair).origin;
+	// Not paired: the session address finds no cookie, and the page asks for a link.
+	await page.goto(`${origin}/s/${auto.sessionId}`);
+	await expect(page.locator('[data-session-list]')).toHaveCount(0);
+	await page.goto(auto.pair);
+	await page.waitForURL(new RegExp(`/s/${auto.sessionId}$`));
+	await context.close();
+});
+
+test('a return path that leaves the site is not followed', async ({ browser, auto }) => {
+	const context = await browser.newContext();
+	const page = await context.newPage();
+	await page.goto(`${new URL(auto.pair).origin}/?next=//evil.example/`);
+	await page.goto(auto.pair);
+	await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
+	expect(new URL(page.url()).origin).toBe(new URL(auto.pair).origin);
+	await context.close();
+});

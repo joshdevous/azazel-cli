@@ -385,6 +385,12 @@ export async function resumeEarlier(page: Page, stack: Stack) {
 }
 
 export const test = base.extend<{ manual: Stack; auto: Stack }>({
+	// The install sheet opens once on a touch screen and would cover every phone-sized test; the
+	// test of the sheet itself removes the mark.
+	context: async ({ context }, use) => {
+		await context.addInitScript(() => localStorage.setItem('azazel-install-seen', '1'));
+		await use(context);
+	},
 	// Playwright reads the fixtures a function wants from its destructured argument.
 	// eslint-disable-next-line no-empty-pattern
 	manual: async ({}, use) => {
