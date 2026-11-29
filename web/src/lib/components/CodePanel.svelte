@@ -197,7 +197,7 @@
 		{#if note}
 			<p class="p-4 text-sm text-muted-foreground" role="status">{note}</p>
 		{:else}
-			<div bind:this={host} data-viewer class="min-h-0 flex-1 overflow-hidden"></div>
+			<div bind:this={host} data-viewer class="min-h-0 flex-1 overflow-hidden font-mono"></div>
 		{/if}
 	{:else}
 		<div class="flex h-14 shrink-0 items-center border-b px-3">
