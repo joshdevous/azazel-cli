@@ -445,7 +445,8 @@ impl KillScan {
         for (index, stage) in statement.iter().enumerate() {
             self.stage(stage, index, statement.len() == 1, &mut facts, &mut bodies, depth);
         }
-        self.mass |= ends_everything(statement);
+        self.mass |=
+            ends_everything(statement) || foreach_ends_everything(statement) || kills_every_listed(statement);
         let by_name =
             facts.lists || (facts.ps && (facts.killer || !facts.assigned.is_empty()) && facts.filters());
         if facts.killer && (facts.lists_azazel() || self.reads_tainted(&facts)) {
@@ -775,29 +776,17 @@ fn ends_everything(statement: &Statement) -> bool {
     let Some((head, rest)) = statement.split_first() else {
         return false;
     };
-    let words = stage_words(head);
-    let Some((first, args)) = words.split_first() else {
-        return false;
-    };
-    let every = match program(&first.to_ascii_lowercase()) {
-        "get-process" | "gps" => {
-            powershell_names(args).is_empty()
-                && args.iter().enumerate().all(|(i, a)| {
-                    a.starts_with('-')
-                        || (i > 0
-                            && matches!(args[i - 1].to_ascii_lowercase().as_str(), "-erroraction" | "-ea"))
-                })
-        }
-        "get-ciminstance" | "get-wmiobject" | "gcim" | "gwmi" => {
-            args.iter().any(|a| a.eq_ignore_ascii_case("win32_process"))
-                && !args.iter().any(|a| {
-                    let a = a.to_ascii_lowercase();
-                    a.starts_with("-f") || a.starts_with("-q")
-                })
-        }
-        _ => false,
-    };
-    if !every {
+    let mut words = stage_words(head);
+    if words.is_empty()
+        && let [Item::Sub(sub)] = head.as_slice()
+        && sub.kind == SubKind::Paren
+        && let [statement] = sub.statements.as_slice()
+        && let [inner] = statement.as_slice()
+    {
+        // `(Get-Process) | Stop-Process`
+        words = stage_words(inner);
+    }
+    if !lists_every(&words) {
         return false;
     }
     let mut ends = false;
@@ -832,6 +821,108 @@ fn ends_everything(statement: &Statement) -> bool {
         }
     }
     ends
+}
+
+/// Whether the command lists every process, with nothing to narrow it: `Get-Process`, `gps`, `ps`
+/// (PowerShell's alias) with no name, `Get-CimInstance Win32_Process` with no filter.
+fn lists_every(words: &[String]) -> bool {
+    let Some((first, args)) = words.split_first() else {
+        return false;
+    };
+    match program(&first.to_ascii_lowercase()) {
+        "get-process" | "gps" => {
+            powershell_names(args).is_empty()
+                && args.iter().enumerate().all(|(i, a)| {
+                    a.starts_with('-')
+                        || (i > 0
+                            && matches!(args[i - 1].to_ascii_lowercase().as_str(), "-erroraction" | "-ea"))
+                })
+        }
+        "ps" => args.is_empty(),
+        "get-ciminstance" | "get-wmiobject" | "gcim" | "gwmi" => {
+            args.iter().any(|a| a.eq_ignore_ascii_case("win32_process"))
+                && !args.iter().any(|a| {
+                    let a = a.to_ascii_lowercase();
+                    a.starts_with("-f") || a.starts_with("-q")
+                })
+        }
+        _ => false,
+    }
+}
+
+/// `foreach ($p in Get-Process) { $p.Kill() }`: a loop over every process whose body only ends it.
+fn foreach_ends_everything(statement: &Statement) -> bool {
+    let [stage] = statement.as_slice() else {
+        return false;
+    };
+    if !stage_words(stage)
+        .first()
+        .is_some_and(|w| w.eq_ignore_ascii_case("foreach"))
+    {
+        return false;
+    }
+    let mut subs = stage.iter().filter_map(|item| match item {
+        Item::Sub(sub) => Some(sub),
+        Item::Word(_) => None,
+    });
+    let (Some(list), Some(body)) = (subs.next(), subs.next()) else {
+        return false;
+    };
+    let inner = list
+        .statements
+        .first()
+        .and_then(|s| s.first())
+        .map(stage_words)
+        .unwrap_or_default();
+    let [_, keyword, listed @ ..] = inner.as_slice() else {
+        return false;
+    };
+    keyword == "in"
+        && lists_every(listed)
+        && !body.statements.is_empty()
+        && body
+            .statements
+            .iter()
+            .all(|s| s.iter().all(|stage| ends_given_processes(&stage_words(stage))))
+}
+
+/// `kill -9 $(ps -eo pid=)`: a killer handed the ids of every process.
+fn kills_every_listed(statement: &Statement) -> bool {
+    // `ps` with options only, or the BSD `aux` forms: no PID, command name or user to narrow it.
+    let every_ps = |words: &[String]| match words.split_first() {
+        Some((first, args)) if program(first) == "ps" => {
+            let mut every = true;
+            let mut value = false;
+            for a in args {
+                if std::mem::take(&mut value) {
+                    continue;
+                }
+                if a.starts_with('-') {
+                    // `-o pid=` and `-eo pid=` take the format as a value.
+                    value = a.ends_with('o');
+                    every &= !(a.starts_with("-p")
+                        || a.starts_with("-C")
+                        || a.starts_with("--")
+                        || a == "-s"
+                        || a == "-g");
+                } else {
+                    every &= a.chars().all(|c| "auxwfe".contains(c));
+                }
+            }
+            every
+        }
+        _ => false,
+    };
+    statement.iter().any(|stage| {
+        ends_given_processes(&stage_words(stage))
+            && stage.iter().any(|item| match item {
+                Item::Sub(sub) if sub.kind == SubKind::Expr => sub
+                    .statements
+                    .iter()
+                    .any(|s| matches!(s.as_slice(), [one] if every_ps(&stage_words(one)))),
+                _ => false,
+            })
+    })
 }
 
 /// The script of `cmd /c <script>`, `powershell -Command <script>` and `Invoke-Expression`.
@@ -2024,6 +2115,25 @@ mod tests {
         assert_refused(&[
             "taskkill /F /FI \"WINDOWTITLE eq azazel*\"",
             "taskkill /F /FI \"WINDOWTITLE eq *azazel*\"",
+        ]);
+    }
+
+    #[test]
+    fn more_ways_to_end_every_process() {
+        for command in [
+            "ps | Stop-Process",
+            "ps | kill",
+            "(Get-Process) | Stop-Process",
+            "foreach ($p in Get-Process) { $p.Kill() }",
+            "kill -9 $(ps -eo pid=)",
+        ] {
+            assert_eq!(kill_guard(command), Some(MASS_KILL_DENIED), "{command}");
+        }
+        assert_allowed(&[
+            "ps | Sort-Object CPU",
+            "(Get-Process node) | Stop-Process",
+            "foreach ($p in Get-Process node) { $p.Kill() }",
+            "kill -9 $(ps -o pid= -p 1234)",
         ]);
     }
 
