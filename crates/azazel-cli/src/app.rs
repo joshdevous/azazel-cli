@@ -430,7 +430,7 @@ pub(crate) fn eval_luau(eval: &azazel_core::config::EvalConfig) -> bool {
 
 /// Whether `name` keeps its full schema in code-first mode: the core tools, `patch` where it takes
 /// the place of `edit`, the tools that end a goal, a plan or a typed run, which an agent must
-/// be able to call itself, and `screen`, whose captures are pictures a script cannot hand back to
+/// be able to call itself, every orchestration tool (scripts may not call those), and `screen`, whose captures are pictures a script cannot hand back to
 /// the model: hidden, models drove the desktop from scripts of their own, without its Esc abort,
 /// lock or `allow_apps`.
 fn code_first_core(name: &str) -> bool {
@@ -439,6 +439,7 @@ fn code_first_core(name: &str) -> bool {
         || name == "screen"
         || name == "plan_submit"
         || name == azazel_team::REPORT_TOOL
+        || azazel_team::ORCHESTRATION_TOOLS.contains(&name)
         || azazel_team::goal::GOAL_TOOLS.contains(&name)
 }
 
@@ -2144,6 +2145,13 @@ mod tests {
     use clap::Parser;
 
     use super::*;
+
+    #[test]
+    fn code_first_core_holds_every_orchestration_tool() {
+        for name in azazel_team::ORCHESTRATION_TOOLS {
+            assert!(code_first_core(name), "{name} is hidden in code-first mode");
+        }
+    }
 
     /// What a start with `args` opens in a project whose sessions are in `dir`: the file of a
     /// session, `None` for a new one.

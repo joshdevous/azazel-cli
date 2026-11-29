@@ -236,7 +236,8 @@ fn code_first_run(listing: &str) {
     for name in &names {
         let core = azazel_core::config::CODE_FIRST_CORE.contains(&name.as_str());
         assert!(
-            core || NEVER_HIDDEN.contains(&name.as_str()),
+            core || NEVER_HIDDEN.contains(&name.as_str())
+                || azazel_team::ORCHESTRATION_TOOLS.contains(&name.as_str()),
             "{name} is offered in {names:?}"
         );
     }
@@ -258,6 +259,18 @@ fn code_first_run(listing: &str) {
         assert!(!description.contains("- glob{ "), "{description}");
     }
     assert_eq!(tool(&requests[1], "eval").unwrap()["description"], description);
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn code_first_keeps_the_team_tools_in_the_lead_tool_list() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.azazel(&calls(&[]), &["--set", "tools.code_first=true"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let names = crate::common::tool_names(&sandbox.requests()[0]);
+    for name in azazel_team::ORCHESTRATION_TOOLS {
+        assert!(names.contains(&name.to_string()), "{name} missing from {names:?}");
+    }
 }
 
 #[cfg(feature = "lua")]
