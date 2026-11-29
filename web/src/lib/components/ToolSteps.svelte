@@ -66,7 +66,9 @@
 				<!-- At rest the label takes the row's colour, which recedes in a settled turn; on hover it
 				     follows the button to the ink, so it is never dim on the wash. -->
 				<span
-					class="{one ? 'shrink-0' : 'min-w-0 flex-1 truncate text-left'} {running
+					class="{one ? 'shrink-0' : 'min-w-0 truncate text-left'} {!one && !running
+						? 'flex-1'
+						: ''} {running
 						? 'shimmer'
 						: failures
 							? 'text-destructive-text'
@@ -76,6 +78,9 @@
 					data-row-text>{label}</span
 				>
 				{#if running}<span class="sr-only">running</span>{/if}
+				<!-- The sweep of a live label crosses its words only, so the label is as wide as they are
+				     and this takes the rest of a run's row. -->
+				{#if running && !one}<span class="flex-1"></span>{/if}
 				{#if one}
 					<span class="min-w-0 flex-1 truncate text-left font-mono text-xs">{target}</span>
 				{/if}
@@ -103,7 +108,7 @@
 	{/if}
 	<!-- The height runs from nothing to the cards' own and back; the margin leaves a focus ring whole. -->
 	<Collapsible.Content
-		class="-mx-1 overflow-hidden px-1 data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down"
+		class="-mx-1 overflow-hidden px-1 duration-(--duration-base) ease-(--ease-out) data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down"
 	>
 		{#if made}
 			<div class="grid grid-cols-1 gap-2 pt-1.5 pb-1" data-tool-cards>

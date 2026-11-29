@@ -118,7 +118,7 @@
 			<CodeBlock.CopyButton value={body} aria-label="Copy the output" class={floating} />
 		</div>
 	{:else if running}
-		<p class="shimmer px-2.5 pb-2.5 font-sans text-xs {flush ? 'pt-1.5' : ''}">
+		<p class="shimmer w-fit px-2.5 pb-2.5 font-sans text-xs {flush ? 'pt-1.5' : ''}">
 			Waiting for output
 		</p>
 	{:else if tool.status === 'done' && !diff}

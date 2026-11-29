@@ -252,7 +252,7 @@
 															? 'rotate-90'
 															: ''}"
 													/>
-													<span class={waiting ? 'animate-pulse' : ''}
+													<span class={waiting ? 'shimmer' : ''}
 														>{waiting ? 'Thinking' : 'Thought'}</span
 													>
 												</Button>
@@ -356,7 +356,7 @@
 			{/each}
 
 			{#if busy && items[items.length - 1]?.kind !== 'assistant'}
-				<div class="shimmer text-sm" aria-hidden="true">Working</div>
+				<div class="shimmer w-fit text-sm" aria-hidden="true">Working</div>
 			{/if}
 		</div>
 	</div>

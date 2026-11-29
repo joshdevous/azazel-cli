@@ -621,8 +621,8 @@
 							<span
 								class="pointer-events-none absolute inset-0 origin-bottom bg-destructive/25 transition-transform ease-linear {holding
 									? 'scale-y-100'
-									: 'scale-y-0'}"
-								style="transition-duration: {holding ? HOLD_MS : 120}ms"
+									: 'scale-y-0 duration-(--duration-fast)'}"
+								style={holding ? `transition-duration: ${HOLD_MS}ms` : undefined}
 								aria-hidden="true"
 							></span>
 							<Square class="relative size-3 fill-current" />

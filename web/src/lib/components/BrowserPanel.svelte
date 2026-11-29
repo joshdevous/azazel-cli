@@ -618,8 +618,7 @@
 							class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground"
 							data-browser-waiting
 						>
-							<Spinner role="presentation" aria-hidden="true" />
-							<p class="text-xs">Waiting for the first picture…</p>
+							<p class="shimmer text-xs">Waiting for the first picture…</p>
 						</div>
 					{/if}
 				</div>

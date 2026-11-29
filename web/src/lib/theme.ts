@@ -115,7 +115,7 @@ const INK = [0.145, 0.96];
  */
 export function inkOver(pct: [number, number]): [Lch, Lch] {
 	const at = (side: 0 | 1): Lch => [
-		Math.round((CANVAS[side] + (pct[side] / 100) * (INK[side] - CANVAS[side])) * 1e4) / 1e4,
+		Math.round((CANVAS[side] + (pct[side] / 100) * (INK[side] - CANVAS[side])) * 1e5) / 1e5,
 		0,
 		0
 	];

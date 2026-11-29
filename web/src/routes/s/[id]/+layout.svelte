@@ -126,7 +126,9 @@
 				slideWidth = Math.round((((groupEl?.clientWidth ?? 0) - 1) * pane!.getSize()) / 100);
 		});
 	});
-	const slide = $derived(sliding ? 'transition-[flex-grow] duration-200 ease-linear' : '');
+	const slide = $derived(
+		sliding ? 'transition-[flex-grow] duration-(--duration-base) ease-(--ease-drawer)' : ''
+	);
 	const live = $derived(
 		session.model.roster.filter(
 			(m) => m.id !== 'lead' && (m.state === 'running' || m.state === 'queued')

@@ -87,7 +87,7 @@
 	 *   --success  the emerald at text strength: --brand is 3.4:1 on the light ground, enough for a
 	 *              ring or a meter but not for a word or a small mark on a hovered row;
 	 *   --warning  amber, "this needs you": a waiting session, a queued message, a cold cache;
-	 *   --recede-foreground  finished turns: the tool steps, "Worked for", the cost line;
+	 *   --recede-foreground  finished turns: the tool steps and the figures under a reply;
 	 *   --destructive-text   red as words, on every surface including a wash;
 	 *   --text-scale  Settings > General > Text size: every rem follows it;
 	 *   --shadow-ring, --shadow-drop  the hairline and the soft drop of every shadow below.
@@ -190,16 +190,13 @@
 	/* Motion; durations are used as duration-(--duration-base). */
 	--duration-fast: 120ms;
 	--duration-base: 200ms;
-	--duration-slow: 320ms;
 	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 /* Not `inline`: the utilities must read var(--text-*), or the phone override below changes nothing.
-   Type: chrome (2xs) up to body text. */
+   Type: the small print up to body text. */
 @theme {
-	--text-2xs: 0.6875rem;
-	--text-2xs--line-height: 1rem;
 	--text-xs: 0.75rem;
 	--text-xs--line-height: 1rem;
 	--text-sm: 0.8125rem;
@@ -212,8 +209,6 @@
    which keeps iOS from zooming into the composer. */
 @media (max-width: 767px) and (pointer: coarse) {
 	:root {
-		--text-2xs: 0.75rem;
-		--text-2xs--line-height: 1.125rem;
 		--text-xs: 0.8125rem;
 		--text-xs--line-height: 1.125rem;
 		--text-sm: 0.9375rem;

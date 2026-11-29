@@ -790,6 +790,18 @@ async function reach(target: Locator, what: string): Promise<Reached> {
 	// Centred, not flush with the edge: a scroll position snaps to a device pixel, so a box brought
 	// to the very edge of its scroller can end a fraction of a pixel under it.
 	await target.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	// A sheet that is still sliding in moves the box under the scroll: measure it once it is still.
+	await target.evaluate(async (el) => {
+		const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+		let last = '';
+		for (let still = 0; still < 3;) {
+			await frame();
+			const r = el.getBoundingClientRect();
+			const now = `${r.top},${r.left},${r.width},${r.height}`;
+			still = now === last ? still + 1 : 0;
+			last = now;
+		}
+	});
 	const { hidden, ...now } = await target.evaluate(place);
 	const seen = { hiddenBefore: before.hidden, ...now };
 	const said = `${what}: ${JSON.stringify(seen)}`;
@@ -2771,7 +2783,9 @@ const colourOf = (page: Page, value: string) =>
 async function withSessions(
 	page: Page,
 	theme: string,
-	body: (s: { stack: Stack; done: string; busy: string }) => Promise<void>
+	body: (s: { stack: Stack; done: string; busy: string }) => Promise<void>,
+	/** The session a test does not look at is not started; `stack.start` makes `done` either way. */
+	only: 'done' | 'both' = 'both'
 ) {
 	const stack = new Stack();
 	try {
@@ -2784,8 +2798,11 @@ async function withSessions(
 		);
 		const done = stack.sessionId;
 		stack.mockTools = true;
-		const busy = stack.session('wait for it', BUSY, 'auto', join(work, 'api'));
-		await stack.until({ [busy]: 'working' });
+		let busy = '';
+		if (only !== 'done') {
+			busy = stack.session('wait for it', BUSY, 'auto', join(work, 'api'));
+			await stack.until({ [busy]: 'working' });
+		}
 		await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
 		await page.goto(stack.pair);
 		// Pairing finishes in the page; leaving before it does would leave this browser unpaired.
@@ -2842,16 +2859,21 @@ for (const theme of THEMES) {
 	test.describe(`the tokens on a phone, ${theme}`, () => {
 		test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 		test(`body text is 15px and the message box 16px (${theme})`, async ({ page }) => {
-			await withSessions(page, theme, async ({ stack, done }) => {
-				await page.goto(`http://127.0.0.1:${stack.port}/s/${done}`);
-				await expect(page.getByRole('heading', { name: 'All done' })).toBeVisible();
-				expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-				expect(await page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('15px');
-				const box = page.getByRole('combobox', { name: 'Message' });
-				const size = await box.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-				// Under 16px iOS Safari zooms the page into the box when it is focused.
-				expect(size).toBeGreaterThanOrEqual(16);
-			});
+			await withSessions(
+				page,
+				theme,
+				async ({ stack, done }) => {
+					await page.goto(`http://127.0.0.1:${stack.port}/s/${done}`);
+					await expect(page.getByRole('heading', { name: 'All done' })).toBeVisible();
+					expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+					expect(await page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('15px');
+					const box = page.getByRole('combobox', { name: 'Message' });
+					const size = await box.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+					// Under 16px iOS Safari zooms the page into the box when it is focused.
+					expect(size).toBeGreaterThanOrEqual(16);
+				},
+				'done'
+			);
 		});
 	});
 }
