@@ -932,3 +932,30 @@ test('a return path that leaves the site is not followed', async ({ browser, aut
 	expect(new URL(page.url()).origin).toBe(new URL(auto.pair).origin);
 	await context.close();
 });
+
+test('a file of the page that is gone reloads once, then shows the fallback with a Reload button', async ({
+	page,
+	auto
+}) => {
+	let nodes = 0;
+	await page.goto(auto.pair);
+	await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
+	// The server was "upgraded" under this tab: the route's files no longer exist.
+	await page.route(/\/_app\/immutable\/nodes\/.*\.js$/, (route) => {
+		nodes++;
+		return route.fulfill({ status: 404, body: 'gone' });
+	});
+	await page.locator('[data-session-list]:visible a').first().click();
+	const fallback = page.locator('[data-error-fallback]');
+	await expect(fallback).toBeVisible({ timeout: 15_000 });
+	await expect(fallback.getByRole('button', { name: 'Reload' })).toBeVisible();
+	// It tried the reload once; the second failure is shown, not retried.
+	const seen = nodes;
+	await expect.poll(() => nodes).toBeGreaterThan(0);
+	await page.waitForLoadState('load');
+	expect(nodes).toBe(seen);
+	// Details are folded away until asked for.
+	await expect(fallback.locator('[data-error-detail]')).toBeHidden();
+	await fallback.getByRole('button', { name: 'Details' }).click();
+	await expect(fallback.locator('[data-error-detail]')).toBeVisible();
+});
