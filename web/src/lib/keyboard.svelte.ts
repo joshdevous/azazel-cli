@@ -51,7 +51,10 @@ export const keyboard = $state({ inset: 0 });
  */
 export function watchKeyboard(): () => void {
 	const root = document.documentElement;
-	const typing = () => root.toggleAttribute('data-typing', isTyping(document.activeElement));
+	// Only a touch screen has a soft keyboard: on a desktop the padding under the composer stays put.
+	const touch = () => window.matchMedia?.('(pointer: coarse)').matches === true;
+	const typing = () =>
+		root.toggleAttribute('data-typing', touch() && isTyping(document.activeElement));
 	document.addEventListener('focusin', typing);
 	document.addEventListener('focusout', typing);
 	typing();

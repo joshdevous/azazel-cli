@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { isTyping, keyboardInset } from '$lib/keyboard.svelte';
+import { afterEach, describe, expect, it } from 'vitest';
+import { isTyping, keyboardInset, watchKeyboard } from '$lib/keyboard.svelte';
 
 describe('the height the soft keyboard takes', () => {
 	it('is what the visual viewport lost at the bottom', () => {
@@ -40,5 +40,29 @@ describe('what counts as typing', () => {
 		expect(isTyping(make('<input type="checkbox">'))).toBe(false);
 		expect(isTyping(make('<button></button>'))).toBe(false);
 		expect(isTyping(null)).toBe(false);
+	});
+});
+
+describe('data-typing', () => {
+	const coarse = (matches: boolean) =>
+		(window.matchMedia = ((q: string) => ({ matches: matches && q.includes('coarse') })) as never);
+	afterEach(() => (document.body.innerHTML = ''));
+
+	it('is set on a touch screen while a field has the focus', () => {
+		coarse(true);
+		document.body.innerHTML = '<textarea></textarea>';
+		const stop = watchKeyboard();
+		(document.querySelector('textarea') as HTMLElement).focus();
+		expect(document.documentElement.hasAttribute('data-typing')).toBe(true);
+		stop();
+	});
+
+	it('is never set with a mouse: the padding under the composer must not move on a desktop', () => {
+		coarse(false);
+		document.body.innerHTML = '<textarea></textarea>';
+		const stop = watchKeyboard();
+		(document.querySelector('textarea') as HTMLElement).focus();
+		expect(document.documentElement.hasAttribute('data-typing')).toBe(false);
+		stop();
 	});
 });
