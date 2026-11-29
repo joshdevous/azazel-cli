@@ -70,12 +70,46 @@ pub(crate) fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Every session of the process shares three slots for the Code tab's commands, so that a page asking for many
+/// files at once cannot start that many git processes; more than `QUEUE` waiting ones are turned away.
+pub(crate) struct FileSlots {
+    slots: tokio::sync::Semaphore,
+    waiting: AtomicU64,
+}
+
+impl Default for FileSlots {
+    fn default() -> Self {
+        Self {
+            slots: tokio::sync::Semaphore::new(3),
+            waiting: AtomicU64::new(0),
+        }
+    }
+}
+
+const FILE_QUEUE: u64 = 8;
+/// The longest a file command may take; its git child is killed when the wait is dropped.
+const FILE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The Code tab's commands: the files of the session's folder, with the secret-file rules of the tools.
 pub(crate) async fn files_command(app: &Arc<App>, command: Command) -> Result<Value, String> {
-    // Every session of the process shares three slots, so that a page asking for many files at once cannot start
-    // that many git processes.
-    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
-    let _slot = SLOTS.acquire().await.map_err(|e| e.to_string())?;
+    let slots = app
+        .registry
+        .services
+        .get::<FileSlots>()
+        .ok_or("file commands are not available")?;
+    if slots.waiting.fetch_add(1, Ordering::Relaxed) >= FILE_QUEUE {
+        slots.waiting.fetch_sub(1, Ordering::Relaxed);
+        return Err("busy, try again".to_string());
+    }
+    let slot = slots.slots.acquire().await;
+    slots.waiting.fetch_sub(1, Ordering::Relaxed);
+    let _slot = slot.map_err(|e| e.to_string())?;
+    tokio::time::timeout(FILE_TIMEOUT, run_files(app, command))
+        .await
+        .map_err(|_| "the files took longer than 60 seconds".to_string())?
+}
+
+async fn run_files(app: &Arc<App>, command: Command) -> Result<Value, String> {
     let root = app.paths.cwd.clone();
     let app = app.clone();
     let secret = move |path: &Path| app.permissions.is_secret(path);

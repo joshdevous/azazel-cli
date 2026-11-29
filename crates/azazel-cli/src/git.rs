@@ -34,9 +34,6 @@ pub struct FileDiff {
     pub note: bool,
 }
 
-/// The longest a git command may run; the process is killed when the wait is dropped.
-const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
 fn git(dir: &Path) -> Command {
     let mut command = Command::new("git");
     command
@@ -60,14 +57,10 @@ fn git(dir: &Path) -> Command {
 
 /// Runs git in `dir`; the output on success, what git said otherwise.
 pub(crate) async fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = tokio::time::timeout(GIT_TIMEOUT, git(dir).args(args).output())
+    let output = git(dir)
+        .args(args)
+        .output()
         .await
-        .map_err(|_| {
-            format!(
-                "git {} took longer than 30 seconds",
-                args.first().copied().unwrap_or_default()
-            )
-        })?
         .map_err(|e| format!("git could not be started: {e}"))?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
@@ -405,9 +398,18 @@ async fn tree_against(top: &Path, base: &str, prefix: &str) -> Result<Vec<FileDi
     only.extend(spec);
     let new = untracked(top, if prefix.is_empty() { &[] } else { &only }).await?;
     let hidden = new.len().saturating_sub(MAX_UNTRACKED_FILES);
-    for relative in new.iter().take(MAX_UNTRACKED_FILES) {
-        files.push(untracked_diff(top, relative));
-    }
+    // Reads the files: not on a runtime worker.
+    let shown: Vec<String> = new.iter().take(MAX_UNTRACKED_FILES).cloned().collect();
+    let owned = top.to_path_buf();
+    let diffs = tokio::task::spawn_blocking(move || {
+        shown
+            .iter()
+            .map(|relative| untracked_diff(&owned, relative))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    files.extend(diffs);
     if hidden > 0 {
         let file = format!("{hidden} more untracked files");
         files.push(FileDiff {
