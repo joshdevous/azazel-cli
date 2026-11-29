@@ -452,6 +452,10 @@ struct KillScan {
     opaque: bool,
 }
 
+/// The word that stands for a brace expansion too long to read, and for a substitution that is
+/// an argument. It holds a `$` and a letter, so `computed` takes it for a variable.
+const TOO_MANY: &str = "$TOO_MANY";
+
 /// The words that start a statement and are not its command.
 const LEADING: [&str; 8] = ["do", "then", "else", "elif", "if", "while", "until", "!"];
 /// The words after which a `{ }` is a body, a statement list of its own, not a script block.
@@ -517,7 +521,7 @@ impl KillScan {
                         // After `A=$(x)` the substitution is a value, and a quoted `"$(x)"` is already one word.
                     && !matches!(stage.get(i.wrapping_sub(1)), Some(Item::Word(w)) if w.ends_with(['(', '=']) || w.contains("$(")) =>
                 {
-                    spaced.push("$SUB".to_string());
+                    spaced.push(TOO_MANY.to_string());
                 }
                 Item::Sub(_) => {}
             }
@@ -698,7 +702,7 @@ impl KillScan {
                 Some(script) if depth < MAX_NESTING => {
                     self.block(&parse_statements(&script), depth + 1, Some(&*facts));
                 }
-                Some(_) => self.kills = true,
+                Some(_) => self.opaque = true,
                 None => self.opaque = true,
             }
         }
@@ -1195,7 +1199,7 @@ fn brace_expansion_len(rest: &[char]) -> Option<usize> {
 /// The words a bash brace expansion makes of `word` (`azazel{,.exe}` is `azazel` and
 /// `azazel.exe`); a group of digits (`{1,2}`) may be a regex quantifier, so `word` itself is kept too. A word
 /// with no group stays as it is. Nested braces are not expanded. At most 16 groups and 256 words
-/// are expanded; a longer expansion adds the word `$`, which counts as computed, so it is refused
+/// are expanded; a longer expansion adds the word `TOO_MANY`, which counts as computed, so it is refused
 /// when it is a kill target.
 fn expand_braces(word: &str) -> Vec<String> {
     const GROUPS: usize = 16;
@@ -1252,7 +1256,7 @@ fn expand_braces(word: &str) -> Vec<String> {
     }
     if truncated {
         // Only the marker and the word itself: reading 256 copies of a huge word costs minutes.
-        return vec![word.to_string(), "$".to_string()];
+        return vec![word.to_string(), TOO_MANY.to_string()];
     }
     words
 }
@@ -1894,7 +1898,9 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
 /// or every process (`Get-Process | Stop-Process`, `kill -9 -1`, `taskkill /F /FI "STATUS eq
 /// running"`). The listing and the killer have to be in one statement, or a variable carries the
 /// listing over. Ending a process by its id, written out, is not matched; nor is what the guard
-/// cannot read (a script file, an encoded command, a name built at run time).
+/// cannot read (a name built at run time, a script outside the cwd). Script files under the cwd
+/// are read by `kill_guard_in`, and an encoded command is decoded; one that cannot be is refused
+/// with `ENCODED_DENIED`.
 pub fn kill_guard(command: &str) -> Option<&'static str> {
     kill_guard_in(command, None)
 }
@@ -2647,7 +2653,7 @@ kill 1234",
         for _ in 0..4 {
             script = format!("powershell -e {}", encoded(&script));
         }
-        assert!(kill_guard(&script).is_some());
+        assert_eq!(kill_guard(&script), Some(ENCODED_DENIED));
     }
 
     #[test]
