@@ -960,3 +960,33 @@ test('a file of the page that is gone reloads once, then shows the fallback with
 	await fallback.getByRole('button', { name: 'Details' }).click();
 	await expect(fallback.locator('[data-error-detail]')).toBeVisible();
 });
+
+test('a server that comes back as another version reloads the page', async ({ page, manual }) => {
+	const net = await flaky(page);
+	await page.goto(manual.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await expect(page.locator('[data-request="approval"]')).toBeVisible();
+	await page.evaluate(() => ((window as unknown as { marker: number }).marker = 1));
+	// From now on the server says it is another version, as it does after an upgrade and restart.
+	await page.route('**/api/me', async (route) => {
+		const res = await route.fetch();
+		const body = await res.json();
+		await route.fulfill({ response: res, json: { ...body, version: '99.0.0' } });
+	});
+	await net.cut();
+	await expect(
+		page
+			.getByRole('status')
+			.filter({ hasText: /reconnect/i })
+			.first()
+	)
+		.toBeVisible({ timeout: 30_000 })
+		.catch(() => {});
+	net.restore();
+	// The page loads again: the marker of the old document is gone.
+	await expect
+		.poll(() => page.evaluate(() => (window as unknown as { marker?: number }).marker), {
+			timeout: 30_000
+		})
+		.toBeUndefined();
+});
