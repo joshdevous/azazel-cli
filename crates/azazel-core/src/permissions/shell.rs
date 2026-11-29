@@ -980,13 +980,17 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                 }
             }
             '`' if depth < MAX_GROUPS => {
-                let end = chars[*at..]
-                    .iter()
-                    .position(|&d| d == '`')
-                    .map_or(chars.len(), |p| *at + p);
-                let inner = parse_group(&chars[*at..end], &mut 0, None, depth + 1);
-                *at = (end + 1).min(chars.len());
-                b.group(SubKind::Expr, inner);
+                let closing = chars[*at..].iter().position(|&d| d == '`');
+                if let Some(p) = closing {
+                    let end = *at + p;
+                    let inner = parse_group(&chars[*at..end], &mut 0, None, depth + 1);
+                    *at = end + 1;
+                    b.group(SubKind::Expr, inner);
+                } else if let Some(&escaped) = next.as_ref() {
+                    // PowerShell's escape: the next character is part of the word.
+                    *at += 1;
+                    b.push(escaped);
+                }
             }
             '(' if depth < MAX_GROUPS => {
                 if b.in_word && !b.word.is_empty() {
@@ -1848,6 +1852,22 @@ mod tests {
             "pgrep azazel\nkill $SERVER_PID",
             "ps aux | grep azazel\n  kill 1234",
         ]);
+    }
+
+    #[test]
+    fn a_powershell_backtick_is_an_escape_and_not_a_substitution() {
+        assert_refused(&[
+            "Get-Process `\n -Name azazel `\n | Stop-Process",
+            "Stop-Process `\n -Name azazel",
+            "taskkill `\n /F /IM azazel.exe",
+            "Stop-Process `\r\n -Name azazel",
+            // With no closing backtick it is an escape, not a substitution.
+            "Stop-Process -Name az`azel",
+            "Stop-Process -Name `azazel",
+            // A substitution still is one.
+            "kill -9 `pgrep -f azazel`",
+        ]);
+        assert_allowed(&["Stop-Process `\n -Name node", "Stop-Process -Name no`de"]);
     }
 
     fn risk(command: &str) -> Option<&'static str> {
