@@ -39,6 +39,13 @@ const VERIFYING: usize = 4;
 /// A session's last use, and with it its expiry, moves forward at most this often, and at least
 /// twice in its lifetime.
 const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
+/// Wrong codes of the authenticator app, with the password right, after which codes are refused
+/// for the account whatever the address; the refusal starts at [`CODE_DELAY`] and doubles with each
+/// further wrong code, up to [`CODE_DELAY_MAX`]. The password does not protect a code from guessing
+/// by someone who has it, and the addresses limits can be walked around.
+const CODE_FREE: u32 = 5;
+const CODE_DELAY: Duration = Duration::from_secs(30);
+const CODE_DELAY_MAX: Duration = Duration::from_secs(3600);
 /// Sign-ins the history keeps.
 const HISTORY: usize = 50;
 /// The shortest two-step secret taken (RFC 4226 asks for 128 bits).
@@ -214,6 +221,9 @@ struct State {
     /// Modified time and length of `sessions.json` as last read or written.
     seen: Option<(SystemTime, u64)>,
     per_address: HashMap<IpAddr, Address>,
+    /// Wrong codes in a row, and until when codes are refused.
+    wrong_codes: u32,
+    codes_refused_until: Option<SystemTime>,
 }
 
 pub struct Accounts {
@@ -322,6 +332,8 @@ impl Accounts {
                 history: VecDeque::new(),
                 seen: None,
                 per_address: HashMap::new(),
+                wrong_codes: 0,
+                codes_refused_until: None,
             }),
             verifying: Arc::new(tokio::sync::Semaphore::new(VERIFYING)),
         };
@@ -732,7 +744,14 @@ impl Accounts {
     }
 
     fn check_code(&self, code: &str, from: IpAddr, agent: &str) -> Result<(), SignInError> {
-        let state = self.lock();
+        let mut state = self.lock();
+        let now = self.clock.now();
+        if let Some(until) = state.codes_refused_until
+            && let Ok(retry_after) = until.duration_since(now)
+            && !retry_after.is_zero()
+        {
+            return Err(SignInError::Limited { retry_after });
+        }
         let failed = |e: io::Error| SignInError::Failed(e.to_string());
         let file = self.file_lock().map_err(failed)?;
         let mut account = self
@@ -755,9 +774,16 @@ impl Accounts {
             Some(step) => {
                 totp.last_step = Some(step);
                 self.save_account(&account).map_err(failed)?;
+                state.wrong_codes = 0;
+                state.codes_refused_until = None;
                 Ok(())
             }
             None => {
+                state.wrong_codes += 1;
+                if state.wrong_codes >= CODE_FREE {
+                    let doublings = (state.wrong_codes - CODE_FREE).min(7);
+                    state.codes_refused_until = Some(now + (CODE_DELAY * 2u32.pow(doublings)).min(CODE_DELAY_MAX));
+                }
                 drop(file);
                 drop(state);
                 Err(self.fail(from, agent, "wrong code"))
@@ -1243,6 +1269,49 @@ mod tests {
             .sign_in("owner", PASSWORD, Some(&code), elsewhere, "t")
             .await;
         assert_eq!(again.err().unwrap(), SignInError::Wrong);
+    }
+
+    #[tokio::test]
+    async fn wrong_codes_stop_codes_for_the_account_whatever_the_address() {
+        let (accounts, clock, _dir) = store();
+        let secret = b"12345678901234567890";
+        accounts.set_totp(Some(secret)).unwrap();
+        let from = |n: u8| IpAddr::V4(Ipv4Addr::new(10, 0, 5, n));
+        for n in 0..CODE_FREE as u8 {
+            let wrong = accounts
+                .sign_in("owner", PASSWORD, Some("000000"), from(n), "t")
+                .await;
+            assert_eq!(wrong.err().unwrap(), SignInError::Wrong);
+        }
+        // The right code from a fresh address is refused for now.
+        let code = totp::code(secret, secs(clock.now()) / totp::STEP_SECS);
+        let refused = accounts
+            .sign_in("owner", PASSWORD, Some(&code), from(100), "t")
+            .await;
+        assert!(matches!(refused, Err(SignInError::Limited { retry_after }) if retry_after > Duration::ZERO));
+        // After the delay it is taken; one more wrong code doubles the next delay.
+        clock.advance(CODE_DELAY);
+        let code = totp::code(secret, secs(clock.now()) / totp::STEP_SECS);
+        assert!(
+            accounts
+                .sign_in("owner", PASSWORD, Some(&code), from(101), "t")
+                .await
+                .is_ok()
+        );
+        for n in 0..=CODE_FREE as u8 {
+            let _ = accounts
+                .sign_in("owner", PASSWORD, Some("000000"), from(110 + n), "t")
+                .await;
+            clock.advance(CODE_DELAY_MAX);
+        }
+        // A success ended the run, so five more wrong ones are needed again, not one.
+        let code = totp::code(secret, secs(clock.now()) / totp::STEP_SECS);
+        assert!(
+            accounts
+                .sign_in("owner", PASSWORD, Some(&code), from(120), "t")
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
