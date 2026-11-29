@@ -820,8 +820,11 @@ impl Session {
                     .map_err(|e| e.to_string())?;
                 data(files).map(Some)
             }
+            // Off the session loop: reading and hashing files and running git take a while.
             Command::ListTree { .. } | Command::ReadFile { .. } | Command::SessionDiff { .. } => {
-                files_command(&self.app, command).await.map(Some)
+                let (app, out, id) = (self.app.clone(), self.out.clone(), id.clone());
+                tokio::spawn(async move { out.respond(id, files_command(&app, command).await) });
+                Ok(None)
             }
             Command::GetUsage => data(self.app.router.limits().snapshot()).map(Some),
             Command::GetSettings => data(admin::get_settings(&self.app)?).map(Some),
