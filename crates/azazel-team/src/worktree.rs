@@ -1083,7 +1083,12 @@ mod tests {
         worktree.base = "no-such-commit".to_string();
 
         assert!(commits_ahead(&repo.root, &worktree).await.is_err());
-        assert!(at_risk(&repo.root, &worktree).await.unwrap().contains("could not check"));
+        assert!(
+            at_risk(&repo.root, &worktree)
+                .await
+                .unwrap()
+                .contains("could not check")
+        );
         assert!(remove(&repo.root, &worktree, true).await.is_err());
         assert!(repo.branches().contains("coder-1"));
     }

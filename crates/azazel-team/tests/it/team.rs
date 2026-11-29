@@ -1861,9 +1861,13 @@ async fn a_worktree_kept_by_an_earlier_session_does_not_block_the_next_spawn() {
 #[tokio::test(flavor = "multi_thread")]
 async fn ending_the_session_keeps_a_dirty_worktree_and_removes_a_clean_one() {
     let mut bench = Bench::new(4, true).await;
-    bench.lead_calls("t1", "task", json!({ "agents": [
+    bench.lead_calls(
+        "t1",
+        "task",
+        json!({ "agents": [
         { "agent": "editor", "prompt": "a", "model": "mock/e", "isolation": "worktree" },
-        { "agent": "editor", "prompt": "b", "model": "mock/e", "isolation": "worktree" }] }));
+        { "agent": "editor", "prompt": "b", "model": "mock/e", "isolation": "worktree" }] }),
+    );
     bench.mock.push("lead", MockStep::text("done"));
     bench.mock.push("e", MockStep::text("nothing"));
     bench.mock.push("e", MockStep::text("nothing"));
@@ -1871,16 +1875,34 @@ async fn ending_the_session_keeps_a_dirty_worktree_and_removes_a_clean_one() {
     let dir = bench.project().join(".azazel").join("worktrees");
     // Both finished without changes and were removed; make two fresh ones by hand through a new task.
     assert!(!dir.join("editor-1").exists());
-    bench.lead_calls("t2", "task", json!({ "agents": [
-        { "agent": "editor", "prompt": "c", "model": "mock/e", "isolation": "worktree" }] }));
+    bench.lead_calls(
+        "t2",
+        "task",
+        json!({ "agents": [
+        { "agent": "editor", "prompt": "c", "model": "mock/e", "isolation": "worktree" }] }),
+    );
     bench.mock.push("lead", MockStep::text("done"));
-    bench.mock.push("e", MockStep::tools("", &[("w", "write", json!({ "path": "dirty.txt", "content": "x
-" }))]));
+    bench.mock.push(
+        "e",
+        MockStep::tools(
+            "",
+            &[(
+                "w",
+                "write",
+                json!({ "path": "dirty.txt", "content": "x
+" }),
+            )],
+        ),
+    );
     bench.mock.push("e", MockStep::text("wrote"));
     bench.run("again").await;
     let kept = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
-    std::fs::write(kept.join("later.txt"), "uncommitted
-").unwrap();
+    std::fs::write(
+        kept.join("later.txt"),
+        "uncommitted
+",
+    )
+    .unwrap();
 
     let notes = bench.team.detach().await;
 
