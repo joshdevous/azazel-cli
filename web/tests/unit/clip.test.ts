@@ -52,7 +52,7 @@ describe('clipping tool output for display', () => {
 	it('does not cut a surrogate pair in two', () => {
 		const text = '\u{1F600}'.repeat(1000);
 		const c = clip(text, { maxChars: 1001 });
-		for (const part of [c.head, c.tail]) expect(part).toMatch(/^(?:.)*$/u);
+		for (const part of [c.head, c.tail]) expect(part.isWellFormed()).toBe(true);
 		expect(c.hiddenChars).toBe(text.length - c.head.length - c.tail.length);
 	});
 
