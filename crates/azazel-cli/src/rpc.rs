@@ -78,7 +78,11 @@ pub(crate) async fn files_command(app: &Arc<App>, command: Command) -> Result<Va
     match command {
         Command::ListTree { path } => {
             let path = path.unwrap_or_default();
-            data(tokio::task::spawn_blocking(move || files::list_tree(&root, &path, &secret)).await.map_err(|e| e.to_string())??)
+            data(
+                tokio::task::spawn_blocking(move || files::list_tree(&root, &path, &secret))
+                    .await
+                    .map_err(|e| e.to_string())??,
+            )
         }
         Command::ReadFile { path, offset, len } => data(
             tokio::task::spawn_blocking(move || files::read_file(&root, &path, offset, len, &secret))

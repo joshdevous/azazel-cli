@@ -79,7 +79,9 @@ pub(crate) fn list_tree(root: &Path, relative: &str, is_secret: IsSecret<'_>) ->
             truncated = true;
             break;
         }
-        let Some(file_type) = entry.file_type() else { continue };
+        let Some(file_type) = entry.file_type() else {
+            continue;
+        };
         let (kind, size) = if file_type.is_symlink() {
             (TreeKind::Symlink, None)
         } else if file_type.is_dir() {
@@ -96,7 +98,8 @@ pub(crate) fn list_tree(root: &Path, relative: &str, is_secret: IsSecret<'_>) ->
         });
     }
     entries.sort_by(|a, b| {
-        (a.kind != TreeKind::Dir, a.name.to_lowercase()).cmp(&(b.kind != TreeKind::Dir, b.name.to_lowercase()))
+        (a.kind != TreeKind::Dir, a.name.to_lowercase())
+            .cmp(&(b.kind != TreeKind::Dir, b.name.to_lowercase()))
     });
     Ok(TreeList {
         path: show(root, &dir),
@@ -141,10 +144,16 @@ pub(crate) fn read_file(
     if range.binary {
         return Ok(range);
     }
-    let want = len.unwrap_or(MAX_RANGE_BYTES).clamp(1, MAX_RANGE_BYTES).min(size - range.offset);
-    file.seek(SeekFrom::Start(range.offset)).map_err(|e| e.to_string())?;
+    let want = len
+        .unwrap_or(MAX_RANGE_BYTES)
+        .clamp(1, MAX_RANGE_BYTES)
+        .min(size - range.offset);
+    file.seek(SeekFrom::Start(range.offset))
+        .map_err(|e| e.to_string())?;
     let mut bytes = Vec::with_capacity(want as usize);
-    file.take(want).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    file.take(want)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
     // A range starts and ends on a character: a split one belongs to the neighbouring range.
     let lead = bytes.iter().take(3).take_while(|b| **b & 0xC0 == 0x80).count();
     if range.offset > 0 {
@@ -188,7 +197,10 @@ fn count_and_hash(path: &Path) -> std::io::Result<(u64, String)> {
     if last != b'\n' {
         lines += 1;
     }
-    Ok((lines, hash.finalize().iter().map(|b| format!("{b:02x}")).collect()))
+    Ok((
+        lines,
+        hash.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+    ))
 }
 
 /// What changed in `root` against `HEAD`; one file's patch when `path` is given.
@@ -208,13 +220,19 @@ pub(crate) async fn session_diff(
         .strip_prefix(canonical(&top))
         .map(|p| p.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default();
-    let prefix = if prefix.is_empty() { prefix } else { format!("{prefix}/") };
+    let prefix = if prefix.is_empty() {
+        prefix
+    } else {
+        format!("{prefix}/")
+    };
     let mut files = Vec::new();
     let mut patch = None;
     for diff in crate::git::working_tree(&top).await? {
         // A rename is `old → new`; the new name is the file.
         let name = diff.path.rsplit(" → ").next().unwrap_or(&diff.path);
-        let Some(inside) = name.strip_prefix(&prefix) else { continue };
+        let Some(inside) = name.strip_prefix(&prefix) else {
+            continue;
+        };
         if is_secret(&top.join(name)) {
             continue;
         }
@@ -233,7 +251,11 @@ pub(crate) async fn session_diff(
     if path.is_some() {
         files.clear();
     }
-    Ok(SessionChanges { git: true, files, patch })
+    Ok(SessionChanges {
+        git: true,
+        files,
+        patch,
+    })
 }
 
 #[cfg(test)]
@@ -241,7 +263,8 @@ mod tests {
     use super::*;
 
     fn secret(path: &Path) -> bool {
-        path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".env") || n == "id_rsa")
+        path.file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case(".env") || n == "id_rsa")
     }
 
     fn folder() -> (tempfile::TempDir, PathBuf) {

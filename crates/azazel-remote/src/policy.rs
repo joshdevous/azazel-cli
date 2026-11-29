@@ -726,7 +726,10 @@ mod tests {
         for command in &files {
             assert!(check(Access::View, command, bypass(false)).is_err(), "{command}");
             assert!(check(Access::View, command, open).is_ok(), "{command}");
-            assert!(check(Access::Control, command, bypass(false)).is_ok(), "{command}");
+            assert!(
+                check(Access::Control, command, bypass(false)).is_ok(),
+                "{command}"
+            );
         }
         // Opening files does not open anything else.
         assert!(check(Access::View, &json!({ "type": "prompt" }), open).is_err());
