@@ -33,9 +33,12 @@
 	let patch = $state<string | null>(null);
 	let patchError = $state(false);
 
+	let changesSeq = 0;
 	async function loadChanges() {
+		const mine = ++changesSeq;
 		try {
 			const r = await session.sessionDiff();
+			if (mine !== changesSeq) return;
 			git = r.git;
 			files = r.files;
 			error = null;
@@ -143,6 +146,7 @@
 			current = { path, range: { ...next, lines: range.lines, sha256: range.sha256 } };
 			note = null;
 		} catch (e) {
+			if (current?.path !== path) return;
 			note = e instanceof Error ? e.message : String(e);
 		}
 	}
