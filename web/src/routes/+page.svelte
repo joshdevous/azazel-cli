@@ -11,8 +11,32 @@
 	import { aboveToasts } from '$lib/toast-area.svelte';
 	import { sessions } from '$lib/sessions.svelte';
 	import { newChat } from '$lib/newchat.svelte';
+	import { app } from '$lib/app.svelte';
+	import { api } from '$lib/api';
+	import { onMount } from 'svelte';
 	import SquarePen from '@lucide/svelte/icons/square-pen';
 	import QrCode from '@lucide/svelte/icons/qr-code';
+
+	// No socket is open here to announce the host's version, so ask when the list is shown again; the
+	// layout reloads on a different one, held like the session page.
+	onMount(() => {
+		const check = () => {
+			if (document.visibilityState === 'visible')
+				void api.me().then(
+					(me) => app.seenVersion(me.version),
+					() => {}
+				);
+		};
+		check();
+		document.addEventListener('visibilitychange', check);
+		addEventListener('online', check);
+		addEventListener('focus', check);
+		return () => {
+			document.removeEventListener('visibilitychange', check);
+			removeEventListener('online', check);
+			removeEventListener('focus', check);
+		};
+	});
 
 	const waiting = $derived(sessions.list.filter((s) => s.state === 'waiting for you').length);
 	const summary = $derived(
