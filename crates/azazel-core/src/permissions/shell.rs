@@ -1300,6 +1300,10 @@ fn expand_braces(word: &str) -> Vec<String> {
     if parts.is_empty() && !truncated {
         return vec![word.to_string()];
     }
+    if truncated {
+        // Too many groups: no product is built.
+        return vec![word.to_string(), TOO_MANY.to_string()];
+    }
     parts.push(vec![&word[literal..]]);
     let mut words = vec![String::new()];
     for alternatives in parts {
@@ -3920,6 +3924,7 @@ pkill azazel",
     fn a_word_of_many_plain_braces_is_read_without_expanding() {
         assert_allowed(&[&"{x}".repeat(20_000), &"${x}".repeat(20_000)]);
         assert_refused(&[&format!("pkill {} azazel", "{x}".repeat(20_000))]);
+        assert_refused(&[&format!("pkill '{}'", "{x}".repeat(20_000))]);
     }
 
     #[test]

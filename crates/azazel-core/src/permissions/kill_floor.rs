@@ -1,5 +1,8 @@
 //! Main's kill analysis, kept verbatim as a floor: the public guard refuses whenever this does.
 
+// shortcut: a second, older analysis kept as a floor; delete this file once the new analysis has a test
+// for every refusal here and one release has passed without a floor-only refusal.
+
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
