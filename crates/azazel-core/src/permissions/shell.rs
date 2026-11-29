@@ -778,15 +778,7 @@ impl KillScan {
                 continue;
             }
             if let Some(text) = read_script(&path, &mut self.budget) {
-                // A line that is only a comment (`# see $PORT`) is not a command.
-                let code: Vec<&str> = text
-                    .lines()
-                    .filter(|l| !l.trim_start().starts_with('#'))
-                    .collect();
-                texts.push(code.join(
-                    "
-",
-                ));
+                texts.push(blank_comments(&text, &file));
             }
         }
         texts
@@ -1252,6 +1244,47 @@ fn switch(arg: &str) -> Option<String> {
 const SCRIPT_BUDGET: u64 = 1 << 20;
 const SCRIPT_FILE: u64 = 256 * 1024;
 
+/// `text` with the comment lines of a `.sh`, `.ps1` or extensionless script emptied (`# see $PORT`),
+/// keeping the line structure. `.bat` and `.cmd` have no `#` comments, a line that starts with
+/// `#>` ends a PowerShell block comment and may hold a command, and a line inside an open quote
+/// is part of a string, so none of those is touched.
+fn blank_comments(text: &str, file: &str) -> String {
+    let file = file.to_ascii_lowercase();
+    if file.ends_with(".bat") || file.ends_with(".cmd") {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut open: Option<char> = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if open.is_none() && trimmed.starts_with('#') && !trimmed.starts_with("#>") {
+            out.push('\n');
+            continue;
+        }
+        // `#>` closes a block comment; what follows it is code, so the `#` must not start a comment.
+        match trimmed.strip_prefix("#>") {
+            Some(code) if open.is_none() => {
+                out.push_str(&line[..line.len() - trimmed.len()]);
+                out.push_str("  ");
+                out.push_str(code);
+            }
+            _ => out.push_str(line),
+        }
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            match open {
+                Some(q) if c == q => open = None,
+                Some('"') if c == '\\' => {
+                    chars.next();
+                }
+                None if c == '\'' || c == '"' => open = Some(c),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 /// The text of a script file: UTF-16 with a byte order mark or UTF-8 (a BOM is dropped), decoded
 /// lossily, so bytes that are no text do not switch the scan off.
 // shortcut: reads at most 256 KiB of a file, 1 MiB per command; upgrade when larger scripts are seen
@@ -1634,6 +1667,8 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
             _ => 0,
         };
         match c {
+            // In a comment the `\` and the backtick are text: the next line is a command again.
+            '\\' | '`' if comment && line_end(*at) > 0 => b.push(c),
             // A `\` (POSIX shells) or a backtick (PowerShell) before a line end joins the next line: white space.
             '\\' | '`' if line_end(*at) > 0 => {
                 *at += line_end(*at);
@@ -3366,13 +3401,46 @@ pkill azazel",
     }
 
     #[test]
+    fn comment_lines_of_scripts_are_blanked_without_hiding_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = |name: &str, body: &str| std::fs::write(dir.path().join(name), body).unwrap();
+        w("a.sh", "echo a \\n# note\npkill azazel");
+        w("b.bat", "#x & taskkill /F /IM azazel.exe");
+        w("c.ps1", "<#\nnote\n#> Stop-Process -Name azazel");
+        w("d.sh", "echo \"a\n# b\"; pkill azazel");
+        w("e.sh", "echo \"a\n# b\npkill azazel\"\npkill azazel");
+        w("f.sh", "# kill $PORT\nkill 1234");
+        let guard = |c: &str| kill_guard_in(c, Some(dir.path()));
+        for c in [
+            "bash a.sh",
+            "cmd /c b.bat",
+            "pwsh -File c.ps1",
+            "bash d.sh",
+            "bash e.sh",
+        ] {
+            assert!(guard(c).is_some(), "should refuse: {c}");
+        }
+        assert_eq!(guard("bash f.sh"), None);
+    }
+
+    #[test]
+    fn a_comment_does_not_join_the_next_line() {
+        assert_refused(&["# cargo build \\\npkill azazel", "echo hi # x `\npkill azazel"]);
+        assert_allowed(&["echo a \\\n  b"]);
+    }
+
+    #[test]
     fn a_substitution_after_an_assignment_is_not_the_command() {
         assert_refused(&[
             "FOO=$(date) pkill azazel",
             "FOO=\"$(date)\" pkill azazel",
             "env A=$(x) taskkill //F //IM azazel.exe",
         ]);
-        assert_allowed(&["pkill -u \"$(id -u)\" node", "pkill -P \"$(cat ppid)\"", "pkill -P $(cat ppid)"]);
+        assert_allowed(&[
+            "pkill -u \"$(id -u)\" node",
+            "pkill -P \"$(cat ppid)\"",
+            "pkill -P $(cat ppid)",
+        ]);
     }
 
     #[test]
