@@ -442,7 +442,7 @@
 	/>
 	<!-- In the sheet the Browser panel reaches the edges too, past the padding of the sheet's body. -->
 	{#if panel === 'usage'}<UsagePanel {session} />{:else if panel === 'code'}<div
-			class="-mx-4 -mb-4 h-[60vh] border-t"
+			class="-mx-4 -mb-4 h-[calc(var(--shell-h)*0.6)] border-t"
 		>
 			{#await import('$lib/components/CodePanel.svelte') then m}<m.default {session} />{/await}
 		</div>{:else if panel === 'browser'}<BrowserPanel
