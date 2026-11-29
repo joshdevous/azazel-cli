@@ -713,6 +713,26 @@ mod tests {
     }
 
     #[test]
+    fn reading_the_files_is_for_control_links_unless_view_files_opens_it_to_view_links() {
+        let files = [
+            json!({ "type": "list_tree" }),
+            json!({ "type": "read_file", "path": "a.txt" }),
+            json!({ "type": "session_diff" }),
+        ];
+        let open = Grants {
+            view_files: true,
+            ..Grants::default()
+        };
+        for command in &files {
+            assert!(check(Access::View, command, bypass(false)).is_err(), "{command}");
+            assert!(check(Access::View, command, open).is_ok(), "{command}");
+            assert!(check(Access::Control, command, bypass(false)).is_ok(), "{command}");
+        }
+        // Opening files does not open anything else.
+        assert!(check(Access::View, &json!({ "type": "prompt" }), open).is_err());
+    }
+
+    #[test]
     fn every_command_of_the_protocol_is_in_exactly_one_list() {
         for kind in every_type() {
             let kind = kind.as_str();

@@ -428,7 +428,7 @@ The server checks every command before it reaches the session; this is the polic
 
 | Access | Commands it may send |
 |---|---|
-| **view** | `attach`, `ping`, `get_state`, `get_messages`, `get_agent_messages`, `get_tree`, `get_usage`, `get_theme`, `get_context`, `get_cost`, `list_models`, `list_roles`, `list_commands`, and with `remote.view_browser` also `browser_watch`. Frames arrive as for any client; a view client shows requests as "waiting for an answer" and cannot answer them. |
+| **view** | `attach`, `ping`, `get_state`, `get_messages`, `get_agent_messages`, `get_tree`, `get_usage`, `get_theme`, `get_context`, `get_cost`, `list_models`, `list_roles`, `list_commands`, and with `remote.view_browser` also `browser_watch`, and with `remote.view_files` also `list_tree`, `read_file` and `session_diff`. Frames arrive as for any client; a view client shows requests as "waiting for an answer" and cannot answer them. |
 | **control** | Everything, except the commands in the next table. |
 
 A control device may send `handoff` (and the page's `/handoff`), which asks the model for a brief and switches the page to the new session; a view device may not. `get_state` carries the prompt cache's clock, which the status bar shows.
@@ -470,6 +470,14 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
 - **Take over and hand back.** While you hold the browser, the agents' next browser action waits (other tools keep running) and only your clicks, keys, scrolls and addresses reach the page; Back, Forward and Reload stand beside the address field. Only one device holds it at a time; another control device may take it from the holder with a forced take-over, and the old holder's next input is refused with `take the browser over first`. Taking over is refused until the agent has opened a page (`no browser is running; the agent has not opened a page yet`). It is released when you hand back, when you disconnect, when the session ends, or when you give no input for 10 minutes: the agent's next browser result then says so (`gave no input for 10 minutes, so the browser came back to you`). When you hand back, the agent's next browser result starts with a note of what you did (addresses visited, clicks, scrolls, fields typed into, never the text) and its next snapshot is whole.
 - **Open.** While no browser runs, a control device has an **Open** button in the tab: it starts the agents' browser on a blank page (`browser_open`), with or without a window as `[browser] headless` says, and the tab shows it as **Blank page**. You can then take over and go to an address before the agent has opened anything. A view link has no such button, and the command is refused from one.
 - **Sign in.** Shows the agents' own browser profile in a visible window on the computer that runs azazel, so you can sign in to sites; see [signing in](web-and-browser.md#signing-in). The window stays until the session ends. When the agent had opened no page yet, the browser starts on a blank page: the tab shows it as **Blank page**, and you can take over and go to an address from there.
+
+## The Code tab
+
+The Code tab of the page shows what the session changed (**Changes**, each file with its diff) and the files of the session's folder, one level at a time, in a read-only viewer. It reads through `list_tree`, `read_file` and `session_diff` (see [rpc.md](rpc.md)).
+
+- **Who may.** A control link. A view link may too with `[remote] view_files = true`; it is off by default because the files are source code. Under `azazel serve` the signed-in account is the owner.
+- **What is refused,** in every mode, `bypass` included: a path outside the session's folder (`..`, an absolute, drive-relative or UNC path, a symlink or junction that leaves the folder), secret files (the same list the tools use: `.env`, keys, credentials, `permissions.secret_paths`), anything but a regular file, and a file over 100 MB. Entries `.gitignore` leaves out are not listed.
+- **Large files** are read in ranges of at most 1 MiB, so a large log never travels as one frame. A file with a NUL in its first 8 KB is shown as binary; invalid UTF-8 is shown with replacement marks.
 
 ## Full access
 

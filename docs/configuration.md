@@ -292,6 +292,7 @@ Hook events: `pre_tool_use`, `post_tool_use`, `post_tool_use_failure`, `user_pro
 | | `redact` | `true` | Replace API keys and tokens in the messages and tool results sent to a browser |
 | | `allow_bypass` | `false` | Let a browser with control access switch to the `bypass` mode, and [start sessions](remote.md#starting-a-session-from-the-browser) in any folder without asking at the computer |
 | | `view_browser` | `false` | Let a view link watch the agent's browser live too. The picture is not redacted, so by default only a control link may; taking over always needs a control link. See [watching the agent's browser](remote.md#watching-the-agents-browser) |
+| | `view_files` | `false` | Let a view link browse and read the files of the session's folder in the Code tab; secret files are never shown. By default only a control link may. See [the Code tab](remote.md#the-code-tab) |
 | | `full_access` | `false` | Let a browser with control access do everything the terminal can: shell commands, files, settings, sign-ins, trust, `bypass` and any folder. A view link stays view-only. See [full access](remote.md#full-access) |
 | | `folders` | `[]` | Folders a browser may [start sessions](remote.md#starting-a-session-from-the-browser) in, and the folders inside them, beside the projects sessions have worked in; `~` is the home directory |
 | `[serve]` | `bind` | `"127.0.0.1"` | The address `azazel serve` listens on. Anything but a loopback address needs TLS, an `https://` `public_url`, or `--insecure-http`; see [hosted](hosted.md) |
