@@ -448,14 +448,18 @@ mod tests {
     #[test]
     fn a_fifo_is_refused_without_being_opened() {
         let (_tmp, root) = folder();
-        let made = std::process::Command::new("mkfifo").arg(root.join("pipe")).status();
+        let made = std::process::Command::new("mkfifo")
+            .arg(root.join("pipe"))
+            .status();
         if !made.is_ok_and(|s| s.success()) {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let root2 = root.clone();
         std::thread::spawn(move || tx.send(read_file(&root2, "pipe", None, None, &secret)));
-        let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("read_file blocked on a FIFO");
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("read_file blocked on a FIFO");
         assert!(got.is_err());
     }
 }

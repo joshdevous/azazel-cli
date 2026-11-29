@@ -36,8 +36,17 @@ fn git(dir: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .current_dir(dir)
-        // Paths as they are, not octal escapes, and never a pager.
-        .args(["-c", "core.quotepath=false", "--no-pager"])
+        // Paths as they are, not octal escapes, and never a pager. No fsmonitor hook: it is a
+        // program from the repository's config. Clean filters (`filter.*.clean`) have no general
+        // off switch; they run only for `git add`-like commands, which nothing here uses on a file
+        // the repository chose.
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "-c",
+            "core.fsmonitor=false",
+            "--no-pager",
+        ])
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
         .kill_on_drop(true);
@@ -307,7 +316,18 @@ pub async fn against(top: &Path, reference: &str) -> Result<Vec<FileDiff>, Strin
         return Err(format!("`{reference}` is not a commit"));
     }
     if reference.contains("..") {
-        let diff = run(top, &["diff", "--no-color", "--no-ext-diff", reference, "--"]).await?;
+        let diff = run(
+            top,
+            &[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                reference,
+                "--",
+            ],
+        )
+        .await?;
         return Ok(split(&diff));
     }
     let commit = format!("{reference}^{{commit}}");
@@ -321,7 +341,11 @@ pub async fn against(top: &Path, reference: &str) -> Result<Vec<FileDiff>, Strin
 }
 
 async fn tree_against(top: &Path, base: &str) -> Result<Vec<FileDiff>, String> {
-    let tracked = run(top, &["diff", "--no-color", "--no-ext-diff", base, "--"]).await?;
+    let tracked = run(
+        top,
+        &["diff", "--no-color", "--no-ext-diff", "--no-textconv", base, "--"],
+    )
+    .await?;
     let mut files = split(&tracked);
     let new = untracked(top).await?;
     let hidden = new.len().saturating_sub(MAX_UNTRACKED_FILES);
@@ -361,7 +385,11 @@ pub async fn changes(top: &Path) -> Result<Option<Changes>, String> {
     if status.trim().is_empty() {
         return Ok(None);
     }
-    let staged_diff = run(top, &["diff", "--cached", "--no-color", "--no-ext-diff"]).await?;
+    let staged_diff = run(
+        top,
+        &["diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv"],
+    )
+    .await?;
     let staged = !staged_diff.trim().is_empty();
     let diff = if staged {
         staged_diff
@@ -618,6 +646,36 @@ new mode 100755
             ]
         );
         assert_eq!(split("nothing here"), []);
+    }
+
+    #[tokio::test]
+    async fn a_program_named_in_the_repository_config_is_not_run() {
+        let repo = Repo::new().await;
+        repo.write(
+            ".gitattributes",
+            "*.dat diff=x
+",
+        );
+        repo.write(
+            "a.dat", "one
+",
+        );
+        repo.commit_all("first").await;
+        repo.write(
+            "a.dat", "two
+",
+        );
+        let marker = repo.path().join("ran").to_string_lossy().replace('\\', "/");
+        let hook = format!("touch {marker}");
+        run(repo.path(), &["config", "core.fsmonitor", &hook])
+            .await
+            .unwrap();
+        run(repo.path(), &["config", "diff.x.textconv", &hook])
+            .await
+            .unwrap();
+        let files = working_tree(repo.path()).await.unwrap();
+        assert!(files.iter().any(|f| f.path == "a.dat"));
+        assert!(!repo.path().join("ran").exists(), "a configured program ran");
     }
 
     #[tokio::test]
