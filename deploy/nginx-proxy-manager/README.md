@@ -22,8 +22,15 @@
      ```
 
      NPM closes a socket idle for 90 seconds by default, which would cut the page's live connection.
-4. Open `https://<AZAZEL_DOMAIN>` and sign in.
+4. Open `https://<AZAZEL_DOMAIN>`. The page has no sign-in form yet, so sign in with `POST /api/login` (see
+   [docs/hosted.md](../../docs/hosted.md)); `https://<AZAZEL_DOMAIN>/health` answers without it.
 
 NPM adds the client's address to the end of any `X-Forwarded-For` the client sent; azazel takes the last
-address that is not the proxy, so a forged header changes nothing. Only the proxy's address is trusted, not
-the subnet (see [docs/hosted.md](../../docs/hosted.md#behind-a-reverse-proxy)).
+address that is not the proxy. Only the proxy's address is trusted, not the subnet (see
+[docs/hosted.md](../../docs/hosted.md#behind-a-reverse-proxy)).
+
+Ports 80 and 443 are published on IPv4 only (`0.0.0.0`). NPM's nginx believes `X-Real-IP` from private
+ranges, and Docker's userland proxy relays IPv6 visitors from the network gateway, `172.30.0.1`, which is a
+private address: a visitor could forge `X-Real-IP` and it would become the client address azazel sees. Do not
+publish the ports on IPv6 unless you have turned the userland proxy off (`"userland-proxy": false`) or
+give the network its own IPv6 subnet.

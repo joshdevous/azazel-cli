@@ -27,8 +27,10 @@ services:
     image: jc21/nginx-proxy-manager:2.17.1
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      # IPv4 only: NPM's nginx believes X-Real-IP from private ranges, and Docker relays IPv6
+      # visitors from the network gateway (172.30.0.1), so a forged X-Real-IP would become their address.
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
       # The admin page: loopback only. Reach it from your machine with `ssh -L 8181:127.0.0.1:81 <server>`.
       - "127.0.0.1:81:81"
     environment:
