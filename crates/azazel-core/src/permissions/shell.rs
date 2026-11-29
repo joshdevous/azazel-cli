@@ -494,6 +494,21 @@ impl KillScan {
                 Item::Sub(_) => None,
             })
             .collect();
+        // A substitution that is an argument stands as a computed word, so positions are kept.
+        let mut spaced: Vec<String> = Vec::new();
+        for (i, item) in stage.iter().enumerate() {
+            match item {
+                Item::Word(word) => spaced.push(word.clone()),
+                Item::Sub(sub)
+                    if !spaced.is_empty()
+                        && (sub.kind == SubKind::Expr || sub.kind == SubKind::Paren)
+                        && !matches!(stage.get(i.wrapping_sub(1)), Some(Item::Word(w)) if w.ends_with('(')) =>
+                {
+                    spaced.push("$SUB".to_string());
+                }
+                Item::Sub(_) => {}
+            }
+        }
         let control = index == 0
             && raw
                 .first()
@@ -520,7 +535,7 @@ impl KillScan {
             let w = w.to_ascii_lowercase();
             w.ends_with(".kill(") || w.ends_with(".terminate(")
         });
-        let words = normalise(raw, facts);
+        let words = normalise(spaced, facts);
         if !words.is_empty() {
             self.command(&words, facts, depth);
         }
@@ -539,8 +554,9 @@ impl KillScan {
         match name.as_str() {
             "taskkill" => {
                 self.kills |= windows_option(args, "im").any(|n| wildcard_names_azazel(n) || computed(n))
-                    || windows_option(args, "fi")
-                        .any(|f| image_filter_selects_azazel(f) || title_filter_selects_azazel(f));
+                    || windows_option(args, "fi").any(|f| {
+                        image_filter_selects_azazel(f) || title_filter_selects_azazel(f) || computed_image(f)
+                    });
                 self.mass |= taskkill_ends_everything(args);
                 // A PID that is not a number written out was found by something else.
                 facts.killer |= args.iter().enumerate().any(|(i, a)| {
@@ -549,7 +565,7 @@ impl KillScan {
             }
             "tasklist" => {
                 facts.ps = true;
-                facts.lists |= windows_option(args, "fi").any(image_filter_selects_azazel);
+                facts.lists |= windows_option(args, "fi").any(|f| image_filter_selects_azazel(f) || computed(f));
             }
             "pkill" | "killall" => {
                 let takes_value: &[&str] = if name == "pkill" {
@@ -573,10 +589,20 @@ impl KillScan {
             "pgrep" | "pidof" => {
                 let takes_value: &[&str] =
                     &["-u", "-U", "-g", "-G", "-P", "-s", "-t", "-T", "-F", "-c", "-o"];
-                facts.lists |= positionals(args, takes_value).any(regex_names_azazel);
+                facts.lists |= positionals(args, takes_value).any(|p| regex_names_azazel(p) || computed(p));
             }
             "stop-process" | "spps" | "kill" => {
-                self.kills |= powershell_names(args)
+                // `kill -n <signal>` is a signal option, not `-Name`.
+                let signal_free: Vec<String> = if name == "kill" {
+                    let mut skip = false;
+                    args.iter()
+                        .filter(|a| !std::mem::take(&mut skip) && !{ skip = a.as_str() == "-n"; skip })
+                        .cloned()
+                        .collect()
+                } else {
+                    args.to_vec()
+                };
+                self.kills |= powershell_names(&signal_free)
                     .into_iter()
                     .any(|n| wildcard_names_azazel(n) || computed(n));
                 // `kill -9 -1` and `kill -- -1` signal every process the user may.
@@ -591,7 +617,9 @@ impl KillScan {
                     .filter(|a| !a.starts_with('-'))
                     .flat_map(|a| a.split(','))
                     .filter(|a| !a.is_empty());
-                facts.lists |= named.chain(powershell_names(args)).any(wildcard_names_azazel);
+                facts.lists |= named
+                    .chain(powershell_names(args))
+                    .any(|n| wildcard_names_azazel(n) || computed(n));
             }
             "get-ciminstance" | "get-wmiobject" | "gcim" | "gwmi" => {
                 facts.ps = true;
@@ -1157,10 +1185,27 @@ fn under_cwd(cwd: &std::path::Path, file: &str) -> Option<std::path::PathBuf> {
     (full.starts_with(cwd.canonicalize().ok()?) && full.metadata().ok()?.is_file()).then_some(full)
 }
 
+/// An `IMAGENAME eq <name>` filter whose name is computed.
+fn computed_image(filter: &str) -> bool {
+    let lower = filter.to_ascii_lowercase();
+    lower.starts_with("imagename") && computed(filter)
+}
+
 /// A process name that is a variable (`$n`, `%n%`): built at run time, so it can be azazel.
 /// A PID may be a variable (`kill $x`); only names are refused.
 fn computed(name: &str) -> bool {
-    name.contains(['$', '%'])
+    // A `$` that ends a regex (`'^vite$'`) is not a variable; `%n%` and `!n!` are.
+    let chars: Vec<char> = name.chars().collect();
+    let variable = chars
+        .windows(2)
+        .any(|w| w[0] == '$' && (w[1].is_alphanumeric() || matches!(w[1], '_' | '{' | '(')));
+    let delimited = |d: char| {
+        name.split(d)
+            .skip(1)
+            .enumerate()
+            .any(|(i, part)| i % 2 == 0 && name.matches(d).count() > i + 1 && !part.is_empty() && !part.contains(' '))
+    };
+    variable || delimited('%') || delimited('!')
 }
 
 /// `powershell -EncodedCommand <base64>` (also `-enc`, `-ec`, `-e`): `Some(None)` when the value
@@ -2315,6 +2360,27 @@ mod tests {
         assert_allowed(&[
             "pwsh -File build.ps1 -e prod",
             "powershell -Command Write-Output -e",
+        ]);
+    }
+
+    #[test]
+    fn computed_names_in_listings_filters_and_substitutions() {
+        assert_refused(&[
+            "$n='azazel'; Get-Process -Name $n | Stop-Process",
+            "n=azazel; pgrep $n | xargs kill",
+            "n=azazel; kill $(pgrep \"$n\")",
+            "taskkill /F /FI \"IMAGENAME eq %n%\"",
+            "taskkill /F /IM !n!",
+            "pkill $(cat name)",
+            "killall `cat f`",
+            "Stop-Process -Name (gc n.txt)",
+        ]);
+        assert_allowed(&[
+            "pkill -P $(cat ppid)",
+            "kill $(cat pidfile)",
+            "pkill -f 'node server.js$'",
+            "pkill -x '^vite$'",
+            "kill -n \"$SIGNUM\" $pid",
         ]);
     }
 
