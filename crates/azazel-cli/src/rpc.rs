@@ -72,6 +72,10 @@ pub(crate) fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// The Code tab's commands: the files of the session's folder, with the secret-file rules of the tools.
 pub(crate) async fn files_command(app: &Arc<App>, command: Command) -> Result<Value, String> {
+    // Every session of the process shares three slots, so that a page asking for many files at once cannot start
+    // that many git processes.
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    let _slot = SLOTS.acquire().await.map_err(|e| e.to_string())?;
     let root = app.paths.cwd.clone();
     let app = app.clone();
     let secret = move |path: &Path| app.permissions.is_secret(path);

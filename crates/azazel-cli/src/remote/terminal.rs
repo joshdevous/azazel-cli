@@ -792,10 +792,7 @@ impl TerminalSessions {
             }
             Command::GetTree => self.source.tree(),
             Command::ListTree { .. } | Command::ReadFile { .. } | Command::SessionDiff { .. } => {
-                match self.source.app() {
-                    Some(app) => crate::rpc::files_command(&app, command).await,
-                    None => Err("not available from this session".to_string()),
-                }
+                Err("not available from this session".to_string())
             }
             Command::ListModels { .. }
             | Command::ListProviders
@@ -925,6 +922,19 @@ impl TerminalSessions {
                         // page would sit on an open socket that no longer brings frames.
                         let _ = out.send(json!({ "type": "gap" }).to_string()).await;
                     }));
+                    continue;
+                }
+                // Off this browser's loop: reading files and running git take a while.
+                Ok(command @ (Command::ListTree { .. } | Command::ReadFile { .. } | Command::SessionDiff { .. }))
+                    if self.source.app().is_some() =>
+                {
+                    if let Some(app) = self.source.app() {
+                        let (this, out) = (self.clone(), out.clone());
+                        tokio::spawn(async move {
+                            let outcome = crate::rpc::files_command(&app, command).await;
+                            let _ = out.send(this.respond(id, outcome)).await;
+                        });
+                    }
                     continue;
                 }
                 Ok(command) if live::is_browser(&command) => {
