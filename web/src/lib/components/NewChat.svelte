@@ -226,7 +226,8 @@
 						...modes.map((m) => ({
 							value: m,
 							label: m,
-							class: m === 'bypass' ? 'text-destructive data-[state=on]:text-destructive' : ''
+							class:
+								m === 'bypass' ? 'text-destructive-text data-[state=on]:text-destructive-text' : ''
 						}))
 					]}
 				/>

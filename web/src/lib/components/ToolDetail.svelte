@@ -9,7 +9,6 @@
 	import DiffView from './DiffView.svelte';
 	import * as CodeBlock from '$lib/components/ui/code-block';
 	import { Badge } from '$lib/components/ui/badge';
-	import { Spinner } from '$lib/components/ui/spinner';
 
 	let { tool }: { tool: ToolItem } = $props();
 
@@ -75,13 +74,13 @@
 			{#if stats && (stats.add || stats.del)}
 				<span class="num flex gap-1.5"
 					>{#if stats.add}<span class="text-success">+{stats.add}</span>{/if}{#if stats.del}<span
-							class="text-destructive">−{stats.del}</span
+							class="text-destructive-text">−{stats.del}</span
 						>{/if}</span
 				>
 			{/if}
 			{#if tool.agent !== 'lead'}<span>{tool.agent}</span>{/if}
 			{#if running}
-				<Spinner class="size-3.5 text-brand" aria-label="running" />
+				<span class="shimmer">Running…</span>
 			{:else if failed}
 				<Badge variant="destructive">Failed</Badge>
 			{:else if tool.status === 'stopped'}
@@ -112,18 +111,14 @@
 			<CodeBlock.Content
 				code={body}
 				class="{TALL} pt-2.5! focus-visible:inset-ring-2 focus-visible:inset-ring-ring/50 {failed
-					? 'text-destructive'
+					? 'text-destructive-text'
 					: 'text-muted-foreground'}"
 				aria-label={failed ? 'Error' : tool.output ? 'Output' : 'Output so far'}
 			/>
 			<CodeBlock.CopyButton value={body} aria-label="Copy the output" class={floating} />
 		</div>
 	{:else if running}
-		<p
-			class="animate-pulse px-2.5 pb-2.5 font-sans text-xs text-muted-foreground {flush
-				? 'pt-1.5'
-				: ''}"
-		>
+		<p class="shimmer px-2.5 pb-2.5 font-sans text-xs {flush ? 'pt-1.5' : ''}">
 			Waiting for output
 		</p>
 	{:else if tool.status === 'done' && !diff}

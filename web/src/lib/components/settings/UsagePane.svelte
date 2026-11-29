@@ -93,7 +93,7 @@
 					/>
 				{/each}
 				{#if a.blocked_until}
-					<p class="text-xs text-destructive" role="status">
+					<p class="text-xs text-destructive-text" role="status">
 						Blocked for another {resetsIn(a.blocked_until)}.
 					</p>
 				{/if}

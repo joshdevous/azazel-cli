@@ -94,7 +94,7 @@
 			>
 			<span class="num ml-auto shrink-0 text-xs"
 				><span class="text-success">+{stats.add}</span>
-				<span class="text-destructive">−{stats.del}</span></span
+				<span class="text-destructive-text">−{stats.del}</span></span
 			>
 		</CodeBlock.Header>
 		{@render rows()}

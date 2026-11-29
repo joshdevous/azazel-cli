@@ -8,12 +8,12 @@
 	import { TOOL_ICONS } from './tool-icons';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
-	import { Spinner } from '$lib/components/ui/spinner';
 	import * as Collapsible from '$lib/components/ui/collapsible';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import ListChecks from '@lucide/svelte/icons/list';
 
-	let { tools }: { tools: ToolItem[] } = $props();
+	// `settled`: the turn is over, so its machinery recedes; a live turn keeps the full tier.
+	let { tools, settled = false }: { tools: ToolItem[]; settled?: boolean } = $props();
 
 	const isRunning = (t: ToolItem) => t.status === 'running' || t.status === 'pending';
 	const statsOf = (t: ToolItem) => diffStats(t.diff ?? previewDiff(t.name, t.input));
@@ -57,14 +57,20 @@
 			<Button
 				{...props}
 				variant="ghost"
-				class="-mx-2 w-[calc(100%+1rem)] justify-start gap-2 px-2 font-normal text-muted-foreground"
+				class="-mx-2 w-[calc(100%+1rem)] justify-start gap-2 px-2 font-normal {settled && !running
+					? 'text-recede-foreground'
+					: 'text-muted-foreground'}"
 			>
 				<RowIcon class={failures ? 'text-destructive' : running ? 'text-brand' : ''} />
 				<!-- One call: the verb, then what it worked on, which gives way first. A run: its words alone. -->
 				<span
 					class="{one ? 'shrink-0' : 'min-w-0 flex-1 truncate text-left'} {failures
-						? 'text-destructive'
-						: 'text-foreground'}"
+						? 'text-destructive-text'
+						: running
+							? 'shimmer'
+							: settled
+								? 'text-recede-foreground'
+								: 'text-foreground'}"
 					data-row-text>{label}</span
 				>
 				{#if one}
@@ -73,17 +79,17 @@
 				{#if oneStats && (oneStats.add || oneStats.del)}
 					<span class="num flex shrink-0 gap-1.5 text-xs"
 						>{#if oneStats.add}<span class="text-success">+{oneStats.add}</span
-							>{/if}{#if oneStats.del}<span class="text-destructive">−{oneStats.del}</span
+							>{/if}{#if oneStats.del}<span class="text-destructive-text">−{oneStats.del}</span
 							>{/if}</span
 					>
 				{/if}
-				{#if running}
-					<Spinner class="text-brand" aria-label="running" />
-				{:else if failures}
+				{#if failures && !running}
 					<Badge variant="destructive">{one ? 'Failed' : `${failures} failed`}</Badge>
 				{/if}
 				<ChevronRight
-					class="opacity-60 transition-transform duration-200 {open ? 'rotate-90' : ''}"
+					class="opacity-60 transition-transform duration-(--duration-base) ease-(--ease-out) {open
+						? 'rotate-90'
+						: ''}"
 				/>
 			</Button>
 		{/snippet}

@@ -117,7 +117,7 @@
 			role="group"
 			aria-labelledby="{uid}-title"
 			class={cn(
-				'mx-auto mb-3 max-h-[56dvh] w-full gap-0 py-0 duration-200 animate-in fade-in-0 slide-in-from-bottom-2',
+				'mx-auto mb-3 max-h-[56dvh] w-full gap-0 py-0 duration-(--duration-base) animate-in fade-in-0 slide-in-from-bottom-2',
 				attention && 'ring-ring/60',
 				className
 			)}

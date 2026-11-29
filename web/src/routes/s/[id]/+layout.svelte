@@ -196,7 +196,7 @@
 			{/if}
 			<Button variant="link" size="xs" class="px-0" href="/">Back to the list</Button>
 		{:else}
-			<span class="text-destructive">This device was signed out.</span>
+			<span class="text-destructive-text">This device was signed out.</span>
 			<Button variant="link" size="xs" class="px-0" onclick={() => app.init()}>Check again</Button>
 		{/if}
 	</div>

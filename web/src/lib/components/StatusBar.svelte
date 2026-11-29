@@ -253,7 +253,7 @@
 					{...props}
 					variant="ghost"
 					size="sm"
-					class={cn(chip, st?.mode === 'bypass' && 'text-destructive')}
+					class={cn(chip, st?.mode === 'bypass' && 'text-destructive-text')}
 					disabled={!canControl}
 					aria-label="Mode: {st?.mode ?? ''}"
 				>
@@ -271,7 +271,7 @@
 					m === 'bypass' ? (confirmBypass = true) : run(() => session.setMode(m))}
 			>
 				{#each modes as m (m)}
-					<DropdownMenu.RadioItem value={m} class={m === 'bypass' ? 'text-destructive' : ''}>
+					<DropdownMenu.RadioItem value={m} class={m === 'bypass' ? 'text-destructive-text' : ''}>
 						{m}
 					</DropdownMenu.RadioItem>
 				{/each}

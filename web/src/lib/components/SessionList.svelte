@@ -229,7 +229,9 @@
 											{#snippet child({ props })}
 												<Sidebar.MenuButton {...props} class="pr-8 text-muted-foreground">
 													<ChevronRight
-														class="transition-transform duration-200 {folded ? '' : 'rotate-90'}"
+														class="transition-transform duration-(--duration-base) ease-(--ease-out) {folded
+															? ''
+															: 'rotate-90'}"
 													/>
 													<span data-row-text>{g.name}</span>
 												</Sidebar.MenuButton>

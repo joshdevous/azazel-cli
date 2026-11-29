@@ -397,26 +397,30 @@
 /* Live state: text that waits, with a highlight sweeping through it, in place of a spinner. */
 @utility shimmer {
 	color: var(--muted-foreground);
-	background-image: linear-gradient(
-		100deg,
-		transparent 35%,
-		var(--foreground) 50%,
-		transparent 65%
-	);
-	background-size: 250% 100%;
+	background-image:
+		linear-gradient(100deg, transparent 35%, var(--foreground) 50%, transparent 65%),
+		linear-gradient(var(--muted-foreground), var(--muted-foreground));
+	background-size:
+		250% 100%,
+		100% 100%;
 	background-repeat: no-repeat;
 	background-clip: text;
 	-webkit-background-clip: text;
+	-webkit-text-fill-color: transparent;
 	animation: shimmer 2s steps(24) infinite;
 	will-change: background-position;
 }
 
 @keyframes shimmer {
 	from {
-		background-position: 150% 0;
+		background-position:
+			150% 0,
+			0 0;
 	}
 	to {
-		background-position: -50% 0;
+		background-position:
+			-50% 0,
+			0 0;
 	}
 }
 
@@ -424,6 +428,7 @@
 	.shimmer {
 		animation: none;
 		background-image: none;
+		-webkit-text-fill-color: currentColor;
 		will-change: auto;
 	}
 	*,

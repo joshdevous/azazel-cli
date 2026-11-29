@@ -85,6 +85,10 @@
 		return out;
 	});
 
+	// A turn is live while the agent works on it: the last one, from the person's last message on.
+	// Everything before it is settled, and its machinery recedes.
+	const liveFrom = $derived(busy ? parts.findLastIndex((p) => p.kind === 'user') : parts.length);
+
 	let scroller = $state<HTMLDivElement>();
 	let pinned = $state(true);
 	let announce = $state('');
@@ -127,7 +131,7 @@
 
 	// The actions of a message: there on hover and on focus, always there on touch.
 	const quiet =
-		'opacity-0 transition-opacity duration-150 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 pointer-coarse:opacity-100';
+		'opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 pointer-coarse:opacity-100';
 </script>
 
 {#snippet copyBtn(id: string, text: string)}
@@ -172,13 +176,13 @@
 				</Empty.Root>
 			{/if}
 
-			{#each parts as item (item.id)}
+			{#each parts as item, at (item.id)}
 				{#if item.kind === 'user'}
 					<div class="group/msg flex flex-col items-end" data-item="user">
 						<!-- The person's own message: no component is a chat bubble, so this is the secondary
 						     surface at the card's radius. -->
 						<div
-							class="max-w-[86%] rounded-xl bg-secondary px-3 py-2 text-secondary-foreground md:max-w-[78%]"
+							class="max-w-[86%] rounded-xl bg-secondary px-3 py-2 text-secondary-foreground shadow-message md:max-w-[78%]"
 						>
 							{#if item.previews?.length}
 								<div class="mb-2 flex flex-wrap justify-end gap-2" data-previews>
@@ -236,7 +240,7 @@
 													class="-ml-2 font-normal text-muted-foreground"
 												>
 													<ChevronRight
-														class="transition-transform duration-200 {isOpen(
+														class="transition-transform duration-(--duration-base) ease-(--ease-out) {isOpen(
 															item.id,
 															item.streaming
 														)
@@ -266,9 +270,7 @@
 							{/if}
 						{/each}
 						{#if item.streaming && item.blocks.length === 0}
-							<span class="flex items-center gap-2 text-xs text-muted-foreground"
-								><Spinner class="size-3.5" aria-hidden="true" /> Waiting for the model</span
-							>
+							<span class="shimmer text-xs">Waiting for the model</span>
 						{/if}
 						{#if !item.streaming && item.blocks.some((b) => b.type === 'text')}
 							<div
@@ -285,7 +287,7 @@
 								{#if item.tokens}
 									<!-- What the turn cost: beside the icons, shown with them on hover or focus. -->
 									<span
-										class="num ml-2 text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 pointer-coarse:hidden"
+										class="num ml-2 text-xs text-recede-foreground opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 pointer-coarse:hidden"
 										data-turn-meta
 										>{tokens(item.tokens.input)} in · {tokens(item.tokens.output)} out{item.model
 											? ` · ${item.model}`
@@ -296,7 +298,7 @@
 						{/if}
 					</div>
 				{:else if item.kind === 'steps'}
-					<ToolSteps tools={item.tools} />
+					<ToolSteps tools={item.tools} settled={at < liveFrom} />
 				{:else if item.kind === 'command'}
 					<!-- What a slash command answered: shown here only, it is not part of the conversation. -->
 					<CodeBlock.Root
@@ -349,9 +351,7 @@
 			{/each}
 
 			{#if busy && items[items.length - 1]?.kind !== 'assistant'}
-				<div class="flex items-center gap-2 text-sm text-muted-foreground" aria-hidden="true">
-					<Spinner /> <span>Working</span>
-				</div>
+				<div class="shimmer text-sm" aria-hidden="true">Working</div>
 			{/if}
 		</div>
 	</div>
