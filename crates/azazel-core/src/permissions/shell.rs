@@ -10,6 +10,8 @@ use tree_sitter::{Node, Parser};
 pub const PUSH_DENIED: &str =
     "sub-agents never push. Report that the work is ready; the lead or the user pushes it.";
 
+/// What a command is told when it carries an encoded PowerShell script the guard cannot read.
+pub const ENCODED_DENIED: &str = "this command carries an encoded PowerShell script that cannot be read, and it could end azazel itself. Pass the script with -Command or in a script file instead.";
 /// What a run started by a trigger (a comment, a message) is told when it pushes.
 pub const TRIGGER_PUSH_DENIED: &str =
     "runs started by a trigger never push. Report that the work is ready; the user pushes it.";
@@ -438,6 +440,12 @@ struct KillScan {
     tainted: Vec<String>,
     /// Where a relative script file is looked for; none, and files are not read.
     cwd: Option<std::path::PathBuf>,
+    /// The files already read, so a script that runs itself or is named twice is read once.
+    visited: std::collections::HashSet<std::path::PathBuf>,
+    /// Bytes of script files still to read for this command.
+    budget: u64,
+    /// An encoded command that cannot be decoded.
+    opaque: bool,
 }
 
 /// The words that start a statement and are not its command.
@@ -651,10 +659,10 @@ impl KillScan {
         if other {
             facts.others.extend(words.iter().cloned());
         }
-        if depth < MAX_NESTING
-            && let Some(script) = self.script_file(&words)
-        {
-            self.block(&parse_statements(&script), depth + 1, None);
+        if depth < MAX_NESTING {
+            for script in self.script_files(&words) {
+                self.block(&parse_statements(&script), depth + 1, None);
+            }
         }
         if let Some(decoded) = encoded_command(&words) {
             // A command the guard cannot read, or is too deep to read, could be a kill: refuse it.
@@ -662,7 +670,8 @@ impl KillScan {
                 Some(script) if depth < MAX_NESTING => {
                     self.block(&parse_statements(&script), depth + 1, Some(&*facts));
                 }
-                _ => self.kills = true,
+                Some(_) => self.kills = true,
+                None => self.opaque = true,
             }
         }
         if depth < MAX_NESTING
@@ -673,49 +682,86 @@ impl KillScan {
         }
     }
 
-    /// The text of the script file a command runs (`bash x.sh`, `powershell -File x.ps1`,
-    /// `cmd /c x.bat`, `. ./x.ps1`) when it is under the cwd.
-    fn script_file(&self, words: &[String]) -> Option<String> {
-        let cwd = self.cwd.as_ref()?;
-        let (first, args) = words.split_first()?;
+    /// The texts of the script files a command runs (`bash x.sh`, `bash < x.sh`, `powershell -File
+    /// x.ps1`, `cmd /c call x.bat`, `. ./x.ps1`, `./kill`) that are regular files under the cwd.
+    /// Each file is read once per command, within a total budget.
+    fn script_files(&mut self, words: &[String]) -> Vec<String> {
+        let Some(cwd) = self.cwd.clone() else {
+            return Vec::new();
+        };
+        let Some((first, args)) = words.split_first() else {
+            return Vec::new();
+        };
         let name = program(&first.to_ascii_lowercase()).to_string();
         let script_ext = |w: &str| {
             let w = w.to_ascii_lowercase();
             [".sh", ".ps1", ".bat", ".cmd"].iter().any(|e| w.ends_with(e))
         };
-        let file = match name.as_str() {
-            // With `-c` the first word is the script's text, not a file.
-            "bash" | "sh" | "zsh" | "dash" | "ksh" => (!args
-                .iter()
-                .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c')))
-            .then(|| args.iter().find(|a| !a.starts_with('-')))
-            .flatten(),
-            "powershell" | "pwsh" => args
-                .iter()
-                .position(|a| {
-                    let a = a.to_ascii_lowercase();
-                    a.len() >= 2 && "-file".starts_with(&a)
-                })
-                .and_then(|at| args.get(at + 1)),
-            "cmd" => args
-                .iter()
-                .position(|a| matches!(a.to_ascii_lowercase().as_str(), "/c" | "//c" | "/k" | "//k"))
-                .and_then(|at| args.get(at + 1))
-                .filter(|a| script_ext(a)),
-            "." | "source" => args.first(),
-            _ if script_ext(first) => Some(first),
-            _ => None,
-        }?;
-        // shortcut: reads the first 256 KiB of a script that exists under the cwd; a file that cannot
-        // be read (missing, too large, not text) is not refused, as the guard cannot tell what it holds.
-        use std::io::Read;
-        let mut text = String::new();
-        std::fs::File::open(under_cwd(cwd, file.trim_matches(['\'', '"']))?)
-            .ok()?
-            .take(256 * 1024)
-            .read_to_string(&mut text)
-            .ok()?;
-        Some(text)
+        let skip_call = |args: &[String]| -> Option<String> {
+            let rest = match args.first().map(|a| a.to_ascii_lowercase()) {
+                Some(c) if c == "call" => &args[1..],
+                _ => args,
+            };
+            rest.first().filter(|a| script_ext(a)).cloned()
+        };
+        let mut files: Vec<String> = Vec::new();
+        match name.as_str() {
+            "bash" | "sh" | "zsh" | "dash" | "ksh" => {
+                // `<` feeds a file to the shell as its script.
+                for (i, a) in args.iter().enumerate() {
+                    if a == "<" {
+                        files.extend(args.get(i + 1).cloned());
+                    } else if let Some(f) = a.strip_prefix('<').filter(|f| !f.is_empty() && !f.starts_with('<')) {
+                        files.push(f.to_string());
+                    }
+                }
+                // With `-c` the first word is the script's text, not a file.
+                let has_c = args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c'));
+                if !has_c && files.is_empty() {
+                    let mut skip = false;
+                    for a in args {
+                        if std::mem::take(&mut skip) {
+                            continue;
+                        }
+                        if matches!(a.as_str(), "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file") {
+                            skip = true;
+                        } else if !a.starts_with(['-', '+', '<', '>']) {
+                            files.push(a.clone());
+                            break;
+                        }
+                    }
+                }
+            }
+            "powershell" | "pwsh" => {
+                let at = args.iter().position(|a| switch(a).is_some_and(|s| "file".starts_with(&s)));
+                files.extend(at.and_then(|at| args.get(at + 1)).cloned());
+            }
+            "cmd" => {
+                let at = args
+                    .iter()
+                    .position(|a| matches!(a.to_ascii_lowercase().as_str(), "/c" | "//c" | "/k" | "//k"));
+                files.extend(at.and_then(|at| skip_call(&args[at + 1..])));
+            }
+            "call" => files.extend(skip_call(args)),
+            "." | "source" => files.extend(args.first().cloned()),
+            _ if script_ext(first) => files.push(first.clone()),
+            // A program run by a relative path may be a script without an extension.
+            _ if first.starts_with("./") || first.starts_with(".\\") => files.push(first.clone()),
+            _ => {}
+        }
+        let mut texts = Vec::new();
+        for file in files {
+            let Some(path) = under_cwd(&cwd, file.trim_matches(['\'', '"'])) else {
+                continue;
+            };
+            if !self.visited.insert(path.clone()) {
+                continue;
+            }
+            if let Some(text) = read_script(&path, &mut self.budget) {
+                texts.push(text);
+            }
+        }
+        texts
     }
 
     /// Whether the statement reads a variable that an earlier listing by azazel's name filled.
@@ -1166,6 +1212,34 @@ fn expand_braces(word: &str) -> Vec<String> {
 fn switch(arg: &str) -> Option<String> {
     let name = arg.trim_start_matches(['-', '/', '\u{2013}', '\u{2014}']);
     (name.len() < arg.len() && !name.is_empty()).then(|| name.to_ascii_lowercase())
+}
+
+/// Bytes of script files read for one command line, and of one file.
+const SCRIPT_BUDGET: u64 = 1 << 20;
+const SCRIPT_FILE: u64 = 256 * 1024;
+
+/// The text of a script file: UTF-16 with a byte order mark or UTF-8 (a BOM is dropped), decoded
+/// lossily, so bytes that are no text do not switch the scan off.
+// shortcut: reads at most 256 KiB of a file, 1 MiB per command; upgrade when larger scripts are seen
+fn read_script(path: &std::path::Path, budget: &mut u64) -> Option<String> {
+    use std::io::Read;
+    let limit = SCRIPT_FILE.min(*budget);
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(limit).read_to_end(&mut bytes).ok()?;
+    *budget -= bytes.len() as u64;
+    let utf16 = |rest: &[u8], le: bool| {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    Some(match bytes.as_slice() {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, true),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, false),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        all => String::from_utf8_lossy(all).into_owned(),
+    })
 }
 
 /// The canonical path of the regular file `file` names, when it is a plain relative path that stays
@@ -1694,11 +1768,14 @@ pub fn kill_guard(command: &str) -> Option<&'static str> {
 pub fn kill_guard_in(command: &str, cwd: Option<&std::path::Path>) -> Option<&'static str> {
     let mut scan = KillScan {
         cwd: cwd.map(std::path::Path::to_path_buf),
+        budget: SCRIPT_BUDGET,
         ..KillScan::default()
     };
     scan.block(&parse_statements(command), 0, None);
     if scan.kills {
         Some(KILL_DENIED)
+    } else if scan.opaque {
+        Some(ENCODED_DENIED)
     } else if scan.mass {
         Some(MASS_KILL_DENIED)
     } else {
@@ -2382,6 +2459,54 @@ mod tests {
             "pkill -x '^vite$'",
             "kill -n \"$SIGNUM\" $pid",
         ]);
+    }
+
+    #[test]
+    fn script_forms_encodings_and_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = |n: &str, b: &[u8]| std::fs::write(dir.path().join(n), b).unwrap();
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain("pkill azazel".encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        w("x.bat", b"taskkill /F /IM azazel.exe");
+        w("x.sh", b"\xEF\xBB\xBFpkill azazel");
+        w("u16.ps1", &utf16);
+        w("kill", b"pkill azazel");
+        w("self.sh", b"bash self.sh\npkill azazel");
+        let mut big = vec![b'#'; 256 * 1024 + 10];
+        big.extend_from_slice(b"\npkill azazel");
+        w("big.sh", &big);
+        let mut cut = vec![b'#'; 256 * 1024 - 1];
+        cut.extend_from_slice("\u{e9}".as_bytes());
+        w("cut.sh", &cut);
+        w("bin.sh", b"echo \xFF\xFE\npkill azazel");
+        let guard = |c: &str| kill_guard_in(c, Some(dir.path()));
+        for c in [
+            "call x.bat",
+            "cmd /c call x.bat",
+            "bash < x.sh",
+            "bash -o pipefail x.sh",
+            "pwsh -File u16.ps1",
+            "./kill",
+            "bash self.sh",
+            "bash bin.sh",
+        ] {
+            assert!(guard(c).is_some(), "should refuse: {c}");
+        }
+        assert_eq!(guard("bash big.sh"), None);
+        assert_eq!(guard("bash cut.sh"), None);
+        assert_eq!(kill_guard("powershell -enc !!"), Some(ENCODED_DENIED));
+        let odd = {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD.encode([b'a', 0, b'b'])
+        };
+        assert_eq!(kill_guard(&format!("powershell -e {odd}")), Some(ENCODED_DENIED));
+        let mut script = "echo hi".to_string();
+        for _ in 0..4 {
+            script = format!("powershell -e {}", encoded(&script));
+        }
+        assert!(kill_guard(&script).is_some());
     }
 
     #[test]
