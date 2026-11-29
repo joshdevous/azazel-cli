@@ -1,6 +1,7 @@
 //! Assembles the process-wide pieces (config, providers, extensions, permissions) and opens
 //! sessions on top of them. Every mode starts here.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
@@ -2083,17 +2084,18 @@ impl App {
         Ok(run)
     }
 
-    /// Stops a session's lead without ending the process-wide session state.
-    pub async fn close(&self, active: &Active) {
-        if let Some(team) = self.registry.services.get::<Team>() {
-            for note in team.detach().await {
-                eprintln!("azazel: {note}");
-            }
-        }
+    /// Stops a session's lead without ending the process-wide session state. Returns the notes
+    /// about worktrees kept; the caller shows them where its output goes.
+    pub async fn close(&self, active: &Active) -> Vec<String> {
+        let notes = match self.registry.services.get::<Team>() {
+            Some(team) => team.detach().await,
+            None => Vec::new(),
+        };
         active.lead.shutdown().await;
         if let Some(trace) = &active.trace {
             trace.close().await;
         }
+        notes
     }
 
     /// Ends the last session: tells extensions, stops the lead and background jobs.
@@ -2111,7 +2113,7 @@ impl App {
         took("naming");
         self.registry.bus.emit(&mut Event::SessionEnd).await;
         took("session_end handlers");
-        self.close(active).await;
+        let notes = self.close(active).await;
         took("closing the lead");
         // A start that sent nothing leaves no file to pile up in `/resume`.
         active.session.discard_if_empty();
@@ -2133,6 +2135,10 @@ impl App {
         }
         took("jobs and servers");
         tracing::debug!("session end: {} ms in all", ended.elapsed().as_millis());
+        // After everything is stopped, and ignoring a broken stderr.
+        for note in notes {
+            let _ = writeln!(std::io::stderr(), "azazel: {note}");
+        }
     }
 
     pub fn log_file(paths: &Paths) -> PathBuf {

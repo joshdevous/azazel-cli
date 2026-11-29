@@ -87,6 +87,18 @@ pub(crate) struct Moved {
     pub interrupted: Option<String>,
 }
 
+/// The notes of the session left behind and the opened one's notice, as one notice.
+fn join_notes(kept: String, notice: Option<String>) -> Option<String> {
+    match (kept.is_empty(), notice) {
+        (true, notice) => notice,
+        (false, None) => Some(kept),
+        (false, Some(notice)) => Some(format!(
+            "{kept}
+{notice}"
+        )),
+    }
+}
+
 /// What to say of a session whose last run was cut short `stopped` (where it stopped).
 pub(crate) fn interrupted_notice(stopped: &str) -> String {
     format!("the last run of this session was interrupted ({stopped}); /continue goes on with it")
@@ -572,7 +584,10 @@ impl Local {
     /// one cannot be opened, the session that was open is opened again.
     async fn open(&mut self, how: Open, source: StartSource) -> Result<Moved, String> {
         let status = self.active.lead.status();
-        self.app.close(&self.active).await;
+        let kept = self.app.close(&self.active).await.join(
+            "
+",
+        );
         let opened = self
             .app
             .open(how, status.chain.clone(), status.thinking_set)
@@ -588,7 +603,7 @@ impl Local {
                 self.app.start(source).await;
                 return Ok(Moved {
                     resumed: self.active.resumed,
-                    notice: self.active.notice.take(),
+                    notice: join_notes(kept, self.active.notice.take()),
                     interrupted: self.interrupted(),
                 });
             }

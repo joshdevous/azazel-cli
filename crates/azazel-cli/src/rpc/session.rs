@@ -2,6 +2,7 @@
 //! one, and writing it out.
 
 use std::collections::HashSet;
+use std::io::Write as _;
 use std::sync::Arc;
 
 use azazel_agent::{AgentCmd, AgentHandle, UserInput};
@@ -478,7 +479,9 @@ impl Session {
             self.on_event(event);
         }
         let status = self.active.lead.status();
-        self.app.close(&self.active).await;
+        for note in self.app.close(&self.active).await {
+            let _ = writeln!(std::io::stderr(), "azazel: {note}");
+        }
         self.working = false;
         self.restore_chain = None;
         let (opened, problem) = match self
