@@ -1206,9 +1206,12 @@ async fn typing_into_a_terminal_is_allowed_where_its_program_is_and_what_is_type
     // A command that destroys work is asked about although the program may be typed into,
     // and so is one that names a secret file; neither offers a rule.
     assert_eq!(
-        typing(&rig, json!({"runs": "npm init", "text": "taskkill //F //IM azazel.exe"}))
-            .await
-            .unwrap_err(),
+        typing(
+            &rig,
+            json!({"runs": "npm init", "text": "taskkill //F //IM azazel.exe"})
+        )
+        .await
+        .unwrap_err(),
         super::shell::KILL_DENIED
     );
     let destroys = typing(&rig, json!({"runs": "npm init", "text": "git reset --hard"}))
@@ -1253,9 +1256,12 @@ async fn bypass_keeps_deny_rules_and_the_push_guard_for_what_is_typed() {
             .is_err()
     );
     assert_eq!(
-        typing(&rig, json!({"runs": "bash", "text": "taskkill //F //IM azazel.exe"}))
-            .await
-            .unwrap_err(),
+        typing(
+            &rig,
+            json!({"runs": "bash", "text": "taskkill //F //IM azazel.exe"})
+        )
+        .await
+        .unwrap_err(),
         super::shell::KILL_DENIED
     );
     assert_eq!(

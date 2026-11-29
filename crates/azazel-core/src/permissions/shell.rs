@@ -161,7 +161,7 @@ fn program(word: &str) -> &str {
     name.strip_suffix(".exe").unwrap_or(name)
 }
 
-/// Drops leading wrappers (`sudo`, `env`, `command`, `nohup`, `time`, `xargs`) with their options
+/// Drops leading wrappers (`sudo`, `env`, `command`, `nohup`, `time`, `xargs`, `timeout`, `nice`, `exec`, `winpty`, `start`) with their options
 /// and, for `env`, its assignments. A wrapper with nothing after it is kept as the command.
 fn strip_wrappers(mut words: Vec<String>) -> Vec<String> {
     for _ in 0..8 {
@@ -171,10 +171,15 @@ fn strip_wrappers(mut words: Vec<String>) -> Vec<String> {
             "xargs" => &["-n", "-P", "-I", "-L", "-s", "-E", "-d", "-a"],
             "env" => &["-u", "-C", "-S"],
             "time" => &["-f", "-o"],
-            "command" | "nohup" => &[],
+            "timeout" => &["-s", "-k", "--signal", "--kill-after"],
+            "nice" => &["-n", "--adjustment"],
+            "command" | "nohup" | "exec" | "winpty" => &[],
+            // `cmd /c start /b "" program`: the options, then the title, which is empty once unquoted.
+            "start" => &[],
             _ => break,
         };
-        let is_env = program(&unquote(first)) == "env";
+        let wrapper = program(&unquote(first)).to_string();
+        let is_env = wrapper == "env";
         let mut i = 1;
         while i < words.len() {
             let word = words[i].as_str();
@@ -182,13 +187,19 @@ fn strip_wrappers(mut words: Vec<String>) -> Vec<String> {
                 i += 1;
                 break;
             }
-            if word.starts_with('-') {
+            if word.starts_with('-') || (wrapper == "start" && word.starts_with('/')) {
                 i += if takes_value.contains(&word) { 2 } else { 1 };
             } else if is_env && word.contains('=') {
                 i += 1;
             } else {
                 break;
             }
+        }
+        // The duration of `timeout 5 cmd` and the empty title of `start "" cmd`.
+        if (wrapper == "timeout" || (wrapper == "start" && words.get(i).is_some_and(String::is_empty)))
+            && i < words.len()
+        {
+            i += 1;
         }
         if i >= words.len() {
             break;
@@ -267,36 +278,18 @@ fn is_push(words: &[String]) -> bool {
     }
 }
 
-/// A wildcard pattern (`*` any run, `?` one character) against a text, ignoring case.
-fn glob(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.to_lowercase().chars().collect();
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    let (mut i, mut j) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while j < t.len() {
-        if i < p.len() && p[i] == '*' {
-            star = Some((i, j));
-            i += 1;
-        } else if i < p.len() && (p[i] == '?' || p[i] == t[j]) {
-            i += 1;
-            j += 1;
-        } else if let Some((si, sj)) = star {
-            i = si + 1;
-            j = sj + 1;
-            star = Some((si, sj + 1));
-        } else {
-            return false;
-        }
-    }
-    p[i..].iter().all(|c| *c == '*')
-}
-
 const AZAZEL_NAMES: [&str; 2] = ["azazel", "azazel.exe"];
 
 /// Whether the image or process name `pattern` (with wildcards) can be azazel.
 fn wildcard_names_azazel(pattern: &str) -> bool {
     let pattern = pattern.trim_matches(['\'', '"']);
-    AZAZEL_NAMES.iter().any(|name| glob(pattern, name))
+    globset::GlobBuilder::new(pattern)
+        .case_insensitive(true)
+        .build()
+        .is_ok_and(|glob| {
+            let glob = glob.compile_matcher();
+            AZAZEL_NAMES.iter().any(|name| glob.is_match(name))
+        })
 }
 
 /// Whether the regular expression `pattern` (`pkill`, `pgrep`, `grep`) matches azazel, or
@@ -806,12 +799,36 @@ fn windows_script(words: &[String]) -> Option<String> {
             });
             Some(match command {
                 Some(at) => args[at + 1..].join(" "),
-                None => args
-                    .iter()
-                    .filter(|a| !a.starts_with('-'))
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(" "),
+                None => {
+                    // The script is what is left once the options and their values are gone.
+                    let mut script = Vec::new();
+                    let mut skip = false;
+                    for arg in args {
+                        let option = arg.to_ascii_lowercase();
+                        if std::mem::take(&mut skip) {
+                            continue;
+                        }
+                        if option.starts_with('-') {
+                            skip = matches!(
+                                option.as_str(),
+                                "-executionpolicy"
+                                    | "-ep"
+                                    | "-windowstyle"
+                                    | "-w"
+                                    | "-inputformat"
+                                    | "-outputformat"
+                                    | "-configurationname"
+                                    | "-workingdirectory"
+                                    | "-wd"
+                                    | "-version"
+                                    | "-v"
+                            );
+                        } else {
+                            script.push(arg.as_str());
+                        }
+                    }
+                    script.join(" ")
+                }
             })
         }
         "invoke-expression" | "iex" => Some(args.join(" ")),
@@ -1769,6 +1786,26 @@ mod tests {
             "killall -u x node",
             "Get-Process",
             "Get-Process | Sort-Object CPU",
+        ]);
+    }
+
+    #[test]
+    fn wrappers_and_shell_options_do_not_hide_the_command() {
+        assert_refused(&[
+            "timeout 5 pkill azazel",
+            "timeout -s KILL 5 pkill azazel",
+            "nice pkill azazel",
+            "nice -n 10 pkill azazel",
+            "exec pkill azazel",
+            "winpty taskkill //F //IM azazel.exe",
+            "cmd /c start \"\" taskkill /F /IM azazel.exe",
+            "cmd /c start /b \"\" taskkill /F /IM azazel.exe",
+            "powershell -ExecutionPolicy Bypass \"Stop-Process -Name azazel\"",
+            "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden \"Stop-Process -Name azazel\"",
+        ]);
+        assert_allowed(&[
+            "timeout 5 pkill node",
+            "powershell -ExecutionPolicy Bypass \"Stop-Process -Name node\"",
         ]);
     }
 
