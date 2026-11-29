@@ -27,6 +27,7 @@
 	import NewChat from '$lib/components/NewChat.svelte';
 	import ResumePicker from '$lib/components/ResumePicker.svelte';
 	import { resume } from '$lib/resume.svelte';
+	import InstallSheet from '$lib/components/InstallSheet.svelte';
 	import Welcome from '$lib/components/Welcome.svelte';
 	import { Toaster } from '$lib/components/ui/sonner';
 	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
@@ -129,6 +130,7 @@
 		<PairDevice open={ui.pairing} onclose={() => (ui.pairing = false)} />
 		{#if newChat.available}<NewChat />{/if}
 		{#if resume.available}<ResumePicker />{/if}
+		<InstallSheet />
 	{:else if app.auth === 'checking' || app.auth === 'pairing'}
 		<div class="grid h-(--shell-h) place-items-center bg-background p-6">
 			<div class="flex flex-col items-center gap-4 text-sm text-muted-foreground" role="status">
