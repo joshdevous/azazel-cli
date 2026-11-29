@@ -2729,3 +2729,121 @@ for (const view of [...VIEWS, TALL[0]])
 				expect(report.join('\n'), `${basename(dir)}: ${report.length} findings`).toBe('');
 			}
 		);
+
+// The tokens as the browser resolves them: the type scale at a desk and on a phone (a coarse
+// pointer under 768px), the recede tier of a finished turn against the full tier of a live one,
+// and the shimmer of live state in place of a spinner.
+
+/** What the browser makes of a colour written as CSS, so that two spellings can be compared. */
+const colourOf = (page: Page, value: string) =>
+	page.evaluate((v) => {
+		const probe = document.createElement('i');
+		probe.style.color = v;
+		document.body.append(probe);
+		const c = getComputedStyle(probe).color;
+		probe.remove();
+		return c;
+	}, value);
+
+/** A finished session and one that is at work (a tool that outlives the test), in one stack. */
+async function withSessions(
+	page: Page,
+	theme: string,
+	body: (s: { stack: Stack; done: string; busy: string }) => Promise<void>
+) {
+	const stack = new Stack();
+	try {
+		const work = join(stack.dir, 'work');
+		await stack.start(
+			'auto',
+			false,
+			['--set', `remote.folders=['${stack.project}','${work}']`],
+			MAIN
+		);
+		const done = stack.sessionId;
+		stack.mockTools = true;
+		const busy = stack.session('wait for it', BUSY, 'auto', join(work, 'api'));
+		await stack.until({ [busy]: 'working' });
+		await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+		await page.goto(stack.pair);
+		// Pairing finishes in the page; leaving before it does would leave this browser unpaired.
+		await expect(
+			page.locator('[data-session-list]:visible').getByRole('link').first()
+		).toBeVisible();
+		await body({ stack, done, busy });
+	} finally {
+		await stack.stop();
+	}
+}
+
+for (const theme of THEMES) {
+	test.describe(`the tokens at a desk, ${theme}`, () => {
+		test.use({ viewport: { width: 1440, height: 900 } });
+		test(`body text is 13px, a finished turn recedes and a live step shimmers (${theme})`, async ({
+			page
+		}) => {
+			await withSessions(page, theme, async ({ stack, done, busy }) => {
+				const recede = await colourOf(page, 'var(--recede-foreground)');
+				const muted = await colourOf(page, 'var(--muted-foreground)');
+				expect(recede).not.toBe(muted);
+
+				await page.goto(`http://127.0.0.1:${stack.port}/s/${done}`);
+				await expect(page.getByRole('heading', { name: 'All done' })).toBeVisible();
+				expect(await page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('13px');
+				await expect(page.getByRole('combobox', { name: 'Message' })).toHaveCSS(
+					'font-size',
+					'13px'
+				);
+				// The machinery of a finished turn: the row, and its label.
+				const settled = page.locator('[data-steps][data-status=done]').first();
+				await expect(settled).toBeVisible();
+				await expect(settled.locator('> button')).toHaveCSS('color', recede);
+				await expect(settled.locator('[data-row-text]')).toHaveCSS('color', recede);
+
+				await page.goto(`http://127.0.0.1:${stack.port}/s/${busy}`);
+				const running = page.locator('[data-steps][data-status=running]').first();
+				await expect(running).toBeVisible();
+				// Live state is words with a highlight moving through them, not a spinning icon.
+				const label = running.locator('[data-row-text]');
+				await expect(label).toHaveClass(/\bshimmer\b/);
+				expect(await label.evaluate((el) => getComputedStyle(el).animationName)).toBe('shimmer');
+				await expect(page.locator('[data-transcript] svg.animate-spin')).toHaveCount(0);
+				await expect(running.locator('> button')).not.toHaveCSS('color', recede);
+				// The live turn keeps the full tier: a step that finished in it is not receded.
+				const early = page.locator('[data-steps]:not([data-status=running])').first();
+				await expect(early).toBeVisible();
+				await expect(early.locator('> button')).not.toHaveCSS('color', recede);
+			});
+		});
+	});
+
+	test.describe(`the tokens on a phone, ${theme}`, () => {
+		test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+		test(`body text is 15px and the message box 16px (${theme})`, async ({ page }) => {
+			await withSessions(page, theme, async ({ stack, done }) => {
+				await page.goto(`http://127.0.0.1:${stack.port}/s/${done}`);
+				await expect(page.getByRole('heading', { name: 'All done' })).toBeVisible();
+				expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+				expect(await page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('15px');
+				const box = page.getByRole('combobox', { name: 'Message' });
+				const size = await box.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+				// Under 16px iOS Safari zooms the page into the box when it is focused.
+				expect(size).toBeGreaterThanOrEqual(16);
+			});
+		});
+	});
+}
+
+test.describe('reduced motion', () => {
+	test.use({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+	test('a live step is plain text and does not animate', async ({ page }) => {
+		await withSessions(page, 'dark', async ({ stack, busy }) => {
+			await page.goto(`http://127.0.0.1:${stack.port}/s/${busy}`);
+			const label = page.locator('[data-steps][data-status=running] [data-row-text]').first();
+			await expect(label).toHaveClass(/\bshimmer\b/);
+			expect(await label.evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
+			expect(await label.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe('none');
+			await expect(label).toHaveCSS('color', await colourOf(page, 'var(--muted-foreground)'));
+		});
+	});
+});

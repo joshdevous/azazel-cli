@@ -187,7 +187,17 @@
 	--shadow-message: 0 0 0 1px var(--shadow-ring), 0 1px 2px var(--shadow-drop);
 	--shadow-lift: 0 0 0 1px var(--shadow-ring), 0 -4px 16px var(--shadow-drop);
 
-	/* Type: chrome (2xs) up to body text. Phones override the sizes through the tokens below. */
+	/* Motion; durations are used as duration-(--duration-base). */
+	--duration-fast: 120ms;
+	--duration-base: 200ms;
+	--duration-slow: 320ms;
+	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* Not `inline`: the utilities must read var(--text-*), or the phone override below changes nothing.
+   Type: chrome (2xs) up to body text. */
+@theme {
 	--text-2xs: 0.6875rem;
 	--text-2xs--line-height: 1rem;
 	--text-xs: 0.75rem;
@@ -196,13 +206,6 @@
 	--text-sm--line-height: 1.25rem;
 	--text-base: 0.9375rem;
 	--text-base--line-height: 1.375rem;
-
-	/* Motion; durations are used as duration-(--duration-base). */
-	--duration-fast: 120ms;
-	--duration-base: 200ms;
-	--duration-slow: 320ms;
-	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 /* A phone: larger text, set on the tokens so that md: classes still resolve. text-base stays 16px,
