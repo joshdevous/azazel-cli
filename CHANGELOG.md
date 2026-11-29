@@ -8,6 +8,12 @@ GitHub are its section here.
 ### Changed
 
 - The remote page has a quieter, tighter look. Finished turns recede, live steps shimmer instead of spinning, and text is larger on phones.
+- Long sessions scroll faster on the remote page.
+- Large tool output on the remote page shows its start and end, with *Show N more lines* for the rest.
+
+### Fixed
+
+- On iPhone the message box on the remote page stays above the keyboard.
 
 ### Fixed
 
