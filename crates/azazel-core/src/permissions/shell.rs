@@ -168,7 +168,17 @@ fn program(word: &str) -> &str {
 /// and, for `env`, its assignments. A wrapper with nothing after it is kept as the command.
 /// With `for_kill_guard` it drops `timeout`, `nice`, `exec`, `winpty` and `start` too; rule
 /// subjects do not, so `shell(timeout:*)` still matches.
-fn strip_wrappers(mut words: Vec<String>, for_kill_guard: bool) -> Vec<String> {
+fn strip_wrappers(words: Vec<String>, for_kill_guard: bool) -> Vec<String> {
+    strip_wrappers_with(words, for_kill_guard, true)
+}
+
+/// `strip_wrappers`; with `duration_after_substitution` false, a `timeout` whose options held a
+/// substitution does not take the next word as its duration (the substitution may have been it).
+fn strip_wrappers_with(
+    mut words: Vec<String>,
+    for_kill_guard: bool,
+    duration_after_substitution: bool,
+) -> Vec<String> {
     for _ in 0..8 {
         let Some(first) = words.first() else { break };
         let takes_value: &[&str] = match program(&unquote(first)) {
@@ -187,6 +197,7 @@ fn strip_wrappers(mut words: Vec<String>, for_kill_guard: bool) -> Vec<String> {
         let wrapper = program(&unquote(first)).to_string();
         let is_env = wrapper == "env";
         let mut i = 1;
+        let mut substituted = false;
         while i < words.len() {
             let word = words[i].as_str();
             if word == "--" {
@@ -197,13 +208,15 @@ fn strip_wrappers(mut words: Vec<String>, for_kill_guard: bool) -> Vec<String> {
                 i += if takes_value.contains(&word) { 2 } else { 1 };
             } else if (is_env && word.contains('=')) || (for_kill_guard && word == TOO_MANY) {
                 // A substitution between the wrapper and its command stands for words we cannot see.
+                substituted |= word == TOO_MANY;
                 i += 1;
             } else {
                 break;
             }
         }
         // The duration of `timeout 5 cmd` and the empty title of `start "" cmd`.
-        if (wrapper == "timeout" || (wrapper == "start" && words.get(i).is_some_and(String::is_empty)))
+        if (wrapper == "timeout" && !(substituted && !duration_after_substitution)
+            || (wrapper == "start" && words.get(i).is_some_and(String::is_empty)))
             && i < words.len()
         {
             i += 1;
@@ -564,6 +577,11 @@ impl KillScan {
     fn command(&mut self, words: &[String], facts: &mut Facts, depth: usize) {
         // Scripts are read from the words as written; only the words of the command are brace-expanded.
         let unexpanded = strip_wrappers(words.to_vec(), true);
+        // `timeout $(x) pkill azazel`: the substitution may be the duration or a word of its own.
+        let other_tail = strip_wrappers_with(words.to_vec(), true, false);
+        if other_tail != unexpanded {
+            self.command(&other_tail, facts, depth);
+        }
         let words: Vec<String> = unexpanded.iter().flat_map(|w| expand_braces(w)).collect();
         let Some((first, args)) = words.split_first() else {
             return;
@@ -3840,7 +3858,8 @@ pkill azazel",
             "sudo $(x) pkill azazel",
             "nohup $(x) taskkill //IM azazel.exe",
         ]);
-        assert_allowed(&["env $(cat .env | xargs) pkill node"]);
+        assert_refused(&["timeout $(x) pkill azazel", "timeout $((60*5)) pkill azazel"]);
+        assert_allowed(&["env $(cat .env | xargs) pkill node", "timeout $(x) pkill node"]);
     }
 
     #[test]
