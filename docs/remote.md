@@ -42,8 +42,8 @@ restarts.
 ## Reading a session
 
 The page shows what the lead says as text and what it does as quiet rows: tool calls that follow one another are one
-row that says what they did (`Created a file, ran 2 commands`), with a spinner while one runs and the last lines of a
-command that is still running beneath it. The row opens in place, on a phone as on a desktop, into one card per call:
+row that says what they did (`Created a file, ran 2 commands`), with a shimmering label while one runs (in place of a spinner; plain text with reduced motion) and the last lines of a
+command that is still running beneath it. Rows of finished turns are set in a quieter grey than the live turn's, and text is a size larger on a phone. The row opens in place, on a phone as on a desktop, into one card per call:
 its command or input, the change it made with line numbers, and its output in a block that scrolls by itself once it
 is longer than about twenty lines, with a button that copies each. A call that failed says `Failed` on its row.
 
