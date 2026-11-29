@@ -508,6 +508,9 @@ async fn remove_worktree(
     Ok(kept)
 }
 
+/// The session entry that records a worktree kept at the end of a session.
+pub const WORKTREE_KEPT: &str = "worktree_kept";
+
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 48
@@ -1285,7 +1288,9 @@ impl Team {
     }
 
     /// Ends every sub-agent and removes what they left behind. Call when the session closes.
-    pub async fn detach(&self) {
+    /// Returns one note for each worktree it kept because it held unsaved work.
+    pub async fn detach(&self) -> Vec<String> {
+        let mut kept_notes = Vec::new();
         let members: Vec<Member> = std::mem::take(&mut *self.inner.members());
         for member in &members {
             member.stop.cancel();
@@ -1302,15 +1307,18 @@ impl Team {
             if let Some(worktree) = &member.worktree {
                 if let Some(risk) = worktree::at_risk(&self.inner.deps.paths.project_root, worktree).await {
                     let note = format!(
-                        "kept the worktree of agent `{}` at {} (branch `{}`): {risk}",
+                        "kept the worktree of agent `{}` at {} (branch `{}`): {risk}; to clean up, run                          `git worktree remove --force {}` and `git branch -D {}`",
                         member.info.id,
+                        worktree.path.display(),
+                        worktree.branch,
                         worktree.path.display(),
                         worktree.branch
                     );
+                    kept_notes.push(note.clone());
                     tracing::warn!("{note}");
                     if let Some((_, session)) = self.inner.lead() {
                         session.append(EntryKind::Custom {
-                            custom_type: "worktree_kept".to_string(),
+                            custom_type: WORKTREE_KEPT.to_string(),
                             data: serde_json::json!({ "agent": member.info.id, "note": note }),
                         });
                     }
@@ -1321,6 +1329,7 @@ impl Team {
         }
         *self.inner.lead.write().unwrap_or_else(PoisonError::into_inner) = None;
         self.inner.announce();
+        kept_notes
     }
 
     /// Starts an agent for `parent`. With `notify_parent` the result is sent to the parent as a

@@ -2086,7 +2086,9 @@ impl App {
     /// Stops a session's lead without ending the process-wide session state.
     pub async fn close(&self, active: &Active) {
         if let Some(team) = self.registry.services.get::<Team>() {
-            team.detach().await;
+            for note in team.detach().await {
+                eprintln!("azazel: {note}");
+            }
         }
         active.lead.shutdown().await;
         if let Some(trace) = &active.trace {
