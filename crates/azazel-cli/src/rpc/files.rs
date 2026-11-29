@@ -1,0 +1,366 @@
+//! The files of the session's folder, read-only, for the Code tab of the page: one level of the
+//! tree, a file in ranges, and what git says changed. Every path comes from a browser, so every
+//! one is resolved against the folder here and refused when it leaves it or names a secret.
+
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Component, Path, PathBuf};
+
+use azazel_core::paths::canonical;
+use azazel_protocol::{ChangedFile, FileRange, SessionChanges, TreeEntry, TreeKind, TreeList};
+use sha2::{Digest, Sha256};
+
+/// A file larger than this is not opened.
+pub(crate) const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+/// The most a range holds.
+pub(crate) const MAX_RANGE_BYTES: u64 = 1024 * 1024;
+const MAX_ENTRIES: usize = 1000;
+/// How much of the head of a file is looked at for a NUL.
+const SNIFF_BYTES: usize = 8 * 1024;
+/// A patch is cut here, as the diff of one file is in `/diff`.
+const MAX_PATCH_BYTES: usize = 5 * 1024 * 1024;
+
+/// Whether a path is a secret file (the rules the tools use, `PermissionState::is_secret`).
+pub(crate) type IsSecret<'a> = &'a (dyn Fn(&Path) -> bool + Sync);
+
+/// `relative` below `root`, as the file it names. Refused: anything but plain names (so no
+/// absolute, drive-relative or UNC path, no `..`, no `:` for a stream), a path that does not
+/// exist, one whose real file is outside `root` (a symlink or junction out of it) and a secret,
+/// as written and as resolved.
+fn resolve(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<PathBuf, String> {
+    let outside = || format!("`{relative}` is not inside the session's folder");
+    if relative.contains(':') || relative.contains('\0') {
+        return Err(outside());
+    }
+    let mut written = root.to_path_buf();
+    for part in Path::new(relative).components() {
+        match part {
+            Component::Normal(name) => written.push(name),
+            Component::CurDir => {}
+            _ => return Err(outside()),
+        }
+    }
+    let real = dunce::canonicalize(&written).map_err(|_| format!("`{relative}` does not exist"))?;
+    if !real.starts_with(canonical(root)) {
+        return Err(outside());
+    }
+    if is_secret(&written) || is_secret(&real) {
+        return Err(format!("`{relative}` is a secret file and is not shown"));
+    }
+    Ok(real)
+}
+
+fn show(root: &Path, path: &Path) -> String {
+    path.strip_prefix(canonical(root))
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// One level of the folder `relative` (empty for `root`).
+pub(crate) fn list_tree(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<TreeList, String> {
+    let dir = resolve(root, relative, is_secret)?;
+    if !dir.is_dir() {
+        return Err(format!("`{relative}` is not a folder"));
+    }
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    let walk = ignore::WalkBuilder::new(&dir)
+        .max_depth(Some(1))
+        .hidden(false)
+        .require_git(false)
+        .follow_links(false)
+        .filter_entry(|entry| entry.file_name() != ".git")
+        .build();
+    for entry in walk.flatten().filter(|entry| entry.depth() == 1) {
+        if is_secret(entry.path()) {
+            continue;
+        }
+        if entries.len() == MAX_ENTRIES {
+            truncated = true;
+            break;
+        }
+        let Some(file_type) = entry.file_type() else { continue };
+        let (kind, size) = if file_type.is_symlink() {
+            (TreeKind::Symlink, None)
+        } else if file_type.is_dir() {
+            (TreeKind::Dir, None)
+        } else if file_type.is_file() {
+            (TreeKind::File, entry.metadata().ok().map(|meta| meta.len()))
+        } else {
+            (TreeKind::Other, None)
+        };
+        entries.push(TreeEntry {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            kind,
+            size,
+        });
+    }
+    entries.sort_by(|a, b| {
+        (a.kind != TreeKind::Dir, a.name.to_lowercase()).cmp(&(b.kind != TreeKind::Dir, b.name.to_lowercase()))
+    });
+    Ok(TreeList {
+        path: show(root, &dir),
+        entries,
+        truncated,
+    })
+}
+
+/// A range of the file `relative`, at most [`MAX_RANGE_BYTES`], never the whole file in memory.
+pub(crate) fn read_file(
+    root: &Path,
+    relative: &str,
+    offset: Option<u64>,
+    len: Option<u64>,
+    is_secret: IsSecret<'_>,
+) -> Result<FileRange, String> {
+    let real = resolve(root, relative, is_secret)?;
+    let mut file = std::fs::File::open(&real).map_err(|e| format!("`{relative}` could not be read: {e}"))?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err(format!("`{relative}` is not a regular file"));
+    }
+    let size = meta.len();
+    if size > MAX_FILE_BYTES {
+        return Err(format!(
+            "too_large: `{relative}` is {size} bytes; the limit is {MAX_FILE_BYTES}"
+        ));
+    }
+    let mut head = vec![0u8; SNIFF_BYTES.min(size as usize)];
+    file.read_exact(&mut head).map_err(|e| e.to_string())?;
+    let mut range = FileRange {
+        path: show(root, &real),
+        size,
+        offset: offset.unwrap_or(0).min(size),
+        len: 0,
+        text: String::new(),
+        binary: head.contains(&0),
+        invalid_utf8: false,
+        lines: None,
+        sha256: None,
+    };
+    if range.binary {
+        return Ok(range);
+    }
+    let want = len.unwrap_or(MAX_RANGE_BYTES).clamp(1, MAX_RANGE_BYTES).min(size - range.offset);
+    file.seek(SeekFrom::Start(range.offset)).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::with_capacity(want as usize);
+    file.take(want).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    // A range starts and ends on a character: a split one belongs to the neighbouring range.
+    let lead = bytes.iter().take(3).take_while(|b| **b & 0xC0 == 0x80).count();
+    if range.offset > 0 {
+        bytes.drain(..lead);
+        range.offset += lead as u64;
+    }
+    if range.offset + (bytes.len() as u64) < size
+        && let Err(e) = std::str::from_utf8(&bytes)
+        && e.error_len().is_none()
+    {
+        bytes.truncate(e.valid_up_to());
+    }
+    range.len = bytes.len() as u64;
+    let text = String::from_utf8_lossy(&bytes);
+    range.invalid_utf8 = matches!(text, std::borrow::Cow::Owned(_));
+    range.text = text.into_owned();
+    if range.offset == 0 {
+        // shortcut: the file is read again, in 64 KB pieces, for its lines and hash; upgrade when a
+        // 100 MB file opened over a slow disk is seen to stall the first range
+        let (lines, sha256) = count_and_hash(&real).map_err(|e| e.to_string())?;
+        range.lines = Some(lines);
+        range.sha256 = Some(sha256);
+    }
+    Ok(range)
+}
+
+fn count_and_hash(path: &Path) -> std::io::Result<(u64, String)> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let (mut lines, mut last) = (0u64, b'\n');
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+        lines += buffer[..n].iter().filter(|b| **b == b'\n').count() as u64;
+        last = buffer[n - 1];
+    }
+    if last != b'\n' {
+        lines += 1;
+    }
+    Ok((lines, hash.finalize().iter().map(|b| format!("{b:02x}")).collect()))
+}
+
+/// What changed in `root` against `HEAD`; one file's patch when `path` is given.
+pub(crate) async fn session_diff(
+    root: &Path,
+    path: Option<&str>,
+    is_secret: IsSecret<'_>,
+) -> Result<SessionChanges, String> {
+    let Some(top) = crate::git::toplevel(root).await else {
+        return Ok(SessionChanges {
+            git: false,
+            files: Vec::new(),
+            patch: None,
+        });
+    };
+    let prefix = canonical(root)
+        .strip_prefix(canonical(&top))
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let prefix = if prefix.is_empty() { prefix } else { format!("{prefix}/") };
+    let mut files = Vec::new();
+    let mut patch = None;
+    for diff in crate::git::working_tree(&top).await? {
+        // A rename is `old → new`; the new name is the file.
+        let name = diff.path.rsplit(" → ").next().unwrap_or(&diff.path);
+        let Some(inside) = name.strip_prefix(&prefix) else { continue };
+        if is_secret(&top.join(name)) {
+            continue;
+        }
+        if path.is_some_and(|wanted| wanted.replace('\\', "/") == inside) {
+            let mut text = diff.text.clone();
+            crate::git::cut_to(&mut text, MAX_PATCH_BYTES);
+            patch = Some(text);
+        }
+        files.push(ChangedFile {
+            path: inside.to_string(),
+            status: diff.status.to_string(),
+            added: diff.added as u64,
+            removed: diff.removed as u64,
+        });
+    }
+    if path.is_some() {
+        files.clear();
+    }
+    Ok(SessionChanges { git: true, files, patch })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn secret(path: &Path) -> bool {
+        path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".env") || n == "id_rsa")
+    }
+
+    fn folder() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("proj");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(root.join(".env"), "KEY=1").unwrap();
+        std::fs::write(tmp.path().join("outside.txt"), "no").unwrap();
+        (tmp, root)
+    }
+
+    #[test]
+    fn paths_that_leave_the_folder_are_refused() {
+        let (tmp, root) = folder();
+        let outside = tmp.path().join("outside.txt");
+        for bad in [
+            "../outside.txt",
+            "src/../../outside.txt",
+            outside.to_str().unwrap(),
+            "/etc/passwd",
+            "C:outside.txt",
+            r"C:\Windows\win.ini",
+            r"\\server\share\x",
+            r"src\..\..\outside.txt",
+            "src/a.txt:stream",
+        ] {
+            assert!(read_file(&root, bad, None, None, &secret).is_err(), "{bad}");
+            assert!(list_tree(&root, bad, &secret).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_link_out_of_the_folder_is_refused() {
+        let (tmp, root) = folder();
+        let out = tmp.path().join("elsewhere");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("x.txt"), "x").unwrap();
+        let link = root.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&out, &link).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&out)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(list_tree(&root, "link", &secret).is_err());
+        assert!(read_file(&root, "link/x.txt", None, None, &secret).is_err());
+        let listed = list_tree(&root, "", &secret).unwrap();
+        assert!(listed.entries.iter().any(|e| e.name == "link"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_case_of_a_name_does_not_get_past_the_check() {
+        let (_tmp, root) = folder();
+        assert!(read_file(&root, "SRC/A.TXT", None, None, &secret).is_ok());
+        assert!(read_file(&root, ".ENV", None, None, &secret).is_err());
+    }
+
+    #[test]
+    fn secrets_are_neither_listed_nor_read() {
+        let (_tmp, root) = folder();
+        let listed = list_tree(&root, "", &secret).unwrap();
+        assert!(listed.entries.iter().all(|e| e.name != ".env"));
+        assert!(read_file(&root, ".env", None, None, &secret).is_err());
+    }
+
+    #[test]
+    fn a_file_is_read_in_ranges_that_end_on_characters() {
+        let (_tmp, root) = folder();
+        std::fs::write(root.join("u.txt"), "é".repeat(10)).unwrap();
+        let first = read_file(&root, "u.txt", Some(0), Some(5), &secret).unwrap();
+        assert_eq!(first.len, 4);
+        assert_eq!(first.lines, Some(1));
+        assert_eq!(first.sha256.as_deref().map(str::len), Some(64));
+        let second = read_file(&root, "u.txt", Some(first.len), Some(5), &secret).unwrap();
+        assert_eq!((second.offset, second.text.as_str()), (4, "éé"));
+        let mid = read_file(&root, "u.txt", Some(1), Some(4), &secret).unwrap();
+        assert_eq!((mid.offset, mid.text.as_str()), (2, "é"));
+        assert!(!first.invalid_utf8 && !first.binary);
+    }
+
+    #[test]
+    fn a_binary_file_has_no_text_and_bad_utf8_is_flagged() {
+        let (_tmp, root) = folder();
+        std::fs::write(root.join("b.bin"), [1u8, 0, 2]).unwrap();
+        std::fs::write(root.join("bad.txt"), [b'a', 0xFF, b'b']).unwrap();
+        let bin = read_file(&root, "b.bin", None, None, &secret).unwrap();
+        assert!(bin.binary && bin.text.is_empty());
+        let bad = read_file(&root, "bad.txt", None, None, &secret).unwrap();
+        assert!(bad.invalid_utf8 && bad.text.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn a_range_is_bounded_and_a_file_past_the_cap_is_refused() {
+        let (_tmp, root) = folder();
+        std::fs::write(root.join("big.txt"), vec![b'x'; 3 * 1024 * 1024]).unwrap();
+        let range = read_file(&root, "big.txt", Some(0), Some(u64::MAX), &secret).unwrap();
+        assert_eq!(range.len, MAX_RANGE_BYTES);
+        let huge = std::fs::File::create(root.join("huge.log")).unwrap();
+        huge.set_len(MAX_FILE_BYTES + 1).unwrap();
+        let refused = read_file(&root, "huge.log", None, None, &secret).unwrap_err();
+        assert!(refused.starts_with("too_large"), "{refused}");
+    }
+
+    #[test]
+    fn a_folder_is_no_file_and_a_file_is_no_folder() {
+        let (_tmp, root) = folder();
+        assert!(read_file(&root, "src", None, None, &secret).is_err());
+        assert!(list_tree(&root, "src/a.txt", &secret).is_err());
+        let listed = list_tree(&root, "src", &secret).unwrap();
+        assert_eq!(listed.path, "src");
+        assert_eq!(listed.entries[0].size, Some(8));
+    }
+}

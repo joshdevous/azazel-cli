@@ -89,6 +89,10 @@ async fn base(top: &Path) -> Result<String, String> {
     Ok(empty.trim().to_string())
 }
 
+pub(crate) fn cut_to(text: &mut String, max: usize) {
+    cut(text, max)
+}
+
 pub(crate) fn cut(text: &mut String, max: usize) {
     if text.len() > max {
         let mut at = max;

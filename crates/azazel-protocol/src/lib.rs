@@ -325,6 +325,32 @@ pub enum Command {
     /// mentions. Ignored files are left out and the list is cut at 20,000. Answers with a list
     /// of strings.
     ListFiles,
+    /// One level of a folder of the session, for the Code tab: `path` is relative to the
+    /// session's folder (none is the folder itself). Entries `.gitignore` leaves out, secret
+    /// files and `.git` are not listed; symlinks are listed and never followed. Refused for a
+    /// path outside the folder. Answers with [`TreeList`].
+    ListTree {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
+    /// Reads a text file of the session's folder in ranges, for the Code tab: `offset` and `len`
+    /// are in bytes (`len` defaults to and is at most 1 MiB). Refused for a path outside the
+    /// folder, for a secret file and for a file over 100 MB (`too_large`). Answers with
+    /// [`FileRange`].
+    ReadFile {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        len: Option<u64>,
+    },
+    /// What the session's folder changed against `HEAD`: the files without `path`, or with it
+    /// one file's patch. Secret files are left out. Outside a git repository the list is empty
+    /// and `git` is false. Answers with [`SessionChanges`].
+    SessionDiff {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
     /// What is known of each provider account's usage windows. Answers with a list of
     /// [`AccountUsage`].
     GetUsage,
@@ -1674,6 +1700,85 @@ pub struct DirList {
     pub message: String,
 }
 
+/// What an entry of a folder is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeKind {
+    File,
+    Dir,
+    /// Reported, never followed.
+    Symlink,
+    Other,
+}
+
+/// One entry of a [`TreeList`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TreeEntry {
+    pub name: String,
+    pub kind: TreeKind,
+    /// Bytes; absent for a folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+}
+
+/// The data of `list_tree`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TreeList {
+    /// The folder, relative to the session's folder; empty for the folder itself.
+    pub path: String,
+    /// Folders first, then by name, at most 1000.
+    pub entries: Vec<TreeEntry>,
+    /// There were more entries than are listed.
+    pub truncated: bool,
+}
+
+/// The data of `read_file`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileRange {
+    pub path: String,
+    /// The whole file, in bytes.
+    pub size: u64,
+    /// Where `text` starts and how many bytes it covers; the next range starts at `offset + len`.
+    /// A range ends on a character boundary, so `len` can be a few bytes under what was asked.
+    pub offset: u64,
+    pub len: u64,
+    /// The range as text; invalid UTF-8 is replaced with U+FFFD and `invalid_utf8` is set. Empty
+    /// for a binary file.
+    pub text: String,
+    /// There is a NUL in the first 8 KB: the file is not text.
+    pub binary: bool,
+    pub invalid_utf8: bool,
+    /// Lines of the whole file, and the SHA-256 of it (lowercase hex); only with the range that
+    /// starts at 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+/// One file of [`SessionChanges`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChangedFile {
+    /// Relative to the session's folder.
+    pub path: String,
+    /// As `git status` says it: `M`, `A`, `D`, `R`, or `?` for a file git does not track.
+    pub status: String,
+    pub added: u64,
+    pub removed: u64,
+}
+
+/// The data of `session_diff`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionChanges {
+    /// Whether the folder is in a git repository.
+    pub git: bool,
+    /// Empty when `path` was given.
+    pub files: Vec<ChangedFile>,
+    /// The unified diff of the file `path` names, when it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
+}
+
 /// The data of `forget_approvals`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Forgotten {
@@ -1784,6 +1889,9 @@ pub fn schema() -> Value {
     generator.subschema_for::<TrustState>();
     generator.subschema_for::<DirList>();
     generator.subschema_for::<Forgotten>();
+    generator.subschema_for::<TreeList>();
+    generator.subschema_for::<FileRange>();
+    generator.subschema_for::<SessionChanges>();
     generator.subschema_for::<BrowserState>();
     let definitions = generator.take_definitions(true);
     serde_json::json!({
