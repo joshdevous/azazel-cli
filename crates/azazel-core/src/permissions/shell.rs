@@ -195,7 +195,8 @@ fn strip_wrappers(mut words: Vec<String>, for_kill_guard: bool) -> Vec<String> {
             }
             if word.starts_with('-') || (wrapper == "start" && word.starts_with('/')) {
                 i += if takes_value.contains(&word) { 2 } else { 1 };
-            } else if is_env && word.contains('=') {
+            } else if (is_env && word.contains('=')) || (for_kill_guard && word == TOO_MANY) {
+                // A substitution between the wrapper and its command stands for words we cannot see.
                 i += 1;
             } else {
                 break;
@@ -3818,5 +3819,15 @@ pkill azazel",
             "kill -n AZAZEL.EXE 1",
         ]);
         assert_allowed(&["kill -n KILL 1234", "kill -n $n 1234", "kill -n SIGTERM 5"]);
+    }
+
+    #[test]
+    fn a_substitution_after_a_wrapper_does_not_hide_the_command() {
+        assert_refused(&[
+            "env $(cat .env | xargs) pkill azazel",
+            "sudo $(x) pkill azazel",
+            "nohup $(x) taskkill //IM azazel.exe",
+        ]);
+        assert_allowed(&["env $(cat .env | xargs) pkill node"]);
     }
 }
