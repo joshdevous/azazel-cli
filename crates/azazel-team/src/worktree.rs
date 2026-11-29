@@ -56,6 +56,12 @@ pub enum ApplyError {
     Failed(String),
 }
 
+/// Whether two paths name the same place, tolerating the `/` git prints on Windows.
+fn same_path(a: &Path, b: &Path) -> bool {
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canonical(a) == canonical(b)
+}
+
 /// Runs git in `dir` with the user's configuration and returns whatever it exited with. Variables that
 /// would point git at another repository or index are dropped, so `dir` alone decides what is touched.
 async fn run<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<Output, String> {
@@ -489,10 +495,22 @@ pub async fn at_risk(project_root: &Path, worktree: &Worktree) -> Option<String>
 /// Removes the worktree directory (`git worktree remove --force`) and deletes its branch, unless the
 /// branch holds commits that are not reachable from its base or the main tree: then it is kept and
 /// the number of those commits is returned. Missing pieces are not an error (it may be called twice).
-/// A directory git no longer knows as a worktree, which is what a removal interrupted by a locked file
-/// leaves behind, is deleted directly; a directory holding a repository of its own never is.
-pub async fn remove(project_root: &Path, worktree: &Worktree) -> Result<Option<usize>, String> {
+/// A directory with uncommitted changes is refused unless `force` says they are saved or not wanted.
+/// A directory git no longer lists as a worktree, which is what a removal interrupted by a locked file
+/// leaves behind, is deleted directly; one git still lists (a locked worktree, say) never is, and
+/// neither is a directory holding a repository of its own.
+pub async fn remove(project_root: &Path, worktree: &Worktree, force: bool) -> Result<Option<usize>, String> {
     let path = worktree.path.as_path();
+    if !force && tokio::fs::try_exists(path).await.unwrap_or(false) {
+        let seen = progress(worktree).await?;
+        if !seen.changed.is_empty() {
+            return Err(format!(
+                "{} has {} file(s) with uncommitted changes that would be lost",
+                path.display(),
+                seen.changed.len()
+            ));
+        }
+    }
     let command = [
         OsStr::new("worktree"),
         OsStr::new("remove"),
@@ -507,7 +525,12 @@ pub async fn remove(project_root: &Path, worktree: &Worktree) -> Result<Option<u
             let own_repository = tokio::fs::metadata(path.join(".git"))
                 .await
                 .is_ok_and(|meta| meta.is_dir());
-            if own_repository {
+            let listed = git(project_root, &["worktree", "list", "--porcelain"]).await?;
+            let listed = String::from_utf8_lossy(&listed).lines().any(|line| {
+                line.strip_prefix("worktree ")
+                    .is_some_and(|listed| same_path(Path::new(listed), path))
+            });
+            if own_repository || listed {
                 return Err(message);
             }
             tokio::fs::remove_dir_all(path)
@@ -928,12 +951,12 @@ mod tests {
         let worktree = repo.worktree("coder-1").await;
         write(&worktree.path, "scratch.txt", b"never committed\n");
 
-        remove(&repo.root, &worktree).await.unwrap();
+        remove(&repo.root, &worktree, true).await.unwrap();
 
         assert!(!worktree.path.exists());
         assert_eq!(repo.branches(), "");
         assert_eq!(repo.registered_worktrees(), 1);
-        remove(&repo.root, &worktree).await.unwrap();
+        remove(&repo.root, &worktree, true).await.unwrap();
         // Directory and branch name are free again.
         assert_eq!(repo.worktree("coder-1").await.path, worktree.path);
     }
@@ -947,15 +970,15 @@ mod tests {
         git_ok(&worktree.path, &["commit", "--quiet", "-m", "agent work"]);
 
         assert!(at_risk(&repo.root, &worktree).await.unwrap().contains("1 commit"));
-        assert_eq!(remove(&repo.root, &worktree).await.unwrap(), Some(1));
+        assert_eq!(remove(&repo.root, &worktree, true).await.unwrap(), Some(1));
         assert!(!worktree.path.exists());
         assert_eq!(repo.branches(), worktree.branch);
         // Again: still kept, still no error.
-        assert_eq!(remove(&repo.root, &worktree).await.unwrap(), Some(1));
+        assert_eq!(remove(&repo.root, &worktree, true).await.unwrap(), Some(1));
 
         // Once the main tree has the commits, the branch is deletable.
         repo.git(&["merge", "--quiet", &worktree.branch]);
-        assert_eq!(remove(&repo.root, &worktree).await.unwrap(), None);
+        assert_eq!(remove(&repo.root, &worktree, true).await.unwrap(), None);
         assert_eq!(repo.branches(), "");
     }
 
@@ -1000,7 +1023,7 @@ mod tests {
         repo.git(&["merge", "--quiet", &worktree.branch]);
 
         assert_eq!(commits_ahead(&repo.root, &worktree).await.unwrap(), 1);
-        assert_eq!(remove(&repo.root, &worktree).await.unwrap(), Some(1));
+        assert_eq!(remove(&repo.root, &worktree, true).await.unwrap(), Some(1));
     }
 
     #[tokio::test]
@@ -1011,10 +1034,34 @@ mod tests {
         repo.git(&["worktree", "remove", "--force", worktree.path.to_str().unwrap()]);
         write(&worktree.path, "left/over.txt", b"still here\n");
 
-        remove(&repo.root, &worktree).await.unwrap();
+        remove(&repo.root, &worktree, true).await.unwrap();
 
         assert!(!worktree.path.exists());
         assert_eq!(repo.branches(), "");
+    }
+
+    #[tokio::test]
+    async fn remove_refuses_uncommitted_work_unless_forced() {
+        let repo = committed_repo();
+        let worktree = repo.worktree("coder-1").await;
+        write(&worktree.path, "scratch.txt", b"x
+");
+
+        assert!(remove(&repo.root, &worktree, false).await.is_err());
+        assert!(worktree.path.join("scratch.txt").exists());
+        remove(&repo.root, &worktree, true).await.unwrap();
+        assert!(!worktree.path.exists());
+    }
+
+    #[tokio::test]
+    async fn remove_never_deletes_a_locked_worktree() {
+        let repo = committed_repo();
+        let worktree = repo.worktree("coder-1").await;
+        repo.git(&["worktree", "lock", worktree.path.to_str().unwrap()]);
+
+        assert!(remove(&repo.root, &worktree, true).await.is_err());
+        assert!(worktree.path.join("a.txt").exists());
+        assert_eq!(repo.registered_worktrees(), 2);
     }
 
     #[tokio::test]
@@ -1028,7 +1075,7 @@ mod tests {
             started_dirty: false,
         };
 
-        assert!(remove(&main.root, &bogus).await.is_err());
+        assert!(remove(&main.root, &bogus, true).await.is_err());
         assert_eq!(other.read("a.txt").as_deref(), Some(A_COMMITTED));
     }
 

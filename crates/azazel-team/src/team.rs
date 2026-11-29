@@ -497,8 +497,9 @@ async fn remove_worktree(
     deps: &TeamDeps,
     agent_id: &str,
     worktree: &Worktree,
+    force: bool,
 ) -> Result<Option<usize>, String> {
-    let kept = worktree::remove(&deps.paths.project_root, worktree).await?;
+    let kept = worktree::remove(&deps.paths.project_root, worktree, force).await?;
     let mut removed = Event::WorktreeRemove {
         agent_id: agent_id.to_string(),
         path: worktree.path.clone(),
@@ -719,7 +720,7 @@ impl Inner {
                 Ok(0) => ("The worktree has no changes.".to_string(), None, false),
                 Ok(n) => (
                     format!(
-                        "The worktree has no changes against where it started, but its branch `{}` has {n}                          commit(s) that are on no other branch; it is kept at {}.",
+                        "The worktree has no changes against where it started, but its branch `{}` has {n} commit(s) that are on no other branch; it is kept at {}.",
                         worktree.branch,
                         worktree.path.display()
                     ),
@@ -763,7 +764,7 @@ impl Inner {
             }
             patch = saved;
             keep_worktree = keep;
-            if !keep && let Err(e) = remove_worktree(&self.deps, id, worktree).await {
+            if !keep && let Err(e) = remove_worktree(&self.deps, id, worktree, false).await {
                 tracing::warn!("could not remove the worktree of {id}: {e}");
             }
         }
@@ -1313,7 +1314,7 @@ impl Team {
                             data: serde_json::json!({ "agent": member.info.id, "note": note }),
                         });
                     }
-                } else if let Err(e) = remove_worktree(&self.inner.deps, &member.info.id, worktree).await {
+                } else if let Err(e) = remove_worktree(&self.inner.deps, &member.info.id, worktree, false).await {
                     tracing::warn!("could not remove the worktree of {}: {e}", member.info.id);
                 }
             }
@@ -2183,9 +2184,26 @@ impl Team {
         }
         let patch = patch.ok_or_else(|| format!("agent `{id}` made no changes"))?;
         let root = &self.inner.deps.paths.project_root;
+        // The agent may have changed the worktree since the patch was saved; what the patch lacks is
+        // not in the main tree, so the worktree must stay.
+        let unchanged = match (worktree::changes(&worktree).await, tokio::fs::read(&patch).await) {
+            (Ok(now), Ok(saved)) => now.is_none_or(|now| now.patch == saved),
+            _ => false,
+        };
         match worktree::apply(root, &patch).await {
+            Ok(()) if !unchanged => Ok(format!(
+                "applied the saved patch of `{id}` to the main tree, but its worktree changed after the patch was                  saved; it is kept at {} (`worktree_discard` drops it)",
+                worktree.path.display()
+            )),
             Ok(()) => {
-                let kept = remove_worktree(&self.inner.deps, id, &worktree).await?;
+                let kept = match remove_worktree(&self.inner.deps, id, &worktree, true).await {
+                    Ok(kept) => kept,
+                    Err(e) => {
+                        return Ok(format!(
+                            "applied the changes of `{id}` to the main tree; cleanup failed: {e}"
+                        ));
+                    }
+                };
                 self.inner.update(id, |member| {
                     member.worktree = None;
                     member.patch = None;
@@ -2210,21 +2228,27 @@ impl Team {
         }
     }
 
-    /// Throws an isolated agent's worktree and branch away.
+    /// Throws an isolated agent's worktree away, and its branch unless that holds commits nothing
+    /// else has. Uncommitted changes are dropped only when a patch of them was saved.
     pub async fn discard_worktree(&self, id: &str) -> Result<String, String> {
-        let (worktree, _, active) = self.isolated(id)?;
+        let (worktree, patch, active) = self.isolated(id)?;
         if active {
             return Err(format!("agent `{id}` is still working; stop it first"));
         }
-        let kept = remove_worktree(&self.inner.deps, id, &worktree).await?;
+        let kept = remove_worktree(&self.inner.deps, id, &worktree, patch.is_some())
+            .await
+            .map_err(|e| format!("the worktree of `{id}` was kept and no patch of it was saved: {e}"))?;
         self.inner.update(id, |member| {
             member.worktree = None;
             member.patch = None;
         });
+        let saved = patch
+            .map(|patch| format!(" (its changes are saved in {})", patch.display()))
+            .unwrap_or_default();
         Ok(match kept {
-            None => format!("removed the worktree of `{id}`"),
+            None => format!("removed the worktree of `{id}`{saved}"),
             Some(n) => format!(
-                "removed the worktree directory of `{id}`; branch `{}` was kept because it has {n} commit(s)                  that are on no other branch (`git branch -D {}` deletes it)",
+                "removed the worktree directory of `{id}`{saved}; branch `{}` was kept because it has {n} commit(s)                  that are on no other branch (`git branch -D {}` deletes it)",
                 worktree.branch, worktree.branch
             ),
         })
