@@ -491,15 +491,20 @@ impl ToolSource for MemberTools {
     }
 }
 
-/// Removes the worktree of an isolated agent and tells extensions it is gone.
-async fn remove_worktree(deps: &TeamDeps, agent_id: &str, worktree: &Worktree) -> Result<(), String> {
-    worktree::remove(&deps.paths.project_root, worktree).await?;
+/// Removes the worktree of an isolated agent and tells extensions it is gone. Returns the number of
+/// commits that kept its branch alive, if any.
+async fn remove_worktree(
+    deps: &TeamDeps,
+    agent_id: &str,
+    worktree: &Worktree,
+) -> Result<Option<usize>, String> {
+    let kept = worktree::remove(&deps.paths.project_root, worktree).await?;
     let mut removed = Event::WorktreeRemove {
         agent_id: agent_id.to_string(),
         path: worktree.path.clone(),
     };
     deps.bus.emit(&mut removed).await;
-    Ok(())
+    Ok(kept)
 }
 
 fn valid_id(id: &str) -> bool {
@@ -710,7 +715,23 @@ impl Inner {
                     ),
                 }
             }
-            Ok(None) => ("The worktree has no changes.".to_string(), None, false),
+            Ok(None) => match worktree::commits_ahead(&self.deps.paths.project_root, worktree).await {
+                Ok(0) => ("The worktree has no changes.".to_string(), None, false),
+                Ok(n) => (
+                    format!(
+                        "The worktree has no changes against where it started, but its branch `{}` has {n}                          commit(s) that are on no other branch; it is kept at {}.",
+                        worktree.branch,
+                        worktree.path.display()
+                    ),
+                    None,
+                    true,
+                ),
+                Err(e) => (
+                    format!("The worktree is kept because it could not be checked for commits: {e}"),
+                    None,
+                    true,
+                ),
+            },
             Err(e) => (
                 format!("The worktree's changes could not be collected: {e}"),
                 None,
@@ -1277,10 +1298,24 @@ impl Team {
             if let Some(caller) = self.inner.deps.services.get::<ToolCaller>() {
                 caller.forget_agent(&member.info.id);
             }
-            if let Some(worktree) = &member.worktree
-                && let Err(e) = remove_worktree(&self.inner.deps, &member.info.id, worktree).await
-            {
-                tracing::warn!("could not remove the worktree of {}: {e}", member.info.id);
+            if let Some(worktree) = &member.worktree {
+                if let Some(risk) = worktree::at_risk(&self.inner.deps.paths.project_root, worktree).await {
+                    let note = format!(
+                        "kept the worktree of agent `{}` at {} (branch `{}`): {risk}",
+                        member.info.id,
+                        worktree.path.display(),
+                        worktree.branch
+                    );
+                    tracing::warn!("{note}");
+                    if let Some((_, session)) = self.inner.lead() {
+                        session.append(EntryKind::Custom {
+                            custom_type: "worktree_kept".to_string(),
+                            data: serde_json::json!({ "agent": member.info.id, "note": note }),
+                        });
+                    }
+                } else if let Err(e) = remove_worktree(&self.inner.deps, &member.info.id, worktree).await {
+                    tracing::warn!("could not remove the worktree of {}: {e}", member.info.id);
+                }
             }
         }
         *self.inner.lead.write().unwrap_or_else(PoisonError::into_inner) = None;
@@ -2147,14 +2182,20 @@ impl Team {
         let root = &self.inner.deps.paths.project_root;
         match worktree::apply(root, &patch).await {
             Ok(()) => {
-                remove_worktree(&self.inner.deps, id, &worktree).await?;
+                let kept = remove_worktree(&self.inner.deps, id, &worktree).await?;
                 self.inner.update(id, |member| {
                     member.worktree = None;
                     member.patch = None;
                 });
-                Ok(format!(
-                    "applied the changes of `{id}` to the main tree and removed its worktree"
-                ))
+                Ok(match kept {
+                    None => {
+                        format!("applied the changes of `{id}` to the main tree and removed its worktree")
+                    }
+                    Some(n) => format!(
+                        "applied the changes of `{id}` to the main tree and removed its worktree directory;                          branch `{}` was kept because {n} commit(s) on it are not in the main tree's history                          (`git branch -D {}` deletes it)",
+                        worktree.branch, worktree.branch
+                    ),
+                })
             }
             Err(ApplyError::Conflicts(paths)) => Err(format!(
                 "the changes of `{id}` conflict with the main tree in: {}. The conflict markers are in those \
@@ -2172,12 +2213,18 @@ impl Team {
         if active {
             return Err(format!("agent `{id}` is still working; stop it first"));
         }
-        remove_worktree(&self.inner.deps, id, &worktree).await?;
+        let kept = remove_worktree(&self.inner.deps, id, &worktree).await?;
         self.inner.update(id, |member| {
             member.worktree = None;
             member.patch = None;
         });
-        Ok(format!("removed the worktree of `{id}`"))
+        Ok(match kept {
+            None => format!("removed the worktree of `{id}`"),
+            Some(n) => format!(
+                "removed the worktree directory of `{id}`; branch `{}` was kept because it has {n} commit(s)                  that are on no other branch (`git branch -D {}` deletes it)",
+                worktree.branch, worktree.branch
+            ),
+        })
     }
 }
 
