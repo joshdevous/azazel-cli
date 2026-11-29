@@ -12,6 +12,7 @@ import {
 	failures,
 	INK_MIX,
 	INK_MIX_DARK,
+	inkMix,
 	inkOver,
 	luminance,
 	mapTheme,
@@ -287,6 +288,47 @@ describe('mapping a terminal theme', () => {
 		expect(m.vars['--accent']).toBe('#283457');
 		expect(m.vars['--ring']).toBe('#7aa2f7');
 		expect(failures(m.palette)).toEqual([]);
+	});
+	it('sets the anchors and the red and recede text from the terminal', () => {
+		const m = mapTheme(TOKYO);
+		expect(m.vars['--canvas']).toBe('#1a1b26');
+		expect(m.vars['--ink']).toBe('#c0caf5');
+		expect(m.vars['--destructive-text']).toBe('#f7768e');
+		expect(m.vars['--recede-foreground']).toBe('#9aa5ce');
+	});
+	it('measures a grey the page computes from the mapped anchors, not the built-in one', () => {
+		// Text but no surface: the page mixes the terminal's ink into its own canvas.
+		const m = mapTheme({ name: 'ink only', light: false, roles: { text: '#c0caf5' } });
+		expect(m.vars['--ink']).toBe('#c0caf5');
+		expect(m.vars['--canvas']).toBeUndefined();
+		expect(toHex(m.palette.ink)).toBe('#c0caf5');
+		expect(toHex(m.palette.canvas)).toBe(toHex(builtin(false).canvas));
+		const want = inkMix(hex('#c0caf5'), builtin(false).canvas, INK_MIX.muted[1]);
+		expect(toHex(m.palette.muted)).toBe(toHex(want));
+		expect(toHex(m.palette.muted)).not.toBe(toHex(builtin(false).muted));
+		expect(toHex(m.palette.primary)).toBe('#c0caf5');
+		expect(failures(m.palette)).toEqual([]);
+	});
+	it('measures a surface that went back as the mix the page draws', () => {
+		// The person's message fill is as bright as the text on it: it cannot stay, so `secondary`
+		// is the mapped ink over the mapped paper, as the stylesheet writes it, not sin-api's grey.
+		const m = mapTheme({
+			name: 'glare',
+			light: false,
+			roles: { ...TOKYO.roles, user_bg: '#c0caf5', user_text: '#c0caf5' }
+		});
+		expect(m.fellBack).toContain('secondary');
+		expect(m.vars['--secondary']).toBeUndefined();
+		const want = inkMix(m.palette.ink, m.palette.canvas, INK_MIX.secondary[1]);
+		expect(toHex(m.palette.canvas)).toBe('#1a1b26');
+		expect(toHex(m.palette.secondary)).toBe(toHex(want));
+		expect(toHex(m.palette.secondary)).not.toBe(toHex(builtin(false).secondary));
+		expect(failures(m.palette)).toEqual([]);
+	});
+	it('sets the red words only when the terminal red reads on every surface', () => {
+		const m = mapTheme(PAPER);
+		expect(m.vars['--destructive-text']).toBeUndefined();
+		expect(toHex(m.palette['destructive-text'])).toBe(toHex(builtin(true)['destructive-text']));
 	});
 	it('only sets variables that leaving the theme clears again', () => {
 		const m = mapTheme(TOKYO);

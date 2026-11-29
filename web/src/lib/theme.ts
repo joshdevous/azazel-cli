@@ -87,6 +87,12 @@ export function shift(rgb: Rgb, delta: number): Rgb {
 export function mix(a: Rgb, b: Rgb, t: number): Rgb {
 	return composite(b, t, a);
 }
+/** `color-mix(in oklab, ink pct%, canvas)`: what the stylesheet makes of the two anchors. */
+export function inkMix(ink: Rgb, canvas: Rgb, pct: number): Rgb {
+	const [a, b] = [toOklab(ink), toOklab(canvas)];
+	const t = pct / 100;
+	return oklab(b[0] + t * (a[0] - b[0]), b[1] + t * (a[1] - b[1]), b[2] + t * (a[2] - b[2]));
+}
 
 // --- the built-in tokens -----------------------------------------------------------------------
 
@@ -465,12 +471,32 @@ export function mapTheme(theme: ThemeInput | null | undefined): Mapped {
 		fellBack.add(name);
 		return true;
 	};
+	// A token the page does not set is computed there from `--canvas` and `--ink` (the greys are
+	// mixes of them, the card is the canvas, the primary is the ink), and those are the terminal's
+	// when it set them. So a grey that was reverted, or never asked for, is measured as that
+	// computation and not as the built-in value.
+	const side = light ? 0 : 1;
+	const kept = (name: string) => name in wanted && !fellBack.has(name);
+	const settle = () => {
+		const canvas = kept('background') ? p.background : base.background;
+		const ink = kept('foreground') ? p.foreground : base.foreground;
+		for (const name of ['card', 'popover', 'primary-foreground']) if (!kept(name)) p[name] = canvas;
+		for (const name of ['primary', 'secondary-foreground']) if (!kept(name)) p[name] = ink;
+		p.canvas = canvas;
+		p.ink = ink;
+		for (const name of [...Object.keys(INK_MIX), ...Object.keys(INK_MIX_DARK)]) {
+			const pct = INK_MIX[name]?.[side] ?? (side === 1 ? INK_MIX_DARK[name] : undefined);
+			if (!kept(name) && pct !== undefined) p[name] = inkMix(ink, canvas, pct);
+		}
+	};
 	for (let guard = 0; guard < 200; guard++) {
+		settle();
 		const bad = failures(p);
 		if (!bad.length) break;
 		const f = bad[0];
 		if (!revert(f.fg) && !revert(f.bg)) break;
 	}
+	settle();
 	if (failures(p).length) return { vars: {}, fellBack: Object.keys(wanted), light, palette: base };
 
 	const vars: Record<string, string> = {};
