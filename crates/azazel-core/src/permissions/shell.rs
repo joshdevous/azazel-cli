@@ -902,6 +902,41 @@ struct Builder {
     quoted: bool,
     /// The last thing read was `|`, `|&`, `&&` or `||`: a line end after it does not end the statement.
     continues: bool,
+    /// Heredocs opened on this line, as their delimiter and whether `<<-` strips leading tabs.
+    heredocs: Vec<(Vec<char>, bool)>,
+    /// A word of this line is a shell, which would run a heredoc body.
+    line_shell: bool,
+}
+
+/// Whether `word` names a shell or an interpreter of command lines.
+fn runs_script(word: &str) -> bool {
+    matches!(
+        program(&word.to_ascii_lowercase()),
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "pwsh" | "powershell" | "cmd"
+    )
+}
+
+/// The end of the heredoc body that starts at `start`: where the line that is only `delimiter` ends.
+fn heredoc_end(chars: &[char], start: usize, delimiter: &[char], strip_tabs: bool) -> Option<usize> {
+    let mut line = start;
+    while line < chars.len() {
+        let end = chars[line..]
+            .iter()
+            .position(|&c| c == '\n')
+            .map_or(chars.len(), |p| line + p);
+        let mut text = &chars[line..end];
+        if text.last() == Some(&'\r') {
+            text = &text[..text.len() - 1];
+        }
+        if strip_tabs {
+            text = &text[text.iter().take_while(|&&c| c == '\t').count()..];
+        }
+        if text == delimiter {
+            return Some(end);
+        }
+        line = end + 1;
+    }
+    None
 }
 
 impl Builder {
@@ -910,6 +945,7 @@ impl Builder {
             return;
         }
         let word = std::mem::take(&mut self.word);
+        self.line_shell |= runs_script(&word);
         if std::mem::take(&mut self.quoted) && word.contains("$(") {
             // A command inside a string: read it too.
             let inner = parse_statements(&word);
@@ -971,6 +1007,17 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
             continue;
         }
         let next = chars.get(*at).copied();
+        if c == '\n' {
+            // The body of a heredoc is text, unless a shell reads it.
+            b.flush();
+            let shell = std::mem::take(&mut b.line_shell);
+            for (delimiter, strip_tabs) in std::mem::take(&mut b.heredocs) {
+                match heredoc_end(chars, *at, &delimiter, strip_tabs) {
+                    Some(end) if !shell => *at = end,
+                    _ => break,
+                }
+            }
+        }
         let continued = std::mem::take(&mut b.continues);
         // The length of the line end at `i`: `\n` or `\r\n`.
         let line_end = |i: usize| match chars.get(i) {
@@ -984,6 +1031,32 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                 *at += line_end(*at);
                 b.flush();
                 b.continues = continued;
+            }
+            // `<<EOF`, `<<-'EOF'`; `1<<2` has no line that ends it, so it is no heredoc.
+            '<' if next == Some('<') && chars.get(*at + 1) != Some(&'<') => {
+                *at += 1;
+                b.flush();
+                let strip_tabs = chars.get(*at) == Some(&'-');
+                *at += usize::from(strip_tabs);
+                while chars.get(*at).is_some_and(|c| matches!(c, ' ' | '\t')) {
+                    *at += 1;
+                }
+                let mut delimiter = Vec::new();
+                let mut quoted_by = None;
+                while let Some(&d) = chars.get(*at) {
+                    match quoted_by {
+                        Some(q) if d == q => quoted_by = None,
+                        Some(_) => delimiter.push(d),
+                        None if d == '\'' || d == '"' => quoted_by = Some(d),
+                        None if d == '\\' => {}
+                        None if d.is_whitespace() || ";|&()<>".contains(d) => break,
+                        None => delimiter.push(d),
+                    }
+                    *at += 1;
+                }
+                if !delimiter.is_empty() {
+                    b.heredocs.push((delimiter, strip_tabs));
+                }
             }
             '\'' | '"' => {
                 quote = Some((c, *at));
@@ -1749,6 +1822,27 @@ mod tests {
             "pgrep node | while read p; do kill -9 $p; done",
             "export P=$(pgrep node); kill $P",
             "pgrep azazel | while read p; do echo $p; done; kill $SERVER_PID",
+        ]);
+    }
+
+    #[test]
+    fn a_heredoc_body_is_text_unless_it_feeds_a_shell() {
+        assert_allowed(&[
+            "cat <<'EOF' > notes.md\ntaskkill /IM azazel.exe\nEOF",
+            "git commit -m \"$(cat <<'EOF'\nGuard\n\npkill azazel is now refused.\nEOF\n)\"",
+            "cat <<-EOF\n\tpkill azazel\n\tEOF\n",
+            "cat <<EOF\r\npkill azazel\r\nEOF\r\n",
+            // Not a heredoc: a shift.
+            "echo $((1<<2))",
+        ]);
+        assert_refused(&[
+            "bash <<'EOF'\npkill azazel\nEOF",
+            "sudo sh <<EOF\npkill azazel\nEOF",
+            "pwsh <<'EOF'\nStop-Process -Name azazel\nEOF",
+            // What follows the body is a command again.
+            "cat <<EOF\nhello\nEOF\npkill azazel",
+            "cat <<EOF; pkill azazel\nhello\nEOF",
+            "echo $((1<<2))\npkill azazel",
         ]);
     }
 
