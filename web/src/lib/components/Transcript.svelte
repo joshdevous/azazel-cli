@@ -138,6 +138,9 @@
 		if (typeof ResizeObserver === 'undefined') return;
 		const watch = new ResizeObserver(([entry]) => {
 			perLine = charsPerLine(entry.contentRect.width, parseFloat(getComputedStyle(node).fontSize));
+			// A turn that settles is skipped off screen and trades its height for an estimate at some
+			// later frame; a reader at the bottom is put back there whenever the column changes size.
+			if (pinned && scroller) scroller.scrollTop = scroller.scrollHeight;
 		});
 		watch.observe(node);
 		return { destroy: () => watch.disconnect() };
@@ -189,14 +192,6 @@
 		await tick();
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'instant' });
 		pinned = true;
-		// Turns that just settled are skipped off screen (`content-visibility`) and swap their real
-		// height for an estimate a frame later; the bottom is put right again over two frames.
-		if (!smooth)
-			requestAnimationFrame(() =>
-				requestAnimationFrame(() => {
-					if (pinned && scroller) scroller.scrollTop = scroller.scrollHeight;
-				})
-			);
 	}
 
 	// Follow the stream while the reader is at the bottom; leave them alone when they scrolled up.
