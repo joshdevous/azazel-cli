@@ -158,6 +158,14 @@ fn unquote(word: &str) -> String {
     inner.unwrap_or(word).to_string()
 }
 
+/// `$NAME` or `${NAME}`: a word whose value we cannot see.
+fn bare_variable(word: &str) -> bool {
+    let name = word
+        .strip_prefix('$')
+        .map(|n| n.strip_prefix('{').and_then(|n| n.strip_suffix('}')).unwrap_or(n));
+    name.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_'))
+}
+
 /// The program name without directory or `.exe`.
 fn program(word: &str) -> &str {
     let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
@@ -180,6 +188,10 @@ fn strip_wrappers_with(
     duration_after_substitution: bool,
 ) -> Vec<String> {
     for _ in 0..8 {
+        // `$SUDO pkill azazel`: a variable in front may hold a wrapper or nothing.
+        while for_kill_guard && words.len() > 1 && bare_variable(&words[0]) {
+            words.remove(0);
+        }
         let Some(first) = words.first() else { break };
         let takes_value: &[&str] = match program(&unquote(first)) {
             "sudo" => &["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"],
@@ -206,7 +218,7 @@ fn strip_wrappers_with(
             }
             if word.starts_with('-') || (wrapper == "start" && word.starts_with('/')) {
                 i += if takes_value.contains(&word) { 2 } else { 1 };
-            } else if (is_env && word.contains('=')) || (for_kill_guard && word == TOO_MANY) {
+            } else if (is_env && word.contains('=')) || (for_kill_guard && bare_variable(word)) {
                 // A substitution between the wrapper and its command stands for words we cannot see.
                 substituted |= word == TOO_MANY;
                 i += 1;
@@ -3859,6 +3871,12 @@ pkill azazel",
             "sudo $(x) pkill azazel",
             "nohup $(x) taskkill //IM azazel.exe",
         ]);
+        assert_refused(&[
+            "$SUDO pkill azazel",
+            "sudo $OPTS pkill azazel",
+            "${SUDO} taskkill /IM azazel.exe",
+        ]);
+        assert_allowed(&["$EDITOR file", "sudo $OPTS pkill node"]);
         assert_refused(&["timeout $(x) pkill azazel", "timeout $((60*5)) pkill azazel"]);
         assert_allowed(&["env $(cat .env | xargs) pkill node", "timeout $(x) pkill node"]);
     }
