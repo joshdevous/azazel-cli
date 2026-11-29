@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import type { AssistantItem, Item, ToolItem, UserItem } from '$lib/session/reduce';
+import {
+	estimateTurnHeight,
+	groupParts,
+	groupTurns,
+	isQuiet,
+	liveTailStart,
+	turnWeight,
+	type Part
+} from '$lib/transcript';
+
+const user = (id: string, text = id): UserItem => ({
+	kind: 'user',
+	id,
+	agent: 'lead',
+	text,
+	via: 'prompt',
+	images: 0
+});
+const reply = (id: string, text: string, streaming = false): AssistantItem => ({
+	kind: 'assistant',
+	id,
+	agent: 'lead',
+	blocks: [{ index: 0, type: 'text', text }],
+	streaming
+});
+const tool = (id: string, status: ToolItem['status'] = 'done'): ToolItem => ({
+	kind: 'tool',
+	id,
+	agent: 'lead',
+	callId: id,
+	name: 'shell',
+	input: {},
+	argsText: '',
+	status,
+	live: '',
+	output: '',
+	imageCount: 0
+});
+const turnsOf = (items: Item[]) => groupTurns(groupParts(items));
+
+describe('turns', () => {
+	it('starts a turn at each message of the person, keyed by its first item', () => {
+		const turns = turnsOf([
+			user('u1'),
+			reply('a1', 'hi'),
+			tool('t1'),
+			tool('t2'),
+			user('u2'),
+			reply('a2', 'ok')
+		]);
+		expect(turns.map((t) => t.id)).toEqual(['u1', 'u2']);
+		expect(turns[0].parts.map((p) => p.kind)).toEqual(['user', 'assistant', 'steps']);
+		expect(turns.map((t) => t.start)).toEqual([0, 3]);
+	});
+
+	it('holds what comes before the first message in a turn of its own', () => {
+		const turns = turnsOf([reply('a0', 'earlier'), user('u1')]);
+		expect(turns.map((t) => t.id)).toEqual(['a0', 'u1']);
+	});
+
+	it('keeps the group of tools it made when none of them changed', () => {
+		const a = tool('t1');
+		const b = tool('t2');
+		const cache = new Map<string, Part>();
+		const first = groupParts([user('u1'), a, b, user('u2'), tool('t3')], cache);
+		const next = groupParts([user('u1'), a, b, user('u2'), tool('t3', 'running')], cache);
+		expect(next[1]).toBe(first[1]);
+		expect(next[3]).not.toBe(first[3]);
+	});
+});
+
+describe('how tall a turn is expected to be', () => {
+	it('is 48 px and 23 per line, in steps of 24, and a user message stops at 15 lines', () => {
+		expect(estimateTurnHeight(turnsOf([user('u', 'x')])[0])).toBe(72);
+		expect(estimateTurnHeight(turnsOf([user('u', 'x'.repeat(44 * 3))])[0])).toBe(120);
+		const huge = estimateTurnHeight(turnsOf([user('u', 'x'.repeat(44 * 500))])[0]);
+		expect(huge).toBe(Math.ceil((48 + 15 * 23) / 24) * 24);
+	});
+	it('grows with a reply and with each run of tools', () => {
+		const small = estimateTurnHeight(turnsOf([user('u'), reply('a', 'hi')])[0]);
+		const long = estimateTurnHeight(turnsOf([user('u'), reply('a', 'y'.repeat(4400))])[0]);
+		const tooled = estimateTurnHeight(turnsOf([user('u'), reply('a', 'hi'), tool('t')])[0]);
+		expect(long).toBeGreaterThan(small + 2000);
+		expect(tooled).toBeGreaterThan(small);
+	});
+});
+
+describe('which turns stay drawn', () => {
+	const light = (n: number) =>
+		turnsOf(Array.from({ length: n }, (_, i) => [user(`u${i}`), reply(`a${i}`, 'ok')]).flat());
+
+	it('keeps at least the last 2 turns however small', () => {
+		expect(liveTailStart(light(1))).toBe(0);
+		expect(liveTailStart(light(2))).toBe(0);
+	});
+	it('keeps at most the last 6', () => {
+		expect(liveTailStart(light(40))).toBe(34);
+	});
+	it('stops earlier when the last turns are heavy: weight, not a count', () => {
+		const heavy = (i: number) => [
+			user(`u${i}`),
+			reply(`a${i}`, 'z'.repeat(6000)),
+			tool(`t${i}a`),
+			tool(`t${i}b`)
+		];
+		const turns = turnsOf([
+			...light(10).flatMap((t) => t.parts as Item[]),
+			...heavy(10),
+			...heavy(11),
+			...heavy(12)
+		]);
+		expect(turnWeight(turns.at(-1)!)).toBeGreaterThan(turnWeight(light(1)[0]) * 10);
+		expect(turns.length - liveTailStart(turns)).toBe(2);
+	});
+});
+
+describe('a turn that is not over', () => {
+	it('is not quiet while a reply streams or a tool runs or waits for approval', () => {
+		expect(isQuiet(turnsOf([user('u'), reply('a', 'x')])[0])).toBe(true);
+		expect(isQuiet(turnsOf([user('u'), reply('a', 'x', true)])[0])).toBe(false);
+		expect(isQuiet(turnsOf([user('u'), tool('t', 'running')])[0])).toBe(false);
+		expect(isQuiet(turnsOf([user('u'), tool('t', 'pending')])[0])).toBe(false);
+	});
+});

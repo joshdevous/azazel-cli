@@ -1,0 +1,112 @@
+// How the transcript is cut into turns, and which of them the renderer may skip while they are off
+// screen (`content-visibility: auto`). Nothing here touches the DOM.
+import type { Item, ToolItem } from '$lib/session/reduce';
+
+/** Tool calls that follow one another are told as one run. */
+export type Part = Exclude<Item, ToolItem> | { kind: 'steps'; id: string; tools: ToolItem[] };
+
+/** A message of the person and what follows it, up to the next message of the person. */
+export interface Turn {
+	/** The id of its first part. */
+	id: string;
+	/** Where its first part stands among all parts. */
+	start: number;
+	parts: Part[];
+}
+
+/**
+ * Runs of tool calls become one `steps` part. `cache` keeps the groups of the last call, so that a
+ * delta in one run hands every other run back as the same object.
+ */
+export function groupParts(items: Item[], cache = new Map<string, Part>()): Part[] {
+	const out: Part[] = [];
+	const kept = new Map<string, Part>();
+	let run: ToolItem[] = [];
+	const flush = () => {
+		if (run.length === 0) return;
+		const id = `steps-${run[0].id}`;
+		const old = cache.get(id);
+		const same =
+			old?.kind === 'steps' &&
+			old.tools.length === run.length &&
+			old.tools.every((t, i) => t === run[i]);
+		const part: Part = same ? old : { kind: 'steps', id, tools: run };
+		kept.set(id, part);
+		out.push(part);
+		run = [];
+	};
+	for (const item of items) {
+		if (item.kind === 'tool') run.push(item);
+		else {
+			flush();
+			out.push(item);
+		}
+	}
+	flush();
+	cache.clear();
+	for (const [id, part] of kept) cache.set(id, part);
+	return out;
+}
+
+export function groupTurns(parts: Part[]): Turn[] {
+	const turns: Turn[] = [];
+	parts.forEach((part, at) => {
+		const last = turns[turns.length - 1];
+		if (part.kind === 'user' || !last) turns.push({ id: part.id, start: at, parts: [part] });
+		else last.parts.push(part);
+	});
+	return turns;
+}
+
+// What a turn is expected to measure before it was ever drawn. `contain-intrinsic-size: auto` keeps
+// the real height once it was, so this only has to be near.
+const ROW_BASE_PX = 48;
+const ROW_LINE_PX = 23;
+const CHARS_PER_LINE = 44;
+const BUCKET_PX = 24;
+const USER_MAX_LINES = 15;
+const STEPS_PX = 36;
+
+const linesOf = (text: string) => Math.max(1, Math.ceil(text.length / CHARS_PER_LINE));
+
+export function estimateTurnHeight(turn: Turn): number {
+	let lines = 0;
+	let steps = 0;
+	for (const p of turn.parts) {
+		if (p.kind === 'user') lines += Math.min(linesOf(p.text), USER_MAX_LINES);
+		else if (p.kind === 'assistant') for (const b of p.blocks) lines += linesOf(b.text);
+		else if (p.kind === 'steps') steps++;
+		else lines += 1;
+	}
+	const px = ROW_BASE_PX + lines * ROW_LINE_PX + steps * STEPS_PX;
+	return Math.ceil(px / BUCKET_PX) * BUCKET_PX;
+}
+
+/** What a turn weighs when the live tail is chosen: the height it is expected to take. */
+export const turnWeight = estimateTurnHeight;
+
+/**
+ * The first turn of the live tail, which is never skipped. Turns are taken from the end until they
+ * weigh `budget`, at least `min` and at most `max` of them: a run with many tools is heavy, and a
+ * count of turns would not tell.
+ */
+export function liveTailStart(turns: Turn[], budget = 4000, min = 2, max = 6): number {
+	let weight = 0;
+	for (let n = 1; n <= turns.length; n++) {
+		const i = turns.length - n;
+		weight += turnWeight(turns[i]);
+		if (n >= max || (n >= min && weight >= budget)) return i;
+	}
+	return 0;
+}
+
+/** A turn is over: nothing in it streams, runs or waits for an approval. */
+export function isQuiet(turn: Turn): boolean {
+	return turn.parts.every((p) =>
+		p.kind === 'assistant'
+			? !p.streaming
+			: p.kind === 'steps'
+				? p.tools.every((t) => t.status !== 'running' && t.status !== 'pending')
+				: true
+	);
+}

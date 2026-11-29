@@ -2,7 +2,16 @@
 	// The conversation: your messages, the agent's replies, its runs of tool calls and what slash
 	// commands answered. It follows its own bottom while you are there and leaves you alone when you
 	// scrolled up.
-	import type { Item, ToolItem } from '$lib/session/reduce';
+	import type { Item } from '$lib/session/reduce';
+	import {
+		estimateTurnHeight,
+		groupParts,
+		groupTurns,
+		isQuiet,
+		liveTailStart,
+		type Part,
+		type Turn
+	} from '$lib/transcript';
 	import Markdown from './Markdown.svelte';
 	import ToolSteps from './ToolSteps.svelte';
 	import Brand from './Brand.svelte';
@@ -23,7 +32,7 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Terminal from '@lucide/svelte/icons/terminal';
 	import { tokens } from '$lib/format';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { keyboard } from '$lib/keyboard.svelte';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
@@ -73,17 +82,29 @@
 			.map((b) => b.text)
 			.join('\n\n');
 
-	// Tool calls that follow one another are told as one run.
-	type Part = Exclude<Item, ToolItem> | { kind: 'steps'; id: string; tools: ToolItem[] };
-	const parts = $derived.by(() => {
-		const out: Part[] = [];
-		for (const item of items) {
-			const last = out[out.length - 1];
-			if (item.kind !== 'tool') out.push(item);
-			else if (last?.kind === 'steps') last.tools.push(item);
-			else out.push({ kind: 'steps', id: `steps-${item.id}`, tools: [item] });
-		}
-		return out;
+	// Tool calls that follow one another are told as one run; the runs are kept between deltas, so
+	// only the one that changed is made again.
+	const groups = new Map<string, Part>();
+	const parts = $derived(groupParts(items, groups));
+	const turns = $derived(groupTurns(parts));
+
+	// Turns that are over and off screen are skipped by the renderer (`content-visibility`). The last
+	// ones are never skipped: they are where the reader is, and where the agent writes.
+	const tailStart = $derived(liveTailStart(turns));
+	const settledAt = (turn: Turn, index: number) => index < tailStart && isQuiet(turn);
+	// Armed two frames after the first draw, and only where scroll anchoring keeps the place of a
+	// reader when a skipped turn is measured (cf. `[data-cv]` in app.css).
+	let armed = $state(false);
+	onMount(() => {
+		if (typeof CSS === 'undefined' || !CSS.supports('overflow-anchor', 'none')) return;
+		let second = 0;
+		const first = requestAnimationFrame(
+			() => (second = requestAnimationFrame(() => (armed = true)))
+		);
+		return () => {
+			cancelAnimationFrame(first);
+			cancelAnimationFrame(second);
+		};
 	});
 
 	// A turn is live while the agent works on it: the last one, from the person's last message on.
@@ -164,6 +185,7 @@
 		{onscroll}
 		class="scroll-thin absolute inset-0 overflow-y-auto overscroll-contain"
 		data-transcript
+		data-cv={armed || undefined}
 	>
 		<div class="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 py-6 md:px-6">
 			{#if canLoadEarlier}
@@ -188,178 +210,193 @@
 				</Empty.Root>
 			{/if}
 
-			{#each parts as item, at (item.id)}
-				{#if item.kind === 'user'}
-					<div class="group/msg flex flex-col items-end" data-item="user">
-						<!-- The person's own message: no component is a chat bubble, so this is the secondary
+			{#each turns as turn, ti (turn.id)}
+				<div
+					class="flex flex-col gap-4"
+					data-turn
+					data-settled={settledAt(turn, ti)}
+					style:contain-intrinsic-size={settledAt(turn, ti)
+						? `auto ${estimateTurnHeight(turn)}px`
+						: undefined}
+				>
+					{#each turn.parts as item, j (item.id)}
+						{@const at = turn.start + j}
+						{#if item.kind === 'user'}
+							<div class="group/msg flex flex-col items-end" data-item="user">
+								<!-- The person's own message: no component is a chat bubble, so this is the secondary
 						     surface at the card's radius. -->
-						<div
-							class="max-w-[86%] rounded-xl bg-secondary px-3 py-2 text-secondary-foreground shadow-message md:max-w-[78%]"
-						>
-							{#if item.previews?.length}
-								<div class="mb-2 flex flex-wrap justify-end gap-2" data-previews>
-									{#each item.previews as src, i (i)}
-										<img
-											{src}
-											alt="Sent image {i + 1}"
-											class="max-h-40 max-w-full rounded-md border object-contain"
-										/>
-									{/each}
-								</div>
-							{/if}
-							<p class="text-sm leading-relaxed whitespace-break-spaces wrap-anywhere">
-								{item.text}
-							</p>
-						</div>
-						<div class="mt-1.5 flex gap-2 px-1 text-xs text-muted-foreground empty:hidden">
-							{#if item.via !== 'prompt'}<span class="text-warning"
-									>{item.via === 'steer' ? 'steering' : 'follow-up'}</span
-								>{/if}
-							{#if showAgent && item.agent !== 'lead'}<span>{item.agent}</span>{/if}
-							{#if item.images}<span>{item.images} image{item.images > 1 ? 's' : ''}</span>{/if}
-						</div>
-						<div class="-mr-1.5 mt-1 flex items-center gap-0.5 {quiet}" data-actions>
-							{@render copyBtn(item.id, item.text)}
-							{#if onaction && item.agent === 'lead'}
-								{#if item === lastUser && !busy}
-									{@render act('Edit and resend', Pencil, () => onaction('edit', item))}
-								{/if}
-								{@render act('Fork from here', GitFork, () => onaction('fork', item))}
-								{@render act('Rewind to here', History, () => onaction('rewind', item))}
-							{/if}
-						</div>
-					</div>
-				{:else if item.kind === 'assistant'}
-					<!-- One column that cannot grow past the chat: a long code line scrolls inside its block. -->
-					<div class="group/msg grid grid-cols-1 gap-3" data-item="assistant">
-						{#if showAgent && item.agent !== 'lead'}
-							<div class="text-xs text-muted-foreground">{item.agent}</div>
-						{/if}
-						{#each item.blocks as b (b.index + b.type)}
-							{#if b.type === 'thinking'}
-								{#if showThinking}
-									{@const waiting = item.streaming && !item.blocks.some((x) => x.type === 'text')}
-									<Collapsible.Root
-										open={isOpen(item.id, item.streaming)}
-										onOpenChange={(v) => (thinkingOpen[item.id] = v)}
-									>
-										<Collapsible.Trigger>
-											{#snippet child({ props })}
-												<Button
-													{...props}
-													variant="ghost"
-													size="xs"
-													class="-ml-2 font-normal text-muted-foreground"
-												>
-													<ChevronRight
-														class="transition-transform duration-(--duration-base) ease-(--ease-out) {isOpen(
-															item.id,
-															item.streaming
-														)
-															? 'rotate-90'
-															: ''}"
-													/>
-													<span class={waiting ? 'shimmer' : ''}
-														>{waiting ? 'Thinking' : 'Thought'}</span
-													>
-												</Button>
-											{/snippet}
-										</Collapsible.Trigger>
-										<Collapsible.Content>
-											<p
-												class="mt-1 ml-1 border-l pl-3 text-sm leading-relaxed whitespace-break-spaces wrap-anywhere text-muted-foreground"
-											>
-												{b.text}
-											</p>
-										</Collapsible.Content>
-									</Collapsible.Root>
-								{/if}
-							{:else}
-								<Markdown
-									text={b.text}
-									streaming={item.streaming && b === item.blocks[item.blocks.length - 1]}
-								/>
-							{/if}
-						{/each}
-						{#if item.streaming && item.blocks.length === 0}
-							<span class="shimmer text-xs">Waiting for the model</span>
-						{/if}
-						{#if !item.streaming && item.blocks.some((b) => b.type === 'text')}
-							<div
-								class="-ml-1.5 flex items-center gap-0.5 {item === lastReply && !busy ? '' : quiet}"
-								data-actions
-							>
-								{@render copyBtn(item.id, replyText(item.blocks))}
-								{#if onaction && item.agent === 'lead'}
-									{#if item === lastReply && !busy}
-										{@render act('Retry', RotateCcw, () => onaction('retry', item))}
+								<div
+									class="max-w-[86%] rounded-xl bg-secondary px-3 py-2 text-secondary-foreground shadow-message md:max-w-[78%]"
+								>
+									{#if item.previews?.length}
+										<div class="mb-2 flex flex-wrap justify-end gap-2" data-previews>
+											{#each item.previews as src, i (i)}
+												<img
+													{src}
+													alt="Sent image {i + 1}"
+													class="max-h-40 max-w-full rounded-md border object-contain"
+												/>
+											{/each}
+										</div>
 									{/if}
-									{@render act('Fork from here', GitFork, () => onaction('fork', item))}
+									<p class="text-sm leading-relaxed whitespace-break-spaces wrap-anywhere">
+										{item.text}
+									</p>
+								</div>
+								<div class="mt-1.5 flex gap-2 px-1 text-xs text-muted-foreground empty:hidden">
+									{#if item.via !== 'prompt'}<span class="text-warning"
+											>{item.via === 'steer' ? 'steering' : 'follow-up'}</span
+										>{/if}
+									{#if showAgent && item.agent !== 'lead'}<span>{item.agent}</span>{/if}
+									{#if item.images}<span>{item.images} image{item.images > 1 ? 's' : ''}</span>{/if}
+								</div>
+								<div class="-mr-1.5 mt-1 flex items-center gap-0.5 {quiet}" data-actions>
+									{@render copyBtn(item.id, item.text)}
+									{#if onaction && item.agent === 'lead'}
+										{#if item === lastUser && !busy}
+											{@render act('Edit and resend', Pencil, () => onaction('edit', item))}
+										{/if}
+										{@render act('Fork from here', GitFork, () => onaction('fork', item))}
+										{@render act('Rewind to here', History, () => onaction('rewind', item))}
+									{/if}
+								</div>
+							</div>
+						{:else if item.kind === 'assistant'}
+							<!-- One column that cannot grow past the chat: a long code line scrolls inside its block. -->
+							<div class="group/msg grid grid-cols-1 gap-3" data-item="assistant">
+								{#if showAgent && item.agent !== 'lead'}
+									<div class="text-xs text-muted-foreground">{item.agent}</div>
 								{/if}
-								{#if item.tokens}
-									<!-- What the turn cost: beside the icons, shown with them on hover or focus. -->
-									<span
-										class="num ml-2 text-xs text-recede-foreground opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 pointer-coarse:hidden"
-										data-turn-meta
-										>{tokens(item.tokens.input)} in · {tokens(item.tokens.output)} out{item.model
-											? ` · ${item.model}`
-											: ''}</span
+								{#each item.blocks as b (b.index + b.type)}
+									{#if b.type === 'thinking'}
+										{#if showThinking}
+											{@const waiting =
+												item.streaming && !item.blocks.some((x) => x.type === 'text')}
+											<Collapsible.Root
+												open={isOpen(item.id, item.streaming)}
+												onOpenChange={(v) => (thinkingOpen[item.id] = v)}
+											>
+												<Collapsible.Trigger>
+													{#snippet child({ props })}
+														<Button
+															{...props}
+															variant="ghost"
+															size="xs"
+															class="-ml-2 font-normal text-muted-foreground"
+														>
+															<ChevronRight
+																class="transition-transform duration-(--duration-base) ease-(--ease-out) {isOpen(
+																	item.id,
+																	item.streaming
+																)
+																	? 'rotate-90'
+																	: ''}"
+															/>
+															<span class={waiting ? 'shimmer' : ''}
+																>{waiting ? 'Thinking' : 'Thought'}</span
+															>
+														</Button>
+													{/snippet}
+												</Collapsible.Trigger>
+												<Collapsible.Content>
+													<p
+														class="mt-1 ml-1 border-l pl-3 text-sm leading-relaxed whitespace-break-spaces wrap-anywhere text-muted-foreground"
+													>
+														{b.text}
+													</p>
+												</Collapsible.Content>
+											</Collapsible.Root>
+										{/if}
+									{:else}
+										<Markdown
+											text={b.text}
+											streaming={item.streaming && b === item.blocks[item.blocks.length - 1]}
+										/>
+									{/if}
+								{/each}
+								{#if item.streaming && item.blocks.length === 0}
+									<span class="shimmer text-xs">Waiting for the model</span>
+								{/if}
+								{#if !item.streaming && item.blocks.some((b) => b.type === 'text')}
+									<div
+										class="-ml-1.5 flex items-center gap-0.5 {item === lastReply && !busy
+											? ''
+											: quiet}"
+										data-actions
 									>
+										{@render copyBtn(item.id, replyText(item.blocks))}
+										{#if onaction && item.agent === 'lead'}
+											{#if item === lastReply && !busy}
+												{@render act('Retry', RotateCcw, () => onaction('retry', item))}
+											{/if}
+											{@render act('Fork from here', GitFork, () => onaction('fork', item))}
+										{/if}
+										{#if item.tokens}
+											<!-- What the turn cost: beside the icons, shown with them on hover or focus. -->
+											<span
+												class="num ml-2 text-xs text-recede-foreground opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 pointer-coarse:hidden"
+												data-turn-meta
+												>{tokens(item.tokens.input)} in · {tokens(item.tokens.output)} out{item.model
+													? ` · ${item.model}`
+													: ''}</span
+											>
+										{/if}
+									</div>
 								{/if}
 							</div>
-						{/if}
-					</div>
-				{:else if item.kind === 'steps'}
-					<ToolSteps tools={item.tools} settled={at < liveFrom} />
-				{:else if item.kind === 'command'}
-					<!-- What a slash command answered: shown here only, it is not part of the conversation. -->
-					<CodeBlock.Root
-						size="sm"
-						role="group"
-						aria-label="Result of /{item.name}"
-						data-item="command"
-						data-command={item.name}
-					>
-						<CodeBlock.Header>
-							<CodeBlock.Title class="font-mono font-normal">
-								<Terminal /><span>/{item.name.replace(/^skill:/, '')}</span>{#if item.args}<span
-										class="text-muted-foreground">{` ${item.args}`}</span
-									>{/if}
-							</CodeBlock.Title>
-							<span class="ml-auto hidden text-xs sm:inline">Only you see this</span>
-							<CodeBlock.Actions class="ms-0 sm:ms-0">
-								<CodeBlock.CopyButton value={item.text} />
-							</CodeBlock.Actions>
-						</CodeBlock.Header>
-						{#if item.name === 'btw'}
-							<div class="px-2.5 pt-1.5 pb-2.5"><Markdown text={item.text} /></div>
+						{:else if item.kind === 'steps'}
+							<ToolSteps tools={item.tools} settled={at < liveFrom} />
+						{:else if item.kind === 'command'}
+							<!-- What a slash command answered: shown here only, it is not part of the conversation. -->
+							<CodeBlock.Root
+								size="sm"
+								role="group"
+								aria-label="Result of /{item.name}"
+								data-item="command"
+								data-command={item.name}
+							>
+								<CodeBlock.Header>
+									<CodeBlock.Title class="font-mono font-normal">
+										<Terminal /><span>/{item.name.replace(/^skill:/, '')}</span>{#if item.args}<span
+												class="text-muted-foreground">{` ${item.args}`}</span
+											>{/if}
+									</CodeBlock.Title>
+									<span class="ml-auto hidden text-xs sm:inline">Only you see this</span>
+									<CodeBlock.Actions class="ms-0 sm:ms-0">
+										<CodeBlock.CopyButton value={item.text} />
+									</CodeBlock.Actions>
+								</CodeBlock.Header>
+								{#if item.name === 'btw'}
+									<div class="px-2.5 pt-1.5 pb-2.5"><Markdown text={item.text} /></div>
+								{:else}
+									<CodeBlock.Content code={item.text} class="scroll-thin max-h-96" />
+								{/if}
+							</CodeBlock.Root>
+						{:else if item.summary}
+							<!-- What happened on the branch that was left, told to the agent: a quiet note, not a message of yours. -->
+							<aside
+								class="border-l-2 py-1 pl-3 text-xs leading-relaxed text-muted-foreground"
+								aria-label="Summary of the branch you left"
+								data-item="branch-summary"
+							>
+								<p class="mb-0.5 font-medium">
+									The agent was told what happened on the branch you left
+								</p>
+								<p class="whitespace-break-spaces wrap-anywhere">{item.text}</p>
+							</aside>
 						{:else}
-							<CodeBlock.Content code={item.text} class="scroll-thin max-h-96" />
+							<Alert.Root
+								variant={item.level === 'error' ? 'destructive' : 'default'}
+								role={item.level === 'error' ? 'alert' : 'note'}
+								data-level={item.level}
+							>
+								<Alert.Description class="break-words {item.level === 'warn' ? 'text-warning' : ''}"
+									>{item.text}</Alert.Description
+								>
+							</Alert.Root>
 						{/if}
-					</CodeBlock.Root>
-				{:else if item.summary}
-					<!-- What happened on the branch that was left, told to the agent: a quiet note, not a message of yours. -->
-					<aside
-						class="border-l-2 py-1 pl-3 text-xs leading-relaxed text-muted-foreground"
-						aria-label="Summary of the branch you left"
-						data-item="branch-summary"
-					>
-						<p class="mb-0.5 font-medium">
-							The agent was told what happened on the branch you left
-						</p>
-						<p class="whitespace-break-spaces wrap-anywhere">{item.text}</p>
-					</aside>
-				{:else}
-					<Alert.Root
-						variant={item.level === 'error' ? 'destructive' : 'default'}
-						role={item.level === 'error' ? 'alert' : 'note'}
-						data-level={item.level}
-					>
-						<Alert.Description class="break-words {item.level === 'warn' ? 'text-warning' : ''}"
-							>{item.text}</Alert.Description
-						>
-					</Alert.Root>
-				{/if}
+					{/each}
+				</div>
 			{/each}
 
 			{#if busy && items[items.length - 1]?.kind !== 'assistant'}
