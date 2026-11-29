@@ -948,3 +948,167 @@ fn a_background_script_asks_with_its_job_and_runs_on_once_approved() {
     );
     assert_eq!(client.finish(), Some(0));
 }
+
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let out = Command::new("git").args(args).current_dir(dir).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn the_file_commands_refuse_what_leaves_the_folder_or_is_secret() {
+    let mut client = Client::start("write_read.json");
+    let project = client.project();
+    std::fs::write(project.join("ok.txt"), "fine\n").unwrap();
+    std::fs::write(project.join(".env"), "KEY=1\n").unwrap();
+    std::fs::write(project.join("id_rsa"), "key").unwrap();
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::write(project.join(".git/config"), "[core]").unwrap();
+    std::fs::write(client.dir.path().join("outside.txt"), "no").unwrap();
+    let outside = client
+        .dir
+        .path()
+        .join("outside.txt")
+        .to_string_lossy()
+        .into_owned();
+    let (_, ok) = client.ask(1, json!({ "type": "read_file", "path": "ok.txt" }));
+    assert_eq!(ok["success"], true, "{ok}");
+    assert_eq!(ok["data"]["text"], "fine\n");
+    let mut id = 2;
+    for bad in [
+        "../outside.txt",
+        outside.as_str(),
+        ".env",
+        "id_rsa",
+        ".git/config",
+        "missing.txt",
+    ] {
+        for kind in ["read_file", "list_tree"] {
+            let (_, r) = client.ask(id, json!({ "type": kind, "path": bad }));
+            id += 1;
+            assert_eq!(r["success"], false, "{kind} {bad}: {r}");
+        }
+    }
+    let (_, tree) = client.ask(id, json!({ "type": "list_tree" }));
+    let names: Vec<_> = tree["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"ok.txt") && !names.contains(&".env") && !names.contains(&".git"),
+        "{names:?}"
+    );
+    let (_, bin) = {
+        std::fs::write(project.join("b.bin"), [1u8, 0, 2]).unwrap();
+        client.ask(id + 1, json!({ "type": "read_file", "path": "b.bin" }))
+    };
+    assert_eq!(bin["data"]["binary"], true);
+}
+
+#[test]
+fn session_diff_covers_the_subfolder_without_secrets_links_or_other_folders() {
+    let mut client = Client::start("write_read.json");
+    // The temporary directory is the repository; the session's folder is `project` inside it.
+    let repo = client.dir.path().to_path_buf();
+    let project = client.project();
+    git_in(&repo, &["init", "-q"]);
+    git_in(&repo, &["config", "user.name", "T"]);
+    git_in(&repo, &["config", "user.email", "t@example.invalid"]);
+    std::fs::write(
+        project.join("a.txt"),
+        "one
+two
+three
+",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("old.txt"),
+        "keep me
+line two
+line three
+",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join(".env"),
+        "A=1
+",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("top.txt"),
+        "x
+",
+    )
+    .unwrap();
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-qm", "first"]);
+    std::fs::write(
+        project.join("a.txt"),
+        "one
+TWO
+three
+",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join(".env"),
+        "A=2
+",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("top.txt"),
+        "changed
+",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("new.txt"),
+        "fresh
+",
+    )
+    .unwrap();
+    git_in(&project, &["mv", "old.txt", "moved.txt"]);
+    std::fs::write(repo.join("outside.txt"), "TOP SECRET").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(repo.join("outside.txt"), project.join("peek.txt")).unwrap();
+    let (_, r) = client.ask(1, json!({ "type": "session_diff" }));
+    assert_eq!(r["success"], true, "{r}");
+    let paths: Vec<&str> = r["data"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert!(
+        paths.contains(&"a.txt") && paths.contains(&"new.txt") && paths.contains(&"moved.txt"),
+        "{paths:?}"
+    );
+    assert!(
+        !paths.contains(&".env")
+            && !paths.contains(&"top.txt")
+            && !paths.iter().any(|p| p.contains("project")),
+        "{paths:?}"
+    );
+    assert!(!r.to_string().contains("TOP SECRET"), "{r}");
+    let (_, one) = client.ask(2, json!({ "type": "session_diff", "path": "a.txt" }));
+    assert!(one["data"]["patch"].as_str().unwrap().contains("+TWO"), "{one}");
+    for bad in [".env", "../top.txt", "peek.txt"] {
+        let (_, r) = client.ask(3, json!({ "type": "session_diff", "path": bad }));
+        assert!(
+            r["data"]["patch"].is_null() || r["success"] == false,
+            "{bad}: {r}"
+        );
+        assert!(
+            !r.to_string().contains("TOP SECRET") && !r.to_string().contains("A=2"),
+            "{bad}: {r}"
+        );
+    }
+}
