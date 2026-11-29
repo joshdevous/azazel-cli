@@ -40,13 +40,17 @@ for _ in $(seq 1 60); do
 done
 curl -fsS "$url/health" | grep -q '"ok":true' || fail "/health did not answer"
 
-# The image's own HEALTHCHECK: the first run is due 30 seconds after the start.
+# The image's own HEALTHCHECK: checked every 2 seconds in the first 10 seconds, then every 30.
 for _ in $(seq 1 90); do
   health=$(docker inspect -f '{{.State.Health.Status}}' "$name")
   [ "$health" = healthy ] && break
   sleep 1
 done
 [ "$health" = healthy ] || fail "the container is $health, not healthy"
+
+# A build without the web page embeds a one-page placeholder (crates/azazel-remote/build.rs).
+page=$(curl -fsS "$url/") || fail "/ did not answer"
+case $page in *"was not built into this binary"*) fail "the image serves the placeholder page, not the web page" ;; esac
 
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 post=(-X POST -H 'X-Azazel: 1' -H "Origin: $url" -H 'Content-Type: application/json')

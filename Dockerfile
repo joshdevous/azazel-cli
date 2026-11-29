@@ -61,7 +61,7 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends gh; \
     if [ "$VARIANT" = full ]; then \
         apt-get install -y --no-install-recommends \
-            chromium fonts-liberation python3 python3-venv nodejs npm build-essential; \
+            chromium chromium-sandbox fonts-liberation python3 python3-venv nodejs npm build-essential; \
     fi; \
     apt-get purge -y --auto-remove gnupg; \
     rm -rf /var/lib/apt/lists/* "$GNUPGHOME"; \
@@ -85,7 +85,7 @@ VOLUME /data
 USER azazel
 WORKDIR /data/workspaces
 EXPOSE 7420
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --start-interval=2s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${AZAZEL_SERVE__PORT:-7420}/health" || exit 1
 # A bind beyond the loopback needs `AZAZEL_SERVE__PUBLIC_URL`, and either an https public URL with
 # `AZAZEL_SERVE__TRUSTED_PROXIES` (a reverse proxy in front) or the flag `--insecure-http`; the server

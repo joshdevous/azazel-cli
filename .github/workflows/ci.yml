@@ -167,7 +167,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v4
-        id: buildx
       - uses: docker/build-push-action@v7
         with:
           context: .
@@ -177,6 +176,26 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - run: bash tests/docker/smoke.sh azazel:ci
+      - name: Build the full variant
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          build-args: VARIANT=full
+          tags: azazel:ci-full
+          cache-from: type=gha
+      - name: Caddy stack
+        # Caddy issues a certificate of its own CA for localhost, so curl -k; the image is the one just built.
+        run: |
+          docker tag azazel:ci azazel:local
+          printf '%s
+' AZAZEL_ADMIN_USER=ci AZAZEL_ADMIN_PASSWORD=ci-password-123 AZAZEL_DOMAIN=localhost ACME_EMAIL=ci@example.com > deploy/caddy/.env
+          docker compose -f deploy/caddy/compose.yaml up -d --no-build
+          trap 'docker compose -f deploy/caddy/compose.yaml logs; docker compose -f deploy/caddy/compose.yaml down -v' EXIT
+          for _ in $(seq 1 60); do curl -ksf https://localhost/health && break; sleep 1; done
+          curl -ksf https://localhost/health | grep -q '"ok":true'
+          code=$(curl -ks -o /dev/null -w '%{http_code}' -X POST -H 'X-Azazel: 1' -H 'Origin: https://localhost'             -H 'Content-Type: application/json' -d '{"user":"ci","password":"ci-password-123"}' https://localhost/api/login)
+          test "$code" = 200
       - name: Check the compose files
         run: |
           printf '%s\n' AZAZEL_ADMIN_USER=ci AZAZEL_ADMIN_PASSWORD=ci-password-123 AZAZEL_DOMAIN=azazel.example.com ACME_EMAIL=ci@example.com > .env
