@@ -872,6 +872,8 @@ struct Builder {
     word: String,
     in_word: bool,
     quoted: bool,
+    /// The last thing read was `|`, `|&`, `&&` or `||`: a line end after it does not end the statement.
+    continues: bool,
 }
 
 impl Builder {
@@ -941,7 +943,20 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
             continue;
         }
         let next = chars.get(*at).copied();
+        let continued = std::mem::take(&mut b.continues);
+        // The length of the line end at `i`: `\n` or `\r\n`.
+        let line_end = |i: usize| match chars.get(i) {
+            Some('\n') => 1,
+            Some('\r') if chars.get(i + 1) == Some(&'\n') => 2,
+            _ => 0,
+        };
         match c {
+            // A `\` (POSIX shells) or a backtick (PowerShell) before a line end joins the next line: white space.
+            '\\' | '`' if line_end(*at) > 0 => {
+                *at += line_end(*at);
+                b.flush();
+                b.continues = continued;
+            }
             '\'' | '"' => {
                 quote = Some((c, *at));
                 b.in_word = true;
@@ -997,12 +1012,32 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
             '|' if next == Some('|') => {
                 *at += 1;
                 b.end_statement();
+                b.continues = true;
             }
-            '|' => b.end_stage(),
+            '|' => {
+                // `|&` pipes standard error too.
+                if next == Some('&') {
+                    *at += 1;
+                }
+                b.end_stage();
+                b.continues = true;
+            }
             // `2>&1` and `&>` are redirections, not the end of a command.
             '&' if next == Some('>') || (*at >= 2 && chars[*at - 2] == '>') => b.push(c),
+            '&' if next == Some('&') => {
+                *at += 1;
+                b.end_statement();
+                b.continues = true;
+            }
+            '\n' if continued => {
+                b.flush();
+                b.continues = true;
+            }
             ';' | '&' | '\n' => b.end_statement(),
-            c if c.is_whitespace() => b.flush(),
+            c if c.is_whitespace() => {
+                b.flush();
+                b.continues = continued;
+            }
             _ => b.push(c),
         }
     }
@@ -1792,6 +1827,26 @@ mod tests {
         assert_allowed(&[
             "timeout 5 pkill node",
             "powershell -ExecutionPolicy Bypass \"Stop-Process -Name node\"",
+        ]);
+    }
+
+    #[test]
+    fn a_command_continued_on_the_next_line_is_one_command() {
+        assert_refused(&[
+            "Get-Process azazel |\n  Stop-Process -Force",
+            "ps aux | grep azazel |\n  xargs kill -9",
+            "ps aux | grep azazel \\\n  | awk '{print $2}' | xargs kill",
+            "pkill \\\nazazel",
+            "taskkill //F \\\n  //IM azazel.exe",
+            "pgrep azazel |& xargs kill",
+            "pgrep azazel |\r\n  xargs kill",
+            "echo a &&\n pkill azazel",
+            "false ||\n pkill azazel",
+        ]);
+        // A newline ends the statement when nothing continues it.
+        assert_allowed(&[
+            "pgrep azazel\nkill $SERVER_PID",
+            "ps aux | grep azazel\n  kill 1234",
         ]);
     }
 
