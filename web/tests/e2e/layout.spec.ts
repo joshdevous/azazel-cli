@@ -2971,6 +2971,42 @@ test.describe('a long transcript', () => {
 	});
 });
 
+test.describe('loading earlier messages', () => {
+	test.use({ viewport: { width: 1440, height: 900 } });
+	test('keeps the reader where they are and leaves an open tool card open', async ({ page }) => {
+		const stack = new Stack();
+		try {
+			await stack.start('auto', false, ['--set', `remote.folders=['${stack.project}']`]);
+			const last = stack.writeLongSession(40);
+			await resumeEarlier(page, stack);
+			await expect(page.getByRole('paragraph').filter({ hasText: last })).toBeVisible();
+			const scroller = page.locator('[data-transcript]');
+			// The first turn on the page: open its tool card, then scroll it to the top. It is found
+			// again by its command, since older turns will stand before it.
+			const row = page.locator('[data-turn]').first().getByRole('button', { name: /^Ran/ });
+			const name = (await row.innerText()).replace(/\s+/g, ' ').trim();
+			const mine = page.locator('[data-turn]').filter({
+				has: page
+					.getByRole('button', { name: /^Ran/ })
+					.filter({ hasText: name.replace(/^Ran\s+/, '') })
+			});
+			await row.click();
+			const card = mine.locator('[data-tool-cards]');
+			await expect(card).toBeVisible();
+			await scroller.evaluate((el) => (el.scrollTop = 0));
+			const probe = mine.locator('[data-steps]');
+			const top = async () => (await probe.boundingBox())?.y ?? NaN;
+			const before = await top();
+			await page.getByRole('button', { name: 'Load earlier messages' }).click();
+			await expect(page.getByText('Question number 31', { exact: true })).toBeAttached();
+			await expect(card).toBeVisible();
+			await expect.poll(top).toBeCloseTo(before, 0);
+		} finally {
+			await stack.stop();
+		}
+	});
+});
+
 /**
  * Runs in the page: what a turn paints beyond its own box. A turn that the renderer may skip has
  * paint containment, which clips to its padding box; so the box of every element in it, and the

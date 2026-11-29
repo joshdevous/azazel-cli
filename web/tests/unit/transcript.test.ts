@@ -8,7 +8,8 @@ import {
 	isQuiet,
 	liveTailStart,
 	turnWeight,
-	type Part
+	type Part,
+	type Turn
 } from '$lib/transcript';
 
 const user = (id: string, text = id): UserItem => ({
@@ -69,6 +70,37 @@ describe('turns', () => {
 		const next = groupParts([user('u1'), a, b, user('u2'), tool('t3', 'running')], cache);
 		expect(next[1]).toBe(first[1]);
 		expect(next[3]).not.toBe(first[3]);
+	});
+});
+
+describe('turns that older messages join', () => {
+	it('keep their key when the page opened on the middle of one, so its open cards stay open', () => {
+		const turns = new Map<string, Turn>();
+		const tools = tool('t1');
+		const a1 = reply('a1', 'later part');
+		const first = groupTurns(groupParts([a1, tools, user('u2'), reply('a2', 'x')]), turns);
+		expect(first.map((t) => t.id)).toEqual(['a1', 'u2']);
+		const next = groupTurns(
+			groupParts([
+				user('u1'),
+				reply('a0', 'earlier part'),
+				a1,
+				tools,
+				user('u2'),
+				reply('a2', 'x')
+			]),
+			turns
+		);
+		expect(next.map((t) => t.id)).toEqual(['a1', 'u2']);
+		expect(next[0].parts.map((p) => p.id)).toEqual(['u1', 'a0', 'a1', 'steps-t1']);
+	});
+	it('are handed back as the same object while their parts are', () => {
+		const turns = new Map<string, Turn>();
+		const items: Item[] = [user('u1'), reply('a1', 'x'), user('u2'), reply('a2', 'y', true)];
+		const first = groupTurns(groupParts(items), turns);
+		const next = groupTurns(groupParts([...items.slice(0, 3), reply('a2', 'yy', true)]), turns);
+		expect(next[0]).toBe(first[0]);
+		expect(next[1]).not.toBe(first[1]);
 	});
 });
 

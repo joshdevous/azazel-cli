@@ -52,7 +52,7 @@
 		busy?: boolean;
 		canLoadEarlier?: boolean;
 		loadingEarlier?: boolean;
-		onEarlier?: () => void;
+		onEarlier?: () => void | Promise<void>;
 		showAgent?: boolean;
 		empty?: string;
 		/** Given when the reader may act on a message: retry, fork, rewind, edit. Copy needs nothing. */
@@ -87,7 +87,8 @@
 	// only the one that changed is made again.
 	const groups = new Map<string, Part>();
 	const parts = $derived(groupParts(items, groups));
-	const turns = $derived(groupTurns(parts));
+	const turnCache = new Map<string, Turn>();
+	const turns = $derived(groupTurns(parts, turnCache));
 
 	// Turns that are over and off screen are skipped by the renderer (`content-visibility`). The last
 	// ones are never skipped: they are where the reader is, and where the agent writes.
@@ -152,6 +153,31 @@
 	);
 
 	let scroller = $state<HTMLDivElement>();
+
+	// Older messages are added above the reader: the turn at the top of their view stays where it
+	// is, however the browser anchors (Safari does not). Turns that were skipped are drawn at their
+	// real height a frame later, so the place is put right again over two frames.
+	async function earlier() {
+		if (!scroller) return;
+		const top = scroller.getBoundingClientRect().top;
+		const at = Array.from(scroller.querySelectorAll('[data-turn]')).find(
+			(t) => t.getBoundingClientRect().bottom > top
+		);
+		const offset = at ? at.getBoundingClientRect().top - top : 0;
+		await onEarlier?.();
+		await tick();
+		const put = () => {
+			if (scroller && at?.isConnected)
+				scroller.scrollTop +=
+					at.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
+		};
+		put();
+		requestAnimationFrame(() => {
+			put();
+			requestAnimationFrame(put);
+		});
+	}
+
 	let pinned = $state(true);
 	let announce = $state('');
 
@@ -233,7 +259,7 @@
 					size="sm"
 					class="mx-auto"
 					disabled={loadingEarlier}
-					onclick={onEarlier}
+					onclick={earlier}
 				>
 					{#if loadingEarlier}<Spinner />{/if}
 					{loadingEarlier ? 'Loading…' : 'Load earlier messages'}

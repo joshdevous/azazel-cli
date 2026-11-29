@@ -7,7 +7,7 @@ export type Part = Exclude<Item, ToolItem> | { kind: 'steps'; id: string; tools:
 
 /** A message of the person and what follows it, up to the next message of the person. */
 export interface Turn {
-	/** The id of its first part. */
+	/** The id of its first part, as it was when the turn first appeared. */
 	id: string;
 	/** Where its first part stands among all parts. */
 	start: number;
@@ -48,14 +48,32 @@ export function groupParts(items: Item[], cache = new Map<string, Part>()): Part
 	return out;
 }
 
-export function groupTurns(parts: Part[]): Turn[] {
+/**
+ * Cuts parts into turns. `cache` holds the turns of the last call: a turn that already existed keeps
+ * its id, even when older messages were added in front of its first part (the page of history that
+ * opened in the middle of a turn), so that the DOM of its open cards is kept; and it is handed back
+ * as the same object when nothing in it changed.
+ */
+export function groupTurns(parts: Part[], cache = new Map<string, Turn>()): Turn[] {
 	const turns: Turn[] = [];
 	parts.forEach((part, at) => {
 		const last = turns[turns.length - 1];
 		if (part.kind === 'user' || !last) turns.push({ id: part.id, start: at, parts: [part] });
 		else last.parts.push(part);
 	});
-	return turns;
+	const out = turns.map((turn) => {
+		const id = turn.parts.find((p) => cache.has(p.id))?.id ?? turn.id;
+		const old = cache.get(id);
+		const same =
+			old &&
+			old.start === turn.start &&
+			old.parts.length === turn.parts.length &&
+			old.parts.every((p, i) => p === turn.parts[i]);
+		return same ? old : { ...turn, id };
+	});
+	cache.clear();
+	for (const t of out) cache.set(t.id, t);
+	return out;
 }
 
 // What a turn is expected to measure before it was ever drawn. `contain-intrinsic-size: auto` keeps
