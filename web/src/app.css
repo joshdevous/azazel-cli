@@ -397,7 +397,7 @@
 }
 
 /* Settled turns off screen are skipped by the renderer. Transcript.svelte sets `data-cv` two frames
-   after its first draw, and only where scroll anchoring keeps a reader's place; each turn gives its
+   after its first draw; each turn gives its
    own `contain-intrinsic-size`, and `auto` keeps the height it measured once it was drawn.
    `auto` paints with containment, which clips at the padding box; what a turn draws past its box
    (the wash and ring of a row pulled out by -mx-2, the ring of a bubble) needs room inside it, so

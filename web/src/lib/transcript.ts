@@ -62,22 +62,31 @@ export function groupTurns(parts: Part[]): Turn[] {
 // the real height once it was, so this only has to be near.
 const ROW_BASE_PX = 48;
 const ROW_LINE_PX = 23;
-const CHARS_PER_LINE = 44;
 const BUCKET_PX = 24;
 const USER_MAX_LINES = 15;
 const STEPS_PX = 36;
+/** The average width of a character of the page's sans face, in ems. */
+const CHAR_EM = 0.55;
 
-const linesOf = (text: string) => Math.max(1, Math.ceil(text.length / CHARS_PER_LINE));
+/** How many characters of body text fit a line of a column `width` px wide, set at `fontPx`. */
+export function charsPerLine(width: number, fontPx: number): number {
+	return Math.max(10, Math.floor(width / (fontPx * CHAR_EM)));
+}
 
-export function estimateTurnHeight(turn: Turn): number {
+/** `perLine` comes from `charsPerLine` of the measured column; 44 is a phone's. */
+export function estimateTurnHeight(turn: Turn, perLine = 44): number {
+	const linesOf = (text: string, per = perLine) => Math.max(1, Math.ceil(text.length / per));
 	let lines = 0;
 	let steps = 0;
 	for (const p of turn.parts) {
-		if (p.kind === 'user') lines += Math.min(linesOf(p.text), USER_MAX_LINES);
+		// A bubble is at most 86% of the column, less its padding.
+		if (p.kind === 'user')
+			lines += Math.min(linesOf(p.text, Math.floor(perLine * 0.8)), USER_MAX_LINES);
 		else if (p.kind === 'assistant') for (const b of p.blocks) lines += linesOf(b.text);
 		else if (p.kind === 'steps') steps++;
 		else lines += 1;
 	}
+	// A run of tools is one closed row, however many calls are in it.
 	const px = ROW_BASE_PX + lines * ROW_LINE_PX + steps * STEPS_PX;
 	return Math.ceil(px / BUCKET_PX) * BUCKET_PX;
 }
@@ -87,7 +96,7 @@ export const turnWeight = estimateTurnHeight;
 
 /**
  * The first turn of the live tail, which is never skipped. Turns are taken from the end until they
- * weigh `budget`, at least `min` and at most `max` of them: a run with many tools is heavy, and a
+ * weigh `budget`, at least `min` and at most `max` of them: a turn with pages of text is heavy, and a
  * count of turns would not tell.
  */
 export function liveTailStart(turns: Turn[], budget = 4000, min = 2, max = 6): number {

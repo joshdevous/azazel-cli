@@ -4,6 +4,7 @@
 	// scrolled up.
 	import type { Item } from '$lib/session/reduce';
 	import {
+		charsPerLine,
 		estimateTurnHeight,
 		groupParts,
 		groupTurns,
@@ -92,11 +93,9 @@
 	// ones are never skipped: they are where the reader is, and where the agent writes.
 	const tailStart = $derived(liveTailStart(turns));
 	const settledAt = (turn: Turn, index: number) => index < tailStart && isQuiet(turn);
-	// Armed two frames after the first draw, and only where scroll anchoring keeps the place of a
-	// reader when a skipped turn is measured (cf. `[data-cv]` in app.css).
+	// Armed two frames after the first draw.
 	let armed = $state(false);
 	onMount(() => {
-		if (typeof CSS === 'undefined' || !CSS.supports('overflow-anchor', 'none')) return;
 		let second = 0;
 		const first = requestAnimationFrame(
 			() => (second = requestAnimationFrame(() => (armed = true)))
@@ -106,6 +105,42 @@
 			cancelAnimationFrame(second);
 		};
 	});
+
+	// When a skipped turn above the reader is drawn, it grows or shrinks from its estimate to its real
+	// height. Browsers that anchor the scroll (Chrome, Firefox) keep the reader's place themselves;
+	// Safari, and so every browser on an iPhone, has no `overflow-anchor`, and here the height that
+	// changed above the viewport is added to `scrollTop`.
+	const anchors = typeof CSS !== 'undefined' && CSS.supports('overflow-anchor', 'auto');
+	function keepPlace(node: HTMLElement) {
+		if (anchors || typeof ResizeObserver === 'undefined') return;
+		let height = node.offsetHeight;
+		const watch = new ResizeObserver(() => {
+			const grew = node.offsetHeight - height;
+			height += grew;
+			// Only a turn that ended above the viewport moves what the reader sees; one that
+			// straddles its top is left as it is.
+			if (
+				grew &&
+				scroller &&
+				node.getBoundingClientRect().bottom - grew <= scroller.getBoundingClientRect().top
+			)
+				scroller.scrollTop += grew;
+		});
+		watch.observe(node);
+		return { destroy: () => watch.disconnect() };
+	}
+
+	// How many characters of text fit a line of the column, measured when it is resized: the
+	// estimate of a turn that was never drawn depends on it.
+	let perLine = $state(44);
+	function measure(node: HTMLElement) {
+		if (typeof ResizeObserver === 'undefined') return;
+		const watch = new ResizeObserver(([entry]) => {
+			perLine = charsPerLine(entry.contentRect.width, parseFloat(getComputedStyle(node).fontSize));
+		});
+		watch.observe(node);
+		return { destroy: () => watch.disconnect() };
+	}
 
 	// A turn is live while the agent works on it: the last one, from the person's last message on.
 	// Everything before it is settled, and its machinery recedes. A steer, or a message to another
@@ -184,10 +219,14 @@
 		bind:this={scroller}
 		{onscroll}
 		class="scroll-thin absolute inset-0 overflow-y-auto overscroll-contain"
+		style:overflow-anchor={anchors ? undefined : 'none'}
 		data-transcript
 		data-cv={armed || undefined}
 	>
-		<div class="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 py-6 md:px-6">
+		<div
+			class="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 py-6 md:px-6"
+			use:measure
+		>
 			{#if canLoadEarlier}
 				<Button
 					variant="outline"
@@ -213,11 +252,10 @@
 			{#each turns as turn, ti (turn.id)}
 				<div
 					class="flex flex-col gap-4"
+					use:keepPlace
 					data-turn
 					data-settled={settledAt(turn, ti)}
-					style:contain-intrinsic-size={settledAt(turn, ti)
-						? `auto ${estimateTurnHeight(turn)}px`
-						: undefined}
+					style:contain-intrinsic-size="auto {estimateTurnHeight(turn, perLine)}px"
 				>
 					{#each turn.parts as item, j (item.id)}
 						{@const at = turn.start + j}

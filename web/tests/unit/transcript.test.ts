@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AssistantItem, Item, ToolItem, UserItem } from '$lib/session/reduce';
 import {
+	charsPerLine,
 	estimateTurnHeight,
 	groupParts,
 	groupTurns,
@@ -74,7 +75,8 @@ describe('turns', () => {
 describe('how tall a turn is expected to be', () => {
 	it('is 48 px and 23 per line, in steps of 24, and a user message stops at 15 lines', () => {
 		expect(estimateTurnHeight(turnsOf([user('u', 'x')])[0])).toBe(72);
-		expect(estimateTurnHeight(turnsOf([user('u', 'x'.repeat(44 * 3))])[0])).toBe(120);
+		// A bubble is narrower than the column: 35 characters to a line at 44 in the column.
+		expect(estimateTurnHeight(turnsOf([user('u', 'x'.repeat(35 * 3))])[0])).toBe(120);
 		const huge = estimateTurnHeight(turnsOf([user('u', 'x'.repeat(44 * 500))])[0]);
 		expect(huge).toBe(Math.ceil((48 + 15 * 23) / 24) * 24);
 	});
@@ -84,6 +86,24 @@ describe('how tall a turn is expected to be', () => {
 		const tooled = estimateTurnHeight(turnsOf([user('u'), reply('a', 'hi'), tool('t')])[0]);
 		expect(long).toBeGreaterThan(small + 2000);
 		expect(tooled).toBeGreaterThan(small);
+	});
+});
+
+describe('how many characters fit a line', () => {
+	it('follows the width of the column and the size of the type', () => {
+		// 13px type in Geist is about 7.2px a character; 15px on a phone is wider.
+		expect(charsPerLine(704, 13)).toBeGreaterThan(charsPerLine(358, 13));
+		expect(charsPerLine(358, 15)).toBeLessThan(charsPerLine(358, 13));
+		expect(charsPerLine(358, 15)).toBeGreaterThan(30);
+	});
+	it('is at least 10 for a column that has not been measured', () => {
+		expect(charsPerLine(0, 13)).toBe(10);
+	});
+	it('makes a turn on a wide column shorter than on a narrow one', () => {
+		const t = turnsOf([user('u'), reply('a', 'y'.repeat(2000))])[0];
+		expect(estimateTurnHeight(t, charsPerLine(704, 13))).toBeLessThan(
+			estimateTurnHeight(t, charsPerLine(358, 15))
+		);
 	});
 });
 
