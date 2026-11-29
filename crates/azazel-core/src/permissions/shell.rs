@@ -1061,7 +1061,8 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
             '\'' | '"' => {
                 quote = Some((c, *at));
                 b.in_word = true;
-                b.quoted = true;
+                // Only a double-quoted string runs a `$(...)`; a single-quoted one is text.
+                b.quoted |= c == '"';
             }
             '$' if next == Some('(') && depth < MAX_GROUPS => {
                 *at += 1;
@@ -1962,6 +1963,19 @@ mod tests {
             "killall -u x node",
             "Get-Process",
             "Get-Process | Sort-Object CPU",
+        ]);
+    }
+
+    #[test]
+    fn only_double_quoted_text_is_read_for_substitutions() {
+        assert_allowed(&[
+            "grep -n 'kill $(pgrep azazel)' docs/permissions.md",
+            "echo 'kill $(pgrep azazel)'",
+        ]);
+        assert_refused(&[
+            "echo \"$(pkill azazel)\"",
+            "bash -c 'pkill azazel'",
+            "echo 'x' \"$(pkill azazel)\"",
         ]);
     }
 
