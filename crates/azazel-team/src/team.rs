@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -506,6 +506,13 @@ async fn remove_worktree(
     };
     deps.bus.emit(&mut removed).await;
     Ok(kept)
+}
+
+/// The worktree's changes now when they differ from the saved patch, `None` when they match.
+async fn newer_than_patch(worktree: &Worktree, patch: &Path) -> Result<Option<worktree::Changes>, String> {
+    let now = worktree::changes(worktree).await?;
+    let saved = tokio::fs::read(patch).await.map_err(|e| e.to_string())?;
+    Ok(now.filter(|now| now.patch != saved))
 }
 
 /// The session entry that records a worktree kept at the end of a session.
@@ -1307,7 +1314,8 @@ impl Team {
             if let Some(worktree) = &member.worktree {
                 if let Some(risk) = worktree::at_risk(&self.inner.deps.paths.project_root, worktree).await {
                     let note = format!(
-                        "kept the worktree of agent `{}` at {} (branch `{}`): {risk}; to clean up, run                          `git worktree remove --force {}` and `git branch -D {}`",
+                        "kept the worktree of agent `{}` at {} (branch `{}`): {risk}; to clean up, run \
+                            `git worktree remove --force {}` and `git branch -D {}`",
                         member.info.id,
                         worktree.path.display(),
                         worktree.branch,
@@ -1383,8 +1391,23 @@ impl Team {
         let transcripts = deps.paths.agent_transcripts_dir(&session.id());
         // A worktree an earlier session kept holds its name too: git would refuse to create it again.
         let worktrees = deps.paths.worktrees_dir();
-        let on_disk =
-            |id: &str| transcripts.join(format!("{id}.jsonl")).exists() || worktrees.join(id).exists();
+        // So does a branch left behind under the name the worktree would use.
+        let project_root = &deps.paths.project_root;
+        let session_short: String = session_id
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(8)
+            .collect();
+        let on_disk = |id: &str| {
+            transcripts.join(format!("{id}.jsonl")).exists()
+                || worktrees.join(id).exists()
+                || std::process::Command::new("git")
+                    .args(["show-ref", "--verify", "--quiet"])
+                    .arg(format!("refs/heads/azazel/{session_short}/{id}"))
+                    .current_dir(project_root)
+                    .status()
+                    .is_ok_and(|status| status.success())
+        };
         let reservation = {
             let members = inner.members();
             let mut reserved = inner.reserved.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2197,13 +2220,11 @@ impl Team {
         let root = &self.inner.deps.paths.project_root;
         // The agent may have changed the worktree since the patch was saved; what the patch lacks is
         // not in the main tree, so the worktree must stay.
-        let unchanged = match (worktree::changes(&worktree).await, tokio::fs::read(&patch).await) {
-            (Ok(now), Ok(saved)) => now.is_none_or(|now| now.patch == saved),
-            _ => false,
-        };
+        let unchanged = matches!(newer_than_patch(&worktree, &patch).await, Ok(None));
         match worktree::apply(root, &patch).await {
             Ok(()) if !unchanged => Ok(format!(
-                "applied the saved patch of `{id}` to the main tree, but its worktree changed after the patch was                  saved; it is kept at {} (`worktree_discard` drops it)",
+                "applied the saved patch of `{id}` to the main tree, but its worktree changed after the patch was \
+                    saved; it is kept at {} (`worktree_discard` drops it)",
                 worktree.path.display()
             )),
             Ok(()) => {
@@ -2224,7 +2245,9 @@ impl Team {
                         format!("applied the changes of `{id}` to the main tree and removed its worktree")
                     }
                     Some(n) => format!(
-                        "applied the changes of `{id}` to the main tree and removed its worktree directory;                          branch `{}` was kept because {n} commit(s) on it are not in the main tree's history                          (`git branch -D {}` deletes it)",
+                        "applied the changes of `{id}` to the main tree and removed its worktree directory; \
+                            branch `{}` was kept because {n} commit(s) on it are not in the main tree's history \
+                            (`git branch -D {}` deletes it)",
                         worktree.branch, worktree.branch
                     ),
                 })
@@ -2246,6 +2269,38 @@ impl Team {
         if active {
             return Err(format!("agent `{id}` is still working; stop it first"));
         }
+        // The saved patch may predate later edits; save the current diff before they are deleted.
+        let mut resaved = false;
+        let patch = match patch {
+            Some(saved) => match newer_than_patch(&worktree, &saved).await {
+                Ok(Some(now)) => {
+                    let kept = |why: String| {
+                        format!(
+                            "the worktree of `{id}` was kept: it changed after its patch was saved and {why}"
+                        )
+                    };
+                    let store = self
+                        .inner
+                        .deps
+                        .services
+                        .get::<ArtifactStore>()
+                        .ok_or_else(|| kept("there is no artifact store".to_string()))?;
+                    resaved = true;
+                    Some(
+                        store
+                            .save(&format!("{id}.patch"), &now.patch)
+                            .map_err(|e| kept(format!("the new patch could not be saved: {e}")))?,
+                    )
+                }
+                Ok(None) => Some(saved),
+                Err(e) => {
+                    return Err(format!(
+                        "the worktree of `{id}` was kept: its saved patch cannot be compared with it: {e}"
+                    ));
+                }
+            },
+            None => None,
+        };
         let kept = remove_worktree(&self.inner.deps, id, &worktree, patch.is_some())
             .await
             .map_err(|e| format!("the worktree of `{id}` was kept and no patch of it was saved: {e}"))?;
@@ -2254,12 +2309,20 @@ impl Team {
             member.patch = None;
         });
         let saved = patch
-            .map(|patch| format!(" (its changes are saved in {})", patch.display()))
+            .map(|patch| {
+                let again = if resaved {
+                    "; it had changed since the first patch, so it was saved again"
+                } else {
+                    ""
+                };
+                format!(" (its changes are saved in {}{again})", patch.display())
+            })
             .unwrap_or_default();
         Ok(match kept {
             None => format!("removed the worktree of `{id}`{saved}"),
             Some(n) => format!(
-                "removed the worktree directory of `{id}`{saved}; branch `{}` was kept because it has {n} commit(s)                  that are on no other branch (`git branch -D {}` deletes it)",
+                "removed the worktree directory of `{id}`{saved}; branch `{}` was kept because it has {n} commit(s) \
+                    that are on no other branch (`git branch -D {}` deletes it)",
                 worktree.branch, worktree.branch
             ),
         })

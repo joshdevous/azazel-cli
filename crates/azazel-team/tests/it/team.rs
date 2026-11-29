@@ -1859,7 +1859,7 @@ async fn a_worktree_kept_by_an_earlier_session_does_not_block_the_next_spawn() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ending_the_session_keeps_a_dirty_worktree_and_removes_a_clean_one() {
+async fn ending_the_session_keeps_a_dirty_worktree() {
     let mut bench = Bench::new(4, true).await;
     bench.lead_calls(
         "t1",
@@ -1909,4 +1909,80 @@ async fn ending_the_session_keeps_a_dirty_worktree_and_removes_a_clean_one() {
     assert!(kept.join("later.txt").exists());
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(notes[0].contains("git branch -D"), "{notes:?}");
+}
+
+async fn finished_editor(bench: &mut Bench) -> std::path::PathBuf {
+    bench.lead_calls("t1", "task", json!({ "agents": [{ "agent": "editor", "prompt": "add a file", "model": "mock/e", "isolation": "worktree" }] }));
+    bench.mock.push("lead", MockStep::text("done"));
+    bench.mock.push(
+        "e",
+        MockStep::tools(
+            "",
+            &[(
+                "w",
+                "write",
+                json!({ "path": "first.txt", "content": "one
+" }),
+            )],
+        ),
+    );
+    bench.mock.push("e", MockStep::text("added it"));
+    bench.run("go").await;
+    bench.project().join(".azazel").join("worktrees").join("editor-1")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worktree_edited_after_its_patch_is_kept_by_apply_and_saved_again_by_discard() {
+    let mut bench = Bench::new(4, true).await;
+    let worktree = finished_editor(&mut bench).await;
+    std::fs::write(
+        worktree.join("later.txt"),
+        "two
+",
+    )
+    .unwrap();
+
+    let applied = bench.team.apply_worktree("editor-1").await.unwrap();
+    assert!(applied.contains("changed after the patch"), "{applied}");
+    assert!(worktree.join("later.txt").exists());
+
+    let discarded = bench.team.discard_worktree("editor-1").await.unwrap();
+    assert!(discarded.contains("saved again"), "{discarded}");
+    assert!(!worktree.exists());
+    let start = discarded.find("saved in ").unwrap() + "saved in ".len();
+    let path = discarded[start..]
+        .split(';')
+        .next()
+        .unwrap()
+        .trim_end_matches(')');
+    let patch = std::fs::read_to_string(path).unwrap();
+    assert!(patch.contains("later.txt"), "{patch}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn discard_refuses_a_dirty_worktree_whose_patch_is_gone() {
+    let mut bench = Bench::new(4, true).await;
+    let worktree = finished_editor(&mut bench).await;
+    for entry in walk(bench.dir.path()) {
+        if entry.file_name().is_some_and(|n| n == "editor-1.patch") {
+            std::fs::remove_file(entry).unwrap();
+        }
+    }
+
+    let refused = bench.team.discard_worktree("editor-1").await.unwrap_err();
+    assert!(refused.contains("was kept"), "{refused}");
+    assert!(worktree.join("first.txt").exists());
+}
+
+fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }
