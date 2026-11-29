@@ -263,7 +263,8 @@ impl Server {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "binding {} needs `[serve] public_url` (the address people reach the server at, such as                      https://azazel.example.com), so that the `Host` and `Origin` of requests can be checked",
+                    "binding {} needs `[serve] public_url` (the address people reach the server at, such as \
+                     https://azazel.example.com), so that the `Host` and `Origin` of requests can be checked",
                     options.bind
                 ),
             ));

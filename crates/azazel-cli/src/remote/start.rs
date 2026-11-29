@@ -344,7 +344,8 @@ impl Rules {
                 Ok((dir, true))
             } else {
                 Err(StartError::NeedsTrust(format!(
-                    "{name} is not trusted: its configuration can run commands. Start again with                      `trust: true` to trust it for that session"
+                    "{name} is not trusted: its configuration can run commands. Start again with \
+                     `trust: true` to trust it for that session"
                 )))
             };
         }
