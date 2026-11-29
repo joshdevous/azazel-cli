@@ -189,6 +189,14 @@
 		await tick();
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'instant' });
 		pinned = true;
+		// Turns that just settled are skipped off screen (`content-visibility`) and swap their real
+		// height for an estimate a frame later; the bottom is put right again over two frames.
+		if (!smooth)
+			requestAnimationFrame(() =>
+				requestAnimationFrame(() => {
+					if (pinned && scroller) scroller.scrollTop = scroller.scrollHeight;
+				})
+			);
 	}
 
 	// Follow the stream while the reader is at the bottom; leave them alone when they scrolled up.
