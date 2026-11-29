@@ -758,7 +758,10 @@ impl KillScan {
                 continue;
             }
             if let Some(text) = read_script(&path, &mut self.budget) {
-                texts.push(text);
+                // A line that is only a comment (`# see $PORT`) is not a command.
+                let code: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
+                texts.push(code.join("
+"));
             }
         }
         texts
@@ -2494,6 +2497,9 @@ mod tests {
         ] {
             assert!(guard(c).is_some(), "should refuse: {c}");
         }
+        w("note.sh", b"# kill $PORT %x%
+kill 1234");
+        assert_eq!(guard("bash note.sh"), None);
         assert_eq!(guard("bash big.sh"), None);
         assert_eq!(guard("bash cut.sh"), None);
         assert_eq!(kill_guard("powershell -enc !!"), Some(ENCODED_DENIED));
@@ -2547,10 +2553,9 @@ mod tests {
             "n=azazel; killall $n",
             "taskkill /F /IM %n%",
             "taskkill /F /IM $n",
-            "Get-Process | Stop-Process",
-            "Get-Process az* | kill",
-            "Get-Process | kill",
         ]);
+        // Not variables: a listing that is piped to a killer.
+        assert_refused(&["Get-Process | Stop-Process", "Get-Process az* | kill", "Get-Process | kill"]);
         assert_allowed(&[
             "kill 1234",
             "kill $pid1",
