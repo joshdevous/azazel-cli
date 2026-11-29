@@ -535,24 +535,12 @@ mod tests {
         let sub = top.join("sub");
         std::fs::create_dir_all(top.join("conf")).unwrap();
         std::fs::create_dir_all(&sub).unwrap();
-        std::fs::write(
-            top.join("conf/.env"),
-            "KEY=1\n",
-        )
-        .unwrap();
-        std::fs::write(
-            top.join("sub/a.txt"),
-            "a\n",
-        )
-        .unwrap();
+        std::fs::write(top.join("conf/.env"), "KEY=1\n").unwrap();
+        std::fs::write(top.join("sub/a.txt"), "a\n").unwrap();
         git_in(&top.canonicalize().unwrap(), &["init", "-q"]);
         git_in(&top, &["add", "-A"]);
         git_in(&top, &["commit", "-q", "-m", "one"]);
-        std::fs::write(
-            top.join("conf/.env"),
-            "KEY=SECRETVALUE\n",
-        )
-        .unwrap();
+        std::fs::write(top.join("conf/.env"), "KEY=SECRETVALUE\n").unwrap();
         for (root, asked) in [(&top, "conf"), (&sub, ""), (&top, "")] {
             let got = session_diff(root, Some(asked), &secret).await.unwrap();
             assert!(got.patch.is_none(), "{asked:?}: {:?}", got.patch);
@@ -566,26 +554,14 @@ mod tests {
         let (tmp, _root) = folder();
         let top = tmp.path().join("repo");
         std::fs::create_dir_all(top.join("d")).unwrap();
-        std::fs::write(
-            top.join("d/gone.txt"),
-            "bye\n",
-        )
-        .unwrap();
-        std::fs::write(
-            top.join("d/.env"),
-            "S=1\n",
-        )
-        .unwrap();
+        std::fs::write(top.join("d/gone.txt"), "bye\n").unwrap();
+        std::fs::write(top.join("d/.env"), "S=1\n").unwrap();
         git_in(&top, &["init", "-q"]);
         git_in(&top, &["add", "-A"]);
         git_in(&top, &["commit", "-q", "-m", "one"]);
         std::fs::remove_file(top.join("d/gone.txt")).unwrap();
         std::fs::remove_file(top.join("d/.env")).unwrap();
-        std::fs::write(
-            top.join("new.txt"),
-            "fresh\n",
-        )
-        .unwrap();
+        std::fs::write(top.join("new.txt"), "fresh\n").unwrap();
         let gone = session_diff(&top, Some("d/gone.txt"), &secret).await.unwrap();
         assert!(gone.patch.is_some_and(|p| p.contains("-bye")));
         let env = session_diff(&top, Some("d/.env"), &secret).await.unwrap();
@@ -601,8 +577,12 @@ mod tests {
         let (tmp, _root) = folder();
         let top = tmp.path().join("repo");
         std::fs::create_dir_all(top.join("d/e")).unwrap();
-        std::fs::write(top.join("d/e/gone.txt"), "bye
-").unwrap();
+        std::fs::write(
+            top.join("d/e/gone.txt"),
+            "bye
+",
+        )
+        .unwrap();
         git_in(&top, &["init", "-q"]);
         git_in(&top, &["add", "-A"]);
         git_in(&top, &["commit", "-q", "-m", "one"]);
@@ -616,8 +596,12 @@ mod tests {
         let (tmp, _root) = folder();
         let top = tmp.path().join("repo");
         std::fs::create_dir_all(&top).unwrap();
-        std::fs::write(top.join("base.txt"), "b
-").unwrap();
+        std::fs::write(
+            top.join("base.txt"),
+            "b
+",
+        )
+        .unwrap();
         git_in(&top, &["init", "-q"]);
         git_in(&top, &["add", "-A"]);
         git_in(&top, &["commit", "-q", "-m", "one"]);
@@ -635,22 +619,14 @@ mod tests {
         let top = tmp.path().join("repo");
         std::fs::create_dir_all(top.join("sub")).unwrap();
         std::fs::create_dir_all(top.join("other")).unwrap();
-        std::fs::write(
-            top.join("sub/a.txt"),
-            "a\n",
-        )
-        .unwrap();
+        std::fs::write(top.join("sub/a.txt"), "a\n").unwrap();
         git_in(&top, &["init", "-q"]);
         git_in(&top, &["add", "-A"]);
         git_in(&top, &["commit", "-q", "-m", "one"]);
         for n in 0..320 {
             std::fs::write(top.join(format!("other/f{n}")), "x").unwrap();
         }
-        std::fs::write(
-            top.join("sub/new.txt"),
-            "n\n",
-        )
-        .unwrap();
+        std::fs::write(top.join("sub/new.txt"), "n\n").unwrap();
         let got = session_diff(&top.join("sub"), None, &secret).await.unwrap();
         let names: Vec<_> = got.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(names, ["new.txt"]);

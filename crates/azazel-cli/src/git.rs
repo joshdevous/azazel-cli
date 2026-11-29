@@ -710,17 +710,10 @@ new mode 100755
     #[tokio::test]
     async fn a_program_named_in_the_repository_config_is_not_run() {
         let repo = Repo::new().await;
-        repo.write(
-            ".gitattributes",
-            "*.dat diff=x\n",
-        );
-        repo.write(
-            "a.dat", "one\n",
-        );
+        repo.write(".gitattributes", "*.dat diff=x\n");
+        repo.write("a.dat", "one\n");
         repo.commit_all("first").await;
-        repo.write(
-            "a.dat", "two\n",
-        );
+        repo.write("a.dat", "two\n");
         let marker = repo.path().join("ran").to_string_lossy().replace('\\', "/");
         let hook = format!("touch {marker}");
         run(repo.path(), &["config", "core.fsmonitor", &hook])
