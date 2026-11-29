@@ -3863,6 +3863,17 @@ pkill azazel",
     }
 
     #[test]
+    fn a_script_file_behind_a_valued_switch_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = |name: &str, body: &str| std::fs::write(dir.path().join(name), body).unwrap();
+        w("kill.ps1", "Stop-Process -Name azazel");
+        w("mz.sh", "MZ=1; pkill azazel");
+        let guard = |c: &str| kill_guard_in(c, Some(dir.path()));
+        assert!(guard("pwsh -wd /f -File kill.ps1").is_some());
+        assert!(guard("bash mz.sh").is_some());
+    }
+
+    #[test]
     fn a_word_of_many_plain_braces_is_read_without_expanding() {
         assert_allowed(&[&"{x}".repeat(20_000), &"${x}".repeat(20_000)]);
         assert_refused(&[&format!("pkill {} azazel", "{x}".repeat(20_000))]);

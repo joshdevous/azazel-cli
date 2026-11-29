@@ -11,7 +11,7 @@ GitHub are its section here.
 
 ### Changed
 
-- The kill guard now also refuses kills hidden in `powershell -EncodedCommand` scripts (and ones it cannot decode), bash brace expansion and `killall` globs, script files under the agent's working directory that a command runs (the refusal names the file), and process names held in variables or substitutions. A PID in a variable is still allowed.
+- Agents can no longer end azazel through kills hidden in `powershell -EncodedCommand` scripts, bash brace expansion, `killall` globs, script files they run (the refusal names the file) or process names held in variables. A PID in a variable is still allowed.
 - The remote page has a quieter, tighter look. Finished turns recede, live steps shimmer instead of spinning, and text is larger on phones.
 - Long sessions scroll faster on the remote page.
 - Large tool output on the remote page shows its start and end, with *Show N more lines* for the rest.
