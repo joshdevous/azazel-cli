@@ -1114,10 +1114,12 @@ fn encoded_command(words: &[String]) -> Option<Option<String>> {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(value.trim())
             .ok()?;
-        let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
+        // An odd byte count is no UTF-16 text: refuse it rather than drop the last byte.
+        let (pairs, rest) = bytes.as_chunks::<2>();
+        if !rest.is_empty() {
+            return None;
+        }
+        let units: Vec<u16> = pairs.iter().map(|c| u16::from_le_bytes(*c)).collect();
         String::from_utf16(&units).ok()
     });
     Some(decoded)
