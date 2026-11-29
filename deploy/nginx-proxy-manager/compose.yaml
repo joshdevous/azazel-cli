@@ -1,0 +1,53 @@
+# Copy ../../.env.example to .env in this folder and set AZAZEL_ADMIN_USER, AZAZEL_ADMIN_PASSWORD and AZAZEL_DOMAIN.
+# DNS for the domain must point here, and ports 80 and 443 must reach this machine.
+# The proxy host is made in the admin page: see README.md.
+services:
+  azazel:
+    build: ../..
+    image: azazel:local
+    restart: unless-stopped
+    # No `ports`: the proxy is the only way in.
+    environment:
+      AZAZEL_ADMIN_USER: ${AZAZEL_ADMIN_USER:?set AZAZEL_ADMIN_USER in .env}
+      AZAZEL_ADMIN_PASSWORD: ${AZAZEL_ADMIN_PASSWORD:-}
+      AZAZEL_SERVE__PUBLIC_URL: https://${AZAZEL_DOMAIN:?set AZAZEL_DOMAIN in .env}
+      # The proxy's one address, not the subnet: see docs/hosted.md.
+      AZAZEL_SERVE__TRUSTED_PROXIES: '["172.30.0.2"]'
+    volumes:
+      - azazel-data:/data
+    networks: [edge]
+
+  npm:
+    image: jc21/nginx-proxy-manager:2.17.1
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      # The admin page: loopback only. Reach it from your machine with `ssh -L 8181:127.0.0.1:81 <server>`.
+      - "127.0.0.1:81:81"
+    environment:
+      # Remove these two once you have signed in (v2.13 and later have no default login).
+      INITIAL_ADMIN_EMAIL: ${NPM_ADMIN_EMAIL:-}
+      INITIAL_ADMIN_PASSWORD: ${NPM_ADMIN_PASSWORD:-}
+      # DISABLE_IPV6: "true"   # on a host without IPv6
+    volumes:
+      - npm-data:/data
+      - npm-letsencrypt:/etc/letsencrypt
+    networks:
+      edge:
+        ipv4_address: 172.30.0.2
+
+networks:
+  edge:
+    name: azazel-edge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          gateway: 172.30.0.1
+          # Containers without an address of their own get one from here, so .2 stays the proxy's.
+          ip_range: 172.30.0.128/25
+
+volumes:
+  azazel-data:
+  npm-data:
+  npm-letsencrypt:

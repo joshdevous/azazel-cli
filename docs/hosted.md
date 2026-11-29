@@ -42,11 +42,38 @@ out of `public_url` when it is 443 (https) or 80 (http), as browsers do. With `t
 
 ### Behind a reverse proxy
 
-Set `public_url` to the address people use and `trusted_proxies` to the address or range of the proxy
-(`172.18.0.0/16`). The server believes `X-Forwarded-For` and `X-Forwarded-Proto` only from those peers, so the
-limits on sign-in count the real client, and it never reads `X-Forwarded-Host`: the host and origin it accepts
-come from `public_url` alone. These settings, `bind`, `tls_cert`, `tls_key` and `workspaces` can be set by a
-trusted project only.
+Set `public_url` to the address people use and `trusted_proxies` to the address of the proxy. The server believes
+`X-Forwarded-For` and `X-Forwarded-Proto` only from those peers, and takes the right-most address in
+`X-Forwarded-For` that is not a trusted proxy, so what a client wrote at the front of the list (nginx appends to
+it) changes nothing. The sign-in limits count that client. The server never reads `X-Forwarded-Host`: the host and
+origin it accepts come from `public_url` alone. These settings, `bind`, `tls_cert`, `tls_key` and `workspaces` can
+be set by a trusted project only.
+
+Trust the proxy's single address, not its subnet. The network's gateway is inside the subnet, and Docker's
+userland proxy relays an IPv6 visitor to a container as the gateway. Trusting the subnet would make those visitors
+"proxies": they would be exempt from the per-client limits and could forge `X-Forwarded-For`. The setups below pin
+the proxy to `172.30.0.2` on a network whose `ip_range` keeps other containers away from that address. For IPv6
+visitors to get their own address, give the network `enable_ipv6: true` and an IPv6 subnet, or set
+`"userland-proxy": false` in the Docker daemon; otherwise all of them share the gateway's address and its limits.
+
+## Reverse proxies with Docker
+
+Each folder under `deploy/` is a compose project: azazel with no published port on the network `azazel-edge`, the
+proxy at `172.30.0.2`, HTTPS from Let's Encrypt, `AZAZEL_SERVE__PUBLIC_URL=https://$AZAZEL_DOMAIN` and
+`AZAZEL_SERVE__TRUSTED_PROXIES=["172.30.0.2"]`. Copy `.env.example` to `.env` in the folder, set
+`AZAZEL_ADMIN_USER`, `AZAZEL_ADMIN_PASSWORD`, `AZAZEL_DOMAIN` and (Caddy, Traefik) `ACME_EMAIL`, point the domain's
+DNS at the machine, and run `docker compose up -d --build`. Ports 80 and 443 must reach it. Azazel sends HSTS
+itself, so leave it off in the proxy.
+
+- **Caddy** (`deploy/caddy`): a three-line Caddyfile. WebSockets, the `Host` header and the redirect from http need
+  no setting; Caddy ignores client `X-Forwarded-*` headers unless told otherwise, so do not set its `trusted_proxies`.
+- **Traefik** (`deploy/traefik`): configuration through labels on the `azazel` service. Traefik reads the Docker
+  socket (mounted read-only; a socket proxy is safer). The compose file sets the `websecure` read timeout to 0 so
+  that quiet WebSockets are not cut at Traefik's default of 60 seconds.
+- **Nginx Proxy Manager** (`deploy/nginx-proxy-manager`): the proxy host is made in its admin page, which is bound
+  to `127.0.0.1:81`; reach it through an SSH tunnel. Version 2.13 and later have no default login: finish the setup
+  wizard at once or set `NPM_ADMIN_EMAIL` and `NPM_ADMIN_PASSWORD`. Turn Websockets Support on, HSTS off, and add
+  `proxy_read_timeout 1d;` and `proxy_send_timeout 1d;` under Advanced. The steps are in its README.
 
 ## The account
 
@@ -108,8 +135,8 @@ docker compose ps
 
 `compose.yaml` publishes the page on `127.0.0.1:7420` only, over plain HTTP (it starts `azazel serve
 --insecure-http`), so nothing is reachable from other machines until you change it. To serve other people, put a
-reverse proxy with HTTPS in front: the file has a commented `caddy` service that gets its certificate by itself.
-Set `AZAZEL_SERVE__PUBLIC_URL` to the `https://` address and `AZAZEL_SERVE__TRUSTED_PROXIES` to the proxy's network
+reverse proxy with HTTPS in front: see [reverse proxies with Docker](#reverse-proxies-with-docker).
+Set `AZAZEL_SERVE__PUBLIC_URL` to the `https://` address and `AZAZEL_SERVE__TRUSTED_PROXIES` to the proxy's address
 (see [behind a reverse proxy](#behind-a-reverse-proxy)), and remove `--insecure-http`. Without a proxy and
 without `--insecure-http`, the container refuses to start and says what is missing.
 

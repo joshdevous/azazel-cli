@@ -1,0 +1,13 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$AZAZEL_DOMAIN} {
+	# WebSockets, the Host header and the redirect from http need no setting. Caddy sends no HSTS:
+	# azazel sends its own. Do not set Caddy's `trusted_proxies` here: this Caddy is the edge, and
+	# it replaces any X-Forwarded-For a client sends.
+	reverse_proxy azazel:7420 {
+		# Keeps open WebSockets through a reload of this file.
+		stream_close_delay 5m
+	}
+}

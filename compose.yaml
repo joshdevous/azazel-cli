@@ -3,8 +3,7 @@
 #   docker compose up -d --build
 #
 # This file publishes the page on 127.0.0.1 only, over plain HTTP, which is why the command has
-# `--insecure-http`. To serve it to others, put a reverse proxy with HTTPS in front (the commented
-# `caddy` service below) and read docs/hosted.md first.
+# `--insecure-http`. To serve it to others, put a reverse proxy with HTTPS in front (see deploy/) and read docs/hosted.md first.
 services:
   azazel:
     build: .
@@ -23,23 +22,7 @@ services:
       # on another disk, mount it over /data/workspaces as a second volume.
       - azazel-data:/data
 
-  # With HTTPS in front: delete `ports` and `command` above, set AZAZEL_SERVE__PUBLIC_URL to
-  # https://$AZAZEL_DOMAIN and AZAZEL_SERVE__TRUSTED_PROXIES to ["172.30.0.0/24"] in .env, and
-  # uncomment this service and the `networks` block. Caddy gets its certificate by itself.
-  #
-  # caddy:
-  #   image: caddy:2
-  #   restart: unless-stopped
-  #   command: caddy reverse-proxy --from ${AZAZEL_DOMAIN} --to azazel:7420
-  #   ports: ["80:80", "443:443"]
-  #   volumes: ["caddy-data:/data"]
-
-# networks:
-#   default:
-#     ipam:
-#       config:
-#         - subnet: 172.30.0.0/24
+  # With HTTPS in front, use one of the setups under deploy/ (Caddy, Traefik, Nginx Proxy Manager).
 
 volumes:
   azazel-data:
-  # caddy-data:
