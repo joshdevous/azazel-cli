@@ -72,6 +72,12 @@ impl Sandbox {
     }
 }
 
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        crate::common::stop_background_hosts(&self.dir.path().join("home"));
+    }
+}
+
 fn toml_string(path: &Path) -> String {
     format!("\"{}\"", path.display().to_string().replace('\\', "/"))
 }
@@ -475,10 +481,6 @@ fn an_untrusted_workspace_needs_trust_and_its_session_does_not_inherit_the_admin
     wanted["trust"] = true.into();
     let (status, body) = server.request("POST", "/api/sessions", &headers, &wanted.to_string());
     assert_eq!(status, 200, "{body}");
-    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
     let dump = project.join("seen-env.txt");
     eventually("the session's shell writing its environment", || {
         std::fs::metadata(&dump).is_ok_and(|meta| meta.len() > 0)
@@ -492,8 +494,4 @@ fn an_untrusted_workspace_needs_trust_and_its_session_does_not_inherit_the_admin
         assert!(!seen.contains(name), "{name} reached the session:\n{seen}");
     }
     assert!(!seen.contains(PASSWORD));
-    let _ = Command::new(assert_cmd::cargo::cargo_bin("azazel"))
-        .env("AZAZEL_HOME", sandbox.dir.path().join("home"))
-        .args(["stop", &id])
-        .output();
 }

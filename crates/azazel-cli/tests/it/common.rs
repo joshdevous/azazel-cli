@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -139,6 +139,26 @@ pub fn read_until(lines: &Receiver<String>, wanted: &str, limit: Duration) -> Ve
         read.push(line);
         if found {
             return read;
+        }
+    }
+}
+
+/// Stops every background session of the home `home`, so that no host outlives its test and keeps
+/// the binary locked.
+pub fn stop_background_hosts(home: &Path) {
+    let azazel = |args: &[&str]| {
+        Command::new(assert_cmd::cargo::cargo_bin("azazel"))
+            .env("AZAZEL_HOME", home)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+    };
+    let listed = azazel(&["ps", "--json"])
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default();
+    for row in listed.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
+        if let Some(id) = row["id"].as_str() {
+            let _ = azazel(&["kill", id]);
         }
     }
 }
