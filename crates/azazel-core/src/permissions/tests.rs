@@ -1205,6 +1205,12 @@ async fn typing_into_a_terminal_is_allowed_where_its_program_is_and_what_is_type
     );
     // A command that destroys work is asked about although the program may be typed into,
     // and so is one that names a secret file; neither offers a rule.
+    assert_eq!(
+        typing(&rig, json!({"runs": "npm init", "text": "taskkill //F //IM azazel.exe"}))
+            .await
+            .unwrap_err(),
+        super::shell::KILL_DENIED
+    );
     let destroys = typing(&rig, json!({"runs": "npm init", "text": "git reset --hard"}))
         .await
         .unwrap_err();
@@ -1245,6 +1251,12 @@ async fn bypass_keeps_deny_rules_and_the_push_guard_for_what_is_typed() {
         typing(&rig, json!({"runs": "bash", "text": "curl x"}))
             .await
             .is_err()
+    );
+    assert_eq!(
+        typing(&rig, json!({"runs": "bash", "text": "taskkill //F //IM azazel.exe"}))
+            .await
+            .unwrap_err(),
+        super::shell::KILL_DENIED
     );
     assert_eq!(
         typing_sub(&rig, json!({"runs": "bash", "text": "git push"}))
@@ -1311,6 +1323,11 @@ async fn what_a_call_runs_later_is_decided_as_the_shell_command_it_is() {
     );
     // A deny rule for `shell` refuses it, and a destructive command is asked about, in any mode.
     let rig = rig("[permissions]\nmode = \"auto\"\ndeny = [\"shell(curl:*)\"]\n");
+    assert_eq!(
+        later(&rig, &["pkill azazel"]).await.unwrap_err(),
+        super::shell::KILL_DENIED
+    );
+    assert_eq!(later(&rig, &["pkill node"]).await, Ok(()));
     assert_eq!(later(&rig, &["test -f done"]).await, Ok(()));
     assert!(
         later(&rig, &["curl -s example.com"])
