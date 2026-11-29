@@ -712,17 +712,14 @@ new mode 100755
         let repo = Repo::new().await;
         repo.write(
             ".gitattributes",
-            "*.dat diff=x
-",
+            "*.dat diff=x\n",
         );
         repo.write(
-            "a.dat", "one
-",
+            "a.dat", "one\n",
         );
         repo.commit_all("first").await;
         repo.write(
-            "a.dat", "two
-",
+            "a.dat", "two\n",
         );
         let marker = repo.path().join("ran").to_string_lossy().replace('\\', "/");
         let hook = format!("touch {marker}");

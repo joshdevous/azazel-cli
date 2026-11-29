@@ -71,7 +71,7 @@ fn is_deleted_in_place(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> 
     if std::fs::symlink_metadata(&written).is_ok() || is_secret(&written) {
         return false;
     }
-    let Some(parent) = written.parent().and_then(|p| dunce::canonicalize(p).ok()) else {
+    let Some(parent) = written.parent().map(canonical) else {
         return false;
     };
     parent.strip_prefix(canonical(root)).is_ok_and(|inside| {
@@ -323,9 +323,6 @@ pub(crate) async fn session_diff(
             removed: diff.removed as u64,
         });
     }
-    if path.is_some() {
-        files.clear();
-    }
     Ok(SessionChanges {
         git: true,
         files,
@@ -540,14 +537,12 @@ mod tests {
         std::fs::create_dir_all(&sub).unwrap();
         std::fs::write(
             top.join("conf/.env"),
-            "KEY=1
-",
+            "KEY=1\n",
         )
         .unwrap();
         std::fs::write(
             top.join("sub/a.txt"),
-            "a
-",
+            "a\n",
         )
         .unwrap();
         git_in(&top.canonicalize().unwrap(), &["init", "-q"]);
@@ -555,8 +550,7 @@ mod tests {
         git_in(&top, &["commit", "-q", "-m", "one"]);
         std::fs::write(
             top.join("conf/.env"),
-            "KEY=SECRETVALUE
-",
+            "KEY=SECRETVALUE\n",
         )
         .unwrap();
         for (root, asked) in [(&top, "conf"), (&sub, ""), (&top, "")] {
@@ -574,14 +568,12 @@ mod tests {
         std::fs::create_dir_all(top.join("d")).unwrap();
         std::fs::write(
             top.join("d/gone.txt"),
-            "bye
-",
+            "bye\n",
         )
         .unwrap();
         std::fs::write(
             top.join("d/.env"),
-            "S=1
-",
+            "S=1\n",
         )
         .unwrap();
         git_in(&top, &["init", "-q"]);
@@ -591,8 +583,7 @@ mod tests {
         std::fs::remove_file(top.join("d/.env")).unwrap();
         std::fs::write(
             top.join("new.txt"),
-            "fresh
-",
+            "fresh\n",
         )
         .unwrap();
         let gone = session_diff(&top, Some("d/gone.txt"), &secret).await.unwrap();
@@ -606,6 +597,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_deleted_file_in_a_deleted_folder_has_a_patch() {
+        let (tmp, _root) = folder();
+        let top = tmp.path().join("repo");
+        std::fs::create_dir_all(top.join("d/e")).unwrap();
+        std::fs::write(top.join("d/e/gone.txt"), "bye
+").unwrap();
+        git_in(&top, &["init", "-q"]);
+        git_in(&top, &["add", "-A"]);
+        git_in(&top, &["commit", "-q", "-m", "one"]);
+        std::fs::remove_dir_all(top.join("d")).unwrap();
+        let gone = session_diff(&top, Some("d/e/gone.txt"), &secret).await.unwrap();
+        assert!(gone.patch.is_some_and(|p| p.contains("-bye")));
+    }
+
+    #[tokio::test]
+    async fn more_untracked_files_than_shown_is_a_note_not_a_file() {
+        let (tmp, _root) = folder();
+        let top = tmp.path().join("repo");
+        std::fs::create_dir_all(&top).unwrap();
+        std::fs::write(top.join("base.txt"), "b
+").unwrap();
+        git_in(&top, &["init", "-q"]);
+        git_in(&top, &["add", "-A"]);
+        git_in(&top, &["commit", "-q", "-m", "one"]);
+        for n in 0..320 {
+            std::fs::write(top.join(format!("f{n}")), "x").unwrap();
+        }
+        let got = session_diff(&top, None, &secret).await.unwrap();
+        assert_eq!(got.files.len(), 300);
+        assert!(got.files.iter().all(|f| !f.path.contains("more untracked")));
+    }
+
+    #[tokio::test]
     async fn the_listing_of_a_sub_folder_counts_only_its_own_untracked_files() {
         let (tmp, _root) = folder();
         let top = tmp.path().join("repo");
@@ -613,8 +637,7 @@ mod tests {
         std::fs::create_dir_all(top.join("other")).unwrap();
         std::fs::write(
             top.join("sub/a.txt"),
-            "a
-",
+            "a\n",
         )
         .unwrap();
         git_in(&top, &["init", "-q"]);
@@ -625,8 +648,7 @@ mod tests {
         }
         std::fs::write(
             top.join("sub/new.txt"),
-            "n
-",
+            "n\n",
         )
         .unwrap();
         let got = session_diff(&top.join("sub"), None, &secret).await.unwrap();
