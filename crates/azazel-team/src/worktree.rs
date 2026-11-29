@@ -1077,6 +1077,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unreadable_base_counts_as_unsaved_work() {
+        let repo = committed_repo();
+        let mut worktree = repo.worktree("coder-1").await;
+        worktree.base = "no-such-commit".to_string();
+
+        assert!(commits_ahead(&repo.root, &worktree).await.is_err());
+        assert!(at_risk(&repo.root, &worktree).await.unwrap().contains("could not check"));
+        assert!(remove(&repo.root, &worktree, true).await.is_err());
+        assert!(repo.branches().contains("coder-1"));
+    }
+
+    #[tokio::test]
     async fn remove_never_deletes_a_directory_holding_its_own_repository() {
         let main = committed_repo();
         let other = committed_repo();
