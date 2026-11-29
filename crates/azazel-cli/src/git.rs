@@ -30,16 +30,21 @@ pub struct FileDiff {
     pub removed: usize,
     /// The file's unified diff, from its `---` and `+++` lines on.
     pub text: String,
+    /// A row that is a note ("N more untracked files"), not a file anyone can ask for.
+    pub note: bool,
 }
+
+/// The longest a git command may run; the process is killed when the wait is dropped.
+const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn git(dir: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .current_dir(dir)
         // Paths as they are, not octal escapes, and never a pager. No fsmonitor hook: it is a
-        // program from the repository's config. Clean filters (`filter.*.clean`) have no general
-        // off switch; they run only for `git add`-like commands, which nothing here uses on a file
-        // the repository chose.
+        // program from the repository's config. Filters (`filter.*.clean`, `.process`) have no
+        // general off switch and do run on modified files in `git diff` and `git status`; they
+        // need write access to `.git/config` to be set, which is accepted.
         .args([
             "-c",
             "core.quotepath=false",
@@ -55,10 +60,9 @@ fn git(dir: &Path) -> Command {
 
 /// Runs git in `dir`; the output on success, what git said otherwise.
 pub(crate) async fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = git(dir)
-        .args(args)
-        .output()
+    let output = tokio::time::timeout(GIT_TIMEOUT, git(dir).args(args).output())
         .await
+        .map_err(|_| format!("git {} took longer than 30 seconds", args.first().copied().unwrap_or_default()))?
         .map_err(|e| format!("git could not be started: {e}"))?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
@@ -205,6 +209,7 @@ fn file_diff(header: &str, lines: &[&str]) -> FileDiff {
         added,
         removed,
         text,
+        note: false,
     }
 }
 
@@ -219,6 +224,7 @@ fn untracked_diff(top: &Path, relative: &str) -> FileDiff {
         added: 0,
         removed: 0,
         text,
+        note: false,
     };
     // Not `metadata`: a link is shown as its target text, as git does, and never read through.
     let size = match std::fs::symlink_metadata(&path) {
@@ -232,6 +238,7 @@ fn untracked_diff(top: &Path, relative: &str) -> FileDiff {
                         status: '?',
                         added: 1,
                         removed: 0,
+                        note: false,
                         text: format!(
                             "new file mode 120000\n--- /dev/null\n+++ b/{relative}\n@@ -0,0 +1 @@\n+{target}\n\\ No newline at end of file"
                         ),
@@ -284,12 +291,15 @@ fn untracked_diff(top: &Path, relative: &str) -> FileDiff {
         added: count,
         removed: 0,
         text: text.trim_end().to_string(),
+        note: false,
     }
 }
 
 /// Untracked files that are not ignored, as paths from the top of the repository.
-async fn untracked(top: &Path) -> Result<Vec<String>, String> {
-    let listed = run(top, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
+async fn untracked(top: &Path, spec: &[&str]) -> Result<Vec<String>, String> {
+    let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+    args.extend(spec);
+    let listed = run(top, &args).await?;
     Ok(listed
         .split('\0')
         .filter(|path| !path.is_empty())
@@ -315,8 +325,12 @@ pub async fn file_against_head(top: &Path, relative: &str) -> Result<Option<File
         ],
     )
     .await?;
-    if let Some(found) = split(&tracked).into_iter().next() {
-        return Ok(Some(found));
+    // Only the file asked for: a spec that names a folder matches everything below it.
+    let found = split(&tracked)
+        .into_iter()
+        .find(|d| d.path.rsplit(" → ").next() == Some(relative));
+    if found.is_some() {
+        return Ok(found);
     }
     let new = run(
         top,
@@ -324,7 +338,7 @@ pub async fn file_against_head(top: &Path, relative: &str) -> Result<Option<File
     )
     .await?;
     Ok(new
-        .split(' ')
+        .split('\0')
         .any(|p| p.trim_end_matches('/') == relative)
         .then(|| untracked_diff(top, relative)))
 }
@@ -333,7 +347,14 @@ pub async fn file_against_head(top: &Path, relative: &str) -> Result<Option<File
 /// then untracked files as additions.
 pub async fn working_tree(top: &Path) -> Result<Vec<FileDiff>, String> {
     let base = base(top).await?;
-    tree_against(top, &base).await
+    tree_against(top, &base, "").await
+}
+
+/// Like [`working_tree`], for the files below `prefix` (a path from the top, empty for all, else
+/// ending in `/`); untracked files outside it do not count towards the cut.
+pub async fn working_tree_under(top: &Path, prefix: &str) -> Result<Vec<FileDiff>, String> {
+    let base = base(top).await?;
+    tree_against(top, &base, prefix).await
 }
 
 /// The working tree against `reference` (a commit, a branch, a tag), untracked files included as
@@ -365,26 +386,28 @@ pub async fn against(top: &Path, reference: &str) -> Result<Vec<FileDiff>, Strin
     {
         return Err(format!("no commit, branch or tag is named `{reference}`"));
     }
-    tree_against(top, reference).await
+    tree_against(top, reference, "").await
 }
 
-async fn tree_against(top: &Path, base: &str) -> Result<Vec<FileDiff>, String> {
-    let tracked = run(
-        top,
-        &["diff", "--no-color", "--no-ext-diff", "--no-textconv", base, "--"],
-    )
-    .await?;
+async fn tree_against(top: &Path, base: &str, prefix: &str) -> Result<Vec<FileDiff>, String> {
+    let spec = format!(":(top,literal){prefix}");
+    let spec: &[&str] = if prefix.is_empty() { &[] } else { &[&spec] };
+    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", base, "--"];
+    args.extend(spec);
+    let tracked = run(top, &args).await?;
     let mut files = split(&tracked);
-    let new = untracked(top).await?;
+    let mut only = vec!["--"];
+    only.extend(spec);
+    let new = untracked(top, if prefix.is_empty() { &[] } else { &only }).await?;
     let hidden = new.len().saturating_sub(MAX_UNTRACKED_FILES);
     for relative in new.iter().take(MAX_UNTRACKED_FILES) {
         files.push(untracked_diff(top, relative));
     }
     if hidden > 0 {
         let file = format!("{hidden} more untracked files");
-        // No path: this row is a note, and a path would be one a caller could ask for.
         files.push(FileDiff {
-            path: String::new(),
+            path: file.clone(),
+            note: true,
             file,
             status: '?',
             added: 0,

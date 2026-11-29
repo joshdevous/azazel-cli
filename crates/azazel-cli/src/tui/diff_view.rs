@@ -754,6 +754,7 @@ mod tests {
             added,
             removed,
             text: text.to_string(),
+            note: false,
         })
     }
 

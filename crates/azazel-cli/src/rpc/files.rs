@@ -26,18 +26,7 @@ pub(crate) type IsSecret<'a> = &'a (dyn Fn(&Path) -> bool + Sync);
 /// as written and as resolved.
 fn resolve(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<PathBuf, String> {
     let outside = || format!("`{relative}` is not inside the session's folder");
-    if (cfg!(windows) && relative.contains(':')) || relative.contains('\0') {
-        return Err(outside());
-    }
-    let mut written = root.to_path_buf();
-    for part in Path::new(relative).components() {
-        match part {
-            Component::Normal(name) if name.eq_ignore_ascii_case(".git") => return Err(outside()),
-            Component::Normal(name) => written.push(name),
-            Component::CurDir => {}
-            _ => return Err(outside()),
-        }
-    }
+    let written = written_path(root, relative)?;
     let real = dunce::canonicalize(&written).map_err(|_| format!("`{relative}` does not exist"))?;
     let Ok(inside) = real.strip_prefix(canonical(root)) else {
         return Err(outside());
@@ -53,6 +42,43 @@ fn resolve(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<PathB
         return Err(format!("`{relative}` is a secret file and is not shown"));
     }
     Ok(real)
+}
+
+/// `relative` below `root` as written, after the checks of plain names only.
+fn written_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let outside = || format!("`{relative}` is not inside the session's folder");
+    if (cfg!(windows) && relative.contains(':')) || relative.contains('\0') {
+        return Err(outside());
+    }
+    let mut written = root.to_path_buf();
+    for part in Path::new(relative).components() {
+        match part {
+            Component::Normal(name) if name.eq_ignore_ascii_case(".git") => return Err(outside()),
+            Component::Normal(name) => written.push(name),
+            Component::CurDir => {}
+            _ => return Err(outside()),
+        }
+    }
+    Ok(written)
+}
+
+/// Whether `relative` names a file that is gone (deleted since `HEAD`) but whose place is in the
+/// folder: plain names, not a secret, and its parent is a real folder below `root`.
+fn is_deleted_in_place(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> bool {
+    let Ok(written) = written_path(root, relative) else {
+        return false;
+    };
+    if std::fs::symlink_metadata(&written).is_ok() || is_secret(&written) {
+        return false;
+    }
+    let Some(parent) = written.parent().and_then(|p| dunce::canonicalize(p).ok()) else {
+        return false;
+    };
+    parent.strip_prefix(canonical(root)).is_ok_and(|inside| {
+        !inside
+            .components()
+            .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
+    })
 }
 
 fn show(root: &Path, path: &Path) -> String {
@@ -131,6 +157,9 @@ pub(crate) fn read_file(
     }
     let mut file = std::fs::File::open(&real).map_err(|e| format!("`{relative}` could not be read: {e}"))?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err(format!("`{relative}` is not a regular file"));
+    }
     let size = meta.len();
     if size > MAX_FILE_BYTES {
         return Err(format!(
@@ -248,7 +277,11 @@ pub(crate) async fn session_diff(
         // One file: only that file is diffed, not the tree.
         let wanted = wanted.replace('\\', "/");
         let inside = format!("{prefix}{wanted}");
-        let allowed = resolve(root, &wanted, is_secret).is_ok();
+        // A folder is no file: git would match everything below it.
+        let allowed = match resolve(root, &wanted, is_secret) {
+            Ok(real) => !real.is_dir(),
+            Err(_) => is_deleted_in_place(root, &wanted, is_secret),
+        };
         let patch = match allowed {
             true => crate::git::file_against_head(&top, &inside)
                 .await?
@@ -262,10 +295,10 @@ pub(crate) async fn session_diff(
         });
     }
     let mut files = Vec::new();
-    for diff in crate::git::working_tree(&top).await? {
+    for diff in crate::git::working_tree_under(&top, &prefix).await? {
         // A rename is `old → new`; the new name is the file.
         let name = diff.path.rsplit(" → ").next().unwrap_or(&diff.path);
-        if name.is_empty() {
+        if diff.note || name.is_empty() {
             continue;
         }
         let Some(inside) = name.strip_prefix(&prefix) else {
@@ -273,7 +306,13 @@ pub(crate) async fn session_diff(
         };
         let written = top.join(name);
         // A link in the folder may lead out of it; the diff of one would be the file it points to.
-        let leaves = dunce::canonicalize(&written).is_ok_and(|real| !real.starts_with(&root_real));
+        let leaves = dunce::canonicalize(&written).is_ok_and(|real| {
+            !real.starts_with(&root_real)
+                || is_secret(&real)
+                || real
+                    .strip_prefix(&root_real)
+                    .is_ok_and(|r| r.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".git")))
+        });
         if leaves || is_secret(&written) {
             continue;
         }
