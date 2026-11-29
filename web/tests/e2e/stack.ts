@@ -385,8 +385,22 @@ export async function resumeEarlier(page: Page, stack: Stack) {
 }
 
 export const test = base.extend<{ manual: Stack; auto: Stack }>({
-	// The install sheet opens once on a touch screen and would cover every phone-sized test; the
-	// test of the sheet itself removes the mark.
+	// The install sheet opens once on a touch screen (headless Chromium reports a coarse pointer
+	// everywhere) and would cover every test; the test of the sheet itself removes the mark. Contexts
+	// a test makes by hand get the mark too.
+	browser: [
+		async ({ browser }, use) => {
+			const make = browser.newContext.bind(browser);
+			browser.newContext = async (options) => {
+				const context = await make(options);
+				await context.addInitScript(() => localStorage.setItem('azazel-install-seen', '1'));
+				return context;
+			};
+			await use(browser);
+			browser.newContext = make;
+		},
+		{ scope: 'worker' }
+	],
 	context: async ({ context }, use) => {
 		await context.addInitScript(() => localStorage.setItem('azazel-install-seen', '1'));
 		await use(context);
