@@ -86,8 +86,13 @@
 	});
 
 	// A turn is live while the agent works on it: the last one, from the person's last message on.
-	// Everything before it is settled, and its machinery recedes.
-	const liveFrom = $derived(busy ? parts.findLastIndex((p) => p.kind === 'user') : parts.length);
+	// Everything before it is settled, and its machinery recedes. A steer, or a message to another
+	// agent, sent while the lead works does not start a turn: the steps before it are still live.
+	const liveFrom = $derived(
+		busy
+			? parts.findLastIndex((p) => p.kind === 'user' && p.via !== 'steer' && p.agent === 'lead')
+			: parts.length
+	);
 
 	let scroller = $state<HTMLDivElement>();
 	let pinned = $state(true);
