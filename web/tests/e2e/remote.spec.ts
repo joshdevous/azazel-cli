@@ -763,13 +763,24 @@ test('a view link watches: no way to send, and settings stay read-only', async (
 async function flaky(page: Page) {
 	const open = new Set<WebSocketRoute>();
 	let down = false;
+	/** When set, the `hello` frame of every new connection announces this version. */
+	let version: string | null = null;
+	let hellos = 0;
 	await page.routeWebSocket(/\/api\/ws\//, (ws) => {
 		if (down) {
 			void ws.close({ code: 1006 });
 			return;
 		}
 		const server = ws.connectToServer();
-		void server;
+		// Server to page only: the other direction keeps being forwarded as it was.
+		server.onMessage((message) => {
+			if (typeof message === 'string' && message.includes('"type":"hello"')) {
+				hellos++;
+				const frame = JSON.parse(message);
+				if (version !== null) return ws.send(JSON.stringify({ ...frame, version }));
+			}
+			ws.send(message);
+		});
 		open.add(ws);
 		ws.onClose(() => open.delete(ws));
 	});
@@ -780,6 +791,12 @@ async function flaky(page: Page) {
 		},
 		restore() {
 			down = false;
+		},
+		/** From the next connection on, the host says it is this version (an upgrade and restart). */
+		/** How many connections have said hello so far. */
+		hellos: () => hellos,
+		announce(v: string) {
+			version = v;
 		}
 	};
 }
@@ -890,18 +907,17 @@ test.describe('on a phone that has not installed the page', () => {
 		page,
 		auto
 	}) => {
-		// Only the first load of this tab: the reload must find the mark Got it left.
-		await page.addInitScript(() => {
-			if (sessionStorage.getItem('first-load')) return;
-			sessionStorage.setItem('first-load', '1');
-			localStorage.removeItem('azazel-install-seen');
-		});
 		await page.goto(auto.pair);
+		await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
+		// The first load of the tab was seeded as seen; clear that and load again, as a new visitor.
+		await page.evaluate(() => localStorage.removeItem('azazel-install-seen'));
+		await page.reload();
 		const sheet = page.getByRole('dialog', { name: 'Keep azazel on your home screen' });
 		await expect(sheet).toBeVisible();
 		await expect(sheet.getByRole('listitem').first()).toBeVisible();
 		await sheet.getByRole('button', { name: 'Got it' }).click();
 		await expect(sheet).toBeHidden();
+		expect(await page.evaluate(() => localStorage.getItem('azazel-install-seen'))).toBe('1');
 		await page.reload();
 		await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
 		await expect(sheet).toHaveCount(0);
@@ -917,6 +933,7 @@ test('a device that is signed out returns to the session it was opened on after 
 	const origin = new URL(auto.pair).origin;
 	// Not paired: the session address finds no cookie, and the page asks for a link.
 	await page.goto(`${origin}/s/${auto.sessionId}`);
+	await expect(page.locator('[data-welcome="needs-link"]')).toBeVisible();
 	await expect(page.locator('[data-session-list]')).toHaveCount(0);
 	await page.goto(auto.pair);
 	await page.waitForURL(new RegExp(`/s/${auto.sessionId}$`));
@@ -926,59 +943,115 @@ test('a device that is signed out returns to the session it was opened on after 
 test('a return path that leaves the site is not followed', async ({ browser, auto }) => {
 	const context = await browser.newContext();
 	const page = await context.newPage();
-	await page.goto(`${new URL(auto.pair).origin}/?next=//evil.example/`);
-	await page.goto(auto.pair);
+	const origin = new URL(auto.pair).origin;
+	// One link that carries both the hostile `next` and the pairing secret.
+	await page.goto(`${origin}/?next=//evil.example/${new URL(auto.pair).hash}`);
 	await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
-	expect(new URL(page.url()).origin).toBe(new URL(auto.pair).origin);
+	expect(new URL(page.url()).origin).toBe(origin);
 	await context.close();
 });
 
-test('a file of the page that is gone reloads once, then shows the fallback with a Reload button', async ({
+/** The files of the routes are gone, as after an upgrade; the layout and the error page are kept. */
+async function dropRoutes(page: Page) {
+	await page.route(/\/_app\/immutable\/nodes\/(?![01]\.).*\.js$/, (route) =>
+		route.fulfill({ status: 404, body: 'gone' })
+	);
+}
+
+test('a file of the page that is gone on a new build reloads once, then shows the fallback', async ({
 	page,
 	auto
 }) => {
-	let nodes = 0;
 	await page.goto(auto.pair);
 	await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
-	// The server was "upgraded" under this tab: the route's files no longer exist.
-	// Nodes 0 and 1 are the layout and the error page, which the fresh build of a real upgrade serves.
-	await page.route(/\/_app\/immutable\/nodes\/(?![01]\.).*\.js$/, (route) => {
-		nodes++;
-		return route.fulfill({ status: 404, body: 'gone' });
-	});
+	await page.evaluate(() => ((window as unknown as { marker: number }).marker = 1));
+	// The server was "upgraded" under this tab: another build, and the route's files are gone.
+	await page.route('**/_app/version.json', (route) =>
+		route.fulfill({ json: { version: 'a-newer-build' } })
+	);
+	await dropRoutes(page);
+	const loaded = page.waitForEvent('load');
 	await page.locator('[data-session-list]:visible a').first().click();
+	await loaded;
 	const fallback = page.locator('[data-error-fallback]');
 	await expect(fallback).toBeVisible({ timeout: 15_000 });
 	await expect(fallback.getByRole('button', { name: 'Reload' })).toBeVisible();
-	// It tried the reload once; the second failure is shown, not retried.
-	const seen = nodes;
-	await expect.poll(() => nodes).toBeGreaterThan(0);
-	await page.waitForLoadState('load');
-	expect(nodes).toBe(seen);
+	// The reload happened: the marker of the old document is gone.
+	expect(
+		await page.evaluate(() => (window as unknown as { marker?: number }).marker)
+	).toBeUndefined();
+	// The second failure is shown, not retried: no further load comes.
+	let more = 0;
+	page.on('load', () => more++);
+	await page.evaluate(
+		() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+	);
+	expect(more).toBe(0);
 	// Details are folded away until asked for.
 	await expect(fallback.locator('[data-error-detail]')).toBeHidden();
 	await fallback.getByRole('button', { name: 'Details' }).click();
 	await expect(fallback.locator('[data-error-detail]')).toBeVisible();
 });
 
-test('a server that comes back as another version reloads the page', async ({ page, manual }) => {
-	const net = await flaky(page);
-	await page.goto(manual.pair);
-	await page.locator('[data-session-list]:visible a').first().click();
-	await expect(page.locator('[data-request="approval"]')).toBeVisible();
+test('a file that is gone on the same build shows the fallback at once, without a reload', async ({
+	page,
+	auto
+}) => {
+	await page.goto(auto.pair);
+	await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
 	await page.evaluate(() => ((window as unknown as { marker: number }).marker = 1));
-	// From now on the server says it is another version, as it does after an upgrade and restart.
-	await page.route('**/api/me', async (route) => {
-		const res = await route.fetch();
-		const body = await res.json();
-		await route.fulfill({ response: res, json: { ...body, version: '99.0.0' } });
-	});
+	await dropRoutes(page);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await expect(page.locator('[data-error-fallback]')).toBeVisible({ timeout: 15_000 });
+	// A reload would not have helped, so none was tried: the document is the one that was open.
+	expect(await page.evaluate(() => (window as unknown as { marker?: number }).marker)).toBe(1);
+});
+
+test('a render error shows the fallback with a Reload button', async ({ page, auto }) => {
+	// The host answers the list with something that is not a list: the list throws while drawing.
+	await page.route('**/api/sessions', (route) => route.fulfill({ json: { sessions: {} } }));
+	await page.goto(auto.pair);
+	const fallback = page.locator('[data-error-fallback]');
+	await expect(fallback).toBeVisible();
+	await expect(fallback).toHaveAttribute('role', 'alert');
+	await expect(fallback.getByRole('heading', { name: 'Something went wrong.' })).toBeFocused();
+	await expect(fallback.getByRole('button', { name: 'Reload' })).toBeVisible();
+});
+
+test('a message that was typed and not sent is back after a reload', async ({ page, auto }) => {
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	const box = page.getByRole('combobox', { name: 'Message' });
+	await box.fill('half a thought');
+	await page.reload();
+	await expect(page.getByRole('combobox', { name: 'Message' })).toHaveValue('half a thought');
+});
+
+test('a server that comes back as another version reloads the page, once nobody is writing', async ({
+	page,
+	auto
+}) => {
+	const net = await flaky(page);
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	const box = page.getByRole('combobox', { name: 'Message' });
+	await box.fill('not sent yet');
+	await page.evaluate(() => ((window as unknown as { marker: number }).marker = 1));
+	// From now on the host says it is another version, as it does after an upgrade and restart.
+	net.announce('99.0.0');
 	await net.cut();
 	net.restore();
-	// The page loads again: the marker of the old document is gone.
-	await expect
-		.poll(() => page.evaluate(() => (window as unknown as { marker?: number }).marker), {
-			timeout: 30_000
-		})
-		.toBeUndefined();
+	await page.evaluate(() => dispatchEvent(new Event('focus')));
+	// It is back (the next hello was seen), and the page waits: the message is still being written.
+	await expect(page.getByText("Can't reach the computer.")).toBeHidden();
+	await expect.poll(() => net.hellos()).toBeGreaterThan(1);
+	expect(await page.evaluate(() => (window as unknown as { marker?: number }).marker)).toBe(1);
+	// The message is sent: nothing is held any more, and the page loads again.
+	const loaded = page.waitForEvent('load');
+	await box.fill('');
+	await box.blur();
+	await loaded;
+	expect(
+		await page.evaluate(() => (window as unknown as { marker?: number }).marker)
+	).toBeUndefined();
 });

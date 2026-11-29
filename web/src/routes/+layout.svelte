@@ -13,13 +13,7 @@
 	import { viewport } from '$lib/media.svelte';
 	import { watchKeyboard } from '$lib/keyboard.svelte';
 	import { version } from '$app/environment';
-	import {
-		isStaleChunk,
-		mayReload,
-		reloadHeld,
-		reloadIfBuildChanged,
-		reloadOnce
-	} from '$lib/recover';
+	import { isStaleChunk, reloadHeld, reloadIfBuildChanged, reloadOnce } from '$lib/recover';
 	import ErrorFallback from '$lib/components/ErrorFallback.svelte';
 	import { toasts } from '$lib/toasts.svelte';
 	import { aboveToasts, toastArea } from '$lib/toast-area.svelte';

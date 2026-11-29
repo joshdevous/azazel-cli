@@ -384,6 +384,16 @@ export async function resumeEarlier(page: Page, stack: Stack) {
 	await page.waitForURL(/\/s\/[^/]+$/);
 }
 
+/**
+ * Marks the install sheet as seen on a tab's first load only, so that a test of the sheet can clear
+ * the mark and reload without this putting it back (and without depending on the order of scripts).
+ */
+export function seedInstallSeen() {
+	if (sessionStorage.getItem('e2e-install-seeded')) return;
+	sessionStorage.setItem('e2e-install-seeded', '1');
+	localStorage.setItem('azazel-install-seen', '1');
+}
+
 export const test = base.extend<{ manual: Stack; auto: Stack }>({
 	// The install sheet opens once on a touch screen (headless Chromium reports a coarse pointer
 	// everywhere) and would cover every test; the test of the sheet itself removes the mark. Contexts
@@ -393,7 +403,7 @@ export const test = base.extend<{ manual: Stack; auto: Stack }>({
 			const make = browser.newContext.bind(browser);
 			browser.newContext = async (options) => {
 				const context = await make(options);
-				await context.addInitScript(() => localStorage.setItem('azazel-install-seen', '1'));
+				await context.addInitScript(seedInstallSeen);
 				return context;
 			};
 			await use(browser);
@@ -402,7 +412,7 @@ export const test = base.extend<{ manual: Stack; auto: Stack }>({
 		{ scope: 'worker' }
 	],
 	context: async ({ context }, use) => {
-		await context.addInitScript(() => localStorage.setItem('azazel-install-seen', '1'));
+		await context.addInitScript(seedInstallSeen);
 		await use(context);
 	},
 	// Playwright reads the fixtures a function wants from its destructured argument.

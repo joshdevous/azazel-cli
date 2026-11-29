@@ -3196,3 +3196,25 @@ for (const view of VIEWS)
 			expect(m.texts, 'texts measured').toBeGreaterThan(0);
 			expect(m.findings.join('\n'), `${basename(dir)}: findings`).toBe('');
 		});
+
+// The install sheet, on the phone it is for: measured like the other screens.
+for (const theme of THEMES)
+	at(VIEWS[0], `the install sheet holds at 390x844, ${theme}`, async ({ page, auto }) => {
+		const dir = join(SHOTS, `390x844-${theme}-install`);
+		mkdirSync(dir, { recursive: true });
+		await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+		await page.goto(auto.pair);
+		await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
+		// The first load of the tab was seeded as seen; clear that and load again, as a new visitor.
+		await page.evaluate(() => localStorage.removeItem('azazel-install-seen'));
+		await page.reload();
+		const sheet = page.getByRole('dialog', { name: 'Keep azazel on your home screen' });
+		await expect(sheet).toBeVisible();
+		await settle(page);
+		await sheet.evaluate((el) => el.setAttribute('data-audit', ''));
+		const m = await page.evaluate(audit, '[data-audit]');
+		await page.screenshot({ path: join(dir, 'install.png') });
+		expect(m.rows, 'rows measured').toBeGreaterThan(0);
+		expect(m.texts, 'texts measured').toBeGreaterThan(0);
+		expect(m.findings.join('\n'), `${basename(dir)}: findings`).toBe('');
+	});
