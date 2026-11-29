@@ -536,7 +536,7 @@ impl KillScan {
         let mut other = false;
         match name.as_str() {
             "taskkill" => {
-                self.kills |= windows_option(args, "im").any(wildcard_names_azazel)
+                self.kills |= windows_option(args, "im").any(|n| wildcard_names_azazel(n) || computed(n))
                     || windows_option(args, "fi")
                         .any(|f| image_filter_selects_azazel(f) || title_filter_selects_azazel(f));
                 self.mass |= taskkill_ends_everything(args);
@@ -556,8 +556,8 @@ impl KillScan {
                     &["-u", "-s", "-y", "-o"]
                 };
                 // The shell may glob the pattern into a file name first (`killall azaz?l`), so it is read as a wildcard too.
-                self.kills |=
-                    positionals(args, takes_value).any(|p| regex_names_azazel(p) || wildcard_names_azazel(p));
+                self.kills |= positionals(args, takes_value)
+                    .any(|p| regex_names_azazel(p) || wildcard_names_azazel(p) || computed(p));
                 // Every process of a user, with no name, parent, group, terminal or session to narrow it.
                 // For `killall` `-s` is the signal, so only `pkill` is narrowed.
                 let narrowed = name == "pkill"
@@ -574,7 +574,9 @@ impl KillScan {
                 facts.lists |= positionals(args, takes_value).any(regex_names_azazel);
             }
             "stop-process" | "spps" | "kill" => {
-                self.kills |= powershell_names(args).into_iter().any(wildcard_names_azazel);
+                self.kills |= powershell_names(args)
+                    .into_iter()
+                    .any(|n| wildcard_names_azazel(n) || computed(n));
                 // `kill -9 -1` and `kill -- -1` signal every process the user may.
                 self.mass |= name == "kill" && args.iter().skip(1).any(|a| a == "-1");
                 facts.killer |= !only_numbers(args);
@@ -1041,6 +1043,12 @@ fn expand_braces(word: &str) -> Vec<String> {
         .flat_map(|part| expand_braces(&format!("{head}{part}{tail}")))
         .take(256)
         .collect()
+}
+
+/// A process name that is a variable (`$n`, `%n%`): built at run time, so it can be azazel.
+/// A PID may be a variable (`kill $x`); only names are refused.
+fn computed(name: &str) -> bool {
+    name.contains(['$', '%'])
 }
 
 /// `powershell -EncodedCommand <base64>` (also `-enc`, `-ec`, `-e`): `Some(None)` when the value
@@ -2188,6 +2196,34 @@ mod tests {
             "kill -Name {azazel,x}",
         ]);
         assert_allowed(&["pkill {node,cargo}", "killall node{,js}", "taskkill /IM c*.exe"]);
+    }
+
+    #[test]
+    fn a_name_built_at_run_time_is_refused_but_a_pid_variable_is_not() {
+        assert_refused(&[
+            "$n=\"aza\"+\"zel\"; Stop-Process -Name $n",
+            "$n = 'azazel'; Stop-Process -ProcessName $n -Force",
+            "n=azazel; pkill $n",
+            "n=azazel; pkill -9 -f \"$n\"",
+            "n=azazel; killall $n",
+            "taskkill /F /IM %n%",
+            "taskkill /F /IM $n",
+            "Get-Process | Stop-Process",
+            "Get-Process az* | kill",
+            "Get-Process | kill",
+        ]);
+        assert_allowed(&[
+            "kill 1234",
+            "kill $pid1",
+            "Stop-Process -Id $x",
+            "Stop-Process -Id 1234",
+            "taskkill /PID 1234 /T /F",
+            "taskkill /PID $x /T /F",
+            "pkill -P 1234",
+            "pkill -P $parent",
+            "grep 'pkill' build.sh",
+            "echo 'taskkill /IM x'",
+        ]);
     }
 
     #[test]
