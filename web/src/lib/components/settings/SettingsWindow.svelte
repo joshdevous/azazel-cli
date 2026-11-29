@@ -94,7 +94,7 @@
 							>
 						{/if}
 					</div>
-					<div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+					<div class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
 						<Tabs.List
 							aria-label="Settings"
 							class="w-full items-stretch justify-start gap-0.5 rounded-none bg-transparent p-0"
@@ -143,7 +143,7 @@
 					<Tabs.Content
 						bind:ref={body}
 						value={pane}
-						class="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6"
+						class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 md:px-6"
 						data-pane={pane}
 					>
 						{#key pane}<View />{/key}

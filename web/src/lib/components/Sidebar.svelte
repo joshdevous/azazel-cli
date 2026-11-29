@@ -62,7 +62,7 @@
 		>
 	</Sidebar.Header>
 
-	<Sidebar.Content class="scroll-thin">
+	<Sidebar.Content class="scroll-thin overscroll-contain">
 		<Sidebar.Group>
 			<Sidebar.GroupContent>
 				<Sidebar.Menu>

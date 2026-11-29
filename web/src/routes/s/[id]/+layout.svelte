@@ -344,7 +344,7 @@
 			</Tabs.List>
 		</div>
 		<!-- The padding is each tab's own: the Browser tab has none, its picture reaches the edges. -->
-		<div class="scroll-thin min-h-0 flex-1 overflow-y-auto">
+		<div class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain">
 			<Tabs.Content value="agents" class="p-4">
 				<AgentHub {session} canControl={app.canControl} active={agentId ?? 'lead'} />
 			</Tabs.Content>

@@ -393,8 +393,6 @@
 /* A region that scrolls natively (the transcript follows its own bottom, a code block scrolls
    sideways): the browser's thin scrollbar in the hairline colour. */
 @utility scroll-thin {
-	/* Reaching the end of a scroller must not scroll what is behind it. */
-	overscroll-behavior: contain;
 	scrollbar-width: thin;
 	scrollbar-color: var(--input) transparent;
 }

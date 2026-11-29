@@ -106,7 +106,10 @@
 {/snippet}
 
 {#snippet body()}
-	<div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 pb-4" data-slot="sheet-body">
+	<div
+		class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4"
+		data-slot="sheet-body"
+	>
 		{@render children()}
 	</div>
 {/snippet}

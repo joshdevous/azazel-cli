@@ -39,7 +39,7 @@
 			{/if}
 		</header>
 		<div
-			class="scroll-thin min-h-0 flex-1 overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))]"
+			class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1rem,env(safe-area-inset-bottom))]"
 		>
 			<div class="px-4 pt-6 pb-2">
 				<h1 class="text-2xl font-semibold tracking-tight">Sessions</h1>
