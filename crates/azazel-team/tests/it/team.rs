@@ -1821,3 +1821,36 @@ async fn ending_the_session_keeps_a_worktree_whose_branch_holds_commits() {
         .unwrap();
     assert!(String::from_utf8_lossy(&branches.stdout).contains("editor-1"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worktree_kept_by_an_earlier_session_does_not_block_the_next_spawn() {
+    let mut bench = Bench::new(4, true).await;
+    let spawn = json!({ "agents": [{ "agent": "editor", "prompt": "add a file", "model": "mock/e", "isolation": "worktree" }] });
+    bench.lead_calls("t1", "task", spawn.clone());
+    bench.mock.push("lead", MockStep::text("done"));
+    bench.mock.push(
+        "e",
+        MockStep::tools("", &[("w", "write", json!({ "path": "kept.txt", "content": "work\n" }))]),
+    );
+    bench.mock.push("e", MockStep::text("added it"));
+    bench.run("go").await;
+    let project = bench.project();
+    let kept = project.join(".azazel").join("worktrees").join("editor-1");
+    git(&kept, &["add", "-A"]);
+    git(&kept, &["commit", "-q", "-m", "agent work"]);
+    bench.team.detach().await;
+    assert!(kept.exists());
+
+    // A later session has no transcript named editor-1, but the directory is still there.
+    let paths = Paths::discover(&project, bench.dir.path().join("home").to_str());
+    let session = Arc::new(SessionStore::create(&paths.sessions_dir(), &paths.cwd, None).unwrap());
+    bench.team.attach(bench.lead.clone(), session);
+    bench.lead_calls("t2", "task", spawn);
+    bench.mock.push("lead", MockStep::text("done again"));
+    bench.mock.push("e", MockStep::text("nothing to add"));
+    let calls = bench.run("again").await;
+    assert!(!calls[0].1, "{}", calls[0].2);
+    // The agent had nothing to add, so its worktree is gone again; the kept one stays.
+    assert!(calls[0].2.contains("editor-2"), "{}", calls[0].2);
+    assert!(kept.exists());
+}

@@ -1369,7 +1369,10 @@ impl Team {
         // An earlier process of this session (or the chat it was imported from) may have left an
         // agent's transcript under a name: a new agent takes the next free name instead.
         let transcripts = deps.paths.agent_transcripts_dir(&session.id());
-        let on_disk = |id: &str| transcripts.join(format!("{id}.jsonl")).exists();
+        // A worktree an earlier session kept holds its name too: git would refuse to create it again.
+        let worktrees = deps.paths.worktrees_dir();
+        let on_disk =
+            |id: &str| transcripts.join(format!("{id}.jsonl")).exists() || worktrees.join(id).exists();
         let reservation = {
             let members = inner.members();
             let mut reserved = inner.reserved.lock().unwrap_or_else(PoisonError::into_inner);
