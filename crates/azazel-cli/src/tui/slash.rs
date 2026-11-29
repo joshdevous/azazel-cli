@@ -977,14 +977,24 @@ fn rewind_items(
 /// The checkpoints on the current branch, newest first, each with the prompt it preceded. The
 /// branch is read in place: copying every entry of a long session would hold the session up.
 pub(super) fn rewind_points(session: &SessionStore) -> Vec<RewindPoint> {
-    session.with_branch(points_of)
+    let results = session.checkpoint_commits();
+    session.with_branch(|branch| points_of(branch, &results))
 }
 
-fn points_of(branch: &[&Entry]) -> Vec<RewindPoint> {
+fn points_of(branch: &[&Entry], results: &std::collections::HashMap<String, String>) -> Vec<RewindPoint> {
     let mut points = Vec::new();
     for (at, entry) in branch.iter().enumerate() {
         let EntryKind::Checkpoint { commit, .. } = &entry.kind else {
             continue;
+        };
+        // A snapshot that never finished is no checkpoint to go back to.
+        let commit = if commit.is_empty() {
+            match results.get(&entry.id) {
+                Some(found) => found,
+                None => continue,
+            }
+        } else {
+            commit
         };
         // A checkpoint taken by a rewind is not followed by a prompt of its own.
         let mut prompt = String::new();

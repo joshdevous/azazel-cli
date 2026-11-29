@@ -1847,15 +1847,17 @@ impl App {
         // A fork holds its parent's entries: its own history of snapshots starts at the last
         // one they name.
         let seed = session
-            .branch(None)
+            .resolve_checkpoints(session.branch(None))
             .into_iter()
             .rev()
             .find_map(|entry| match entry.kind {
-                EntryKind::Checkpoint { commit, .. } => Some(commit),
+                EntryKind::Checkpoint { commit, .. } if !commit.is_empty() => Some(commit),
                 _ => None,
             });
         let checkpoints =
             Arc::new(Checkpoints::new(&self.paths, &session_id, &self.config.checkpoints).seeded(seed));
+        // The gate waits on it before any tool runs.
+        services.insert(checkpoints.clone());
 
         let services = self.registry.services.clone();
         let info = AgentInfo {
@@ -2050,15 +2052,26 @@ impl App {
             }
         }
         let follows = active.session.leaf().unwrap_or_default();
-        match active.checkpoints.snapshot("prompt").await {
-            Ok(Some(commit)) => {
-                active.session.append(EntryKind::Checkpoint {
-                    turn_entry_id: follows,
-                    commit,
-                });
-            }
-            Ok(None) => {}
-            Err(reason) => self.notify(Level::Warn, &format!("checkpoints are off: {reason}")),
+        // The snapshot runs while the first request is in flight: the entry is written now,
+        // empty, and the snapshot is recorded when it settles. Every tool call waits for it.
+        if active.checkpoints.disabled().await.is_none() {
+            let entry = active.session.append(EntryKind::Checkpoint {
+                turn_entry_id: follows,
+                commit: String::new(),
+            });
+            let session = active.session.clone();
+            let ui = self.registry.services.get::<Ui>();
+            active.checkpoints.begin("prompt", move |outcome| match outcome {
+                Ok(Some(commit)) => {
+                    session.append(EntryKind::CheckpointResult { of: entry, commit });
+                }
+                Ok(None) => {}
+                Err(reason) => {
+                    if let Some(ui) = ui {
+                        ui.0.notify(Level::Warn, &format!("checkpoints are off: {reason}"));
+                    }
+                }
+            });
         }
         let mut content = vec![Block::text(text)];
         content.append(&mut images);
@@ -2087,6 +2100,8 @@ impl App {
     /// Stops a session's lead without ending the process-wide session state. Returns the notes
     /// about worktrees kept; the caller shows them where its output goes.
     pub async fn close(&self, active: &Active) -> Vec<String> {
+        // The snapshot of the last prompt is recorded before the session is left.
+        active.checkpoints.settled().await;
         let notes = match self.registry.services.get::<Team>() {
             Some(team) => team.detach().await,
             None => Vec::new(),

@@ -97,9 +97,9 @@ impl Tui {
     fn checkpoint(&self, first: bool) -> Option<String> {
         let mut newest = None;
         let mut before_prompt = None;
-        for entry in self.session.branch(None) {
+        for entry in self.session.resolve_checkpoints(self.session.branch(None)) {
             match entry.kind {
-                EntryKind::Checkpoint { commit, .. } => newest = Some(commit),
+                EntryKind::Checkpoint { commit, .. } if !commit.is_empty() => newest = Some(commit),
                 EntryKind::Message { message }
                     if message.role == MessageRole::User && !super::slash::is_note(&message.text()) =>
                 {

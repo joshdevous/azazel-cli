@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 use crate::config::CheckpointsConfig;
 use crate::paths::Paths;
@@ -41,6 +41,11 @@ pub struct Checkpoints {
     /// The git program; another one only in tests.
     program: OsString,
     state: Mutex<State>,
+    /// How many snapshots started by [`Checkpoints::begin`] have not settled yet.
+    pending: watch::Sender<u32>,
+    /// Holds a started snapshot back until it is notified; only in tests.
+    #[cfg(test)]
+    hold: Option<std::sync::Arc<tokio::sync::Notify>>,
 }
 
 /// Why a git command did not do its work.
@@ -95,7 +100,38 @@ impl Checkpoints {
                 last: None,
                 last_tree: None,
             }),
+            pending: watch::channel(0).0,
+            #[cfg(test)]
+            hold: None,
         }
+    }
+
+    /// Takes a snapshot in the background and hands its outcome to `done`. Until `done` has
+    /// returned, [`Checkpoints::settled`] waits, so that nothing changes the tree before the
+    /// snapshot has seen it.
+    pub fn begin(
+        self: &std::sync::Arc<Self>,
+        label: &'static str,
+        done: impl FnOnce(Result<Option<String>, String>) + Send + 'static,
+    ) {
+        self.pending.send_modify(|n| *n += 1);
+        let this = self.clone();
+        tokio::spawn(async move {
+            #[cfg(test)]
+            if let Some(hold) = &this.hold {
+                hold.notified().await;
+            }
+            done(this.snapshot(label).await);
+            this.pending.send_modify(|n| *n -= 1);
+        });
+    }
+
+    /// Waits until every snapshot started by [`Checkpoints::begin`] has settled.
+    pub async fn settled(&self) {
+        if *self.pending.borrow() == 0 {
+            return;
+        }
+        let _ = self.pending.subscribe().wait_for(|n| *n == 0).await;
     }
 
     /// Starts this session's history at `commit`, a snapshot of the session it was forked from,

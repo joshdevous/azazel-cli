@@ -101,7 +101,7 @@ fn work(branch: &[Entry], start: Option<usize>) -> Option<Work> {
         prompts.drain(1..prompts.len() - (MAX_PROMPTS - 1));
     }
     let checkpoint = |entry: &Entry| match &entry.kind {
-        EntryKind::Checkpoint { commit, .. } => Some(commit.clone()),
+        EntryKind::Checkpoint { commit, .. } if !commit.is_empty() => Some(commit.clone()),
         _ => None,
     };
     // A prompt's checkpoint is recorded just before its message; a run that was not started by
@@ -193,7 +193,12 @@ impl Advisor {
             let attached = self.attached.read().unwrap_or_else(PoisonError::into_inner);
             let attached = attached.as_ref().ok_or("no session is open")?;
             let start = *self.run_start.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(work) = work(&attached.session.branch(None), start) else {
+            let Some(work) = work(
+                &attached
+                    .session
+                    .resolve_checkpoints(attached.session.branch(None)),
+                start,
+            ) else {
                 return Ok(None);
             };
             (attached.lead.clone(), work, attached.checkpoints.clone())

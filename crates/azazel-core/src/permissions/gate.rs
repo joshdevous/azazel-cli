@@ -145,6 +145,11 @@ impl Gate for PermissionGate {
     async fn before(&self, agent: &AgentInfo, tool: &dyn Tool, call_id: &str, input: &Value) -> GateDecision {
         let deny = |reason: String| GateDecision::Deny { reason };
 
+        // A prompt's snapshot sees the tree as it was before any tool changed it.
+        if let Some(checkpoints) = self.services.get::<crate::checkpoint::Checkpoints>() {
+            checkpoints.settled().await;
+        }
+
         // Deny rules, the push guard, protected paths.
         let (mut subject, mut typed, mut later, mut protected) = match self.checked(agent, tool, input) {
             Ok(checked) => checked,

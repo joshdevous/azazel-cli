@@ -60,6 +60,16 @@ pub enum EntryKind {
     #[serde(rename_all = "camelCase")]
     Checkpoint {
         turn_entry_id: String,
+        /// Empty while the snapshot is still being taken; the snapshot's own id is then in the
+        /// [`EntryKind::CheckpointResult`] that follows, if there is one.
+        #[serde(default)]
+        commit: String,
+    },
+    /// The snapshot a `checkpoint` entry was waiting for. A checkpoint with none (the process
+    /// ended first, or the snapshot failed) has no snapshot.
+    #[serde(rename_all = "camelCase")]
+    CheckpointResult {
+        of: String,
         commit: String,
     },
     #[serde(rename_all = "camelCase")]
@@ -146,7 +156,8 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
-    /// Whether the entry belongs to the journal of a run: it says where the run stands and is
+    /// Whether the entry belongs to the journal of a run (or is a snapshot's result, which is
+    /// written whenever the snapshot settles): it says where the run stands and is
     /// no part of the conversation. Such an entry hangs from the entry it was written after,
     /// and nothing continues from it.
     pub fn is_journal(&self) -> bool {
@@ -156,6 +167,7 @@ impl EntryKind {
                 | EntryKind::RequestStarted { .. }
                 | EntryKind::ToolStarted { .. }
                 | EntryKind::RunEnded { .. }
+                | EntryKind::CheckpointResult { .. }
         )
     }
 }
@@ -765,6 +777,35 @@ impl SessionStore {
         id
     }
 
+    /// The snapshot of every checkpoint that has one, by the checkpoint's entry id: those named
+    /// in a `checkpoint_result` entry, wherever in the file it is, and those the entry names itself.
+    pub fn checkpoint_commits(&self) -> HashMap<String, String> {
+        let inner = self.lock();
+        inner
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.kind {
+                EntryKind::CheckpointResult { of, commit } => Some((of.clone(), commit.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Fills in the snapshot of each pending checkpoint of `branch`; one that has none keeps an
+    /// empty `commit`.
+    pub fn resolve_checkpoints(&self, mut branch: Vec<Entry>) -> Vec<Entry> {
+        let results = self.checkpoint_commits();
+        for entry in &mut branch {
+            if let EntryKind::Checkpoint { commit, .. } = &mut entry.kind
+                && commit.is_empty()
+                && let Some(found) = results.get(&entry.id)
+            {
+                commit.clone_from(found);
+            }
+        }
+        branch
+    }
+
     /// Entries from the root down to `leaf` (default: the current leaf).
     pub fn branch(&self, leaf: Option<&str>) -> Vec<Entry> {
         let inner = self.lock();
@@ -935,7 +976,8 @@ impl SessionStore {
     /// The journal of its runs stays behind: a run that goes on, or was cut short, in the
     /// original is not one of the copy.
     pub fn fork(&self, dir: &Path, at: Option<&str>) -> io::Result<SessionStore> {
-        let branch = self.branch(at);
+        // The results of snapshots are journal and stay behind: the copy names the snapshots.
+        let branch = self.resolve_checkpoints(self.branch(at));
         let (cwd, source) = {
             let inner = self.lock();
             (PathBuf::from(&inner.header.cwd), inner.path.clone())

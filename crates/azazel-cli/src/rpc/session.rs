@@ -113,6 +113,7 @@ fn kind_name(kind: &EntryKind) -> &'static str {
         EntryKind::ContextEdit { .. } => "context_edit",
         EntryKind::Compaction { .. } => "compaction",
         EntryKind::Checkpoint { .. } => "checkpoint",
+        EntryKind::CheckpointResult { .. } => "checkpoint_result",
         EntryKind::Agent { .. } => "agent",
         EntryKind::Goal { .. } => "goal",
         EntryKind::Label { .. } => "label",
@@ -195,6 +196,9 @@ fn rewind_point(branch: &[Entry], entry_id: &str) -> Result<(Entry, String, Stri
     let EntryKind::Checkpoint { commit, .. } = &branch[checkpoint_at].kind else {
         return Err(format!("`{entry_id}` is not a checkpoint"));
     };
+    if commit.is_empty() {
+        return Err("that checkpoint has no snapshot: it was not finished".to_string());
+    }
     // A checkpoint taken by a rewind is not followed by a prompt of its own.
     let prompt = branch[checkpoint_at + 1..]
         .iter()
@@ -658,7 +662,8 @@ impl Session {
     pub(super) async fn rewind(&mut self, entry_id: &str, what: RewindWhat) -> Result<Value, String> {
         self.idle_to("rewind")?;
         let session = self.active.session.clone();
-        let (checkpoint, commit, prompt) = rewind_point(&session.branch(None), entry_id)?;
+        let (checkpoint, commit, prompt) =
+            rewind_point(&session.resolve_checkpoints(session.branch(None)), entry_id)?;
         let (code, conversation) = match what {
             RewindWhat::Code => (true, false),
             RewindWhat::Conversation => (false, true),
