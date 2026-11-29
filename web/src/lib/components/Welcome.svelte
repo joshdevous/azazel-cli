@@ -30,7 +30,7 @@
 </script>
 
 <div
-	class="grid min-h-dvh place-items-center bg-background p-4 pt-[max(1rem,env(safe-area-inset-top))]"
+	class="grid min-h-(--shell-h) place-items-center bg-background p-4 pt-[max(1rem,env(safe-area-inset-top))]"
 >
 	<Card.Root class="w-full max-w-md" data-welcome={mode}>
 		<Card.Header>

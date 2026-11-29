@@ -69,7 +69,7 @@
 	<Dialog.Content
 		showCloseButton={false}
 		data-settings
-		class="flex h-dvh max-w-none gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none md:h-[min(42rem,calc(100dvh-4rem))] md:max-w-[min(56rem,calc(100%-3rem))] md:rounded-xl md:ring-1"
+		class="flex h-(--shell-h) max-w-none gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none md:h-[min(42rem,calc(var(--shell-h)-4rem))] md:max-w-[min(56rem,calc(100%-3rem))] md:rounded-xl md:ring-1"
 	>
 		<Dialog.Description class="sr-only">Settings of this page and of azazel</Dialog.Description>
 		<!-- With the pane beside the list, moving through the list shows each pane; on a phone a tab
