@@ -1172,6 +1172,9 @@ fn parse_statements(text: &str) -> Vec<Statement> {
 fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize) -> Vec<Statement> {
     let mut b = Builder::default();
     let mut quote: Option<(char, usize)> = None;
+    // After a `#` that starts a word, quotes are plain characters to the end of the line. The
+    // text is still read, as `cmd` has no comments.
+    let mut comment = false;
     while *at < chars.len() {
         let c = chars[*at];
         *at += 1;
@@ -1185,6 +1188,7 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
         }
         let next = chars.get(*at).copied();
         if c == '\n' {
+            comment = false;
             // The body of a heredoc is text, unless a shell reads it.
             b.flush();
             let shell = std::mem::take(&mut b.line_shell);
@@ -1235,6 +1239,11 @@ fn parse_group(chars: &[char], at: &mut usize, close: Option<char>, depth: usize
                     b.heredocs.push((delimiter, strip_tabs));
                 }
             }
+            '#' if !b.in_word => {
+                comment = true;
+                b.push(c);
+            }
+            '\'' | '"' if comment => b.push(c),
             '\'' | '"' => {
                 quote = Some((c, *at));
                 b.in_word = true;
@@ -2058,6 +2067,25 @@ mod tests {
         assert_allowed(&[
             "foreach($p in Get-Process node){ $p.Kill() }",
             "if($true){ echo hi }",
+        ]);
+    }
+
+    #[test]
+    fn a_quote_in_a_comment_does_not_hide_the_next_line() {
+        assert_refused(&[
+            "# cargo doesn't link while it runs
+taskkill //F //IM azazel.exe
+# it's locked otherwise",
+            "echo hi # it's
+pkill azazel",
+            "pkill azazel # it's",
+        ]);
+        assert_allowed(&[
+            "echo \"a # b\"",
+            "echo it#s 'x'
+kill 1234",
+            "# it's
+kill 1234",
         ]);
     }
 
