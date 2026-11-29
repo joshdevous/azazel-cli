@@ -1805,7 +1805,7 @@ async fn ending_the_session_keeps_a_worktree_whose_branch_holds_commits() {
     bench.run("go").await;
 
     let project = bench.project();
-    let worktree = project.join(".azazel/worktrees/editor-1");
+    let worktree = project.join(".azazel").join("worktrees").join("editor-1");
     assert!(worktree.exists());
     git(&worktree, &["add", "-A"]);
     git(&worktree, &["commit", "-q", "-m", "agent work"]);
@@ -1830,7 +1830,10 @@ async fn a_worktree_kept_by_an_earlier_session_does_not_block_the_next_spawn() {
     bench.mock.push("lead", MockStep::text("done"));
     bench.mock.push(
         "e",
-        MockStep::tools("", &[("w", "write", json!({ "path": "kept.txt", "content": "work\n" }))]),
+        MockStep::tools(
+            "",
+            &[("w", "write", json!({ "path": "kept.txt", "content": "work\n" }))],
+        ),
     );
     bench.mock.push("e", MockStep::text("added it"));
     bench.run("go").await;

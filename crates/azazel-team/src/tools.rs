@@ -691,7 +691,7 @@ impl Tool for WorktreeApplyTool {
 
     fn description(&self) -> &str {
         "Bring the changes an isolated agent made in its worktree into the main tree, then remove the \
-         worktree. On a conflict the conflicting paths are returned and the worktree is kept."
+         worktree. On a conflict, or when the worktree changed after its patch was saved, the worktree is kept."
     }
 
     fn schema(&self) -> Value {
@@ -735,7 +735,7 @@ impl Tool for WorktreeDiscardTool {
     }
 
     fn description(&self) -> &str {
-        "Throw away an isolated agent's worktree and branch, with whatever it changed there."
+        "Throw away an isolated agent's worktree, and its branch unless that holds commits nothing else has."
     }
 
     fn schema(&self) -> Value {

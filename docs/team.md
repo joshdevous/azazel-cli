@@ -151,7 +151,7 @@ default = "plan"
 | `agent_list` | none | Id, definition, state (`queued` while it waits for a slot), activity, time, tokens and cost of every agent. |
 | `agent_status` | `id` (an id, `lead`, or `all`) | What the agent is doing, at once and without asking a model: state and time, the tool it runs now and for how long, the last lines it wrote, the files its `write`, `edit` and `patch` calls changed, for an isolated agent its worktree's `git status` and the commits since it started, tokens, cost, and what its side questions cost. `all` gives one line per agent. |
 | `worktree_apply` | `agent` | Applies an isolated agent's changes to the main tree. |
-| `worktree_discard` | `agent` | Removes an isolated agent's worktree and branch. |
+| `worktree_discard` | `agent` | Removes an isolated agent's worktree, and its branch unless it holds commits no other branch has. Refuses a worktree with uncommitted changes that no saved patch holds. |
 
 The lead has all of them. A sub-agent always has `agent_send`, restricted to `to: "parent"`. It gets `task`, `agent_stop`, `agent_wait`, `agent_list` and `agent_status` only when its definition lists `spawns` and it is above the depth limit, and may then start only the listed definitions. `worktree_apply` and `worktree_discard` are the lead's alone.
 
@@ -294,8 +294,8 @@ With `isolation: worktree` (in the definition, or per agent in a `task` call) th
 1. Azazel runs `git worktree add <project>/.azazel/worktrees/<id> -b azazel/<session>/<id> HEAD`. The project must be a git repository with at least one commit; otherwise the spawn fails with `isolation: worktree requires a git repository`.
 2. The agent's working directory is the worktree. If the main tree had uncommitted changes, its report starts with `worktree started from HEAD; uncommitted changes were not visible`.
 3. When the agent finishes, its changes are saved as `<id>.patch` in the project's artifacts directory and the report ends with the diffstat and the patch path. A worktree without changes and without commits of its own is removed at once; one whose branch has commits that are on no other branch is kept, and the report says where.
-4. `worktree_apply` applies the patch to the main tree with `git apply --3way` and removes the worktree and branch (the branch stays when it has commits the main tree's history lacks). The changes arrive as ordinary uncommitted modifications; nothing is committed. On a conflict the conflict markers are left in the files, the conflicting paths are returned, and the worktree is kept.
-5. `worktree_discard` removes the worktree and branch without applying anything. A branch with commits that are on no other branch is kept, and the result gives the `git branch -D <name>` command that deletes it.
+4. `worktree_apply` applies the patch to the main tree with `git apply --3way` and removes the worktree and branch (the worktree stays when it changed after the patch was saved; the branch stays when it has commits the main tree's history lacks). The changes arrive as ordinary uncommitted modifications; nothing is committed. On a conflict the conflict markers are left in the files, the conflicting paths are returned, and the worktree is kept.
+5. `worktree_discard` removes the worktree and branch without applying anything; it refuses a worktree with uncommitted changes that no saved patch holds. A branch with commits that are on no other branch is kept, and the result gives the `git branch -D <name>` command that deletes it.
 
 ### Build output of worktrees
 

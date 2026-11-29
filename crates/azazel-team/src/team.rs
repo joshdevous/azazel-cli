@@ -1322,7 +1322,9 @@ impl Team {
                             data: serde_json::json!({ "agent": member.info.id, "note": note }),
                         });
                     }
-                } else if let Err(e) = remove_worktree(&self.inner.deps, &member.info.id, worktree, false).await {
+                } else if let Err(e) =
+                    remove_worktree(&self.inner.deps, &member.info.id, worktree, false).await
+                {
                     tracing::warn!("could not remove the worktree of {}: {e}", member.info.id);
                 }
             }

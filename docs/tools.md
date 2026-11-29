@@ -700,8 +700,8 @@ See [team](team.md). The lead has all of these. A sub-agent always has `agent_se
 | `agent_wait` | `ids?`, `timeout_secs?` | Waits (default 600 s) until a started agent has a new result, a message arrives, or the user types |
 | `agent_list` | none | Id, definition, state (`queued` while it waits for a slot), activity, time, tokens and cost of every agent |
 | `agent_status` | `id` | What an agent (or `all`) is doing, without asking a model: state (`queued` while it waits for a slot), time, the tool it runs now, its last lines, the files it changed, its worktree's changes and commits, tokens and cost |
-| `worktree_apply` | `agent` | Brings an isolated agent's changes into the main tree and removes its worktree. On a conflict the worktree is kept |
-| `worktree_discard` | `agent` | Removes an isolated agent's worktree and branch |
+| `worktree_apply` | `agent` | Brings an isolated agent's changes into the main tree and removes its worktree (and its branch, unless it holds commits no other branch has). On a conflict, or when the worktree changed after its patch was saved, the worktree is kept |
+| `worktree_discard` | `agent` | Removes an isolated agent's worktree, and its branch unless it holds commits no other branch has. Refuses a worktree with uncommitted changes that no saved patch holds |
 | `report` | `result` | Hands in the agent's result as a value that matches the schema it was given; a value that does not match is refused with what is wrong. Offered only to an agent that owes a [typed result](team.md#typed-results) |
 
 ## Goals
@@ -748,8 +748,8 @@ See [mcp](mcp.md).
 
 With `[tools] code_first = true` the model gets full schemas for a small core only: `read`, `edit`, `write`,
 `shell`, `eval`, `ask_user`, `todo` and `task`, plus the other team tools (`agent_send`, `agent_stop`,
-`agent_wait`, `agent_list`, `agent_status`, `worktree_apply`, `worktree_discard`), which stay in full because
-scripts cannot call them, `patch` where it replaces `edit`, `plan_submit`, the
+`agent_wait`, `agent_list`, `agent_status`, `worktree_apply`, `worktree_discard`), which are not hidden because
+scripts cannot call them (`worktree_apply` and `worktree_discard` are in the default `[tools] defer` list, so on Claude 4.5 and later they are deferred, not hidden), `patch` where it replaces `edit`, `plan_submit`, the
 goal and report tools of runs that must end themselves, and `screen`, whose captures are pictures a script
 cannot hand back to the model. Every other tool (search, web, LSP, MCP, memory, the
 browser, and so on) is left out of the tool list and called from a Luau script in `eval`:

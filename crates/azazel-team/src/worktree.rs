@@ -1001,8 +1001,12 @@ mod tests {
         let repo = committed_repo();
         let worktree = repo.worktree("coder-1").await;
         git_ok(&worktree.path, &["checkout", "--quiet", "--detach"]);
-        write(&worktree.path, "loose.txt", b"loose
-");
+        write(
+            &worktree.path,
+            "loose.txt",
+            b"loose
+",
+        );
         git_ok(&worktree.path, &["add", "-A"]);
         git_ok(&worktree.path, &["commit", "--quiet", "-m", "detached work"]);
 
@@ -1013,8 +1017,12 @@ mod tests {
     async fn a_detached_main_tree_does_not_hide_commits_only_the_branch_holds() {
         let repo = committed_repo();
         let worktree = repo.worktree("coder-1").await;
-        write(&worktree.path, "work.txt", b"committed
-");
+        write(
+            &worktree.path,
+            "work.txt",
+            b"committed
+",
+        );
         git_ok(&worktree.path, &["add", "-A"]);
         git_ok(&worktree.path, &["commit", "--quiet", "-m", "agent work"]);
         // Main moves to a detached commit that contains the agent's work: that is no branch, so the
@@ -1044,8 +1052,12 @@ mod tests {
     async fn remove_refuses_uncommitted_work_unless_forced() {
         let repo = committed_repo();
         let worktree = repo.worktree("coder-1").await;
-        write(&worktree.path, "scratch.txt", b"x
-");
+        write(
+            &worktree.path,
+            "scratch.txt",
+            b"x
+",
+        );
 
         assert!(remove(&repo.root, &worktree, false).await.is_err());
         assert!(worktree.path.join("scratch.txt").exists());
