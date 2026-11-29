@@ -650,19 +650,6 @@ fn normalise(mut words: Vec<String>, facts: &mut Facts) -> Vec<String> {
             words.remove(0);
         }
     }
-    // `read p q` sets the names it is given (`REPLY` with none) from what is piped into it.
-    if words.first().is_some_and(|w| w == "read") {
-        let mut names: Vec<String> = words[1..]
-            .iter()
-            .filter(|w| !w.starts_with('-'))
-            .map(|w| name(w))
-            .collect();
-        if names.is_empty() {
-            names.push("reply".to_string());
-        }
-        facts.assigned.extend(names);
-        words.clear();
-    }
     if words.first().is_some_and(|w| w.eq_ignore_ascii_case("for")) && words.get(2).is_some_and(|w| w == "in")
     {
         facts.assigned.push(name(&words[1]));
@@ -693,6 +680,19 @@ fn normalise(mut words: Vec<String>, facts: &mut Facts) -> Vec<String> {
         } else {
             break;
         }
+    }
+    // `read p q` (also behind `IFS=`) sets the names it is given (`REPLY` with none) from what is piped into it.
+    if words.first().is_some_and(|w| w == "read") {
+        let mut names: Vec<String> = words[1..]
+            .iter()
+            .filter(|w| !w.starts_with('-'))
+            .map(|w| name(w))
+            .collect();
+        if names.is_empty() {
+            names.push("reply".to_string());
+        }
+        facts.assigned.extend(names);
+        words.clear();
     }
     words
 }
@@ -2019,6 +2019,7 @@ mod tests {
     #[test]
     fn a_listing_behind_an_assignment_or_a_loop_is_read() {
         assert_refused(&[
+            "pgrep azazel | while IFS= read -r p; do kill \"$p\"; done",
             "$p = Get-Process -Name azazel -ErrorAction SilentlyContinue; if ($p) { $p | Stop-Process -Force }",
             "foreach ($p in Get-Process azazel) { $p.Kill() }",
             "$p=Get-Process azazel; $p | Stop-Process",
