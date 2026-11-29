@@ -3248,8 +3248,9 @@ for (const view of VIEWS)
 			await expect(
 				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
 			).toBeVisible();
-			if (view.width >= 1024) {
-				await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+			const tab = page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' });
+			if (await tab.isVisible()) {
+				await tab.click();
 			} else {
 				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
 				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
