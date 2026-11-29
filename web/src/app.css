@@ -229,10 +229,11 @@
 	html.dark {
 		color-scheme: dark;
 	}
+	/* No bounce of the page itself on a phone; only the vertical axis, so the swipe-back gesture stays. */
 	html,
 	body {
 		height: 100%;
-		overscroll-behavior: none;
+		overscroll-behavior-y: none;
 	}
 	body {
 		@apply bg-background font-sans text-sm text-foreground antialiased;
@@ -392,6 +393,8 @@
 /* A region that scrolls natively (the transcript follows its own bottom, a code block scrolls
    sideways): the browser's thin scrollbar in the hairline colour. */
 @utility scroll-thin {
+	/* Reaching the end of a scroller must not scroll what is behind it. */
+	overscroll-behavior: contain;
 	scrollbar-width: thin;
 	scrollbar-color: var(--input) transparent;
 }
@@ -406,6 +409,24 @@
 	content-visibility: auto;
 	padding: 0.75rem;
 	margin: -0.75rem;
+}
+
+/* The height of the shell. Installed as an app, iOS and Firefox for Android report `dvh` wrongly
+   while their bars come and go; the stable heights are `lvh` on iOS and `svh` on Firefox. */
+:root {
+	--shell-h: 100dvh;
+}
+@media (display-mode: standalone) {
+	@supports (-webkit-touch-callout: none) {
+		:root {
+			--shell-h: 100lvh;
+		}
+	}
+	@supports (-moz-appearance: none) {
+		:root {
+			--shell-h: 100svh;
+		}
+	}
 }
 
 /* Live state: text that waits, with a highlight sweeping through it, in place of a spinner. */

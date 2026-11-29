@@ -100,10 +100,12 @@
 		<Sidebar.Provider
 			open={!ui.collapsed}
 			onOpenChange={(open) => ui.setCollapsed(!open)}
-			class="h-[calc(100dvh-var(--keyboard-inset,0px))] min-h-0"
+			class="h-[calc(var(--shell-h)-var(--keyboard-inset,0px))] min-h-0"
 		>
 			<AppSidebar />
-			<Sidebar.Inset class="h-[calc(100dvh-var(--keyboard-inset,0px))] min-w-0 overflow-hidden">
+			<Sidebar.Inset
+				class="h-[calc(var(--shell-h)-var(--keyboard-inset,0px))] min-w-0 overflow-hidden"
+			>
 				{#if app.fullAccess}
 					<div
 						class="flex shrink-0 items-center justify-center gap-2 border-b bg-destructive/10 px-4 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] text-center text-xs font-medium"
@@ -128,7 +130,7 @@
 		{#if newChat.available}<NewChat />{/if}
 		{#if resume.available}<ResumePicker />{/if}
 	{:else if app.auth === 'checking' || app.auth === 'pairing'}
-		<div class="grid h-dvh place-items-center bg-background p-6">
+		<div class="grid h-(--shell-h) place-items-center bg-background p-6">
 			<div class="flex flex-col items-center gap-4 text-sm text-muted-foreground" role="status">
 				<Brand size={32} word={false} />
 				<span class="flex items-center gap-2"

@@ -18,14 +18,50 @@ export function keyboardInset(
 	return inset >= min ? inset : 0;
 }
 
+const NO_TEXT = new Set([
+	'button',
+	'checkbox',
+	'radio',
+	'range',
+	'file',
+	'submit',
+	'reset',
+	'image',
+	'color'
+]);
+
+/** Whether `el` is something the soft keyboard opens for. */
+export function isTyping(el: Element | null): boolean {
+	if (!el) return false;
+	if (el instanceof HTMLTextAreaElement) return true;
+	if (el instanceof HTMLInputElement) return !NO_TEXT.has(el.type);
+	if (!(el instanceof HTMLElement)) return false;
+	// jsdom has no isContentEditable; the attribute says the same.
+	const editable = el.getAttribute('contenteditable');
+	return el.isContentEditable === true || (editable !== null && editable !== 'false');
+}
+
 /** The inset now, for what has to follow it (a transcript that is at its bottom stays there). */
 export const keyboard = $state({ inset: 0 });
 
-/** Keeps `--keyboard-inset` and `data-keyboard` on <html> in step with the visual viewport. */
+/**
+ * Keeps `--keyboard-inset` and `data-keyboard` on <html> in step with the visual viewport, and
+ * `data-typing` while a field has the focus: the home-indicator padding under the composer is
+ * then wasted room, whether or not this browser reports the keyboard.
+ */
 export function watchKeyboard(): () => void {
-	const vv = window.visualViewport;
-	if (!vv) return () => {};
 	const root = document.documentElement;
+	const typing = () => root.toggleAttribute('data-typing', isTyping(document.activeElement));
+	document.addEventListener('focusin', typing);
+	document.addEventListener('focusout', typing);
+	typing();
+	const stopTyping = () => {
+		document.removeEventListener('focusin', typing);
+		document.removeEventListener('focusout', typing);
+		root.removeAttribute('data-typing');
+	};
+	const vv = window.visualViewport;
+	if (!vv) return stopTyping;
 	const update = () => {
 		const inset = keyboardInset({
 			innerHeight: window.innerHeight,
@@ -44,6 +80,7 @@ export function watchKeyboard(): () => void {
 	vv.addEventListener('resize', update);
 	vv.addEventListener('scroll', update);
 	return () => {
+		stopTyping();
 		vv.removeEventListener('resize', update);
 		vv.removeEventListener('scroll', update);
 		keyboard.inset = 0;

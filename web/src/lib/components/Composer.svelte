@@ -418,7 +418,7 @@
 </script>
 
 <form
-	class="relative shrink-0 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-4 [[data-keyboard]_&]:pb-3"
+	class="relative shrink-0 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-4 [[data-keyboard]_&]:pb-3 [[data-typing]_&]:pb-3"
 	onsubmit={(e) => {
 		e.preventDefault();
 		void submit();

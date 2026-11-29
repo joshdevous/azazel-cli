@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keyboardInset } from '$lib/keyboard.svelte';
+import { isTyping, keyboardInset } from '$lib/keyboard.svelte';
 
 describe('the height the soft keyboard takes', () => {
 	it('is what the visual viewport lost at the bottom', () => {
@@ -23,5 +23,22 @@ describe('the height the soft keyboard takes', () => {
 	});
 	it('still counts the keyboard at a scale of 1', () => {
 		expect(keyboardInset({ innerHeight: 844, vvHeight: 500, vvOffsetTop: 0, scale: 1 })).toBe(344);
+	});
+});
+
+describe('what counts as typing', () => {
+	it('is a text field, a text area or editable content, not a button or a checkbox', () => {
+		const make = (html: string) => {
+			const d = document.createElement('div');
+			d.innerHTML = html;
+			return d.firstElementChild as Element;
+		};
+		expect(isTyping(make('<textarea></textarea>'))).toBe(true);
+		expect(isTyping(make('<input type="text">'))).toBe(true);
+		expect(isTyping(make('<input>'))).toBe(true);
+		expect(isTyping(make('<div contenteditable="true"></div>'))).toBe(true);
+		expect(isTyping(make('<input type="checkbox">'))).toBe(false);
+		expect(isTyping(make('<button></button>'))).toBe(false);
+		expect(isTyping(null)).toBe(false);
 	});
 });
