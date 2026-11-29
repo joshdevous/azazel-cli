@@ -662,7 +662,7 @@ impl KillScan {
                     let upper = upper.strip_prefix("SIG").unwrap_or(&upper);
                     is_number(v)
                         || SIGNALS.contains(&upper)
-                        || (v.starts_with('$') && args.get(i + 2).is_some())
+                        || (v.starts_with('$') && args.get(i + 2).is_some_and(|t| !t.starts_with('-')))
                 };
                 let signal_free: Vec<String> = if name == "kill" {
                     let mut skip = false;
@@ -3846,6 +3846,7 @@ pkill azazel",
             "kill -n AZAZEL",
             "kill -n azazel",
             "kill -n $n",
+            "kill -n $n -Force",
             "kill -n AZAZEL.EXE 1",
         ]);
         assert_allowed(&["kill -n KILL 1234", "kill -n $n 1234", "kill -n SIGTERM 5"]);
