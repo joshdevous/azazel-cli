@@ -65,11 +65,11 @@ proxy at `172.30.0.2`, HTTPS from Let's Encrypt, `AZAZEL_SERVE__PUBLIC_URL=https
 DNS at the machine, and run `docker compose up -d --build`. Ports 80 and 443 must reach it. Azazel sends HSTS
 itself, so leave it off in the proxy.
 
-- **Caddy** (`deploy/caddy`): a three-line Caddyfile. WebSockets, the `Host` header and the redirect from http need
+- **Caddy** (`deploy/caddy`): a short Caddyfile. WebSockets, the `Host` header and the redirect from http need
   no setting; Caddy ignores client `X-Forwarded-*` headers unless told otherwise, so do not set its `trusted_proxies`.
 - **Traefik** (`deploy/traefik`): configuration through labels on the `azazel` service. Traefik reads the Docker
-  socket (mounted read-only; a socket proxy is safer). The compose file sets the `websecure` read timeout to 0 so
-  that quiet WebSockets are not cut at Traefik's default of 60 seconds.
+  socket (mounted read-only; a socket proxy is safer). The compose file raises the `websecure` read timeout to 300
+  seconds as a precaution against cutting quiet WebSockets; the server pings every 25 seconds.
 - **Nginx Proxy Manager** (`deploy/nginx-proxy-manager`): the proxy host is made in its admin page, which is bound
   to `127.0.0.1:81`; reach it through an SSH tunnel. Version 2.13 and later have no default login: finish the setup
   wizard at once or set `NPM_ADMIN_EMAIL` and `NPM_ADMIN_PASSWORD`. Turn Websockets Support on, HSTS off, and add

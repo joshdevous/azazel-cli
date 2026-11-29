@@ -42,10 +42,10 @@ services:
       - --entrypoints.web.http.redirections.entryPoint.to=websecure
       - --entrypoints.web.http.redirections.entryPoint.scheme=https
       - --entrypoints.websecure.address=:443
-      # WebSockets work as they are. Traefik's default read timeout is 60 s; 0 turns it off, so a
-      # quiet socket is not cut. Leave `forwardedHeaders.trustedIPs` unset: this Traefik is the edge
+      # WebSockets work as they are. The server pings every 25 s, so a socket is never quiet for long;
+      # the read timeout is raised from Traefik's default of 60 s as a precaution. Leave `forwardedHeaders.trustedIPs` unset: this Traefik is the edge
       # and drops the X-Forwarded-* a client sends.
-      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=0
+      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=300s
       - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?set ACME_EMAIL in .env}
       - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
       - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
