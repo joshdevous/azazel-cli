@@ -12,7 +12,14 @@
 	import { ui } from '$lib/ui.svelte';
 	import { viewport } from '$lib/media.svelte';
 	import { watchKeyboard } from '$lib/keyboard.svelte';
-	import { isStaleChunk, reloadOnce } from '$lib/recover';
+	import { version } from '$app/environment';
+	import {
+		isStaleChunk,
+		mayReload,
+		reloadHeld,
+		reloadIfBuildChanged,
+		reloadOnce
+	} from '$lib/recover';
 	import ErrorFallback from '$lib/components/ErrorFallback.svelte';
 	import { toasts } from '$lib/toasts.svelte';
 	import { aboveToasts, toastArea } from '$lib/toast-area.svelte';
@@ -44,11 +51,12 @@
 		const stopKeyboard = watchKeyboard();
 		void app.init();
 		// A tab left open across an upgrade asks for files that are gone: load the page again, once.
-		const stale = (e: Event) => {
-			e.preventDefault();
-			reloadOnce();
+		// Only when the server serves another build and a reload may be tried; otherwise the import is
+		// left to reject (no preventDefault), and the fallback says so.
+		const stale = () => void reloadIfBuildChanged(version);
+		const rejected = (e: PromiseRejectionEvent) => {
+			if (isStaleChunk(e.reason)) void reloadIfBuildChanged(version);
 		};
-		const rejected = (e: PromiseRejectionEvent) => isStaleChunk(e.reason) && reloadOnce();
 		addEventListener('vite:preloadError', stale);
 		addEventListener('unhandledrejection', rejected);
 		const onHash = () => {
@@ -61,6 +69,13 @@
 			removeEventListener('unhandledrejection', rejected);
 			stopKeyboard();
 		};
+	});
+
+	// The server came back as another version: reload once nobody is writing a message or answering
+	// a request (the draft is kept either way, but a sheet that vanishes under a tap is no way to find out).
+	$effect(() => {
+		if (app.reloadWanted && !reloadHeld(ui.composing, ui.session?.model.requests.length ?? 0))
+			reloadOnce();
 	});
 
 	$effect(() => loadBar.set(navigating.to !== null));
@@ -99,7 +114,12 @@
 <svelte:head><title>azazel</title></svelte:head>
 <svelte:window {onkeydown} />
 
-<svelte:boundary onerror={(e) => isStaleChunk(e) && reloadOnce()}>
+<svelte:boundary
+	onerror={(e) => {
+		console.error(e);
+		if (isStaleChunk(e)) void reloadIfBuildChanged(version);
+	}}
+>
 	{#if loadBar.visible}
 		<div
 			class="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden"

@@ -51,6 +51,11 @@
 	let text = $state(loadDraft(session.id));
 	// Unsent text survives a reload of the page; sending, or emptying the box, clears it.
 	$effect(() => saveDraft(session.id, text));
+	let focused = $state(false);
+	$effect(() => {
+		ui.composing = focused || text !== '';
+		return () => (ui.composing = false);
+	});
 	let followUp = $state(false);
 	let images = $state<(Image & { preview: string })[]>([]);
 	let sending = $state(false);
@@ -558,6 +563,8 @@
 					bind:ref={ta}
 					bind:value={text}
 					{onkeydown}
+					onfocus={() => (focused = true)}
+					onblur={() => (focused = false)}
 					onpaste={(e) => {
 						const files = [...(e.clipboardData?.files ?? [])].filter((f) =>
 							f.type.startsWith('image/')

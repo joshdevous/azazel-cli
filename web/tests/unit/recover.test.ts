@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { isStaleChunk, reloadOnce, serverMoved } from '$lib/recover';
+import {
+	buildChanged,
+	isStaleChunk,
+	mayReload,
+	reloadHeld,
+	reloadIfBuildChanged,
+	reloadOnce,
+	serverMoved
+} from '$lib/recover';
 
 const store = () => {
 	const m = new Map<string, string>();
@@ -66,5 +74,64 @@ describe('a server that came back as another version', () => {
 	it('is not guessed when the page does not know its own version or the server cannot say', async () => {
 		expect(await serverMoved(undefined, me('0.24.0'))).toBe(false);
 		expect(await serverMoved('0.23.0', () => Promise.reject(new Error('down')))).toBe(false);
+	});
+});
+
+describe('a missing file of the page', () => {
+	const served = (version: string, ok = true) =>
+		(async () =>
+			new Response(JSON.stringify({ version }), { status: ok ? 200 : 500 })) as typeof fetch;
+
+	it('reloads when the server serves another build', async () => {
+		let reloads = 0;
+		const done = await reloadIfBuildChanged('1', {
+			get: served('2'),
+			reload: () => reloads++,
+			flag: store(),
+			online: true
+		});
+		expect(done).toBe(true);
+		expect(reloads).toBe(1);
+	});
+
+	it('does not reload on the same build: the file stays missing and a reload would loop', async () => {
+		let reloads = 0;
+		const flag = store();
+		for (let i = 0; i < 3; i++)
+			expect(
+				await reloadIfBuildChanged('1', {
+					get: served('1'),
+					reload: () => reloads++,
+					flag,
+					online: true
+				})
+			).toBe(false);
+		expect(reloads).toBe(0);
+		expect(flag.getItem('azazel-reloaded-at')).toBeNull();
+	});
+
+	it('does not reload offline, and does not ask the server', async () => {
+		let asked = 0;
+		const get = (async () => (asked++, new Response('{}'))) as unknown as typeof fetch;
+		expect(mayReload(store(), Date.now, false)).toBe(false);
+		expect(
+			await reloadIfBuildChanged('1', { get, reload: () => {}, flag: store(), online: false })
+		).toBe(false);
+		expect(asked).toBe(0);
+	});
+
+	it('does not guess when the server cannot say', async () => {
+		expect(await buildChanged('1', served('2', false))).toBe(false);
+		expect(await buildChanged('1', (() => Promise.reject(new Error('down'))) as typeof fetch)).toBe(
+			false
+		);
+	});
+});
+
+describe('holding a reload', () => {
+	it('waits while a message is being written or a request is open', () => {
+		expect(reloadHeld(true, 0)).toBe(true);
+		expect(reloadHeld(false, 1)).toBe(true);
+		expect(reloadHeld(false, 0)).toBe(false);
 	});
 });

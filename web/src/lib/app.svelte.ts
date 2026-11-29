@@ -2,7 +2,7 @@
 import { goto } from '$app/navigation';
 import { api, ApiError, pairSecret } from '$lib/api';
 import { rememberReturn, safeNext, takeReturn } from '$lib/return-path';
-import { reloadOnce, serverMoved } from '$lib/recover';
+import { serverMoved } from '$lib/recover';
 import type { Me, TerminalTheme } from '$lib/protocol';
 import {
 	ACCENTS,
@@ -206,8 +206,10 @@ class App {
 
 	/** After the socket came back: a server of another version means this page's code is old. */
 	async checkVersion() {
-		if (await serverMoved(this.loadedVersion, () => api.me())) reloadOnce();
+		if (await serverMoved(this.loadedVersion, () => api.me())) this.reloadWanted = true;
 	}
+	/** The page runs old code; the layout reloads it as soon as nothing is being written or answered. */
+	reloadWanted = $state(false);
 
 	get canControl() {
 		return this.me?.access === 'control';

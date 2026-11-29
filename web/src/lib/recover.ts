@@ -28,9 +28,8 @@ export function reloadOnce(
 	flag: Flag = sessionStorage,
 	now: () => number = Date.now
 ): boolean {
+	if (!mayReload(flag, now)) return false;
 	try {
-		const last = Number(flag.getItem(FLAG));
-		if (last && now() - last < AGAIN_MS) return false;
 		flag.setItem(FLAG, String(now()));
 	} catch {
 		return false;
@@ -38,6 +37,62 @@ export function reloadOnce(
 	reload();
 	return true;
 }
+
+/** Whether a reload may be tried now: the browser is online and none was tried in the last minute. */
+export function mayReload(
+	flag: Flag = sessionStorage,
+	now: () => number = Date.now,
+	online: boolean = typeof navigator === 'undefined' || navigator.onLine !== false
+): boolean {
+	if (!online) return false;
+	try {
+		const last = Number(flag.getItem(FLAG));
+		return !(last && now() - last < AGAIN_MS);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Whether the server now serves another build than the one this page runs (`/_app/version.json`).
+ * A missing chunk on an unchanged build is no upgrade: reloading would not cure it. False when the
+ * server cannot say.
+ */
+export async function buildChanged(
+	known: string,
+	get: typeof fetch = (...a) => fetch(...a)
+): Promise<boolean> {
+	try {
+		const res = await get('/_app/version.json', { cache: 'no-store' });
+		if (!res.ok) return false;
+		return ((await res.json()) as { version?: string }).version !== known;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * A file of the page is gone: reload when the server serves another build, and the browser is online
+ * and has not just reloaded. A chunk that stays missing on an unchanged build is not cured by a
+ * reload, so that case no longer loops. Returns whether it reloaded.
+ */
+export async function reloadIfBuildChanged(
+	known: string,
+	o: {
+		get?: typeof fetch;
+		reload?: () => void;
+		flag?: Flag;
+		now?: () => number;
+		online?: boolean;
+	} = {}
+): Promise<boolean> {
+	if (!mayReload(o.flag, o.now, o.online)) return false;
+	if (!(await buildChanged(known, o.get))) return false;
+	return reloadOnce(o.reload, o.flag, o.now);
+}
+
+/** The page may reload itself only while nobody is writing a message or answering a request. */
+export const reloadHeld = (composing: boolean, requests: number) => composing || requests > 0;
 
 /**
  * Whether the server answers with another version than the one this page was loaded under (it was

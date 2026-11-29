@@ -23,7 +23,8 @@
 			<div class="mb-4"><Brand /></div>
 			<Card.Title role="heading" aria-level={1} class="text-lg">Something went wrong.</Card.Title>
 			<Card.Description>
-				Reloading the page is safe: your conversation and your drafts come back from the computer.
+				Reloading the page is safe: the conversation comes back from the computer, and so does a
+				message you had typed and not sent.
 			</Card.Description>
 		</Card.Header>
 		<Card.Content>

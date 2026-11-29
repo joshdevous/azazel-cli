@@ -64,6 +64,8 @@ class Ui {
 	/** The right pane (agents, usage and the agents' browser) docked beside the chat, from 1024px. */
 	rightOpen = $state(true);
 	rightTab = $state<'agents' | 'usage' | 'browser'>('agents');
+	/** The message box has text or the focus: the page does not reload itself under the person's hands. */
+	composing = $state(false);
 	/** The session on screen, if any. */
 	session = $state.raw<Session | null>(null);
 
