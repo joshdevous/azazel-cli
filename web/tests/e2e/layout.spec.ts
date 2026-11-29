@@ -1241,7 +1241,11 @@ for (const view of VIEWS)
 					const real = window.setTimeout.bind(window);
 					(window as unknown as { realSetTimeout: typeof real }).realSetTimeout = real;
 					window.setTimeout = ((fn: TimerHandler, ms?: number, ...a: unknown[]) =>
-						real(fn, ms === 10_000 || ms === 5_000 ? 600_000 : ms, ...a)) as typeof window.setTimeout;
+						real(
+							fn,
+							ms === 10_000 || ms === 5_000 ? 600_000 : ms,
+							...a
+						)) as typeof window.setTimeout;
 				});
 				await box.fill('/export pdf');
 				await box.press('Enter');
