@@ -19,7 +19,8 @@
  * mixed into the canvas by a fixed share (color-mix, in OKLab, where lightness moves linearly, so
  * src/lib/theme.ts reproduces each grey exactly). Cards and popovers are the canvas itself: they are
  * lifted by a hairline border and a shadow, not by a lighter fill. Only --composer, the box the
- * message is typed in, is a surface lifted off the page.
+ * message is typed in, is a surface lifted off the page; in light it is white, lighter than the
+ * canvas, which the ink cannot reach, so it is the one grey that is a literal.
  *
  * One accent (emerald, --brand) for focus, what is running or chosen, and meter fills.
  * --destructive is the only other hue of the interface, as a fill and a mark; --destructive-text is
@@ -66,8 +67,7 @@
 	--chart-3: oklch(0.48 0 0);
 	--chart-4: oklch(0.62 0 0);
 	--chart-5: oklch(0.8 0 0);
-	/* Lighter than the canvas, which the ink cannot reach: the one grey that is a literal. */
-	--sidebar: oklch(0.97 0 0);
+	--sidebar: color-mix(in oklab, var(--ink) 1.8%, var(--canvas));
 	--sidebar-foreground: var(--ink);
 	--sidebar-primary: var(--ink);
 	--sidebar-primary-foreground: var(--canvas);

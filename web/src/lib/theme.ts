@@ -127,13 +127,14 @@ export const INK_MIX: Record<string, [number, number]> = {
 	secondary: [3, 8],
 	muted: [3, 8],
 	accent: [5.4, 11.7],
-	'sidebar-accent': [6.5, 9.2]
+	'sidebar-accent': [6.5, 9.2],
+	sidebar: [1.8, 1.8]
 };
 /**
- * The neutrals that are derived in dark only: in light the sidebar is lighter than the canvas and
- * the composer is white, which no share of ink reaches, so the stylesheet writes them out.
+ * The neutral that is derived in dark only: in light the composer is white, lighter than the
+ * canvas, which no share of ink reaches, so the stylesheet writes that one out.
  */
-export const INK_MIX_DARK: Record<string, number> = { sidebar: 1.8, composer: 5 };
+export const INK_MIX_DARK: Record<string, number> = { composer: 5 };
 
 /**
  * The tokens of `src/app.css` that the contrast check needs, as [light (`:root`), dark (`.dark`)].
@@ -147,7 +148,7 @@ export const TOKENS: Record<string, [Lch, Lch]> = {
 	background: grey(CANVAS[0], CANVAS[1]),
 	card: grey(CANVAS[0], CANVAS[1]),
 	popover: grey(CANVAS[0], CANVAS[1]),
-	sidebar: [[0.97, 0, 0], inkOver([0, INK_MIX_DARK.sidebar])[1]],
+	sidebar: inkOver(INK_MIX.sidebar),
 	composer: [[1, 0, 0], inkOver([0, INK_MIX_DARK.composer])[1]],
 	muted: inkOver(INK_MIX.muted),
 	secondary: inkOver(INK_MIX.secondary),
