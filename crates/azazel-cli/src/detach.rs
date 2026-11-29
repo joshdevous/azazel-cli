@@ -251,7 +251,12 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
             let base = CREATE::NO_WINDOW | CREATE::NEW_PROCESS_GROUP;
             let child = match make(base | CREATE::BREAKAWAY_FROM_JOB) {
                 // Access denied: the job does not let the session leave it.
-                Err(e) if e.raw_os_error() == Some(5) => make(base),
+                Err(e) if e.raw_os_error() == Some(5) => {
+                    eprintln!(
+                        "azazel: the job this command runs in does not let the session leave it, so the                          session may end when that job does; `azazel attach` starts it again"
+                    );
+                    make(base)
+                }
                 other => other,
             }
             .map_err(|e| e.to_string())?;
