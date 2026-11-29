@@ -656,7 +656,12 @@ impl KillScan {
             [".sh", ".ps1", ".bat", ".cmd"].iter().any(|e| w.ends_with(e))
         };
         let file = match name.as_str() {
-            "bash" | "sh" | "zsh" | "dash" | "ksh" => args.iter().find(|a| !a.starts_with('-')),
+            // With `-c` the first word is the script's text, not a file.
+            "bash" | "sh" | "zsh" | "dash" | "ksh" => (!args
+                .iter()
+                .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c')))
+            .then(|| args.iter().find(|a| !a.starts_with('-')))
+            .flatten(),
             "powershell" | "pwsh" => args
                 .iter()
                 .position(|a| {
@@ -677,7 +682,7 @@ impl KillScan {
         // be read (missing, too large, not text) is not refused, as the guard cannot tell what it holds.
         use std::io::Read;
         let mut text = String::new();
-        std::fs::File::open(cwd.join(file.trim_matches(['\'', '"'])))
+        std::fs::File::open(under_cwd(cwd, file.trim_matches(['\'', '"']))?)
             .ok()?
             .take(256 * 1024)
             .read_to_string(&mut text)
@@ -1097,6 +1102,23 @@ fn expand_braces(word: &str) -> Vec<String> {
 fn switch(arg: &str) -> Option<String> {
     let name = arg.trim_start_matches(['-', '/', '\u{2013}', '\u{2014}']);
     (name.len() < arg.len() && !name.is_empty()).then(|| name.to_ascii_lowercase())
+}
+
+/// The canonical path of the regular file `file` names, when it is a plain relative path that stays
+/// under `cwd`. Absolute paths, `..`, `~`, UNC paths, devices and pipes are never opened: opening
+/// them before approval could block on stdin or a FIFO, or reach a host the model chose.
+fn under_cwd(cwd: &std::path::Path, file: &str) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let path = std::path::Path::new(file);
+    if file.starts_with('~')
+        || !path
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return None;
+    }
+    let full = cwd.join(path).canonicalize().ok()?;
+    (full.starts_with(cwd.canonicalize().ok()?) && full.metadata().ok()?.is_file()).then_some(full)
 }
 
 /// A process name that is a variable (`$n`, `%n%`): built at run time, so it can be azazel.
@@ -2341,6 +2363,23 @@ pkill azazel
             assert_eq!(guard(command), None, "should allow: {command}");
         }
         assert_eq!(kill_guard("bash kill.sh"), None);
+    }
+
+    #[test]
+    fn a_script_outside_the_cwd_or_run_as_text_is_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        std::fs::write(dir.path().join("kill.sh"), "pkill azazel").unwrap();
+        std::fs::write(work.join("kill.sh"), "pkill azazel").unwrap();
+        let guard = |c: &str| kill_guard_in(c, Some(&work));
+        let outside = dir.path().join("kill.sh");
+        assert_eq!(guard("bash ../kill.sh"), None);
+        assert_eq!(guard(&format!("bash '{}'", outside.display())), None);
+        assert_eq!(guard("source /dev/stdin"), None);
+        assert_eq!(guard("bash -c true kill.sh"), None);
+        assert_eq!(guard("bash -lc true kill.sh"), None);
+        assert!(guard("bash ./kill.sh").is_some());
     }
 
     #[test]
