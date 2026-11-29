@@ -4,6 +4,7 @@
 #
 # This file publishes the page on 127.0.0.1 only, over plain HTTP, which is why the command has
 # `--insecure-http`. To serve it to others, put a reverse proxy with HTTPS in front (see deploy/) and read docs/hosted.md first.
+name: azazel
 services:
   azazel:
     build: .
@@ -11,10 +12,15 @@ services:
     restart: unless-stopped
     command: ["azazel", "serve", "--insecure-http"]
     environment:
-      AZAZEL_ADMIN_USER: ${AZAZEL_ADMIN_USER:?set AZAZEL_ADMIN_USER in .env}
-      AZAZEL_ADMIN_PASSWORD: ${AZAZEL_ADMIN_PASSWORD:-}
-      AZAZEL_SERVE__PUBLIC_URL: ${AZAZEL_SERVE__PUBLIC_URL:-http://localhost:7420}
-      AZAZEL_SERVE__TRUSTED_PROXIES: ${AZAZEL_SERVE__TRUSTED_PROXIES:-[]}
+      - AZAZEL_ADMIN_USER=${AZAZEL_ADMIN_USER:?set AZAZEL_ADMIN_USER in .env}
+      # Passed through only when set, so AZAZEL_ADMIN_PASSWORD_FILE can be used instead.
+      - AZAZEL_ADMIN_PASSWORD
+      - AZAZEL_SERVE__PUBLIC_URL=${AZAZEL_SERVE__PUBLIC_URL:-http://localhost:7420}
+      - AZAZEL_SERVE__TRUSTED_PROXIES=${AZAZEL_SERVE__TRUSTED_PROXIES:-[]}
+      # Docker secrets instead of the variable: remove AZAZEL_ADMIN_PASSWORD above, add
+      # - AZAZEL_ADMIN_PASSWORD_FILE=/run/secrets/azazel_admin_password
+      # and `secrets: [azazel_admin_password]` here, and at the top level
+      # `secrets: {azazel_admin_password: {file: ./admin_password.txt}}`.
     ports:
       - "127.0.0.1:7420:7420"
     volumes:

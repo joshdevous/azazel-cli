@@ -1,6 +1,7 @@
 # Copy ../../.env.example to .env in this folder and set AZAZEL_ADMIN_USER, AZAZEL_ADMIN_PASSWORD, AZAZEL_DOMAIN and ACME_EMAIL.
 # DNS for the domain must point here, and ports 80 and 443 must reach this machine.
 # Caddy gets and renews the Let's Encrypt certificate by itself.
+name: azazel
 services:
   azazel:
     build: ../..
@@ -8,11 +9,16 @@ services:
     restart: unless-stopped
     # No `ports`: the proxy is the only way in.
     environment:
-      AZAZEL_ADMIN_USER: ${AZAZEL_ADMIN_USER:?set AZAZEL_ADMIN_USER in .env}
-      AZAZEL_ADMIN_PASSWORD: ${AZAZEL_ADMIN_PASSWORD:-}
-      AZAZEL_SERVE__PUBLIC_URL: https://${AZAZEL_DOMAIN:?set AZAZEL_DOMAIN in .env}
+      - AZAZEL_ADMIN_USER=${AZAZEL_ADMIN_USER:?set AZAZEL_ADMIN_USER in .env}
+      # Passed through only when set, so AZAZEL_ADMIN_PASSWORD_FILE can be used instead.
+      - AZAZEL_ADMIN_PASSWORD
+      - AZAZEL_SERVE__PUBLIC_URL=https://${AZAZEL_DOMAIN:?set AZAZEL_DOMAIN in .env}
       # The proxy's one address, not the subnet: see docs/hosted.md.
-      AZAZEL_SERVE__TRUSTED_PROXIES: '["172.30.0.2"]'
+      - AZAZEL_SERVE__TRUSTED_PROXIES=["172.30.0.2"]
+      # Docker secrets instead of the variable: remove AZAZEL_ADMIN_PASSWORD above, add
+      # - AZAZEL_ADMIN_PASSWORD_FILE=/run/secrets/azazel_admin_password
+      # and `secrets: [azazel_admin_password]` here, and at the top level
+      # `secrets: {azazel_admin_password: {file: ./admin_password.txt}}`.
     volumes:
       - azazel-data:/data
     networks: [edge]

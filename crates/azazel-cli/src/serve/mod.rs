@@ -119,14 +119,29 @@ fn seed(accounts: &Accounts) -> Result<(), String> {
     if accounts.exists() {
         return Ok(());
     }
-    let password = match (std::env::var(PASSWORD_VAR), std::env::var_os(PASSWORD_FILE_VAR)) {
-        (Ok(_), Some(_)) => {
-            return Err(format!(
-                "{PASSWORD_VAR} and {PASSWORD_FILE_VAR} are both set: set only one (the file is the better choice, as an environment variable is visible to every process of the container)"
-            ));
-        }
-        (Ok(password), _) => password,
-        (_, Some(file)) => std::fs::read_to_string(&file)
+    let password = password_from(
+        std::env::var(PASSWORD_VAR).ok(),
+        std::env::var_os(PASSWORD_FILE_VAR),
+    )?;
+    match accounts.seed(&user, &password) {
+        Ok(true) => eprintln!("azazel: created the account {user}"),
+        Ok(false) => {}
+        Err(e) => return Err(format!("cannot create the account from {USER_VAR}: {e}")),
+    }
+    Ok(())
+}
+
+/// The first password, from the variable or from the file it names. An empty value counts as unset:
+/// compose files pass `${VAR:-}` through, which sets an empty variable when `.env` has none.
+fn password_from(value: Option<String>, file: Option<std::ffi::OsString>) -> Result<String, String> {
+    let value = value.filter(|v| !v.is_empty());
+    let file = file.filter(|f| !f.is_empty());
+    match (value, file) {
+        (Some(_), Some(_)) => Err(format!(
+            "{PASSWORD_VAR} and {PASSWORD_FILE_VAR} are both set: set only one (the file is the better choice, as an environment variable is visible to every process of the container)"
+        )),
+        (Some(password), None) => Ok(password),
+        (None, Some(file)) => Ok(std::fs::read_to_string(&file)
             .map_err(|e| {
                 format!(
                     "cannot read {PASSWORD_FILE_VAR} ({}): {e}",
@@ -136,19 +151,11 @@ fn seed(accounts: &Accounts) -> Result<(), String> {
             .lines()
             .next()
             .unwrap_or_default()
-            .to_string(),
-        _ => {
-            return Err(format!(
-                "{USER_VAR} is set: set {PASSWORD_VAR} or {PASSWORD_FILE_VAR} with it"
-            ));
-        }
-    };
-    match accounts.seed(&user, &password) {
-        Ok(true) => eprintln!("azazel: created the account {user}"),
-        Ok(false) => {}
-        Err(e) => return Err(format!("cannot create the account from {USER_VAR}: {e}")),
+            .to_string()),
+        (None, None) => Err(format!(
+            "{USER_VAR} is set: set {PASSWORD_VAR} or {PASSWORD_FILE_VAR} with it"
+        )),
     }
-    Ok(())
 }
 
 /// The address to bind, refusing one that others can reach over plain HTTP unless that was asked
@@ -294,4 +301,25 @@ async fn interrupted() {
         }
     }
     let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::password_from;
+
+    #[test]
+    fn an_empty_password_variable_is_unset() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pw");
+        std::fs::write(
+            &file,
+            "from-file
+",
+        )
+        .unwrap();
+        let got = password_from(Some(String::new()), Some(file.into_os_string()));
+        assert_eq!(got.unwrap(), "from-file");
+        assert!(password_from(Some(String::new()), None).is_err());
+        assert!(password_from(Some("x".into()), Some("f".into())).is_err());
+    }
 }
