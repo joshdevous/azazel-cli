@@ -558,10 +558,12 @@ group on the Appearance page of [`/settings`](#settings) edits the same keys, th
 
 #### Your own command
 
-`statusline.command` names a program whose output stands in place of the left side. It is run in your shell,
-in the working directory, with the session as JSON on its standard input, and the first line it prints on its
-standard output is shown. Colours (SGR sequences) are kept; every other escape sequence and control character
-is removed. The right side stays, and gives way to a long line down to its last segment.
+`statusline.command` names a program whose output stands in place of the left side. It is run in your shell, in the
+working directory, with the session as JSON on its standard input. The first line it prints on its standard output
+is shown.
+
+Colours (SGR sequences) are kept; every other escape sequence and control character is removed. The right side
+stays, and gives way to a long line down to its last segment.
 
 ```toml
 [statusline]
@@ -592,8 +594,9 @@ names them, so a program written for its status line reads the same fields here.
 
 The program runs when something it is given has changed, after every turn and every `!command`, and no more
 often than once a second. It is ended after two seconds. When it fails, takes too long or prints nothing, the
-segments are shown instead, and a failure is said once. The key is honoured in the home config and in a
-[trusted](configuration.md#trust) project only.
+segments are shown instead, and a failure is said once.
+
+The key is honoured in the home config and in a [trusted](configuration.md#trust) project only.
 
 **Speed.** Each reply of the lead is timed from its first text or thinking to its end, so the wait for the
 model to start is not part of the speed. While a reply streams, the number is an estimate (characters received,
@@ -1117,8 +1120,8 @@ allow programs to set the clipboard.
 
 ## The context inspector
 
-`/context` takes the lead's last request apart. The request is the one that was sent, kept as it was built:
-nothing is rendered again to count it.
+`/context` takes the lead's last request apart, tokens per category. The request is the one that was sent, kept as
+it was built: nothing is rendered again to count it.
 
 ```text
 ╭─ Context ──────────────────────────────────────────────────────────────────╮
@@ -1164,9 +1167,10 @@ scaled by the same factor so that they add up to it. Until then, and for a provi
 line above the list says the numbers are estimated.
 
 In a session that was just reopened and has sent nothing yet, `/context` shows the numbers of its last request
-from the session's `context.json`; the text of a category is there once a request has been sent. While the agent
-works, a box that is open describes the request it was opened on; `enter` after the agent has sent another
-opens the box on that one.
+from the session's `context.json`; the text of a category is there once a request has been sent.
+
+While the agent works, a box that is open describes the request it was opened on; `enter` after the agent has sent
+another opens the box on that one.
 
 `azazel context [PATH|ID] [--json]` prints the same numbers for a saved session, the latest of this project by
 default. `--json` is one object:
