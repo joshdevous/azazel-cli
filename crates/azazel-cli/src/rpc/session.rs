@@ -552,6 +552,8 @@ impl Session {
 
     pub(super) async fn fork_session(&mut self, entry_id: Option<String>) -> Result<Value, String> {
         self.idle_to("fork the session")?;
+        // The copy takes the prompt's checkpoint with its commit, not a placeholder.
+        self.active.checkpoints.settled().await;
         let session = &self.active.session;
         if let Some(id) = &entry_id
             && session.entry(id).is_none()

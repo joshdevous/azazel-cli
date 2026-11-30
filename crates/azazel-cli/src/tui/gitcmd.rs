@@ -99,7 +99,8 @@ impl Tui {
         let mut before_prompt = None;
         for entry in self.session.resolve_checkpoints(self.session.branch(None)) {
             match entry.kind {
-                EntryKind::Checkpoint { commit, .. } if !commit.is_empty() => newest = Some(commit),
+                // A checkpoint whose snapshot failed is no base: the prompt after it has none.
+                EntryKind::Checkpoint { commit, .. } => newest = (!commit.is_empty()).then_some(commit),
                 EntryKind::Message { message }
                     if message.role == MessageRole::User && !super::slash::is_note(&message.text()) =>
                 {
@@ -122,6 +123,7 @@ impl Tui {
             return;
         };
         let checkpoints = local.active.checkpoints.clone();
+        checkpoints.settled().await;
         let Some(from) = self.checkpoint(whole_session) else {
             return self.info(&match checkpoints.disabled().await {
                 Some(reason) => format!("no checkpoint to compare with: {reason}"),

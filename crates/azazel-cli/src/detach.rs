@@ -1030,6 +1030,10 @@ impl BgCommand {
             .services
             .get::<SessionStore>()
             .ok_or("there is no open session")?;
+        // The copy takes the prompt's checkpoint with its commit, not a placeholder.
+        if let Some(checkpoints) = ctx.services.get::<azazel_core::checkpoint::Checkpoints>() {
+            checkpoints.settled().await;
+        }
         // A copy, so that this process and the background one never write the same file.
         let fork = session
             .fork(&self.paths.sessions_dir(), None)
