@@ -290,9 +290,9 @@ src/config.rs:42:17 error mismatched types [E0308] [clippy]
 … 2 more errors
 ```
 
-Warnings and notes are not in the result; they are kept for the report the lead gets when it stops (below). What a
-checker says about other files is dropped. Each line ends with the checker's name, after the code the checker gave
-the finding when it has one.
+Each line ends with the checker's name, after the code the checker gave the finding when it has one. Warnings and
+notes are not in the result; they are kept for the report the lead gets when it stops, described
+[below](#the-report-when-the-lead-stops). What a checker says about other files is dropped.
 
 These checkers are built in. Each is used only when its program is on `PATH`. Three of them run code of the project
 in order to check it, so they are used only in a project you trust (below):
@@ -319,25 +319,27 @@ dockerfile = "docker-lint"   # the key for Dockerfiles
 ```
 
 The command is run directly, without a shell, in the agent's working directory. The file's path is appended, or put
-where `{file}` stands. Its output is read line by line, from both streams, for `file:line:column: severity:
-message` (the column and the severity may be missing; a line without a severity is a warning; `error`, `warning`
-and `note`, `info`, `style`, `help` are understood). An exit code other than 0 is expected when something was
-found.
+where `{file}` stands.
+
+Its output is read line by line, from both streams, for `file:line:column: severity: message`. The column and the
+severity may be missing, and a line without a severity is a warning. `error`, `warning`, `note`, `info`, `style`
+and `help` are understood. An exit code other than 0 is expected when something was found.
 
 Limits, none of which ever fails the write:
 
 - A write waits 5 seconds for its checker. One that takes longer goes on in the background, and the result says so:
-  `; clippy is still running; what it finds joins the report when you stop`. When the lead stops, the report waits
-  for it, and for the files that waited behind it, for two minutes at most. A checker may run for 60 seconds in
-  all; then it is ended with everything it started, and the file is named in the report as not checked.
-- One run of a checker for a kind of file goes on in the background per directory it runs in (per package for
+  `; clippy is still running; what it finds joins the report when you stop`.
+- When the lead stops, the report waits for it, and for the files that waited behind it, for two minutes at most.
+- A checker may run for 60 seconds in all. Then it is ended with everything it started, and the file is named in
+  the report as not checked.
+- One run of a checker per kind of file goes on in the background per directory it runs in (per package for
   clippy). A file written there meanwhile waits behind it, without making its write wait: `; clippy is still
-  checking an earlier write; what it finds here joins the report when you stop`. When the run is done, the files
-  that waited are checked, with one run for all that share a command line, so one clippy run serves every file of a
-  package. A file written several times while it waited is checked once.
-- Your next prompt ends the checks that are still running. With `check_report = "off"` nothing would show what a
-  background run finds, so a checker is ended after the 5 seconds and the result says `; clippy did not finish
-  within 5 s`.
+  checking an earlier write; what it finds here joins the report when you stop`.
+- When the run is done, the files that waited are checked, with one run for all that share a command line, so one
+  clippy run serves every file of a package. A file written several times while it waited is checked once.
+- Your next prompt ends the checks that are still running.
+- With `check_report = "off"` nothing would show what a background run finds, so a checker is ended after the 5
+  seconds and the result says `; clippy did not finish within 5 s`.
 - A checker that exits with an error and reports nothing adds `; ruff failed: <its first line>`. A checker named in
   `[tools.check]` that is not installed adds ``; checker `pylint` was not found``.
 - At most 3 checkers run at the same time over all agents. Files larger than 1 MB are not checked.
@@ -350,9 +352,10 @@ waits. Its findings then come with the report at the end of the turn instead of 
 To check a file, `cargo clippy` builds and runs the package's build scripts and procedural macros, `eslint` loads
 the project's configuration file, which is a program, and `go vet` builds the package (with cgo, a C compiler too).
 That is the project's code running without a tool call you could have refused, so these three are off in a project
-that is not trusted; for scripts, oxlint is used in the place of eslint. ruff, oxlint, shellcheck, actionlint and
-hadolint only read the file and run everywhere. A checker you name in your own `[tools.check]` is yours to vouch
-for and runs everywhere too.
+that is not trusted. For scripts, oxlint is used in the place of eslint.
+
+ruff, oxlint, shellcheck, actionlint and hadolint only read the file and run everywhere. A checker you name in
+your own `[tools.check]` is yours to vouch for and runs everywhere too.
 
 So that a plain Rust, JavaScript or Go project gets its checker, the project counts as having something to trust
 when checks on write are on, the checker is installed, `[tools.check]` does not replace it, and the project root
@@ -389,10 +392,12 @@ was told`. `[tools] check_report` chooses what is listed:
 | `"all"` | Every finding in the written files |
 | `"off"` | No report; errors still join the result of each write |
 
-There is a report only when there is something to list: a turn whose files have findings only on lines it left
+There is a report only when there is something to list. A turn whose files have findings only on lines it left
 alone, or only files that were not checked, ends without one. Each file's findings are those of its last write, so
-what the agent fixed during the turn is not reported. At most 30 findings are listed. The report comes after the
-[advisor](team.md#advisor)'s review and before a [goal](goals.md)'s own check and your `stop` [hooks](hooks.md).
+what the agent fixed during the turn is not reported. At most 30 findings are listed.
+
+The report comes after the [advisor](team.md#advisor)'s review and before a [goal](goals.md)'s own check and your
+`stop` [hooks](hooks.md).
 
 #### Secret scan
 
@@ -411,11 +416,15 @@ The secret itself is never read from the scan's output, shown or sent to a model
 repository is scanned as files (`--no-git`). At most 20 places are listed; the scan gets 2 minutes and ends with
 the session. `check_report = "off"` turns the scan off too, since the report is the only place its findings go.
 
-`azazel doctor` lists the built-in checkers that are installed (`checks on write: clippy (rs), shellcheck (sh,
-bash)`), names each one that is off for lack of trust (`checks on write: clippy (rs): off, the project is not
-trusted`), warns about a `[tools.check]` program that is missing, and says whether secrets are scanned for and, if
-not, why. `[tools.check]` and `[tools.scan]` name or start programs, so a project's config can set them only when
-the project is trusted.
+`azazel doctor` shows what is in effect:
+
+- the built-in checkers that are installed (`checks on write: clippy (rs), shellcheck (sh, bash)`),
+- each one that is off for lack of trust (`checks on write: clippy (rs): off, the project is not trusted`),
+- a `[tools.check]` program that is missing,
+- whether secrets are scanned for and, if not, why.
+
+`[tools.check]` and `[tools.scan]` name or start programs, so a project's config can set them only when the
+project is trusted.
 
 ## Guards
 
