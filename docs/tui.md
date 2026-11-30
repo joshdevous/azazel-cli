@@ -402,7 +402,9 @@ and shows the worst of their states. An edit keeps its diff under its row; nothi
 A group grows above the input while its calls come in and is written to the transcript when the agent says
 something else or the run ends. A call that is still running stands in the same tree with a spinner, the time
 it has been running and, under its row, the last 12 lines it printed. Groups that follow one another stand
-together without a blank row. `Ctrl+O` draws the transcript again with every call as a full card until it is
+together without a blank row.
+
+`Ctrl+O` draws the transcript again with every call as a full card until it is
 pressed again; inside tmux, screen or zellij it writes the calls of the group on screen again as full cards
 instead. The [transcript viewer](#transcript-viewer) always shows full cards.
 
@@ -835,8 +837,9 @@ parked. `Ctrl+S` on an empty input brings the last parked draft back.
 An attached image shows in the draft as a chip, `[Image #1]`, where the cursor was. The chip is one character
 to the keys: the cursor steps over it, and `Backspace` or `Delete` removes it and with it the image. The
 numbers always run from 1 without gaps in the order the chips stand in the draft, so deleting `[Image #1]`
-turns `[Image #2]` into `[Image #1]`, and `Ctrl+Z` brings a deleted image back. Text can go before, between and
-after the chips ("compare [Image #1] with [Image #2]"). When the prompt is sent, the agent gets the text with
+turns `[Image #2]` into `[Image #1]`, and `Ctrl+Z` brings a deleted image back.
+
+Text can go before, between and after the chips ("compare [Image #1] with [Image #2]"). When the prompt is sent, the agent gets the text with
 the labels in it and the images in the same order; the transcript shows the labels. A chip that is in the draft
 when you run a slash command goes along if the command turns into a prompt, and is dropped otherwise.
 
@@ -953,7 +956,9 @@ default key bindings, so keys you have changed in the terminal are not known.
 ### Shift+Enter and `/terminal-setup`
 
 When the terminal supports the kitty keyboard protocol, azazel enables it so chords such as `Shift+Enter` are
-reported reliably; Windows Terminal and WezTerm report them to a Windows program without it. Where `Shift+Enter` arrives
+reported reliably; Windows Terminal and WezTerm report them to a Windows program without it.
+
+Where `Shift+Enter` arrives
 as plain `Enter`, `Ctrl+J` adds a line, and `/terminal-setup` makes `Shift+Enter` do it: it adds a key binding
 to the terminal that types a line feed for `Shift+Enter`. A line feed is `Ctrl+J`; a Windows console hands it
 to azazel as `Ctrl+Enter`. `/terminal-setup` therefore needs `ctrl+j` (on Windows `ctrl+enter`) to be a key of

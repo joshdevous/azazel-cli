@@ -202,7 +202,8 @@ The question goes, with the agent's conversation as it is at that moment, as one
 agent's own model, framed with its own prompt and tools so its prompt cache is reused. The agent keeps working,
 nothing is written to its transcript, and the answer is the result of the `agent_send` call, usually within
 seconds. A finished agent answers from its final transcript; one that has not started yet has nothing to answer
-from, and the call says so. The request may take 120 seconds; when it takes longer, or the model fails, the call
+from, and the call says so. 
+The request may take 120 seconds; when it takes longer, or the model fails, the call
 fails with the reason. What it costs is counted to the agent that asked (`agent_status` shows it) and under
 `btw` in `/cost`.
 
@@ -257,9 +258,10 @@ nothing on standard output and exits `1`. A schema that cannot be read or is not
 
 In coordinator mode the lead plans and delegates and does none of the work itself. It is offered the
 orchestration tools, `read`, `glob`, `grep`, `todo`, `ask_user`, `session_recall`, `skill`, the memory tools,
-`semantic_search`,
-`web_search`, `web_fetch` and `web_grep`, and nothing that edits files or runs commands: no `write`, `edit`, `shell`,
-`job`, `pty`, `eval`, no MCP tools. Scripts run for the lead are held to the same list. Its prompt tells it to
+`semantic_search`, `web_search`, `web_fetch` and `web_grep`, and nothing that edits files or runs commands: no
+`write`, `edit`, `shell`, `job`, `pty`, `eval`, no MCP tools. Scripts run for the lead are held to the same list.
+
+Its prompt tells it to
 plan first, delegate independent pieces in one `task` call, read every report critically, and verify through
 agents. Sub-agents are not affected.
 
