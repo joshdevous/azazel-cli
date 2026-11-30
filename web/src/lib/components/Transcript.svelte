@@ -312,6 +312,9 @@
 		class="scroll-thin absolute inset-0 overflow-y-auto overscroll-contain"
 		style:overflow-anchor={anchors ? undefined : 'none'}
 		data-transcript
+		role="log"
+		aria-label="Conversation"
+		aria-live="off"
 		data-cv={armed || undefined}
 	>
 		<div

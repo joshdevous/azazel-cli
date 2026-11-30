@@ -16,6 +16,16 @@
 	// Requests are answered in the order they arrived; the rest wait behind the first.
 	const request = $derived(session.model.requests[0]);
 	const more = $derived(session.model.requests.length - 1);
+	// What a screen reader hears when the state changes: a request that waits, a run that starts or ends.
+	const status = $derived(
+		request
+			? request.kind === 'approval'
+				? 'Waiting for your approval'
+				: 'The agent has a question for you'
+			: session.busy
+				? 'Working'
+				: 'Idle'
+	);
 
 	/** What a message's buttons ask for. The entry of the session file is looked up first. */
 	async function act(action: 'retry' | 'fork' | 'rewind' | 'edit', item: Item) {
@@ -49,6 +59,8 @@
 	onEarlier={() => session.loadEarlier().catch(() => {})}
 	onaction={app.canControl ? act : undefined}
 />
+
+<p class="sr-only" role="status" aria-live="polite" data-live-status>{status}</p>
 
 {#if request}
 	{#key request.id}

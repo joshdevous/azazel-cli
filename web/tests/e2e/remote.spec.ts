@@ -1341,3 +1341,14 @@ test('scrolling up unpins the transcript and the Latest button brings it back', 
 	await latest.click();
 	await expect(latest).toHaveCount(0);
 });
+
+test('the transcript is a log and the state is announced politely', async ({ page, manual }) => {
+	await page.goto(manual.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await expect(page.getByRole('log', { name: 'Conversation', exact: true })).toBeAttached();
+	const status = page.locator('[data-live-status]');
+	await expect(status).toHaveText('Waiting for your approval');
+	await expect(status).toHaveAttribute('aria-live', 'polite');
+	await page.getByRole('button', { name: 'Allow once', exact: true }).click();
+	await expect(status).toHaveText('Idle');
+});
