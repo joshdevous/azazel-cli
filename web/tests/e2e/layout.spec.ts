@@ -3336,6 +3336,52 @@ for (const view of VIEWS)
 					Math.abs(box!.x + box!.width / 2 - page.viewportSize()!.width / 2),
 					'login card centred'
 				).toBeLessThan(2);
+				// The other states of the card: the code step, the wait, no account.
+				const states: Awaited<ReturnType<typeof page.evaluate<typeof login, string>>>[] = [];
+				const stub = (status: number, body: object, headers: Record<string, string> = {}) =>
+					page.route('**/api/login', (route) =>
+						route.fulfill({
+							status,
+							headers,
+							contentType: 'application/json',
+							body: JSON.stringify(body)
+						})
+					);
+				const capture = async (name: string) => {
+					await settle(page);
+					await page.locator('[data-login]').evaluate((el) => el.setAttribute('data-audit', ''));
+					states.push(await page.evaluate(audit, '[data-audit]'));
+					await page.screenshot({ path: join(dir, `login-${name}.png`) });
+				};
+				await page.getByLabel('User name').fill('o');
+				await page.getByLabel('Password').fill('p');
+				await stub(401, { needs_totp: true, error: 'code' });
+				await page.getByRole('button', { name: 'Sign in' }).click();
+				await expect(page.getByLabel('Code')).toBeVisible();
+				await capture('code');
+				await page.unroute('**/api/login');
+				await stub(401, { error: 'bad' });
+				await page.getByLabel('Code').fill('000000');
+				await page.getByRole('button', { name: 'Verify' }).click();
+				await expect(page.getByRole('alert')).toBeVisible();
+				await capture('wrong-code');
+				await page.getByRole('button', { name: 'Back' }).click();
+				await page.unroute('**/api/login');
+				await stub(429, { error: 'slow' }, { 'Retry-After': '120' });
+				await page.getByLabel('User name').fill('o');
+				await page.getByLabel('Password').fill('p');
+				await page.getByRole('button', { name: 'Sign in' }).click();
+				await expect(page.getByRole('alert')).toContainText('2 minutes');
+				await capture('limited');
+				await page.unroute('**/api/login');
+				await page.route('**/api/setup', (route) =>
+					route.fulfill({ contentType: 'application/json', body: '{"exists":false}' })
+				);
+				await page.reload();
+				await expect(page.getByText('There is no account yet')).toBeVisible();
+				await capture('no-account');
+				await page.unroute('**/api/setup');
+				await page.reload();
 				await page.getByLabel('User name').fill(hosted.user);
 				await page.getByLabel('Password').fill(hosted.password);
 				await page.getByRole('button', { name: 'Sign in' }).click();
@@ -3347,7 +3393,7 @@ for (const view of VIEWS)
 				await page.locator('[data-security]').evaluate((el) => el.setAttribute('data-audit', ''));
 				const security = await page.evaluate(audit, '[data-audit]');
 				await page.screenshot({ path: join(dir, 'security.png') });
-				for (const m of [login, security]) {
+				for (const m of [login, ...states, security]) {
 					expect(m.rows, 'rows measured').toBeGreaterThan(0);
 					expect(m.findings.join('\n'), `${basename(dir)}: findings`).toBe('');
 				}
