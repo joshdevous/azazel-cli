@@ -130,8 +130,8 @@ If the project contains configuration that can run commands (hooks, extensions, 
 asks once whether you trust it. See [trust](configuration.md#trust).
 
 Coming from pi, omp, jcode, Claude Code or Codex CLI? `azazel migrate --dry-run` shows what `azazel migrate`
-would bring over: models and roles, API keys, skills, commands, MCP servers, settings, conversations and
-memory. See [migrating](migrating.md).
+would bring over: models and roles, API keys, skills, commands, agents, MCP servers, rules, settings,
+conversations and memory. See [migrating](migrating.md).
 
 ## A first prompt
 
