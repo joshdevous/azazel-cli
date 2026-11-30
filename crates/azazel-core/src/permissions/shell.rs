@@ -616,7 +616,7 @@ struct KillScan {
     tainted: Vec<String>,
     /// Where a relative script file is looked for; none, and files are not read.
     cwd: Option<std::path::PathBuf>,
-    /// The files already read, so a script that runs itself or is named twice is read once.
+    /// The nesting depth each file was last read at; a file is read again only at a shallower one.
     visited: std::collections::HashMap<std::path::PathBuf, usize>,
     /// Bytes of script text still to read for this command line (shared by all its statements).
     budget: u64,
@@ -1012,7 +1012,7 @@ impl KillScan {
 
     /// The texts of the script files a command runs (`bash x.sh`, `bash < x.sh`, `powershell -File
     /// x.ps1`, `cmd /c call x.bat`, `. ./x.ps1`, `./kill`) that are regular files under the cwd.
-    /// Each file is read once per nesting depth, within a total budget.
+    /// A file is read again only when reached at a shallower depth; the budget is per command line.
     fn script_files(&mut self, words: &[String], depth: usize) -> Vec<(String, String)> {
         let Some(cwd) = self.cwd.clone() else {
             return Vec::new();
