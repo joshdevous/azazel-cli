@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import type { WebSocketRoute } from '@playwright/test';
@@ -1163,4 +1163,83 @@ test('the Code tab refuses a path outside the folder and shows no secret file', 
 	expect(refusals[1].success).toBe(false);
 	expect(refusals[1].error).toContain('secret');
 	expect(refusals[2].success).toBe(true);
+});
+
+async function openChanges(page: Page, auto: Stack) {
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await ranCleanly(page, auto);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	return page.locator('[data-code]');
+}
+
+function repoWithSeed(auto: Stack) {
+	const git = (args: string) =>
+		execSync(`git -c user.name=T -c user.email=t@e.invalid ${args}`, { cwd: auto.project });
+	git('init -q');
+	writeFileSync(join(auto.project, 'seed.txt'), 'seed' + String.fromCharCode(10));
+	git('add seed.txt');
+	git('commit -qm "seed the repository"');
+	return git;
+}
+
+test('a file is staged, committed and found in History', async ({ page, auto }) => {
+	repoWithSeed(auto);
+	const code = await openChanges(page, auto);
+	const commit = code.getByRole('button', { name: /^Commit/ });
+	await expect(commit).toBeDisabled();
+	await code.getByRole('button', { name: 'Stage hello.txt' }).click();
+	await expect(code.getByRole('button', { name: 'Unstage hello.txt' })).toBeVisible();
+	await expect(commit).toBeDisabled();
+	await code.getByLabel('Commit message').fill('add hello from the page');
+	await expect(commit).toBeEnabled();
+	await commit.click();
+	await expect(code.getByRole('button', { name: /hello\.txt/ })).toHaveCount(0);
+	await code.getByRole('radio', { name: 'History' }).click();
+	await expect(code.locator('[data-git-log]')).toContainText('add hello from the page');
+});
+
+test('discard asks in a dialog that names the file, and cancel keeps it', async ({
+	page,
+	auto
+}) => {
+	repoWithSeed(auto);
+	const file = join(auto.project, 'seed.txt');
+	writeFileSync(file, 'changed' + String.fromCharCode(10));
+	const code = await openChanges(page, auto);
+	await code.getByRole('button', { name: 'Discard seed.txt' }).click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toContainText('seed.txt');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	expect(readFileSync(file, 'utf8')).toBe('changed\n');
+	await code.getByRole('button', { name: 'Discard seed.txt' }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
+	await expect(code.getByRole('button', { name: 'Discard seed.txt' })).toHaveCount(0);
+	expect(readFileSync(file, 'utf8').replaceAll(String.fromCharCode(13), '')).toBe(
+		'seed' + String.fromCharCode(10)
+	);
+});
+
+test('a view link sees the changes without any git buttons', async ({ browser }) => {
+	const auto = new Stack();
+	auto.config = '[remote]\nview_files = true\n';
+	const view = await browser.newContext();
+	try {
+		await auto.start('auto');
+		repoWithSeed(auto);
+		const page = await view.newPage();
+		await page.goto(await auto.newLink('v'));
+		await page.locator('[data-session-list]:visible a').first().click();
+		await expect(page.getByRole('paragraph').filter({ hasText: FINAL })).toBeVisible();
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+		const code = page.locator('[data-code]');
+		await expect(code.getByRole('button', { name: /hello\.txt/ })).toBeVisible();
+		await expect(code.getByRole('button', { name: /^(Stage|Unstage|Discard) / })).toHaveCount(0);
+		await expect(code.getByLabel('Commit message')).toHaveCount(0);
+	} finally {
+		await view.close();
+		await auto.stop();
+	}
 });
