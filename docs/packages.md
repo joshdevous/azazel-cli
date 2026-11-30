@@ -45,25 +45,39 @@ A source is tried as the first of these that fits:
 | A registry name | The address from the built-in registry, below |
 | A directory, relative to the current directory | Used where it is: never copied, and never deleted by `remove` |
 
-Git sources are cloned with `git clone --depth 1` (plus `--branch <ref>`) into `~/.azazel/packages/<name>`, so `git` must be installed and able to clone the address without asking for credentials. If a directory has the same name as a registry entry, write it as `./name`.
+Git sources are cloned with `git clone --depth 1` (plus `--branch <ref>`) into `~/.azazel/packages/<name>`. `git`
+must be installed and able to clone the address without asking for credentials. If a directory has the same name
+as a registry entry, write it as `./name`.
 
-The package name defaults to the last part of the address (without `.git`, lower-cased, with anything but letters, digits, `-`, `_` and `.` turned into `-`). Use `--name` to choose another; two packages cannot share a name.
+The package name defaults to the last part of the address: without `.git`, lower-cased, with anything but letters,
+digits, `-`, `_` and `.` turned into `-`. Use `--name` to choose another. Two packages cannot share a name.
 
-When a cloned repository or an npm package has no `LICENSE`, `LICENCE` or `COPYING` file at its root, the install prints `note: <source> has no licence file; installed for your local use only`.
+When a cloned repository or an npm package has no `LICENSE`, `LICENCE` or `COPYING` file at its root, the install
+prints `note: <source> has no licence file; installed for your local use only`.
 
 ### npm packages
 
-`npm:<name>` installs the files of a package published on npm. Neither `npm` nor Node is needed, and nothing of the package runs.
+`npm:<name>` installs the files of a package published on npm. Neither `npm` nor Node is needed, and nothing of the
+package runs. Install scripts are not run and dependencies are not fetched: a package is skills, definitions,
+commands, Luau scripts and MCP configuration, not a Node program.
 
-1. The registry is asked what the name offers. Without a version the tag `latest` is taken; `@1.2.3` is that exact version and `@beta` the version that tag points at. Version ranges (`^1.2`) are not understood; the error lists the package's tags.
-2. The tarball of that version is downloaded (at most 64 MB) and its SHA-512 is compared with the `integrity` the registry lists for the version. A tarball that differs, or a version the registry lists no SHA-512 for, is not installed.
-3. The files are unpacked into `~/.azazel/packages/<name>` without the `package/` directory npm wraps them in, so the package looks like a clone of its repository and is [read the same way](#what-a-package-contains). Only plain files are written: links are skipped, and an archive with a path that leaves the package is refused whole.
+1. The registry is asked what the name offers. Without a version the tag `latest` is taken; `@1.2.3` is that exact
+   version and `@beta` the version that tag points at. Version ranges (`^1.2`) are not understood; the error lists
+   the package's tags.
+2. The tarball of that version is downloaded (at most 64 MB) and its SHA-512 is compared with the `integrity` the
+   registry lists for the version. A tarball that differs, or a version the registry lists no SHA-512 for, is not
+   installed.
+3. The files are unpacked into `~/.azazel/packages/<name>` without the `package/` directory npm wraps them in, so
+   the package looks like a clone of its repository and is [read the same way](#what-a-package-contains). Only
+   plain files are written: links are skipped, and an archive with a path that leaves the package is refused whole.
 
-Install scripts are not run and dependencies are not fetched: a package is skills, definitions, commands, Luau scripts and MCP configuration, not a Node program. The package name defaults to the last part of the npm name (`@acme/review-kit` is `review-kit`).
+The package name defaults to the last part of the npm name (`@acme/review-kit` is `review-kit`).
 
-`azazel pkg update` asks the registry again: a package installed without a version or by a tag moves to what `latest` or the tag names now, replacing its files; one installed by an exact version stays where it is.
+`azazel pkg update` asks the registry again. A package installed without a version, or by a tag, moves to what
+`latest` or the tag names now and its files are replaced; one installed by an exact version stays where it is.
 
-The registry is `https://registry.npmjs.org`, or the one `NPM_CONFIG_REGISTRY` (the variable npm itself reads) names. It must answer without credentials.
+The registry is `https://registry.npmjs.org`, or the one `NPM_CONFIG_REGISTRY` (the variable npm itself reads)
+names. It must answer without credentials.
 
 ## What a package contains
 
@@ -103,11 +117,14 @@ my-pack/
   mcp.json
 ```
 
-The file formats are those of the user's own directories: [skills and commands](skills-and-commands.md), agent definitions in [team](team.md), [extensions](extensions.md), [mcp](mcp.md). While developing a package, install the working directory itself (`azazel pkg add .`); edits are picked up by the next session.
+The file formats are those of your own directories: see [skills and commands](skills-and-commands.md), agent
+definitions in [team](team.md), [extensions](extensions.md) and [mcp](mcp.md). While developing a package, install
+the working directory itself (`azazel pkg add .`); edits are picked up by the next session.
 
 ## Code and `code_enabled`
 
-Skills, agent definitions and commands of a package always load: they are text. Three things can run code on your machine, and they load only when you enabled the package's code:
+Skills, agent definitions and commands of a package always load: they are text. Three things can run code on your
+machine, and they load only when you enabled the package's code:
 
 - Luau extension scripts
 - MCP servers from the package's `mcp.json`
@@ -120,7 +137,9 @@ It contains 1 extension script(s) and MCP servers.
 This package can run code on your machine. Enable its code? [y/N]
 ```
 
-The answer is stored as `code_enabled` and stays in force across `pkg update`, so an update of a package you enabled can bring new code. To change the answer, remove the package and add it again, or edit `code_enabled` in `~/.azazel/packages.toml`. A package without code is never asked about.
+The answer is stored as `code_enabled` and stays in force across `pkg update`, so an update of a package you
+enabled can bring new code. To change the answer, remove the package and add it again, or edit `code_enabled` in
+`~/.azazel/packages.toml`. A package without code is never asked about.
 
 ## Precedence
 
@@ -176,7 +195,9 @@ Each installed package may carry a `model_invocable` list:
 | `["a", "b"]` | Only those skills are listed for the model |
 | `[]` | None is listed |
 
-Skills that are not listed stay available to you as `/skill:<name>`. This keeps a package with dozens of skills from crowding the list the model chooses from. A skill's own `disable-model-invocation: true` still hides it either way.
+Skills that are not listed stay available to you as `/skill:<name>`. This keeps a package with dozens of skills
+from crowding the list the model chooses from. A skill's own `disable-model-invocation: true` still hides it either
+way.
 
 ## `packages.toml`
 
