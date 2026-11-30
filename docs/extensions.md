@@ -111,11 +111,23 @@ Registering (load only):
 | `azazel.wrap(name, { before?, after? })` | Runs `before(input, ctx)` and `after(result, input, ctx)` around every call of the tool `name`; see [replacing and wrapping tools](#replacing-and-wrapping-tools) |
 | `azazel.on(event, handler)` | `handler(ev, ctx)` returns `nil`, `{ block = true, reason = string }`, or a table of replacement fields. Events are listed below |
 | `azazel.command{ name, description?, argument_hint?, run }` | Adds `/name`. `run(args, ctx)` gets the text after the command; a returned string is shown to you |
-| `azazel.prompt(name, render)` | Adds a part to the system prompt of every agent. `render(ctx)` runs each time a prompt is put together (the lead's when a session opens, a sub-agent's when it starts) and returns the part's text, or `nil` to leave it out; `ctx.agent_id` says whose prompt it is. The part comes after the project's context files. It is part of what the provider caches, so text that changes from request to request (a clock, a counter) makes every request pay for the whole conversation again; `/cost` names the part when that happens. `name` is one word of your own; the names of the built-in parts (`identity`, `rules`, `team`, `skills`, `environment`, `context_files`, `memory`, `mode`, `now`, `plan`) are refused. A part that raises an error disables its script |
+| `azazel.prompt(name, render)` | Adds a part to the system prompt of every agent; see [prompt parts](#prompt-parts) |
 | `azazel.shortcut(key, handler)` | Binds a key such as `"ctrl+k"` or `"alt+shift+p"` in the terminal UI, written as in the [key bindings file](tui.md#changing-keys). `handler(ctx)` runs when the key is pressed in the input. A key azazel binds keeps its action; see [in the terminal UI](#in-the-terminal-ui) |
 | `azazel.provider{ id, api, base_url, api_key_env?, headers? }` | Makes an HTTP endpoint's models available as `<id>/<model>`. `api` is `"anthropic-messages"`, `"openai-responses"`, `"openai-chat"` or `"google-generative"`. Without `api_key_env` the endpoint needs no key. A provider stays registered across `/reload`. See [models and logins](models-and-logins.md) |
 | `azazel.router(name, route)` | Makes `virtual/<name>` a model that can be chosen like any other; `route(request)` runs before every request made with it and returns the model it goes to. `name`: up to 64 letters, digits, `_`, `-`, `.`. See [virtual models](models-and-logins.md#virtual-models) |
 | `azazel.mcp{ name, ... }` | Adds an MCP server; the other fields are those of an `mcp.json` entry. See [mcp](mcp.md) |
+
+### Prompt parts
+
+`render(ctx)` runs each time a prompt is put together: the lead's when a session opens, a sub-agent's when it
+starts. It returns the part's text, or `nil` to leave the part out. `ctx.agent_id` says whose prompt it is. The part
+comes after the project's context files.
+
+A part is cached by the provider with the rest of the prompt. Text that changes from request to request (a clock, a
+counter) makes every request pay for the whole conversation again, and `/cost` names the part when that happens.
+
+`name` is one word of your own. The names of the built-in parts are refused: `identity`, `rules`, `team`, `skills`,
+`environment`, `context_files`, `memory`, `mode`, `now` and `plan`. A part that raises an error disables its script.
 
 Usable any time:
 
