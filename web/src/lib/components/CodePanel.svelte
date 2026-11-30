@@ -7,6 +7,7 @@
 	import type { Session } from '$lib/session/session.svelte';
 	import type { FileRange, TreeEntry } from '$lib/protocol';
 	import Segmented from '$lib/components/Segmented.svelte';
+	import { app } from '$lib/app.svelte';
 	import GitPanel from '$lib/components/GitPanel.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
@@ -190,7 +191,7 @@
 			{#if view === 'history'}
 				<GitPanel {session} mode="history" {active} />
 			{:else if view === 'changes'}
-				<GitPanel {session} mode="changes" {active} onopen={show}>
+				<GitPanel {session} mode="changes" {active} onopen={show} canWrite={app.canControl}>
 					{#snippet notrepo()}
 						<p class="p-2 text-sm text-muted-foreground">
 							This folder is not a git repository, so there are no diffs. These are the files the

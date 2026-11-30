@@ -9,6 +9,8 @@ export type {
 	SessionChanges,
 	ChangedFile,
 	GitStatus,
+	GitDone,
+	GitCommitted,
 	GitFileStatus,
 	GitLog,
 	GitCommit,

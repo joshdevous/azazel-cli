@@ -26,6 +26,8 @@ import type {
 	Row,
 	SessionChanges,
 	GitStatus,
+	GitDone,
+	GitCommitted,
 	GitLog,
 	GitCommitDetail,
 	State,
@@ -483,6 +485,18 @@ export class Session {
 			from: from ?? null,
 			skip: skip ?? null
 		});
+	}
+	gitStage(paths: string[]) {
+		return this.client.send<GitDone>({ type: 'git_stage', paths, confirm: true });
+	}
+	gitUnstage(paths: string[]) {
+		return this.client.send<GitDone>({ type: 'git_unstage', paths, confirm: true });
+	}
+	gitDiscard(paths: string[], untracked: boolean) {
+		return this.client.send<GitDone>({ type: 'git_discard', paths, untracked, confirm: true });
+	}
+	gitCommit(message: string, amend: boolean) {
+		return this.client.send<GitCommitted>({ type: 'git_commit', message, amend, confirm: true });
 	}
 	gitShow(commit: string, path?: string) {
 		return this.client.send<GitCommitDetail>({ type: 'git_show', commit, path: path ?? null });

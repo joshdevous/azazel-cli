@@ -18,6 +18,10 @@
 	import DiffView from '$lib/components/DiffView.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
+	import { Textarea } from '$lib/components/ui/textarea';
+	import { Checkbox } from '$lib/components/ui/checkbox';
+	import { Label } from '$lib/components/ui/label';
+	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -29,7 +33,8 @@
 		mode,
 		active = true,
 		onopen,
-		notrepo
+		notrepo,
+		canWrite = false
 	}: {
 		session: Session;
 		mode: 'changes' | 'history';
@@ -37,6 +42,8 @@
 		onopen?: (path: string) => void;
 		/** Shown in place of the Changes view outside a repository. */
 		notrepo?: Snippet;
+		/** Control links may stage, discard and commit; view links see no buttons. */
+		canWrite?: boolean;
 	} = $props();
 
 	let error = $state<string | null>(null);
@@ -105,6 +112,44 @@
 	const shown = $derived(all.slice(0, limit));
 	function fold(path: string) {
 		if (!closed.delete(path)) closed.add(path);
+	}
+
+	// Writing: stage, unstage, discard and commit. Each action refreshes the status.
+	let writeError = $state<string | null>(null);
+	let working = $state(false);
+	async function act(run: () => Promise<unknown>) {
+		working = true;
+		writeError = null;
+		try {
+			await run();
+		} catch (e) {
+			writeError = e instanceof Error ? e.message : String(e);
+		} finally {
+			working = false;
+		}
+		await loadStatus();
+	}
+	const filesOf = (path: string) =>
+		(status?.files ?? []).filter((f) => f.path === path || f.path.startsWith(path + '/'));
+	const canStage = (path: string) =>
+		filesOf(path).some((f) => f.index === '?' || f.worktree !== ' ' || f.conflicted);
+	const canUnstage = (path: string) =>
+		filesOf(path).some((f) => f.index !== ' ' && f.index !== '?');
+	const stagedCount = $derived(
+		(status?.files ?? []).filter((f) => f.index !== ' ' && f.index !== '?').length
+	);
+	let discarding = $state<string | null>(null);
+	const discardFiles = $derived(discarding ? filesOf(discarding) : []);
+	const discardsNew = $derived(discardFiles.some((f) => f.index === '?'));
+	let message = $state('');
+	let amend = $state(false);
+	async function commit() {
+		await act(async () => {
+			await session.gitCommit(message, amend);
+			message = '';
+			amend = false;
+			session.writes++;
+		});
 	}
 
 	// History
@@ -238,10 +283,10 @@
 			</p>{/if}
 		<ul class="flex flex-col gap-0.5">
 			{#each shown as { node, depth } (node.path + node.dir)}
-				<li aria-level={depth + 1}>
+				<li aria-level={depth + 1} class="flex flex-wrap items-center">
 					<button
 						type="button"
-						class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+						class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
 						style="padding-left: {depth * 12 + 8}px"
 						aria-expanded={node.dir ? !closed.has(node.path) : openFile === node.path}
 						onclick={() => (node.dir ? fold(node.path) : toggle(node.path))}
@@ -259,8 +304,33 @@
 							>+{node.added} −{node.removed}</span
 						>
 					</button>
+					{#if canWrite}
+						<div class="flex shrink-0 gap-1">
+							{#if canStage(node.path)}<Button
+									variant="outline"
+									size="sm"
+									disabled={working}
+									aria-label="Stage {node.path}"
+									onclick={() => act(() => session.gitStage([node.path]))}>Stage</Button
+								>{/if}
+							{#if canUnstage(node.path)}<Button
+									variant="outline"
+									size="sm"
+									disabled={working}
+									aria-label="Unstage {node.path}"
+									onclick={() => act(() => session.gitUnstage([node.path]))}>Unstage</Button
+								>{/if}
+							{#if canStage(node.path)}<Button
+									variant="outline"
+									size="sm"
+									disabled={working || session.busy}
+									aria-label="Discard {node.path}"
+									onclick={() => (discarding = node.path)}>Discard</Button
+								>{/if}
+						</div>
+					{/if}
 					{#if !node.dir && openFile === node.path}
-						<div class="my-1" data-code-diff>
+						<div class="my-1 w-full" data-code-diff>
 							{#if patch === null}{@render skeleton()}
 							{:else if patchError}<p class="p-2 text-xs text-destructive" role="alert">{patch}</p>
 							{:else if patch}<DiffView diff={patch} file={node.path} />
@@ -284,6 +354,67 @@
 				onclick={() => (limit = morePage(limit))}
 				>Show more ({all.length - shown.length} left)</Button
 			>
+		{/if}
+		{#if canWrite}
+			<form
+				class="mt-3 flex flex-col gap-2 border-t pt-3"
+				data-git-commit
+				onsubmit={(e) => {
+					e.preventDefault();
+					void commit();
+				}}
+			>
+				{#if writeError}<p class="text-sm text-destructive" role="alert">{writeError}</p>{/if}
+				<Label for="git-message">Commit message</Label>
+				<Textarea
+					id="git-message"
+					rows={3}
+					placeholder="Message for the staged files"
+					bind:value={message}
+				/>
+				<div class="flex flex-wrap items-center gap-3">
+					<div class="flex items-center gap-2">
+						<Checkbox id="git-amend" bind:checked={amend} />
+						<Label for="git-amend">Amend the last commit</Label>
+					</div>
+					<Button
+						type="submit"
+						class="ml-auto"
+						disabled={working || !message.trim() || (stagedCount === 0 && !amend)}
+						>Commit{stagedCount ? ` (${stagedCount})` : ''}</Button
+					>
+				</div>
+			</form>
+			<AlertDialog.Root
+				open={discarding !== null}
+				onOpenChange={(o) => {
+					if (!o) discarding = null;
+				}}
+			>
+				<AlertDialog.Content>
+					<AlertDialog.Header>
+						<AlertDialog.Title>Discard changes?</AlertDialog.Title>
+						<AlertDialog.Description>
+							{discardsNew
+								? 'New files are deleted and changes are thrown away. This cannot be undone.'
+								: 'Changes are thrown away. This cannot be undone.'}
+						</AlertDialog.Description>
+					</AlertDialog.Header>
+					<ul class="max-h-40 overflow-y-auto font-mono text-xs">
+						{#each discardFiles.slice(0, 20) as f (f.path)}<li class="truncate">{f.path}</li>{/each}
+						{#if discardFiles.length > 20}<li>and {discardFiles.length - 20} more</li>{/if}
+					</ul>
+					<AlertDialog.Footer>
+						<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+						<AlertDialog.Action
+							onclick={() => {
+								const path = discarding;
+								if (path) void act(() => session.gitDiscard([path], discardsNew));
+							}}>Discard</AlertDialog.Action
+						>
+					</AlertDialog.Footer>
+				</AlertDialog.Content>
+			</AlertDialog.Root>
 		{/if}
 	{/if}
 {:else if detail}
