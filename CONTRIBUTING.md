@@ -39,6 +39,17 @@ tool does it well, say which and how.
    provider, without a real model or your own credentials.
 3. Keep a pull request to one change. Add a test for what a user can see, update the page under [docs/](docs/README.md)
    that owns the behaviour, and add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
-4. Run the checks the pull request template lists. CI runs the whole test suite on Linux for every pull request.
+4. Run these from the repository root before you open the pull request; they are the checklist in the pull request
+   template. While you work, test only the crates you touch.
+
+   ```sh
+   cargo fmt --all
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test -p <each crate the change touches>
+   cargo build --no-default-features -p azazel-cli
+   cargo xtask docs-check
+   ```
+
+   CI runs the whole test suite on Linux for every pull request.
 
 Contributions are licensed under the project's licences, [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT).
