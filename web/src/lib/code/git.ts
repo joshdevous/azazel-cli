@@ -147,9 +147,9 @@ export function filesUnder(files: GitFileStatus[], path: string): GitFileStatus[
 export const canStage = (files: GitFileStatus[]) =>
 	files.some((f) => f.index === '?' || f.worktree !== ' ' || f.conflicted);
 
-/** Whether some file has changes in the index. */
+/** Whether some file has changes in the index; a conflicted file cannot be unstaged. */
 export const canUnstage = (files: GitFileStatus[]) =>
-	files.some((f) => f.index !== ' ' && f.index !== '?');
+	files.some((f) => f.index !== ' ' && f.index !== '?' && !f.conflicted);
 
 export const stagedCount = (files: GitFileStatus[]) => files.filter((f) => canUnstage([f])).length;
 

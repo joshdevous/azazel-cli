@@ -1078,7 +1078,7 @@ test('the Code tab lists what the session changed with its diff, and opens a fil
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
 	const code = page.locator('[data-code]');
-	const row = code.getByRole('button', { name: /hello\.txt/ });
+	const row = code.getByRole('button', { name: /^hello\.txt/ });
 	await expect(row).toBeVisible();
 	await row.click();
 	await expect(code.locator('[data-code-diff]')).toContainText('hello from azazel');
@@ -1086,7 +1086,7 @@ test('the Code tab lists what the session changed with its diff, and opens a fil
 	await expect(code.locator('[data-viewer] .cm-content')).toContainText('hello from azazel');
 	await code.getByRole('button', { name: 'Back to the list' }).click();
 	await code.getByRole('radio', { name: 'Files' }).click();
-	await expect(code.getByRole('button', { name: /hello\.txt/ })).toBeVisible();
+	await expect(code.getByRole('button', { name: /^hello\.txt/ })).toBeVisible();
 });
 
 test('the Code tab shows git status and a commit in History with its diff', async ({
@@ -1106,7 +1106,7 @@ test('the Code tab shows git status and a commit in History with its diff', asyn
 	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
 	const code = page.locator('[data-code]');
 	await expect(code.locator('[data-git-status]')).toBeVisible();
-	await expect(code.getByRole('button', { name: /hello\.txt/ })).toContainText('New');
+	await expect(code.getByRole('button', { name: /^hello\.txt/ })).toContainText('New');
 	await code.getByRole('radio', { name: 'History' }).click();
 	await code.getByRole('button', { name: /seed the repository/ }).click();
 	await code.getByRole('button', { name: /seed\.txt/ }).click();
@@ -1125,7 +1125,7 @@ test('the Code tab refuses a path outside the folder and shows no secret file', 
 	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
 	const code = page.locator('[data-code]');
 	await code.getByRole('radio', { name: 'Files' }).click();
-	await expect(code.getByRole('button', { name: /hello\.txt/ })).toBeVisible();
+	await expect(code.getByRole('button', { name: /^hello\.txt/ })).toBeVisible();
 	await expect(code.getByRole('button', { name: /\.env/ })).toHaveCount(0);
 	// The page never asks for these, so ask the way it does, over the session's own socket.
 	const id = decodeURIComponent(new URL(page.url()).pathname.split('/')[2]);
@@ -1195,7 +1195,7 @@ test('a file is staged, committed and found in History', async ({ page, auto }) 
 	await code.getByLabel('Commit message').fill('add hello from the page');
 	await expect(commit).toBeEnabled();
 	await commit.click();
-	await expect(code.getByRole('button', { name: /hello\.txt/ })).toHaveCount(0);
+	await expect(code.getByRole('button', { name: /^hello\.txt/ })).toHaveCount(0);
 	await code.getByRole('radio', { name: 'History' }).click();
 	await expect(code.locator('[data-git-log]')).toContainText('add hello from the page');
 });
@@ -1215,6 +1215,7 @@ test('discard asks in a dialog that names the file, and cancel keeps it', async 
 	expect(readFileSync(file, 'utf8')).toBe('changed\n');
 	await code.getByRole('button', { name: 'Discard seed.txt' }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
+	await expect(page.getByRole('alertdialog')).toHaveCount(0);
 	await expect(code.getByRole('button', { name: 'Discard seed.txt' })).toHaveCount(0);
 	expect(readFileSync(file, 'utf8').replaceAll(String.fromCharCode(13), '')).toBe(
 		'seed' + String.fromCharCode(10)
@@ -1235,7 +1236,7 @@ test('a view link sees the changes without any git buttons', async ({ browser })
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
 		const code = page.locator('[data-code]');
-		await expect(code.getByRole('button', { name: /hello\.txt/ })).toBeVisible();
+		await expect(code.getByRole('button', { name: /^hello\.txt/ })).toBeVisible();
 		await expect(code.getByRole('button', { name: /^(Stage|Unstage|Discard) / })).toHaveCount(0);
 		await expect(code.getByLabel('Commit message')).toHaveCount(0);
 	} finally {

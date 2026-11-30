@@ -6,7 +6,7 @@
 	import { untrack, type Snippet } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { Session } from '$lib/session/session.svelte';
-	import type { GitCommit, GitCommitDetail, GitStatus } from '$lib/protocol';
+	import type { GitCommit, GitCommitDetail, GitFileStatus, GitStatus } from '$lib/protocol';
 	import {
 		buildTree,
 		canCommit,
@@ -139,9 +139,36 @@
 	}
 	const filesOf = (path: string) => filesUnder(status?.files ?? [], path);
 	const stagedN = $derived(stagedCount(status?.files ?? []));
-	let discarding = $state<string | null>(null);
-	const discardFiles = $derived(discarding ? filesOf(discarding) : []);
-	const discardsNew = $derived(discardFiles.some((f) => f.index === '?'));
+	const planMode = $derived(session.state?.mode === 'plan');
+	// The files the dialog names, captured when it opens: what is sent is what the user read.
+	let discarding = $state<GitFileStatus[] | null>(null);
+	const discardsNew = $derived((discarding ?? []).some((f) => f.index === '?'));
+	async function discard(files: GitFileStatus[], untracked: boolean) {
+		await act(async () => {
+			for (let i = 0; i < files.length; i += 500)
+				await session.gitDiscard(
+					files.slice(i, i + 500).map((f) => f.path),
+					untracked
+				);
+		});
+	}
+	// Amend needs a commit; ticking it brings the last message in to be edited.
+	async function onAmend(on: boolean) {
+		if (!on) return;
+		try {
+			const last = (await session.gitLog(undefined, 0, 1)).commits[0];
+			if (!last) return;
+			const shown = await session.gitShow(last.hash);
+			if (!message.trim())
+				message = shown.body
+					? `${last.subject}
+
+${shown.body}`
+					: last.subject;
+		} catch {
+			// The message stays as typed; Commit reports a real problem.
+		}
+	}
 	let message = $state('');
 	let amend = $state(false);
 	async function commit() {
@@ -276,6 +303,7 @@
 				>
 			{/if}
 		</div>
+		{#if writeError}<p class="px-2 pb-2 text-sm text-destructive" role="alert">{writeError}</p>{/if}
 		{#if status.files.length === 0}
 			<p class="p-2 text-sm text-muted-foreground">Nothing has changed yet.</p>
 		{/if}
@@ -284,7 +312,7 @@
 			</p>{/if}
 		<ul class="flex flex-col gap-0.5">
 			{#each shown as { node, depth } (node.path + node.dir)}
-				<li aria-level={depth + 1} class="flex items-center">
+				<li aria-level={depth + 1} class="flex flex-wrap items-center">
 					<button
 						type="button"
 						class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
@@ -310,7 +338,7 @@
 							{#if canStage(filesOf(node.path))}<Button
 									variant="outline"
 									size="icon-sm"
-									disabled={working}
+									disabled={working || planMode}
 									aria-label="Stage {node.path}"
 									onclick={() => act(() => session.gitStage([node.path]))}
 									title="Stage"><Plus /></Button
@@ -318,7 +346,7 @@
 							{#if canUnstage(filesOf(node.path))}<Button
 									variant="outline"
 									size="icon-sm"
-									disabled={working}
+									disabled={working || planMode}
 									aria-label="Unstage {node.path}"
 									onclick={() => act(() => session.gitUnstage([node.path]))}
 									title="Unstage"><Minus /></Button
@@ -326,9 +354,9 @@
 							{#if canStage(filesOf(node.path))}<Button
 									variant="outline"
 									size="icon-sm"
-									disabled={working || session.busy}
+									disabled={working || planMode || session.busy}
 									aria-label="Discard {node.path}"
-									onclick={() => (discarding = node.path)}
+									onclick={() => (discarding = filesOf(node.path))}
 									title="Discard"><Undo2 /></Button
 								>{/if}
 						</div>
@@ -368,7 +396,6 @@
 					void commit();
 				}}
 			>
-				{#if writeError}<p class="text-sm text-destructive" role="alert">{writeError}</p>{/if}
 				<Label for="git-message">Commit message</Label>
 				<Textarea
 					id="git-message"
@@ -377,14 +404,20 @@
 					bind:value={message}
 				/>
 				<div class="flex flex-wrap items-center gap-3">
-					<div class="flex items-center gap-2">
-						<Checkbox id="git-amend" bind:checked={amend} />
-						<Label for="git-amend">Amend the last commit</Label>
-					</div>
+					{#if status?.head}
+						<div class="flex items-center gap-2">
+							<Checkbox
+								id="git-amend"
+								bind:checked={amend}
+								onCheckedChange={(on) => void onAmend(on === true)}
+							/>
+							<Label for="git-amend">Amend the last commit</Label>
+						</div>
+					{/if}
 					<Button
 						type="submit"
 						class="ml-auto"
-						disabled={working || !canCommit(message, stagedN, amend)}
+						disabled={working || planMode || !canCommit(message, stagedN, amend)}
 						>Commit{stagedN ? ` (${stagedN})` : ''}</Button
 					>
 				</div>
@@ -405,15 +438,25 @@
 						</AlertDialog.Description>
 					</AlertDialog.Header>
 					<ul class="max-h-40 overflow-y-auto font-mono text-xs">
-						{#each discardFiles.slice(0, 20) as f (f.path)}<li class="truncate">{f.path}</li>{/each}
-						{#if discardFiles.length > 20}<li>and {discardFiles.length - 20} more</li>{/if}
+						{#each (discarding ?? []).slice(0, 20) as f (f.path)}<li class="truncate">
+								{f.path}
+							</li>{/each}
+						{#if (discarding?.length ?? 0) > 20}<li>
+								and {(discarding?.length ?? 0) - 20} more
+							</li>{/if}
 					</ul>
 					<AlertDialog.Footer>
 						<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
 						<AlertDialog.Action
+							disabled={working}
 							onclick={() => {
-								const path = discarding;
-								if (path) void act(() => session.gitDiscard([path], discardsNew));
+								const files = discarding;
+								discarding = null;
+								if (files)
+									void discard(
+										files,
+										files.some((f) => f.index === '?')
+									);
 							}}>Discard</AlertDialog.Action
 						>
 					</AlertDialog.Footer>
