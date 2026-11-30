@@ -1089,6 +1089,30 @@ test('the Code tab lists what the session changed with its diff, and opens a fil
 	await expect(code.getByRole('button', { name: /hello\.txt/ })).toBeVisible();
 });
 
+test('the Code tab shows git status and a commit in History with its diff', async ({
+	page,
+	auto
+}) => {
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await ranCleanly(page, auto);
+	const git = (args: string) =>
+		execSync(`git -c user.name=T -c user.email=t@e.invalid ${args}`, { cwd: auto.project });
+	git('init -q');
+	writeFileSync(join(auto.project, 'seed.txt'), 'seed line' + String.fromCharCode(10));
+	git('add seed.txt');
+	git('commit -qm "seed the repository"');
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	const code = page.locator('[data-code]');
+	await expect(code.locator('[data-git-status]')).toBeVisible();
+	await expect(code.getByRole('button', { name: /hello\.txt/ })).toContainText('New');
+	await code.getByRole('radio', { name: 'History' }).click();
+	await code.getByRole('button', { name: /seed the repository/ }).click();
+	await code.getByRole('button', { name: /seed\.txt/ }).click();
+	await expect(code.locator('[data-commit-diff]')).toContainText('seed line');
+});
+
 test('the Code tab refuses a path outside the folder and shows no secret file', async ({
 	page,
 	auto
