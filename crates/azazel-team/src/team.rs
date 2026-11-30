@@ -1406,6 +1406,11 @@ impl Team {
                     .args(["show-ref", "--verify", "--quiet"])
                     .arg(format!("refs/heads/azazel/{session_short}/{id}"))
                     .current_dir(project_root)
+                    // Never the process's own stdin: in `azazel rpc` it is the protocol pipe, and on
+                    // Windows starting a child that inherits a pipe another thread is reading blocks.
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
                     .status()
                     .is_ok_and(|status| status.success())
         };
