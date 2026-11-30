@@ -80,28 +80,6 @@ stt_command = "whisper-cli -m /models/ggml-base.en.bin -nt -np -f {file}"   # wh
 All three commands are run directly, not through a shell: quotes group words, but there are no pipes, variables
 or redirections. Put anything more involved in a script and name the script.
 
-## Recording
-
-| System | Recorder |
-|---|---|
-| Windows, macOS | The default input device, through the system's audio API |
-| Linux and others | A recording program: the first installed of `arecord`, `pw-record`, `sox`, `ffmpeg` |
-
-Linux records through a program because linking its audio library into azazel would stop the binary from
-starting on machines without that library. On macOS the terminal asks for microphone access the first time.
-
-`record_command` replaces the recorder on every system. The program must write audio to its standard output
-until it is stopped: either WAV (any sample rate, mono or stereo) or headerless 16 kHz mono signed 16-bit
-little-endian samples.
-
-```toml
-[voice]
-record_command = "arecord -q -D plughw:1 -f S16_LE -r 16000 -c 1 -t wav"
-```
-
-Whatever records, the result is converted to 16 kHz mono 16-bit WAV before it is sent. A recording ends by
-itself after `voice.max_secs`, at 10 MiB (a little over five minutes), or when the recording program exits.
-
 ## Dictating
 
 | | |
@@ -151,6 +129,28 @@ What is spoken:
 [voice]
 play_command = "ffplay -nodisp -autoexit -loglevel quiet"
 ```
+
+## Recording
+
+| System | Recorder |
+|---|---|
+| Windows, macOS | The default input device, through the system's audio API |
+| Linux and others | A recording program: the first installed of `arecord`, `pw-record`, `sox`, `ffmpeg` |
+
+Linux records through a program because linking its audio library into azazel would stop the binary from
+starting on machines without that library. On macOS the terminal asks for microphone access the first time.
+
+`record_command` replaces the recorder on every system. The program must write audio to its standard output
+until it is stopped: either WAV (any sample rate, mono or stereo) or headerless 16 kHz mono signed 16-bit
+little-endian samples.
+
+```toml
+[voice]
+record_command = "arecord -q -D plughw:1 -f S16_LE -r 16000 -c 1 -t wav"
+```
+
+Whatever records, the result is converted to 16 kHz mono 16-bit WAV before it is sent. A recording ends by
+itself after `voice.max_secs`, at 10 MiB (a little over five minutes), or when the recording program exits.
 
 ## Messages
 
