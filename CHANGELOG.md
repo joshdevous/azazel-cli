@@ -7,6 +7,7 @@ GitHub are its section here.
 
 ### Added
 
+- A sign-in page for `azazel serve` (`/login`, with a code step for authenticator apps and a `next` link back to where you were) and a security page (`/settings/security`): change the password, see and revoke signed-in sessions, read recent sign-in attempts. See docs/hosted.md.
 - The remote page has a read-only Code tab: the files the session changed with their diffs, and the session's folder with a viewer that opens files up to 100 MB. Secret files and paths outside the folder are never shown. View links need `[remote] view_files = true`. An untracked symlink in a diff shows its target.
 - A Docker image for `azazel serve` (`Dockerfile`, `compose.yaml`, `.env.example`): `docker compose up -d --build` runs the server with the account from your `.env`, its data in one volume; CI builds the image and signs in to it. `deploy/` has ready setups behind a reverse proxy with HTTPS: Caddy, Traefik and Nginx Proxy Manager. See docs/hosted.md.
 

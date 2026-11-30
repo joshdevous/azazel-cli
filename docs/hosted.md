@@ -7,8 +7,23 @@ files and the folders under `[serve] workspaces` and the projects sessions have 
 machine can be started in; a project there that is not [trusted](remote.md#starting-a-session-from-the-browser) is
 started only when the request confirms it with `trust: true`.
 
-This page covers the server, its account and the container image. The web page's sign-in form comes later; until
-then sign in with `POST /api/login` ([routes](remote.md#routes)).
+This page covers the server, its account, the web page's sign-in and the container image. A program can sign in
+with `POST /api/login` ([routes](remote.md#routes)).
+
+## First sign-in and the security page
+
+Open the server's address in a browser: the page sends you to `/login`. Enter the user name and password you set in
+`AZAZEL_ADMIN_USER` and `AZAZEL_ADMIN_PASSWORD` (or `AZAZEL_ADMIN_PASSWORD_FILE`). A wrong user and a wrong password
+give the same message. After too many attempts the page says how long to wait. When the account has an authenticator
+app, a second step asks for its code. If the server has no account yet, the page says which variables to set.
+
+A deep link survives sign-in: `/login?next=/s/<id>` returns to that page afterwards. Only a path of this site is
+followed; any other `next` is ignored. A request that finds the session ended sends you back to `/login` the same way.
+
+`/settings/security` (Settings > Account > Open) changes the password (every other session is signed out), lists the
+signed-in sessions with the browser and address of each, revokes one or all of them (ending the current one returns
+you to `/login`), and shows recent sign-in attempts. Settings > Account has Sign out as well. Pairing links and the
+"Open on your phone" button do not exist in this mode.
 
 ## Starting it
 
