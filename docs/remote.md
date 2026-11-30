@@ -582,7 +582,7 @@ session's folder, one level at a time, in a read-only viewer.
 On a control link Changes also writes: Stage and Unstage per file or folder, Discard (a dialog names the files; it
 cannot be undone and is off while the agent works), and a commit box that commits what is staged, with an amend
 option. These send `git_stage`, `git_unstage`, `git_discard` and `git_commit` with `confirm: true` after the
-dialog or button press; they never push, and view links never see them, even with `view_files`.
+dialog or button press; Commit runs the repository's own hooks and signing, and stage and discard run its clean and smudge filters, as git does in a terminal; a control link can already prompt the agent, so it is trusted with this. They never push, and view links never see them, even with `view_files`.
 
 The rest is read-only. It reads through `list_tree`, `read_file`, `session_diff`, `git_status`, `git_log` and
 `git_show` (see [rpc.md](rpc.md)).
