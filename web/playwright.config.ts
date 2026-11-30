@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 // The tests start their own `azazel remote` or `azazel serve` in front of a scripted
-// tests/e2e/stack.ts), so there is no web server to configure and no fixed port.
+// background session (see tests/e2e/stack.ts), so there is no web server to configure and no fixed port.
 export default defineConfig({
 	testDir: 'tests/e2e',
 	fullyParallel: true,
