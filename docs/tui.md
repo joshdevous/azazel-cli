@@ -639,21 +639,32 @@ none; `git_dirty`, `account` and `extensions` are not shown for it.
 | `F3` | `terminal` | Show the newest [terminal](#terminals) of a program an agent runs |
 | `Ctrl+Space` | `voice` | Start recording; again: stop and put the transcript in the input. `Esc` cancels; see [voice](voice.md) |
 
-`Esc` interrupts the lead only; stop sub-agents from the roster, the agent hub or with `/stop`. In the agent
-hub, `Enter` opens the selected agent's chat, `x` stops it, `S` stops all, `m` messages it and `f` follows its
-work in the transcript.
+`Esc` interrupts the lead only; stop sub-agents from the roster, the agent hub or with `/stop`.
 
-Editing keys in the input: arrows, `Home`/`End`, `Ctrl+A`/`Ctrl+E` (line start/end), `Ctrl+Left`/`Ctrl+Right` or
-`Alt+B`/`Alt+F` (word), `Ctrl+W` and `Ctrl+Backspace` (delete word back), `Alt+D` and `Ctrl+Delete` (delete word
-forward), `Ctrl+U` (delete to line start), `Ctrl+K` (delete to line end), `Ctrl+Z` (undo), `Ctrl+Shift+Z` (redo).
-`Up` and `Down` move between the rows of the input, wrapped rows included, and keep the column. `Up` on the first
-row with the cursor not at the start of the text moves it there; `Up` again walks back through earlier prompts, those of
-earlier sessions of the project included; see [prompt history](sessions-and-checkpoints.md#prompt-history). `Down`
-on the last row likewise moves the cursor to the end of the text first, and then walks forward. A prompt recalled
-with `Up` has the cursor at its start and one recalled with `Down` at its end, so the same key keeps stepping through
-the history. In Vim normal mode the arrows move by lines like `j` and `k`. `Down` in an empty input
-goes to the roster while sub-agents are at work; see [the fleet view](#the-fleet-view). The completion menu keeps
-`Up` and `Down` for itself while it is open.
+In the agent hub, `Enter` opens the selected agent's chat, `x` stops it, `S` stops all, `m` messages it and `f`
+follows its work in the transcript.
+
+Editing keys in the input:
+
+| Keys | Do |
+|---|---|
+| arrows, `Home`, `End` | Move; `Ctrl+A` and `Ctrl+E` go to the start and end of the line |
+| `Ctrl+Left`, `Ctrl+Right`, `Alt+B`, `Alt+F` | Move by word |
+| `Ctrl+W`, `Ctrl+Backspace` | Delete the word back |
+| `Alt+D`, `Ctrl+Delete` | Delete the word forward |
+| `Ctrl+U`, `Ctrl+K` | Delete to the start or end of the line |
+| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
+
+`Up` and `Down` move between the rows of the input, wrapped rows included, and keep the column. On the first row
+with the cursor not at the start of the text, `Up` moves it there; `Up` again walks back through earlier prompts,
+those of earlier sessions of the project included (see
+[prompt history](sessions-and-checkpoints.md#prompt-history)). `Down` on the last row likewise moves the cursor to
+the end first, then walks forward. A prompt recalled with `Up` has the cursor at its start and one recalled with
+`Down` at its end, so the same key keeps stepping through the history.
+
+In Vim normal mode the arrows move by lines like `j` and `k`. `Down` in an empty input goes to the roster while
+sub-agents are at work; see [the fleet view](#the-fleet-view). The completion menu keeps `Up` and `Down` for itself
+while it is open.
 
 What `Ctrl+K`, `Ctrl+U`, `Ctrl+W` and `Alt+D` cut goes onto a kill ring of 20 entries. `Ctrl+Y` pastes the newest
 one; `Alt+Y` right after that swaps in the one before, and so on around the ring.
