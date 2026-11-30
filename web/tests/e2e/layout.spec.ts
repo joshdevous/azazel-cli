@@ -2091,6 +2091,9 @@ for (const view of [...VIEWS, ...TALL])
 				for (const f of m.findings) where.set(f, [...(where.get(f) ?? []), state]);
 				expect(m.rows, `${state}: rows measured`).toBeGreaterThan(0);
 				expect(m.texts, `${state}: texts measured`).toBeGreaterThan(0);
+				// The audit and the screenshot above take time, and the host may send a picture of another
+				// shape meanwhile; wait for the room to be filled again right before the boxes are read.
+				if (fills) await fillsItsRoom(page);
 				const b = await page.evaluate(browserBoxes);
 				boxes[file] = b;
 				browserHolds(b, state, wide, fills);
