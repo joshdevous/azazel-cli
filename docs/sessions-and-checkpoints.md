@@ -458,79 +458,6 @@ the same way, from HEAD: it takes no uncommitted changes, and leaves the tree it
 path and branch are printed at the end, on standard error, or as the last line `{"type":"worktree",...}` with
 `--output json`.
 
-## Sharing a session
-
-`/share` uploads the current branch of the conversation to GitHub as a **secret gist** and prints its link. It
-goes through the GitHub program [`gh`](https://cli.github.com), which must be installed and signed in
-(`gh auth login`); the gist belongs to the account `gh` is signed in to.
-
-Before anything is sent, a box says what is: how many messages and how large, the two files, and that anyone who
-has the link can read them. `Share` uploads; `Cancel` or `Esc` sends nothing.
-
-| File | Holds |
-|---|---|
-| `azazel-session-<id>.md` | Your prompts, the replies and one line per tool call. GitHub shows it as the gist's page |
-| `azazel-session-<id>.view.html` | The HTML export: the same with tool output, diffs, thinking and images. Download it and open it in a browser |
-
-Both are written with secrets hidden, as an [export](#from-the-shell) with `tui.redact` on is, whatever
-`tui.redact` is set to. That hides what looks like a key, a token or a password. It does not hide file contents,
-paths or command output, so read the box before you say yes. A secret gist is not listed anywhere, but it is not
-private: `gh gist delete <link>` takes it down.
-
-## Bug reports
-
-`/bug [what went wrong]` and `azazel bug [what went wrong]` write one zip, `~/.azazel/reports/azazel-report-<time>.zip`,
-and say what is in it:
-
-| File | Holds |
-|---|---|
-| `report.md` | What you said went wrong, azazel's version, the operating system, the terminal, the default model, and what `azazel doctor` found wrong |
-| `doctor.txt` | What `azazel doctor` prints |
-| `config.toml` | The settings in effect, defaults included. Keys, tokens, passwords, headers and environment tables are replaced by `[removed]`; names of variables and of programs stay |
-| `log.txt` | The last 256 KB of `~/.azazel/logs/azazel.log`, secrets hidden |
-| `transcript.html` | Only when asked for: the HTML export of a session, secrets hidden |
-
-The zip stays on your machine. Nothing is uploaded unless you say so, and then only the summary:
-
-- In the UI, `/bug` asks whether to write the report with or without the open conversation. Once it is written,
-  and when `gh` is installed, it shows the text of an issue on `sinnafuls/azazel-cli` (`report.md` without its
-  title) and asks whether to open it; the first row is `No`.
-- `azazel bug` at a terminal asks the same two questions. Elsewhere it asks nothing: `--transcript` includes the
-  latest session of the project, `--session <PATH|ID>` another one, and `--issue` opens the issue. Without
-  `--issue` nothing leaves the machine.
-
-The issue is opened with `gh issue create`, as the account `gh` is signed in to, and its link is printed. The
-zip is never attached: add it to the issue yourself after reading it, if it is asked for.
-
-## What the last request was made of
-
-Each time the lead sends a request, the session's own folder (`<sessions>/<session id>/`, beside its
-sub-agents' transcripts) gets a `context.json`: the request's tokens by category, written again when the provider
-has counted the request. `/context` and `azazel context` read it; see
-[the context inspector](tui.md#the-context-inspector). It holds numbers only, never the text of the request, and
-is deleted with the session.
-
-## Usage statistics
-
-Every answered model request is one line in `~/.azazel/usage/YYYY-MM.jsonl` (the local month of the request): the
-time, provider, model, project, session, who asked (`lead`, a sub-agent's id, or the purpose of a side request:
-`btw`, `prediction`, `memory`, `name`, `advisor`, `judge`, `compaction`, `web_search`, ...), the tokens, the cost
-estimated from the model catalogue, and whether the request went through a subscription login. Sub-agents and side
-requests are counted, and a request that was retried is counted once, for the attempt that answered. The log is
-kept apart from the sessions: `session.retention_days`, `team.agent_retention_days` and `azazel sessions delete`
-never remove it. `[usage] ledger = false` stops writing it.
-
-The first time the log is read, azazel imports the history of every project's sessions and sub-agent transcripts,
-each reply at the time it was made, and writes `~/.azazel/usage/backfilled`. `azazel stats --rebuild` imports again;
-a reply that is already in the log is not added twice.
-
-`azazel stats` prints a header with the totals, a one-line chart, and a table. `--period` takes `day`, `week`,
-`month`, `year` or `all` (`--days N` and `--since 2026-03-01` name other windows; the default is 30 days). `--by`
-groups the table by `provider` (with its models under it), `model`, `project` or `agent`. `--json` prints one object.
-Tokens are shown as *fresh* (input, output and cache writes) and *cache read* apart: a cache read repeats the same
-context on every request and would make the totals look far larger than what was asked. A cost marked `≈` includes
-requests made through a subscription login; it is what those tokens would cost at API prices, not what you paid.
-
 ## Compaction
 
 Long sessions outgrow the model's context window. Azazel keeps an estimate of the context size and reduces it in
@@ -649,3 +576,76 @@ max_files = 100000
 timeout_ms = 10000                  # longest one git command of a snapshot may take
 exclude = [".azazel/worktrees/"]    # patterns left out, as in .gitignore
 ```
+
+## Sharing a session
+
+`/share` uploads the current branch of the conversation to GitHub as a **secret gist** and prints its link. It
+goes through the GitHub program [`gh`](https://cli.github.com), which must be installed and signed in
+(`gh auth login`); the gist belongs to the account `gh` is signed in to.
+
+Before anything is sent, a box says what is: how many messages and how large, the two files, and that anyone who
+has the link can read them. `Share` uploads; `Cancel` or `Esc` sends nothing.
+
+| File | Holds |
+|---|---|
+| `azazel-session-<id>.md` | Your prompts, the replies and one line per tool call. GitHub shows it as the gist's page |
+| `azazel-session-<id>.view.html` | The HTML export: the same with tool output, diffs, thinking and images. Download it and open it in a browser |
+
+Both are written with secrets hidden, as an [export](#from-the-shell) with `tui.redact` on is, whatever
+`tui.redact` is set to. That hides what looks like a key, a token or a password. It does not hide file contents,
+paths or command output, so read the box before you say yes. A secret gist is not listed anywhere, but it is not
+private: `gh gist delete <link>` takes it down.
+
+## Bug reports
+
+`/bug [what went wrong]` and `azazel bug [what went wrong]` write one zip, `~/.azazel/reports/azazel-report-<time>.zip`,
+and say what is in it:
+
+| File | Holds |
+|---|---|
+| `report.md` | What you said went wrong, azazel's version, the operating system, the terminal, the default model, and what `azazel doctor` found wrong |
+| `doctor.txt` | What `azazel doctor` prints |
+| `config.toml` | The settings in effect, defaults included. Keys, tokens, passwords, headers and environment tables are replaced by `[removed]`; names of variables and of programs stay |
+| `log.txt` | The last 256 KB of `~/.azazel/logs/azazel.log`, secrets hidden |
+| `transcript.html` | Only when asked for: the HTML export of a session, secrets hidden |
+
+The zip stays on your machine. Nothing is uploaded unless you say so, and then only the summary:
+
+- In the UI, `/bug` asks whether to write the report with or without the open conversation. Once it is written,
+  and when `gh` is installed, it shows the text of an issue on `sinnafuls/azazel-cli` (`report.md` without its
+  title) and asks whether to open it; the first row is `No`.
+- `azazel bug` at a terminal asks the same two questions. Elsewhere it asks nothing: `--transcript` includes the
+  latest session of the project, `--session <PATH|ID>` another one, and `--issue` opens the issue. Without
+  `--issue` nothing leaves the machine.
+
+The issue is opened with `gh issue create`, as the account `gh` is signed in to, and its link is printed. The
+zip is never attached: add it to the issue yourself after reading it, if it is asked for.
+
+## What the last request was made of
+
+Each time the lead sends a request, the session's own folder (`<sessions>/<session id>/`, beside its
+sub-agents' transcripts) gets a `context.json`: the request's tokens by category, written again when the provider
+has counted the request. `/context` and `azazel context` read it; see
+[the context inspector](tui.md#the-context-inspector). It holds numbers only, never the text of the request, and
+is deleted with the session.
+
+## Usage statistics
+
+Every answered model request is one line in `~/.azazel/usage/YYYY-MM.jsonl` (the local month of the request): the
+time, provider, model, project, session, who asked (`lead`, a sub-agent's id, or the purpose of a side request:
+`btw`, `prediction`, `memory`, `name`, `advisor`, `judge`, `compaction`, `web_search`, ...), the tokens, the cost
+estimated from the model catalogue, and whether the request went through a subscription login. Sub-agents and side
+requests are counted, and a request that was retried is counted once, for the attempt that answered. The log is
+kept apart from the sessions: `session.retention_days`, `team.agent_retention_days` and `azazel sessions delete`
+never remove it. `[usage] ledger = false` stops writing it.
+
+The first time the log is read, azazel imports the history of every project's sessions and sub-agent transcripts,
+each reply at the time it was made, and writes `~/.azazel/usage/backfilled`. `azazel stats --rebuild` imports again;
+a reply that is already in the log is not added twice.
+
+`azazel stats` prints a header with the totals, a one-line chart, and a table. `--period` takes `day`, `week`,
+`month`, `year` or `all` (`--days N` and `--since 2026-03-01` name other windows; the default is 30 days). `--by`
+groups the table by `provider` (with its models under it), `model`, `project` or `agent`. `--json` prints one object.
+Tokens are shown as *fresh* (input, output and cache writes) and *cache read* apart: a cache read repeats the same
+context on every request and would make the totals look far larger than what was asked. A cost marked `≈` includes
+requests made through a subscription login; it is what those tokens would cost at API prices, not what you paid.
