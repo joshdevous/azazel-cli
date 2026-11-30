@@ -42,7 +42,8 @@ A session file is append-only JSON Lines. The first line is a header; every othe
 | `agent_change` | The [primary agent](team.md#primary-agents) the lead switched to, with `tab`, `/agent` or `--agent`; resuming the session comes back on it |
 | `context_edit` | An old tool result replaced by a short note (see compaction) |
 | `compaction` | A summary standing in for older history |
-| `checkpoint` | The snapshot taken before a prompt |
+| `checkpoint` | The snapshot taken before a prompt. Its `commit` is empty while the snapshot is still being taken in the background |
+| `checkpoint_result` | The snapshot a `checkpoint` entry was waiting for (`of` is that entry, `commit` the snapshot). A checkpoint with no result (the snapshot failed, or the process ended first) is not offered by `/rewind` |
 | `agent` | A sub-agent that finished, with the path of its transcript |
 | `goal` | The state of a [goal](goals.md) |
 | `label` | A label on an entry, given in `/tree`; an empty label takes it away |

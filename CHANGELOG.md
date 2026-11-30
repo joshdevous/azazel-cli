@@ -25,6 +25,7 @@ GitHub are its section here.
 
 ### Changed
 
+- Startup is faster: the first request of a prompt no longer waits for the checkpoint snapshot, which is taken in the background; tools and `!` commands still wait for it, so a rewind restores the files as they were.
 - Agents can no longer end azazel through kills hidden in `powershell -EncodedCommand` scripts, bash brace expansion, `killall` globs, script files they run (the refusal names the file) or process names held in variables. A PID in a variable is still allowed.
 - The kill guard also refuses a kill hidden behind a variable before a command or wrapper (`timeout $T killall azaz?l`, `$SHELL -l -c 'pkill azazel'`); plain uses such as `$CARGO build` stay allowed, and a command with more wrapper readings than it can follow is refused with its own message.
 - The remote page has a quieter, tighter look. Finished turns recede, live steps shimmer instead of spinning, and text is larger on phones.
