@@ -10,8 +10,8 @@ azazel --set tui.popups=false                       # one setting, for one run
 AZAZEL_PERMISSIONS__MODE=auto azazel -p "run tests" # the same through the environment
 ```
 
-The sections below cover where the files live and how they merge, every table and key with its default, the
-project settings held back until you trust the project, the command-line flags and the subcommands.
+Below: where the files live and how they merge, every table and key with its default, the project settings held
+back until you trust the project, the command-line flags and the subcommands.
 
 ## Files and load order
 
@@ -434,8 +434,8 @@ backend refuses is dropped; the first failure is written to `~/.azazel/logs/azaz
 
 ## Trust
 
-A project's files can make azazel run programs. Until you trust a project, the parts that could do so are held
-back. A project needs a trust decision when it has any of:
+A project's files can make azazel run programs, so the parts that could are held back until you trust the
+project. A project needs a trust decision when it has any of:
 
 - files in `.azazel/extensions/`
 - `.azazel/mcp.json` or `.mcp.json`
@@ -455,7 +455,7 @@ is `bypass`, `lsp`, `debug.adapters`, `verify.commands`,
 The interactive UI asks once per project, before it starts: `Trust this project? Its config can run commands.
 [y/N]`. The answer is stored in `~/.azazel/trust.json`. In the UI, `/trust` shows the decision and what it
 covers, and `/trust yes` or `/trust no` changes it; the change applies from the next start.
-Print mode, RPC mode and the subcommands never ask: they treat an undecided project as untrusted unless you pass
+Print mode, RPC mode and the subcommands never ask. They treat an undecided project as untrusted unless you pass
 `--trust`, which trusts it for that run only.
 
 In an untrusted project:
@@ -556,12 +556,12 @@ Nothing is copied and nothing is remembered; the next run without the flag does 
 - A background session started from the run (`/bg`) has them too. `--extension`, `--skill` and `--mcp-config`
   name files of this machine and cannot be combined with `--ssh`.
 
-A wrong flag value (an unknown tool, a model name that matches nothing or several models, a bad `--set`, an
-unknown tier or profile) exits with status 2.
+A bad flag value exits with status 2: an unknown tool, a model name that matches nothing or several models, a bad
+`--set`, or an unknown tier or profile.
 
 ## Subcommands
 
-`azazel <command>` does one thing and exits, or starts another way of running. Each has `--help`.
+`azazel <command>` either does one thing and exits or starts another way of running azazel. Each has `--help`.
 
 | Command | Actions | Does |
 |---|---|---|
