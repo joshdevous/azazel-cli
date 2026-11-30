@@ -3313,3 +3313,43 @@ for (const theme of THEMES)
 		expect(m.texts, 'texts measured').toBeGreaterThan(0);
 		expect(m.findings.join('\n'), `${basename(dir)}: findings`).toBe('');
 	});
+
+// The sign-in page and the security page of `azazel serve`, measured like the other pages.
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(
+			view,
+			`the sign-in and security pages hold at ${view.name}, ${theme}`,
+			async ({ page, hosted }) => {
+				const dir = join(SHOTS, `${view.name}-${theme}-hosted`);
+				mkdirSync(dir, { recursive: true });
+				await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+				await page.goto(`${hosted.url}/login`);
+				await expect(page.locator('[data-login]')).toBeVisible();
+				await settle(page);
+				await page.locator('[data-login]').evaluate((el) => el.setAttribute('data-audit', ''));
+				const login = await page.evaluate(audit, '[data-audit]');
+				await page.screenshot({ path: join(dir, 'login.png') });
+				// The card is centred in the window.
+				const box = await page.locator('[data-login]').boundingBox();
+				expect(
+					Math.abs(box!.x + box!.width / 2 - page.viewportSize()!.width / 2),
+					'login card centred'
+				).toBeLessThan(2);
+				await page.getByLabel('User name').fill(hosted.user);
+				await page.getByLabel('Password').fill(hosted.password);
+				await page.getByRole('button', { name: 'Sign in' }).click();
+				await expect(page).not.toHaveURL(new RegExp('/login'));
+				await page.goto(`${hosted.url}/settings/security`);
+				await expect(page.locator('[data-security]')).toBeVisible();
+				await expect(page.getByText('this one', { exact: true })).toBeVisible();
+				await settle(page);
+				await page.locator('[data-security]').evaluate((el) => el.setAttribute('data-audit', ''));
+				const security = await page.evaluate(audit, '[data-audit]');
+				await page.screenshot({ path: join(dir, 'security.png') });
+				for (const m of [login, security]) {
+					expect(m.rows, 'rows measured').toBeGreaterThan(0);
+					expect(m.findings.join('\n'), `${basename(dir)}: findings`).toBe('');
+				}
+			}
+		);

@@ -155,13 +155,13 @@
 			<Card.Header>
 				<Card.Title>Signed-in sessions</Card.Title>
 			</Card.Header>
-			<Card.Content class="grid gap-2 py-4">
+			<Card.Content class="grid grid-cols-[minmax(0,1fr)] gap-2 py-4">
 				{#if loadError}
 					<Alert.Root variant="destructive" role="alert"
 						><Alert.Description>{loadError}</Alert.Description></Alert.Root
 					>
 				{/if}
-				<ul aria-label="Signed-in sessions" class="grid gap-2">
+				<ul aria-label="Signed-in sessions" class="grid grid-cols-[minmax(0,1fr)] gap-2">
 					{#each sessions as s (s.id)}
 						<li class="flex items-center gap-3 border-b pb-2 last:border-b-0" data-session={s.id}>
 							<div class="min-w-0 flex-1 text-sm">
@@ -169,7 +169,7 @@
 									<span class="truncate">{s.agent || 'Unknown browser'}</span>
 									{#if s.current}<Badge variant="secondary">this one</Badge>{/if}
 								</div>
-								<div class="text-xs text-muted-foreground">
+								<div class="truncate text-xs text-muted-foreground">
 									{s.address} · last used {ago(s.last_used)} · until {when(s.expires)}
 								</div>
 							</div>
