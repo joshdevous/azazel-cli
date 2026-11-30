@@ -314,9 +314,9 @@ impl Rules {
             folders: inside
                 .into_iter()
                 .map(|path| {
-                    // A link inside a folder that leads out of it is shown, but not started in.
-                    let path = azazel_core::paths::canonical(&path);
-                    let startable = self.browsable(&path, &roots);
+                    // A link inside a folder that leads out of it is shown under its own name,
+                    // but not started in.
+                    let startable = self.browsable(&azazel_core::paths::canonical(&path), &roots);
                     self.entry(path, FolderKind::Dir, startable)
                 })
                 .collect(),
