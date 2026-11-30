@@ -484,7 +484,7 @@ on both sides, it stays where it is named first and a warning says so, as it doe
 **Separators.** `statusline.separator` is what stands between two segments: `dot` (` · `), `bar` (` │ `),
 `space` (two spaces) or `powerline`. With `powerline` every segment is a block of colour: the mode in the colour
 of the mode, the model in the accent colour, the others on two quiet backgrounds in turn. With
-`tui.glyphs = "nerd"` an arrow (``, ``) ends each block; without a Nerd Font the blocks stand side by side.
+`tui.glyphs = "nerd"` an arrow (``, ``) ends each block; without a Nerd Font the blocks stand side by side.
 The `powerline` preset is drawn in blocks unless you choose `bar` or `space` for it.
 
 **Segment options.** `[statusline.segments.<name>]` sets how one segment is written:
@@ -1532,7 +1532,7 @@ Signing in, adding a key and signing out ask their questions in boxes of their o
 where it was. After the first sign-in or key, with no default model yet, [`/models`](#models) opens on that
 provider's models to choose the default one. Credentials are kept in `~/.azazel/auth.json`.
 
-`[providers]`, `[models]`, `[presets]`, `[hooks]`, `[[stream_rules]]` and `[embeddings]` are tables of tables
+`[providers]`, `[models]`, `[profiles]` (and `[presets]`, its old name), `[hooks]`, `[[stream_rules]]` and `[embeddings]` are tables of tables
 or lists of tables: the Advanced page lists them with what sets them and why they are edited in the file.
 
 In a session that runs in another process (`azazel attach`, SSH) and for RPC clients, `/settings` shows the same
@@ -1619,7 +1619,7 @@ the providers answer is kept in `~/.azazel/cache/models.json` for the next run.
 | | `[`, `]` | Move the role earlier or later in the `Ctrl+P` cycle; on a fallback row, move the fallback among the others |
 | | `c` | Put the role in the `Ctrl+P` cycle (`@role` in `tui.favourites`, saved in `~/.azazel/config.toml`) or take it out |
 | | `n` | A new role: type its name, then choose its model |
-| | `s`, `l` | Save every role as a preset (type its name), or load one for this session |
+| | `s`, `l` | Save every role as a [profile](models-and-logins.md#profiles) (type its name), or load one for this session |
 | | `w` | Save changes to the project's `.azazel/config.toml` instead of `~/.azazel/config.toml` (the title says which), and back. Only in a [trusted](configuration.md#trust) project |
 | Anywhere | `Alt+S`, `Alt+L`, `Alt+W` | What `s`, `l` and `w` do in the Roles view, where letters search |
 | | `Tab` | Between the sidebar and the body; below 80 columns, the next scope |
