@@ -816,27 +816,7 @@ reshaping data, trying out a snippet.
   what it can do and its limits. It needs no program on `PATH`, `timeout_secs` does not apply to it, and it counts
   as `read` for the permission rules (each call inside it is judged on its own), where Python and JavaScript count
   as `exec`. A rule names it: `allow = ["eval(luau)"]`.
-- `language: "luau"` with `background: true` returns a job id (`lua-1`, ...) at once and runs the script as a job.
-  `job output` shows what it printed and whether it is running, `job kill` stops it, and when it ends the agent is
-  woken with a `<job-exit id="lua-1">` message that holds its result and `[lua-1: finished]` (or `failed`,
-  `killed`, `timed out`), as for a program in a terminal that was started with `wake_on_exit`. `Esc` and an abort
-  of the turn leave it running; `job kill`, the end of the agent that started it (a sub-agent finishing) and the
-  end of the session stop it, after the usual 2 second grace. It also stops after `[tools.eval]
-  background_max_secs` of wall-clock time (default 7200, `0` for no limit); the 120 second running-time and 50-call
-  limits apply as before. When the permission engine would ask about a tool call inside a background script, the
-  script pauses (the job shows `waiting for approval of <tool>`) and you are asked, with the job named in the
-  request. Once you allow it the script runs again from the start: the calls it made before (tools, `agents.run`,
-  `classify`, `store`, `load`, `step`) are replayed from a log, not repeated, and it goes on at the call you
-  approved. A script that pauses must therefore make the same calls with the same arguments in the same order; wrap
-  `os.time`, `os.clock`, `math.random` and the like in `step(name, fn)`, which keeps the value of its first run. A
-  script that does not repeat itself fails with `replay diverged at call N`. If you deny the call the script ends
-  as failed, with your feedback in its result. A result over 256 KB, or a log over 8 MB, stops the script from
-  pausing: the call is then refused, with the reason. Time spent waiting for your answer does not count against
-  `background_max_secs`. With `[tools.eval] background_approval = "deny"`, or when nobody can answer (`azazel -p`),
-  the call is refused instead, with a message saying it needed approval; run the script in the foreground or allow
-  the call with a rule. `background` is offered only when Luau is on, and is refused for Python and JavaScript.
-  `azazel -p` waits for running background scripts to wake the lead before it exits, for at most the script's cap,
-  and never more than 2 hours.
+- `language: "luau"` with `background: true` runs the script as a job; see [Background scripts](#background-scripts).
 - Python runs with the first of `python`, `python3` and `py` on `PATH` (on Windows the `WindowsApps` stand-ins that
   open the Store are passed over). JavaScript runs with `node`, else `bun`, else `deno`; top-level `await` works.
   The program is looked for at each call; when none is installed the result says which to install.
@@ -855,14 +835,53 @@ reshaping data, trying out a snippet.
   does the timeout: `timeout_secs`, else `shell_timeout_secs` (120).
 - It can do whatever a program can, so it is approved like `shell`: `manual` and `accept-edits` ask, `auto` runs
   it, plan mode refuses it. A rule names the language: `allow = ["eval(python)"]`.
-- `[tools.eval]` turns each language on or off: `python = false`, `javascript = false` or `luau = false` (all are
-  on by default; also on the Tools page of `/settings`). A language that is off is not offered to the model and is
-  refused if asked for; with all off, `eval` is not offered at all. `luau` has an effect only in a build with the
-  `lua` feature (the default); without it Luau is never offered. A project's config may set them only once the
-  project is trusted. `background_max_secs` is the wall-clock cap of a background Luau script, in seconds (default
-  7200, `0` for no limit; trusted projects only). `background_approval` is what a background script does at a call
-  that needs approval, `pause` (default) or `deny`; `background_pause_secs` is the longest a paused script waits
-  for your answer (default `0`, until the session ends); both are trusted projects only.
+- `[tools.eval]` turns each language on or off; see [`eval` settings](#eval-settings).
+
+#### Background scripts
+
+`language: "luau"` with `background: true` returns a job id (`lua-1`, ...) at once and runs the script as a job.
+`background` is offered only when Luau is on, and is refused for Python and JavaScript.
+
+- `job output` shows what it printed and whether it is running, and `job kill` stops it.
+- When it ends, the agent is woken with a `<job-exit id="lua-1">` message that holds its result and
+  `[lua-1: finished]` (or `failed`, `killed`, `timed out`), as for a program in a terminal started with
+  `wake_on_exit`.
+- `Esc` and an abort of the turn leave it running. `job kill`, the end of the agent that started it (a sub-agent
+  finishing) and the end of the session stop it, after the usual 2 second grace.
+- It also stops after `[tools.eval] background_max_secs` of wall-clock time (default 7200, `0` for no limit). The
+  120 second running-time and 50-call limits apply as before.
+- `azazel -p` waits for running background scripts to wake the lead before it exits, for at most the script's cap,
+  and never more than 2 hours.
+
+When the permission engine would ask about a tool call inside a background script, the script pauses (the job shows
+`waiting for approval of <tool>`) and you are asked, with the job named in the request. Once you allow it the script
+runs again from the start: the calls it made before (tools, `agents.run`, `classify`, `store`, `load`, `step`) are
+replayed from a log, not repeated, and it goes on at the call you approved.
+
+- A script that pauses must make the same calls with the same arguments in the same order. Wrap `os.time`,
+  `os.clock`, `math.random` and the like in `step(name, fn)`, which keeps the value of its first run. A script that
+  does not repeat itself fails with `replay diverged at call N`.
+- If you deny the call the script ends as failed, with your feedback in its result.
+- A result over 256 KB, or a log over 8 MB, stops the script from pausing: the call is then refused, with the
+  reason.
+- Time spent waiting for your answer does not count against `background_max_secs`.
+- With `[tools.eval] background_approval = "deny"`, or when nobody can answer (`azazel -p`), the call is refused
+  instead, with a message saying it needed approval. Run the script in the foreground or allow the call with a rule.
+
+#### `eval` settings
+
+`[tools.eval]` turns each language on or off (also on the Tools page of `/settings`). A language that is off is not
+offered to the model and is refused if asked for; with all off, `eval` is not offered at all. `luau` has an effect
+only in a build with the `lua` feature (the default); without it Luau is never offered.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `python`, `javascript`, `luau` | `true` | Whether `eval` may run that language |
+| `background_max_secs` | `7200` | Wall-clock cap of a background Luau script, in seconds; `0` for no limit |
+| `background_approval` | `pause` | What a background script does at a call that needs approval: `pause` or `deny` |
+| `background_pause_secs` | `0` | Longest a paused script waits for your answer; `0` waits until the session ends |
+
+A project's config may set all of these only once the project is trusted.
 
 ## Todo list, questions, plans
 
