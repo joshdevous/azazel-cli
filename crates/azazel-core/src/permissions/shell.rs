@@ -967,21 +967,29 @@ impl KillScan {
                 }
             }
         }
-        if let Some(decoded) = encoded_command(unexpanded) {
-            // A command the guard cannot read, or is too deep to read, could be a kill: refuse it.
-            match decoded {
-                Some(script) if depth < MAX_NESTING => {
-                    self.block(&parse_statements(&script), depth + 1, Some(&*facts));
-                }
-                Some(_) => self.opaque = true,
-                None => self.opaque = true,
-            }
+        // `powershell -in` may or may not take a value, so both readings are scanned.
+        let mut readings = vec![false];
+        if unexpanded.iter().any(|w| switch(w).as_deref() == Some("in")) {
+            readings.push(true);
         }
-        if depth < MAX_NESTING
-            && let Some(script) = inline_script(unexpanded).or_else(|| windows_script(unexpanded))
-        {
-            // What the pipe fed in (`pgrep azazel | xargs sh -c 'kill $@'`) is what the script reads.
-            self.block(&parse_statements(&script), depth + 1, Some(&*facts));
+        for in_valued in readings {
+            if let Some(decoded) = encoded_command(unexpanded, in_valued) {
+                // A command the guard cannot read, or is too deep to read, could be a kill: refuse it.
+                match decoded {
+                    Some(script) if depth < MAX_NESTING => {
+                        self.block(&parse_statements(&script), depth + 1, Some(&*facts));
+                    }
+                    Some(_) => self.opaque = true,
+                    None => self.opaque = true,
+                }
+            }
+            if depth < MAX_NESTING
+                && let Some(script) =
+                    inline_script(unexpanded).or_else(|| windows_script(unexpanded, in_valued))
+            {
+                // What the pipe fed in (`pgrep azazel | xargs sh -c 'kill $@'`) is what the script reads.
+                self.block(&parse_statements(&script), depth + 1, Some(&*facts));
+            }
         }
     }
 
@@ -1049,8 +1057,10 @@ impl KillScan {
                 }
             }
             "powershell" | "pwsh" => {
-                if let Some(PsRun::File(at) | PsRun::Script(at)) = powershell_run(args) {
-                    files.extend(args.get(at).cloned());
+                for in_valued in [false, true] {
+                    if let Some(PsRun::File(at) | PsRun::Script(at)) = powershell_run(args, in_valued) {
+                        files.extend(args.get(at).cloned());
+                    }
                 }
             }
             "cmd" => {
@@ -1560,7 +1570,10 @@ enum PsRun {
 
 /// Walks the arguments of `pwsh`/`powershell` as PowerShell does: a switch matches by prefix, and
 /// the switches that take a value (`-WorkingDirectory /c`, `-ExecutionPolicy bypass`) hide it.
-fn powershell_run(args: &[String]) -> Option<PsRun> {
+///
+/// `-in` is `-Interactive` in PowerShell 7 and a prefix of `-InputFormat` in 5.1, so `in_valued`
+/// says whether it takes a value; callers read a command both ways.
+fn powershell_run(args: &[String], in_valued: bool) -> Option<PsRun> {
     const VALUED: [&str; 10] = [
         "custompipename",
         "configurationfile",
@@ -1591,12 +1604,12 @@ fn powershell_run(args: &[String]) -> Option<PsRun> {
         if "encodedcommand".starts_with(head) || head == "ec" {
             return Some(PsRun::Encoded(i + 1));
         }
-        // `-in` is `-Interactive`; InputFormat needs `-inp`. `-ea` is `-EncodedArguments`.
+        // `-ea` is `-EncodedArguments`.
         let valued = matches!(head, "ep" | "wd" | "v" | "w" | "o" | "of" | "if" | "ea")
             || (head.len() > 1 && "encodedarguments".starts_with(head))
             || (head.len() > 1
                 && VALUED.iter().any(|full| full.starts_with(head))
-                && !"interactive".starts_with(head))
+                && (head == "in" && in_valued || !"interactive".starts_with(head)))
             || (head.len() > 1 && "version".starts_with(head));
         i += if valued && !inline { 2 } else { 1 };
     }
@@ -1748,13 +1761,13 @@ fn computed(name: &str) -> bool {
 
 /// `powershell -EncodedCommand <base64>` (also `-enc`, `-ec`, `-e`): `Some(None)` when the value
 /// is missing or is no base64 of UTF-16LE text, `None` when the command takes no encoded script.
-fn encoded_command(words: &[String]) -> Option<Option<String>> {
+fn encoded_command(words: &[String], in_valued: bool) -> Option<Option<String>> {
     use base64::Engine;
     let (first, args) = words.split_first()?;
     if !matches!(program(&first.to_ascii_lowercase()), "powershell" | "pwsh") {
         return None;
     }
-    let Some(PsRun::Encoded(at)) = powershell_run(args) else {
+    let Some(PsRun::Encoded(at)) = powershell_run(args, in_valued) else {
         return None;
     };
     let decoded = args.get(at).and_then(|value| {
@@ -1773,7 +1786,7 @@ fn encoded_command(words: &[String]) -> Option<Option<String>> {
 }
 
 /// The script of `cmd /c <script>`, `powershell -Command <script>` and `Invoke-Expression`.
-fn windows_script(words: &[String]) -> Option<String> {
+fn windows_script(words: &[String], in_valued: bool) -> Option<String> {
     let (first, args) = words.split_first()?;
     match program(&first.to_ascii_lowercase()) {
         "cmd" => {
@@ -1785,7 +1798,7 @@ fn windows_script(words: &[String]) -> Option<String> {
             })?;
             Some(args[at + 1..].join(" "))
         }
-        "powershell" | "pwsh" => match powershell_run(args)? {
+        "powershell" | "pwsh" => match powershell_run(args, in_valued)? {
             PsRun::Command(at) => Some(args.get(at..)?.join(" ")),
             PsRun::Script(at) => Some(args[at..].join(" ")),
             PsRun::File(_) | PsRun::Encoded(_) => None,
@@ -4209,11 +4222,21 @@ pkill azazel",
             &format!("pwsh -CustomPipeName p -ConfigurationFile c -enc {kill}"),
             &format!("pwsh -ea x -enc {kill}"),
             &format!("pwsh -in -enc {kill}"),
+            &format!("powershell -in Text -enc {kill}"),
+            "powershell -in Text \"Stop-Process -Name azazel\"",
         ]);
         assert_allowed(&[
             "pwsh /home/me/build.ps1 -e prod",
             "pwsh -wd /f -Command \"Get-Date\"",
         ]);
+    }
+
+    #[test]
+    fn powershell_in_is_read_with_and_without_a_value() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kill.ps1"), "Stop-Process -Name azazel").unwrap();
+        assert!(kill_guard_in("powershell -in Text -File kill.ps1", Some(dir.path())).is_some());
+        assert!(kill_guard_in("pwsh -in -File kill.ps1", Some(dir.path())).is_some());
     }
 
     #[test]
