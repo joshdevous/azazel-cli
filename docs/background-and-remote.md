@@ -1,14 +1,14 @@
 # Background sessions, schedules and remote work
 
-A session does not need a terminal that stays open. `azazel bg` runs a prompt in a background session that goes
-on after you close the terminal; you look in, answer it, or take it over later. The same mechanism shows a session
+A session does not need a terminal that stays open. `azazel bg` runs a prompt in a background session that goes on
+after you close the terminal; you look in, answer it, or take it over later. The same mechanism shows a session
 that runs on another machine over SSH, and lets a [schedule](#schedules) run a prompt at a time or when something
 happens.
 
 To watch and steer these sessions from a browser or a phone, see [remote](remote.md).
 
-There is no daemon. Each background session is one process (`azazel host`, started for you) that ends
-when it is no longer needed. When that process is killed in the middle of its work, the session is
+There is no daemon. Each background session is one process (`azazel host`, started for you) that ends when it is no
+longer needed. When that process is killed in the middle of its work, the session is
 [started again where it stopped](#when-a-background-session-dies) the next time you attach.
 
 ## Background sessions
@@ -30,75 +30,69 @@ azazel kill 3fa9                                     # stop it
 | `azazel attach --take <id>` | Ends the background session once the lead has finished what it is doing, which disconnects every client, then opens its session in an ordinary UI in this terminal. `--now` stops the work instead of waiting for it |
 | `azazel kill <id>` | Stops the lead, ends the session cleanly, and the process exits. An `interrupted` session is taken off the list; its session file stays |
 
-An `<id>` may be the start of the id, the session's name, or the start of the session's own id.
-`azazel bg` answers as soon as the session has started; if it cannot start (no model, a session that is
-open elsewhere) it says why and exits with 1. The id is the only thing on standard output, so
-`id=$(azazel bg "...")` works in scripts.
+An `<id>` may be the start of the id, the session's name, or the start of the session's own id. `azazel bg` answers
+as soon as the session has started; if it cannot start (no model, a session that is open elsewhere) it says why and
+exits with 1. The id is the only thing on standard output, so `id=$(azazel bg "...")` works in scripts.
 
 A script that cannot tell whether its `azazel bg` went through (a timeout, a retry) names the request:
-`azazel bg --request-id nightly-2026-11-13 "..."`. The same command sent again starts nothing and prints the id
-of the session the first one started, for as long as that session is listed or its log is kept. The name goes
-with the prompt into the session, where an RPC client can ask for the run by it (see
-[named prompts](rpc.md#named-prompts)).
+`azazel bg --request-id nightly-2026-11-13 "..."`. The same command sent again starts nothing and prints the id of
+the session the first one started, for as long as that session is listed or its log is kept. The name goes with the
+prompt into the session, where an RPC client can ask for the run by it (see [named prompts](rpc.md#named-prompts)).
 
-In the UI, `/bg <prompt>` does the same from the session you are in: it copies the session and runs the
-prompt in the copy, in the background. Your own session stays as it was, so two processes never write
-one session file.
+In the UI, `/bg <prompt>` does the same from the session you are in: it copies the session and runs the prompt in
+the copy, in the background. Your own session stays as it was, so two processes never write one session file.
 
 ### What a background session does when nobody is there
 
 - It works exactly as it would in the UI, in the permission mode it was started in.
-- When a tool call needs your approval, or the agent asks a question, the request waits. `azazel ps`
-  shows `waiting for you`, and you get a desktop notification (see `[notify]` in
-  [configuration](configuration.md)). The request is shown again to whoever attaches next.
-- When its work is done and nobody has been attached for ten minutes, it exits. Its session is saved
-  like any other: `azazel -c` or `/resume` continues it.
+- When a tool call needs your approval, or the agent asks a question, the request waits. `azazel ps` shows
+  `waiting for you`, and you get a desktop notification (see `[notify]` in [configuration](configuration.md)). The
+  request is shown again to whoever attaches next.
+- When its work is done and nobody has been attached for ten minutes, it exits. Its session is saved like any
+  other: `azazel -c` or `/resume` continues it.
 
-A background Luau script (`eval` with `background: true`) waits the same way: at a tool call that needs
-approval the script pauses, the request names its job (`lua-1`), and once you allow it the script runs again
-from the start with its earlier calls replayed, not repeated. See [`eval`](tools.md#eval) for what a script
-must do to be replayed, and `[tools.eval] background_approval` and `background_pause_secs` in
-[configuration](configuration.md).
+A background Luau script (`eval` with `background: true`) waits the same way: at a tool call that needs approval
+the script pauses, the request names its job (`lua-1`), and once you allow it the script runs again from the start
+with its earlier calls replayed, not repeated. See [`eval`](tools.md#eval) for what a script must do to be
+replayed, and `[tools.eval] background_approval` and `background_pause_secs` in [configuration](configuration.md).
 
 Start with `--mode auto` (or with allow rules) when the work should not wait for you.
 
 ### Attaching
 
-`azazel attach <id>` opens the UI on the session: what it said before is summarised as when a session
-is resumed, the reply being written and the tools that run are shown as they stand, a request that
-waits is shown, and what it does from then on appears as it happens.
-Quitting the UI (`/quit`, `Ctrl+C` twice) leaves the session running; `azazel attach` returns to it.
+`azazel attach <id>` opens the UI on the session: what it said before is summarised as when a session is resumed,
+the reply being written and the tools that run are shown as they stand, a request that waits is shown, and what it
+does from then on appears as it happens. Quitting the UI (`/quit`, `Ctrl+C` twice) leaves the session running;
+`azazel attach` returns to it.
 
-Several clients can be attached to one session at the same time: two terminals, a terminal and an
-editor plugin, you and a colleague over SSH. Each sees everything the session does. Any of them may
-send a prompt, steer, stop the work or answer a request; what one types appears on the others, and a
-permission request or question that one answers closes on the others. Nobody has to leave for somebody
-else to come in, so `attach --take` is no longer how a session changes hands: it is what it always
-was besides, the way to end the background session and continue its session in an ordinary UI (for
-`/diff`, `/commit` and the rest of what works only there). It disconnects every client.
+Several clients can be attached to one session at the same time: two terminals, a terminal and an editor plugin,
+you and a colleague over SSH. Each sees everything the session does. Any of them may send a prompt, steer, stop the
+work or answer a request; what one types appears on the others, and a permission request or question that one
+answers closes on the others. Nobody has to leave for somebody else to come in, so `attach --take` is no longer how
+a session changes hands: it is what it always was besides, the way to end the background session and continue its
+session in an ordinary UI (for `/diff`, `/commit` and the rest of what works only there). It disconnects every
+client.
 
-Most of the UI works the same on a background session: prompts, steering, queued messages, approvals
-and questions, `/model`, `/thinking`, `/mode`, `/new`, `/resume`, `/fork`, `/tree`, `/retry`,
-`/rewind`, `/compact`, `/name <text>`, `/export`, `/share`, `/bug`, `/search`, `/btw`, `!commands`, the transcript
-viewer, `/copy`, the agent hub, the [fleet view](tui.md#the-fleet-view) and `@agent` mentions, the
-reports (`/cost`, `/context`, `/session`, `/tools`, `/todo`,
-`/dirs`, `/add-dir`, `/rules`, `/hooks`, `/doctor`, `/trust`, `/forget-approvals`) and every command an
-extension added (`/settings`, `/usage`, `/mcp ...`, `/goal`, skills).
+Most of the UI works the same on a background session: prompts, steering, queued messages, approvals and questions,
+`/model`, `/thinking`, `/mode`, `/new`, `/resume`, `/fork`, `/tree`, `/retry`, `/rewind`, `/compact`,
+`/name <text>`, `/export`, `/share`, `/bug`, `/search`, `/btw`, `!commands`, the transcript viewer, `/copy`, the
+agent hub, the [fleet view](tui.md#the-fleet-view) and `@agent` mentions, the reports (`/cost`, `/context`,
+`/session`, `/tools`, `/todo`, `/dirs`, `/add-dir`, `/rules`, `/hooks`, `/doctor`, `/trust`, `/forget-approvals`)
+and every command an extension added (`/settings`, `/usage`, `/mcp ...`, `/goal`, skills).
 
-What reads or changes files and state of the session's own process is not available while attached,
-and says so: `/diff`, `/commit`, `/consult`, `/handoff`, `/name` without a text, `/jobs`, `/reload`,
-`/permissions`, `/open <path>`, the `/mcp` picker, `Ctrl+B`, `# notes` for the memory, and renaming,
-deleting, pinning and previewing other sessions in `/resume`. `/rewind` lists the checkpoints without
-what changed in the files since each. The popup of an agent shows its work from the moment you
-attached, and `@` completes the session's agents but not its definitions (typing `@scout ...` starts
-one all the same). Your prompt history is this project's; prompts
-sent to a session elsewhere are not added to it. Themes, key bindings, the clipboard, the external
-editor and voice input are the UI's own and work as always.
+What reads or changes files and state of the session's own process is not available while attached, and says so:
+`/diff`, `/commit`, `/consult`, `/handoff`, `/name` without a text, `/jobs`, `/reload`, `/permissions`,
+`/open <path>`, the `/mcp` picker, `Ctrl+B`, `# notes` for the memory, and renaming, deleting, pinning and
+previewing other sessions in `/resume`. `/rewind` lists the checkpoints without what changed in the files since
+each. The popup of an agent shows its work from the moment you attached, and `@` completes the session's agents but
+not its definitions (typing `@scout ...` starts one all the same). Your prompt history is this project's; prompts
+sent to a session elsewhere are not added to it. Themes, key bindings, the clipboard, the external editor and voice
+input are the UI's own and work as always.
 
 ### As lines
 
-`azazel attach <id> --plain` (and `azazel attach` where there is no terminal) prints what the session
-does as lines and reads lines from you:
+`azazel attach <id> --plain` (and `azazel attach` where there is no terminal) prints what the session does as lines
+and reads lines from you:
 
 | You type | Effect |
 |---|---|
@@ -110,15 +104,14 @@ does as lines and reads lines from you:
 | `/detach` | Leaves; the session goes on (so does the end of the input, and `Ctrl+C`) |
 | `/kill` | Ends the session |
 
-It first prints what you missed: everything since the last client left, or since the start for the
-first one. When somebody else is attached already, it prints the run in progress from the prompt that
-started it.
+It first prints what you missed: everything since the last client left, or since the start for the first one. When
+somebody else is attached already, it prints the run in progress from the prompt that started it.
 
 ### When a background session dies
 
-A background session that ends by itself, or is ended with `azazel kill`, leaves the list. One whose
-process is killed in the middle of a run (a crash, a reboot, a kill of the process) stays listed for seven
-days, as `interrupted`:
+A background session that ends by itself, or is ended with `azazel kill`, leaves the list. One whose process is
+killed in the middle of a run (a crash, a reboot, a kill of the process) stays listed for seven days, as
+`interrupted`:
 
 ```sh
 azazel ps
@@ -127,29 +120,28 @@ azazel ps
 azazel attach 3fa9      # starts it again under the same id, on the same session, and goes on
 ```
 
-On Windows, a terminal, a CI runner or another program may run its commands in a job that ends every
-process in it when the command ends. A background session leaves such a job when the job allows it. When
-it does not, `azazel bg` says so, and the session may end with the command: it is then `interrupted` and
-`azazel attach` starts it again.
+On Windows, a terminal, a CI runner or another program may run its commands in a job that ends every process in it
+when the command ends. A background session leaves such a job when the job allows it. When it does not, `azazel bg`
+says so, and the session may end with the command: it is then `interrupted` and `azazel attach` starts it again.
 
-`azazel attach <id>` (and `azazel rpc --attach <id>`) starts the process again with the options the first one
-was started with and in the permission mode it was last in; `--mode` and `--model` on the `attach` command
-line override them. It then goes on with the run: a tool call that only reads is run again, any other call
-that had started is reported to the model as interrupted, and a request the model never answered is sent
-again. What exactly happens is described under [interrupted runs](sessions-and-checkpoints.md#interrupted-runs).
-With `[session] resume_runs = false` the new process waits instead, and `/continue` in the UI goes on.
+`azazel attach <id>` (and `azazel rpc --attach <id>`) starts the process again with the options the first one was
+started with and in the permission mode it was last in; `--mode` and `--model` on the `attach` command line
+override them. It then goes on with the run: a tool call that only reads is run again, any other call that had
+started is reported to the model as interrupted, and a request the model never answered is sent again. What exactly
+happens is described under [interrupted runs](sessions-and-checkpoints.md#interrupted-runs). With
+`[session] resume_runs = false` the new process waits instead, and `/continue` in the UI goes on.
 
-`azazel kill <id>` forgets an interrupted session without starting it. Its session is an ordinary saved
-session either way: `azazel -c`, `azazel --session <id>` or `/resume` opens it in the foreground, where the
-UI offers `/continue` (and `azazel -c -p --continue-run` continues without a UI). Once the run has ended
-anywhere, the entry leaves the list.
+`azazel kill <id>` forgets an interrupted session without starting it. Its session is an ordinary saved session
+either way: `azazel -c`, `azazel --session <id>` or `/resume` opens it in the foreground, where the UI offers
+`/continue` (and `azazel -c -p --continue-run` continues without a UI). Once the run has ended anywhere, the entry
+leaves the list.
 
 ### One writer per session
 
 A background session locks the session it has open. Opening that session anywhere else in print mode, RPC or
-`/resume` fails with `this session is running in the background: azazel attach <id>`, and
-`/resume` marks such sessions in its list. `azazel attach --take` is how you get it back. The clients
-attached to a background session are not writers: they all speak to the one process that is.
+`/resume` fails with `this session is running in the background: azazel attach <id>`, and `/resume` marks such
+sessions in its list. `azazel attach --take` is how you get it back. The clients attached to a background session
+are not writers: they all speak to the one process that is.
 
 Plain `azazel` never ends there. When the session it would continue (the newest one started in this folder, with
 `[session] resume = "last"`, or the one `-c` names) runs in the background, as one started from the browser by
@@ -164,10 +156,10 @@ started in: plain `azazel` in `foo/web` does not attach to one started in `foo`,
 
 ### Sessions started from the browser
 
-A session a browser starts through `azazel remote` is a background session. Quitting `azazel remote` with `q` ends the
-server, not those sessions: it prints how many are still running, each with its id, name, folder and state, and says
-that `azazel attach <id>` opens one, `azazel kill <id>` stops it and `azazel` in its folder continues it. Only the
-sessions that server started are listed; `azazel ps` shows them all.
+A session a browser starts through `azazel remote` is a background session. Quitting `azazel remote` with `q` ends
+the server, not those sessions: it prints how many are still running, each with its id, name, folder and state, and
+says that `azazel attach <id>` opens one, `azazel kill <id>` stops it and `azazel` in its folder continues it. Only
+the sessions that server started are listed; `azazel ps` shows them all.
 
 ### Files
 
@@ -182,32 +174,31 @@ Everything is under `~/.azazel/run/`:
 | `req-<hash>.req` | The id of the session a `bg --request-id` started |
 | `schedule-<id>.lock`, `trigger-<id>.lock` | Held by the run of a schedule while it starts, and by the session that watches a trigger |
 
-The directory is readable by you only. Entries of a process that died without cleaning up are removed
-the next time anything lists the sessions, unless it died in the middle of a run (see
-[above](#when-a-background-session-dies)). A key given with `--api-key` is never written to an entry; pass
-it again to the `attach` that restarts the session.
+The directory is readable by you only. Entries of a process that died without cleaning up are removed the next time
+anything lists the sessions, unless it died in the middle of a run (see [above](#when-a-background-session-dies)).
+A key given with `--api-key` is never written to an entry; pass it again to the `attach` that restarts the session.
 
 ### For other programs
 
-A background session speaks the [RPC protocol](rpc.md) on its socket. `azazel rpc --attach <id>`
-connects standard input and output to it, so any program that can run a command can drive a
-background session. The first command must be `attach`:
+A background session speaks the [RPC protocol](rpc.md) on its socket. `azazel rpc --attach <id>` connects standard
+input and output to it, so any program that can run a command can drive a background session. The first command
+must be `attach`:
 
 ```json
 {"id": 1, "type": "attach", "replay": "missed"}
 ```
 
-`replay` is `missed` (the default), `all` or `none`. The response says where the session stands (its
-`snapshot`: the reply being written, the tools that run, what waits); the frames asked for follow it,
-then the requests that still wait for an answer, then everything the session does. Any number of
-programs may be attached at once, each answered on its own connection. `{"type": "stop", "now": true}`
-ends the session and may be sent on any connection, attached or not.
+`replay` is `missed` (the default), `all` or `none`. The response says where the session stands (its `snapshot`:
+the reply being written, the tools that run, what waits); the frames asked for follow it, then the requests that
+still wait for an answer, then everything the session does. Any number of programs may be attached at once, each
+answered on its own connection. `{"type": "stop", "now": true}` ends the session and may be sent on any connection,
+attached or not.
 
 ## Schedules
 
-A schedule runs a prompt at a time, with nobody there: every morning, every ten minutes, once in two
-hours. Each run starts a background session like `azazel bg` does, so `azazel ps`, `logs` and `attach`
-work on it as on any other.
+A schedule runs a prompt at a time, with nobody there: every morning, every ten minutes, once in two hours. Each
+run starts a background session like `azazel bg` does, so `azazel ps`, `logs` and `attach` work on it as on any
+other.
 
 ```sh
 azazel schedule add "0 9 * * 1-5" "check for outdated dependencies and open a branch that updates them"
@@ -238,23 +229,22 @@ azazel schedule rm 1a2b
 | `at <time>` | Once: `at +2h`, `at 17:30` (the next time the clock shows it), `at 2026-12-01 09:00`, or a full timestamp. The schedule is removed after its run |
 
 A cron expression and an `at` time are in local time unless `--tz <zone>` names another zone
-(`azazel schedule add --tz America/New_York "0 9 * * 1-5" "<prompt>"`), as the IANA database names it.
-The system's scheduler keeps local time: it wakes a run of a cron expression of another zone at its times
-as they are here and an hour either side (for summer time), and azazel decides in the expression's zone.
+(`azazel schedule add --tz America/New_York "0 9 * * 1-5" "<prompt>"`), as the IANA database names it. The system's
+scheduler keeps local time: it wakes a run of a cron expression of another zone at its times as they are here and
+an hour either side (for summer time), and azazel decides in the expression's zone.
 
 Where the prompt goes:
 
-- By default, and with `--new`, every run starts a background session of its own, named `schedule <id>`.
-  It ends two minutes after it has finished when nobody is attached; what it did stays in `azazel logs`
-  and in its session.
-- With `--session <id>` every run goes to that session. When a background session has it open, the
-  prompt is sent to it: it starts on it at once when it has nothing to do, and after its current work
-  otherwise. When none has, a background session is started on it. A session you have open in the
-  interactive UI at that moment is not held by a background session, and a run would write to it
-  beside you: give `--session` a session that only background runs use.
+- By default, and with `--new`, every run starts a background session of its own, named `schedule <id>`. It ends
+  two minutes after it has finished when nobody is attached; what it did stays in `azazel logs` and in its session.
+- With `--session <id>` every run goes to that session. When a background session has it open, the prompt is sent
+  to it: it starts on it at once when it has nothing to do, and after its current work otherwise. When none has, a
+  background session is started on it. A session you have open in the interactive UI at that moment is not held by
+  a background session, and a run would write to it beside you: give `--session` a session that only background
+  runs use.
 
-Schedules are kept per project, in `~/.azazel/projects/<project>/schedules.json`, not in the repository:
-a checkout never brings schedules with it.
+Schedules are kept per project, in `~/.azazel/projects/<project>/schedules.json`, not in the repository: a checkout
+never brings schedules with it.
 
 ### Checks and ends
 
@@ -279,19 +269,19 @@ azazel schedule add "0 9 * * *" --times 5 --ends-after 7d "summarise yesterday's
 | `azazel schedule add --times <n>` | The schedule ends once its prompt has run this many times |
 | `azazel schedule add --tz <zone>` | The zone of a cron expression or `at` time |
 
-A check holds when every condition given holds. It runs in the schedule's directory with the shell the
-agents' commands run in (`[tools] shell`), for at most 60 seconds; one that cannot run or takes longer
-does not hold. A trigger's checks run when it happens, in the session that saw it.
+A check holds when every condition given holds. It runs in the schedule's directory with the shell the agents'
+commands run in (`[tools] shell`), for at most 60 seconds; one that cannot run or takes longer does not hold. A
+trigger's checks run when it happens, in the session that saw it.
 
-An ended schedule (its `until` held, its end time passed, or it ran its number of times) leaves the
-system's scheduler and stays in the list, marked `ended` with the reason, until you remove it. An `at`
-whose `if` does not hold at its time ends the same way.
+An ended schedule (its `until` held, its end time passed, or it ran its number of times) leaves the system's
+scheduler and stays in the list, marked `ended` with the reason, until you remove it. An `at` whose `if` does not
+hold at its time ends the same way.
 
-A check runs later with nobody watching, as you: `azazel schedule add` is you typing it. When an agent adds
-a schedule with the [`schedule` tool](tools.md#schedules), each check's command is asked about as a
-`shell` command would be: the rules for `shell` and the mode decide, deny rules refuse it, and a
-destructive command is asked about in every mode. A project that is not trusted cannot allow it with
-rules of its own: its `permissions.allow` counts only once the project is trusted.
+A check runs later with nobody watching, as you: `azazel schedule add` is you typing it. When an agent adds a
+schedule with the [`schedule` tool](tools.md#schedules), each check's command is asked about as a `shell` command
+would be: the rules for `shell` and the mode decide, deny rules refuse it, and a destructive command is asked about
+in every mode. A project that is not trusted cannot allow it with rules of its own: its `permissions.allow` counts
+only once the project is trusted.
 
 ### Who starts a run
 
@@ -304,27 +294,24 @@ There is no daemon. A schedule is handed to the scheduler of the operating syste
 | Linux | A line of your crontab that ends in `# azazel-schedule:<id>` |
 | macOS | A launch agent `~/Library/LaunchAgents/dev.azazel.schedule.<id>.plist` |
 
-azazel itself decides whether the run goes ahead. Where the scheduler cannot say a schedule exactly (a
-cron expression in Task Scheduler, `every 45m` in cron), the entry wakes azazel more often and azazel
-does nothing until the schedule is due.
+azazel itself decides whether the run goes ahead. Where the scheduler cannot say a schedule exactly (a cron
+expression in Task Scheduler, `every 45m` in cron), the entry wakes azazel more often and azazel does nothing until
+the schedule is due.
 
-- **Missed runs are not caught up.** A run whose time passed while the machine was off or asleep is
-  gone: the scheduler is told not to make up for it, and a cron time that azazel is woken for more
-  than two minutes late (ten for an `at`) does nothing. An `every` counts from its last run, so after
-  a pause it runs once, not once for each interval that went by. An `at` that was missed stays in the
-  list, marked `missed`, until you remove it.
-- **One run at a time.** While the background session the last run started is still at work, the next
-  run is skipped and the list says so. A prompt for a session that still has the last one waiting is
-  not sent a second time. Two runs of one schedule woken at once are told apart by a lock file; one
-  of them goes ahead.
-- **Permissions.** A run has nobody to ask. In `manual` and `accept-edits` mode an approval makes the
-  session wait (`azazel ps` shows `waiting for you`, and you are notified); add the schedule with
-  `--mode auto`, or with allow rules, for work that should go through. See [permissions](permissions.md).
+- **Missed runs are not caught up.** A run whose time passed while the machine was off or asleep is gone: the
+  scheduler is told not to make up for it, and a cron time that azazel is woken for more than two minutes late (ten
+  for an `at`) does nothing. An `every` counts from its last run, so after a pause it runs once, not once for each
+  interval that went by. An `at` that was missed stays in the list, marked `missed`, until you remove it.
+- **One run at a time.** While the background session the last run started is still at work, the next run is
+  skipped and the list says so. A prompt for a session that still has the last one waiting is not sent a second
+  time. Two runs of one schedule woken at once are told apart by a lock file; one of them goes ahead.
+- **Permissions.** A run has nobody to ask. In `manual` and `accept-edits` mode an approval makes the session wait
+  (`azazel ps` shows `waiting for you`, and you are notified); add the schedule with `--mode auto`, or with allow
+  rules, for work that should go through. See [permissions](permissions.md).
 
 When `schtasks`, `crontab` or `launchctl` is not there, `schedule add` fails and says so. With
-`[schedule] register = false` schedules are kept without the system's scheduler; call
-`azazel schedule run --due` from whatever runs things for you (a systemd timer, a CI job).
-`azazel doctor` says which scheduler is in use.
+`[schedule] register = false` schedules are kept without the system's scheduler; call `azazel schedule run --due`
+from whatever runs things for you (a systemd timer, a CI job). `azazel doctor` says which scheduler is in use.
 
 ### Triggers
 
@@ -342,15 +329,14 @@ azazel schedule add --on "file:src/**/*.rs" "run the tests of what changed and f
 | `--on slack:<channel id>` | A message in the Slack channel mentions the bot. See [comments and messages](#comments-and-messages-as-triggers) |
 | `--on file:<glob>` | A file of the project that matches the glob is added, changed or deleted. Files git ignores are not looked at. The prompt gets the list of changed files, once they have stopped changing for two seconds |
 
-A trigger is watched by a session that is open in the project: the interactive UI, or a background
-session (`azazel bg`, or one a schedule started). Nothing is watched while no session is open, and
-what happened meanwhile does not run later. When several sessions are open, one of them owns each
-trigger, so the prompt runs once.
+A trigger is watched by a session that is open in the project: the interactive UI, or a background session
+(`azazel bg`, or one a schedule started). Nothing is watched while no session is open, and what happened meanwhile
+does not run later. When several sessions are open, one of them owns each trigger, so the prompt runs once.
 
-The prompt goes to the session that saw it happen, as a message of yours: at once when the lead has
-nothing to do, after its current work otherwise. `--session <id>` lets only that session take it;
-`--new` starts a background session for it instead. Files that change while the lead works do not run
-a `file:` trigger: they are the lead's own doing.
+The prompt goes to the session that saw it happen, as a message of yours: at once when the lead has nothing to do,
+after its current work otherwise. `--session <id>` lets only that session take it; `--new` starts a background
+session for it instead. Files that change while the lead works do not run a `file:` trigger: they are the lead's
+own doing.
 
 ### Comments and messages as triggers
 
@@ -359,23 +345,24 @@ azazel schedule add --on pr-comment "Do what the comment asks; run the tests bef
 azazel schedule add --on slack:C0123456789 "Do what the message asks."
 ```
 
-Write `@azazel fix the failing test` on a pull request, or mention the bot in the channel, and an agent works on
-it and answers where you wrote. The prompt you gave the schedule comes first, then the request.
+Write `@azazel fix the failing test` on a pull request, or mention the bot in the channel, and an agent works on it
+and answers where you wrote. The prompt you gave the schedule comes first, then the request.
 
-Each new mention starts a run of its own: a background session in a new git worktree under
-`.azazel/worktrees` (for a pull request, on the commit its branch is at; for Slack, on the project's
-HEAD), working in the `[triggers] mode` (`accept-edits`). The run is headless, so whatever would ask for
-permission is refused, and **it never pushes**, though its agent is the lead: the push guard that holds for
-sub-agents holds for it too. When it ends, its last message is posted with the branch and path of the
-worktree, the commits it made and what it left uncommitted; pushing the branch is up to you. At most three
-runs of one trigger work at once. Mentions that were handled are kept in the project's data, so none runs
-twice, also after a restart; mentions older than the trigger are not looked at.
+Each new mention starts a run of its own: a background session in a new git worktree under `.azazel/worktrees` (for
+a pull request, on the commit its branch is at; for Slack, on the project's HEAD), working in the `[triggers] mode`
+(`accept-edits`). The run is headless, so whatever would ask for permission is refused, and **it never pushes**,
+though its agent is the lead: the push guard that holds for sub-agents holds for it too. When it ends, its last
+message is posted with the branch and path of the worktree, the commits it made and what it left uncommitted;
+pushing the branch is up to you. At most three runs of one trigger work at once. Mentions that were handled are
+kept in the project's data, so none runs twice, also after a restart; mentions older than the trigger are not
+looked at.
 
-What a comment says is untrusted input. It reaches the run as the user message, inside a block marked with
-its author and where it was written, after the pull request's title, description and list of changed files
-(or the earlier messages of the Slack thread).
+What a comment says is untrusted input. It reaches the run as the user message, inside a block marked with its
+author and where it was written, after the pull request's title, description and list of changed files (or the
+earlier messages of the Slack thread).
 
-**Who may start a run.** Others are ignored, and what was ignored is noted with the schedule (`azazel schedule list`).
+**Who may start a run.** Others are ignored, and what was ignored is noted with the schedule
+(`azazel schedule list`).
 
 | Trigger | Allowed |
 |---|---|
@@ -383,27 +370,27 @@ its author and where it was written, after the pull request's title, description
 | `slack:<channel id>` | The user ids in `[triggers] slack_users`; empty means nobody |
 
 **GitHub** is looked at with `gh api` (signed in, in the project's repository) every `[schedule] poll_secs`
-seconds: the open pull requests, and their issue comments and review comments. A comment counts when it
-mentions the handle `[triggers] handle` as a whole name, and is not one of the replies azazel posted itself.
+seconds: the open pull requests, and their issue comments and review comments. A comment counts when it mentions
+the handle `[triggers] handle` as a whole name, and is not one of the replies azazel posted itself.
 
-**Slack** needs a Slack app with a bot user. Create one at <https://api.slack.com/apps>, give the bot
-token the scopes `channels:history` (`groups:history` for a private channel), `chat:write` and, to have
-`conversations.replies` read threads, the same history scope, install it to the workspace, and invite the bot to the
-channel. Then store the token, which is sent only to the host of `[triggers] slack_url`:
+**Slack** needs a Slack app with a bot user. Create one at <https://api.slack.com/apps>, give the bot token the
+scopes `channels:history` (`groups:history` for a private channel), `chat:write` and, to have
+`conversations.replies` read threads, the same history scope, install it to the workspace, and invite the bot to
+the channel. Then store the token, which is sent only to the host of `[triggers] slack_url`:
 
 ```sh
 azazel secrets add slack --host slack.com --header "Authorization: Bearer xoxb-…"
 azazel config set triggers.slack_users '["U0123ABCD"]'
 ```
 
-The bot's messages and its own mentions are not looked at. A run first answers `Working on it.` in the
-message's thread, then posts the result there.
+The bot's messages and its own mentions are not looked at. A run first answers `Working on it.` in the message's
+thread, then posts the result there.
 
 ### The `schedule` tool and `/loop`
 
-An agent can add, list, pause, resume and remove schedules with the [`schedule` tool](tools.md#schedules);
-all but listing ask for permission like a command, and the commands of the checks like `shell` commands. Inside a session, [`/loop`](tui.md#loops) sends a prompt
-again and again without a schedule.
+An agent can add, list, pause, resume and remove schedules with the [`schedule` tool](tools.md#schedules); all but
+listing ask for permission like a command, and the commands of the checks like `shell` commands. Inside a session,
+[`/loop`](tui.md#loops) sends a prompt again and again without a schedule.
 
 ## Remote work over SSH
 
@@ -411,10 +398,9 @@ again and again without a schedule.
 azazel --ssh build-box --remote-dir /srv/app "why does the nightly build fail?"
 ```
 
-azazel runs on the other machine and the UI runs here. Its agents, tools, credentials, permissions
-and sessions are the other machine's: every tool works on files there, `!commands` run there, `@`
-completes its files, and what you paste as an image travels with the prompt. Nothing of the directory
-you start from is used.
+azazel runs on the other machine and the UI runs here. Its agents, tools, credentials, permissions and sessions are
+the other machine's: every tool works on files there, `!commands` run there, `@` completes its files, and what you
+paste as an image travels with the prompt. Nothing of the directory you start from is used.
 
 | Flag | Effect |
 |---|---|
@@ -425,9 +411,9 @@ you start from is used.
 | `--attach <id>` | Open a background session of that machine; with `--plain`, as lines |
 | `-p` | Print the reply instead of opening the UI |
 
-`--model`, `--thinking`, `--mode`, `--name`, `-c`, `--session`, `--set`, `--trust` and the `--no-*`
-switches are passed on to the other azazel. `azazel --ssh <host> ps`, `logs <id>` and `kill <id>` list,
-show and stop its background sessions.
+`--model`, `--thinking`, `--mode`, `--name`, `-c`, `--session`, `--set`, `--trust` and the `--no-*` switches are
+passed on to the other azazel. `azazel --ssh <host> ps`, `logs <id>` and `kill <id>` list, show and stop its
+background sessions.
 
 ```sh
 azazel --ssh build-box --detach "bisect the failing test"   # a background session there, in the UI here
@@ -435,22 +421,20 @@ azazel --ssh build-box ps
 azazel --ssh build-box --attach 3fa9                        # back to it after the connection dropped
 ```
 
-A connection that drops ends the UI, not a background session: attach again and go on. A session
-started without `--detach` ends with the connection and is saved there; `azazel --ssh <host> -c`
-continues it.
+A connection that drops ends the UI, not a background session: attach again and go on. A session started without
+`--detach` ends with the connection and is saved there; `azazel --ssh <host> -c` continues it.
 
 What it needs:
 
-- azazel installed on the other machine, of the same protocol version. When it is missing or too old
-  you are told, with the one line that installs it there.
-- A login that needs no questions: `ssh` is run with `BatchMode=yes`, so an unknown host key, a
-  password or a passphrase prompt fails instead of appearing under the UI. Log in once with `ssh`
-  yourself to accept the host key, and use a key held by an agent.
+- azazel installed on the other machine, of the same protocol version. When it is missing or too old you are told,
+  with the one line that installs it there.
+- A login that needs no questions: `ssh` is run with `BatchMode=yes`, so an unknown host key, a password or a
+  passphrase prompt fails instead of appearing under the UI. Log in once with `ssh` yourself to accept the host
+  key, and use a key held by an agent.
 - A POSIX shell as the login shell on the other machine.
 
-The connection is `ssh -T <host> azazel rpc ...`, so everything SSH does (jump hosts, ports, keys, the
-config file) applies. The same list of what the UI can and cannot do as under [attaching](#attaching)
-applies here.
+The connection is `ssh -T <host> azazel rpc ...`, so everything SSH does (jump hosts, ports, keys, the config file)
+applies. The same list of what the UI can and cannot do as under [attaching](#attaching) applies here.
 
 ## Related
 

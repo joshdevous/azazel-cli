@@ -8,12 +8,12 @@ it. For a server nobody sits at, see [hosted](hosted.md).
 
 The azazel process is the **master**. It owns the session, the agents, the tools, the credentials and the
 permissions, and it keeps running with or without a browser. The browser is a thin **child**: it sends commands and
-draws the frames it gets back. Nothing of the session lives in the page: close the tab and the session goes on, open
-another and it catches up from the session's own log.
+draws the frames it gets back. Nothing of the session lives in the page: close the tab and the session goes on,
+open another and it catches up from the session's own log.
 
 The page speaks the [RPC protocol](rpc.md) unchanged, one JSON object per WebSocket text message in both
-directions. The rest of this page covers how a browser gets in, which commands each kind of access may send, and the
-routes the server answers.
+directions. The rest of this page covers how a browser gets in, which commands each kind of access may send, and
+the routes the server answers.
 
 ## Using it
 
@@ -42,26 +42,29 @@ restarts.
 
 ## Reading a session
 
-The page shows what the lead says as text and what it does as quiet rows: tool calls that follow one another are one
-row that says what they did (`Created a file, ran 2 commands`), with a shimmering label while one runs (in place of a spinner; plain text with reduced motion) and the last lines of a
-command that is still running beneath it. Rows of finished turns are set in a quieter grey than the live turn's, and text is a size larger on a phone. The row opens in place, on a phone as on a desktop, into one card per call:
-its command or input, the change it made with line numbers, and its output in a block that scrolls by itself once it
-is longer than about twenty lines, with a button that copies each. A call that failed says `Failed` on its row.
+The page shows what the lead says as text and what it does as quiet rows: tool calls that follow one another are
+one row that says what they did (`Created a file, ran 2 commands`), with a shimmering label while one runs (in
+place of a spinner; plain text with reduced motion) and the last lines of a command that is still running beneath
+it. Rows of finished turns are set in a quieter grey than the live turn's, and text is a size larger on a phone.
+The row opens in place, on a phone as on a desktop, into one card per call: its command or input, the change it
+made with line numbers, and its output in a block that scrolls by itself once it is longer than about twenty lines,
+with a button that copies each. A call that failed says `Failed` on its row.
 
 ## The model picker
 
-The model chip of a session names the role the lead follows and the model it answers with, `@lead · deepseek/deepseek-chat`,
-or the model alone when one was picked by name. Its picker lists the roles that resolve to a model you can use, with that
-model and where the role is set, above the models of the providers that are [set up](models-and-logins.md#which-providers-are-listed).
-Picking a role puts the lead on it (`set_model` with `["@<role>"]`); picking a model puts it on that model. Either lasts
-for the session.
+The model chip of a session names the role the lead follows and the model it answers with,
+`@lead · deepseek/deepseek-chat`, or the model alone when one was picked by name. Its picker lists the roles that
+resolve to a model you can use, with that model and where the role is set, above the models of the providers that
+are [set up](models-and-logins.md#which-providers-are-listed). Picking a role puts the lead on it (`set_model` with
+`["@<role>"]`); picking a model puts it on that model. Either lasts for the session.
 
 ## Starting a session from the browser
 
-A device with control access can start a background session: **New chat** (the `+` beside the list of sessions) asks
-for a folder, an optional first message and a permission mode, and opens the session once it runs. In a session, the
-pen at the top starts a new chat in the same folder. The session is the same as one `azazel bg` starts: it runs
-on the computer, with the options `azazel remote` was started with, and keeps running when the page closes.
+A device with control access can start a background session: **New chat** (the `+` beside the list of sessions)
+asks for a folder, an optional first message and a permission mode, and opens the session once it runs. In a
+session, the pen at the top starts a new chat in the same folder. The session is the same as one `azazel bg`
+starts: it runs on the computer, with the options `azazel remote` was started with, and keeps running when the page
+closes.
 
 Which folders a browser may name:
 
@@ -72,24 +75,24 @@ Which folders a browser may name:
 A folder whose project is not trusted could run commands through its configuration, so:
 
 - With `[remote] allow_bypass` the session starts, trusting the folder for that session only.
-- Otherwise the terminal of `azazel remote` asks: `A browser asks to start a session in ~/work/app, which is not
-  trusted…`. `y` and Enter start it, trusting the folder for that session only; anything else, two minutes without an
-  answer, or no terminal at all (its input closed) refuse it, and the browser says why. The questions come one at a
-  time.
+- Otherwise the terminal of `azazel remote` asks:
+  `A browser asks to start a session in ~/work/app, which is not trusted…`. `y` and Enter start it, trusting the
+  folder for that session only; anything else, two minutes without an answer, or no terminal at all (its input
+  closed) refuse it, and the browser says why. The questions come one at a time.
 
-A browser can also continue an earlier session instead of starting a new one: `/resume` in the message box, **Resume…**
-in the sidebar, **Or continue an earlier session…** in the New chat sheet, or **Continue** on a session that has ended
-open a searchable list of the earlier sessions in the folders the browser may look into (those of `[remote] folders`, or
-any folder with `[remote] allow_bypass` or `[remote] full_access`) and of the sessions it started itself (name or first
-message, secrets hidden unless `[remote] redact` is off, folder,
-when it was last used, number of messages; the project on screen first). Picking one starts a background session on it,
-in the folder it worked in, and opens it; when a background session has it open already, that one is opened. It needs
+A browser can also continue an earlier session instead of starting a new one: `/resume` in the message box,
+**Resume…** in the sidebar, **Or continue an earlier session…** in the New chat sheet, or **Continue** on a session
+that has ended open a searchable list of the earlier sessions in the folders the browser may look into (those of
+`[remote] folders`, or any folder with `[remote] allow_bypass` or `[remote] full_access`) and of the sessions it
+started itself (name or first message, secrets hidden unless `[remote] redact` is off, folder, when it was last
+used, number of messages; the project on screen first). Picking one starts a background session on it, in the
+folder it worked in, and opens it; when a background session has it open already, that one is opened. It needs
 control access, like New chat, and the same rules decide about the folder.
 
-Trusting a folder for good is done on the computer, by running azazel in it once. A browser with control access to a
-session shared with `/remote` can start, list and continue background sessions too, under the same folder rules; the
-shared terminal session comes first in its list. Those sessions are detached like the ones `azazel remote` starts: they
-keep running after the browser disconnects and after the terminal's azazel exits.
+Trusting a folder for good is done on the computer, by running azazel in it once. A browser with control access to
+a session shared with `/remote` can start, list and continue background sessions too, under the same folder rules;
+the shared terminal session comes first in its list. Those sessions are detached like the ones `azazel remote`
+starts: they keep running after the browser disconnects and after the terminal's azazel exits.
 
 ```toml
 [remote]
@@ -114,12 +117,21 @@ While the session is shared, a line above the input says so and how many browser
 question is shown at the terminal and in the browsers at once: the first answer wins and the other side's request
 closes. A secret that an agent asks for is asked at the terminal only. A browser can send prompts, steer, queue a
 follow-up, stop the run and change the mode, model and thinking level of the shared session, and start or continue
-[background sessions](#starting-a-session-from-the-browser) beside it; other commands for the shared session answer that they
-are not available from a shared terminal session. A browser that reconnects resumes from the last frame it saw. The page says "Reconnecting" first and shows the
-"Can't reach the computer." banner, with a **Reconnect** button that tries again at once, only after 3 failed attempts and 5 seconds, or after 15 seconds whatever the attempts did; coming back to the tab (focus, visible, online) starts that grace over. The banner goes when the
+[background sessions](#starting-a-session-from-the-browser) beside it; other commands for the shared session answer
+that they are not available from a shared terminal session. A browser that reconnects resumes from the last frame
+it saw. The page says "Reconnecting" first and shows the "Can't reach the computer." banner, with a **Reconnect**
+button that tries again at once, only after 3 failed attempts and 5 seconds, or after 15 seconds whatever the
+attempts did; coming back to the tab (focus, visible, online) starts that grace over. The banner goes when the
 connection is back. Until then the page retries on its own, with a growing delay of up to 15 seconds.
 
-A tab left open across an upgrade or restart recovers by itself: a missing file of the page while the server serves a newer build, or a server that comes back as another version, reloads the page once. It does not reload while the browser is offline, while the message box has text or the focus, or while an approval or a question is open; it waits until they clear. A message you typed and did not send is kept per session in the tab (`sessionStorage`) and is back after a reload. If the reload does not help, or the file is missing on an unchanged build, a "Something went wrong" screen with a **Reload** button is shown instead. A device that was signed out and opens a link of this site again returns to the session it was on (only a path of this site is followed). On a phone, the page offers once how to add it to the home screen; installed, it opens in its own window.
+A tab left open across an upgrade or restart recovers by itself: a missing file of the page while the server serves
+a newer build, or a server that comes back as another version, reloads the page once. It does not reload while the
+browser is offline, while the message box has text or the focus, or while an approval or a question is open; it
+waits until they clear. A message you typed and did not send is kept per session in the tab (`sessionStorage`) and
+is back after a reload. If the reload does not help, or the file is missing on an unchanged build, a "Something
+went wrong" screen with a **Reload** button is shown instead. A device that was signed out and opens a link of this
+site again returns to the session it was on (only a path of this site is followed). On a phone, the page offers
+once how to add it to the home screen; installed, it opens in its own window.
 
 ## From a phone: Cloudflare
 
@@ -127,8 +139,8 @@ A tab left open across an upgrade or restart recovers by itself: a missing file 
 azazel remote --tunnel
 ```
 
-This runs `cloudflared tunnel --url http://127.0.0.1:<port>`, reads the `https://<name>.trycloudflare.com` address it
-prints, and shows the pairing link and QR code for that address. No Cloudflare account or domain is needed. The
+This runs `cloudflared tunnel --url http://127.0.0.1:<port>`, reads the `https://<name>.trycloudflare.com` address
+it prints, and shows the pairing link and QR code for that address. No Cloudflare account or domain is needed. The
 tunnel stops when `azazel remote` does, and the address changes on every start, so devices pair again each time.
 
 `cloudflared` is found on `PATH` or in `~/.azazel/remote/`. When it is missing, a run at a terminal asks once:
@@ -138,14 +150,15 @@ tunnel stops when `azazel remote` does, and the address changes on every start, 
 - **Show me how** prints the install command and the download page.
 - **Cancel** ends the run.
 
-A run without a terminal, and a download that fails, print the same help: `winget install --id Cloudflare.cloudflared`
-on Windows, `brew install cloudflared` on macOS, your distribution's package or the release binary on Linux, and
+A run without a terminal, and a download that fails, print the same help:
+`winget install --id Cloudflare.cloudflared` on Windows, `brew install cloudflared` on macOS, your distribution's
+package or the release binary on Linux, and
 <https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/>.
 
 The address is public, so the pairing link is what protects it: it works once, for 15 minutes, and the server
-accepts the tunnel's host and nothing else besides this machine. Quick tunnels have no uptime guarantee and
-allow 200 requests in flight; the page uses one WebSocket and no server-sent events, which they do not carry. To use
-a named tunnel or a reverse proxy of your own, set `[remote] public_url` or pass `--public-url`.
+accepts the tunnel's host and nothing else besides this machine. Quick tunnels have no uptime guarantee and allow
+200 requests in flight; the page uses one WebSocket and no server-sent events, which they do not carry. To use a
+named tunnel or a reverse proxy of your own, set `[remote] public_url` or pass `--public-url`.
 
 ## From a phone: Tailscale
 
@@ -153,23 +166,24 @@ a named tunnel or a reverse proxy of your own, set `[remote] public_url` or pass
 azazel remote --tailscale
 ```
 
-This asks `tailscale status --json` for the name of this machine on your tailnet, runs `tailscale serve --bg
---https=<port> http://127.0.0.1:<port>` on the first of the HTTPS ports 443, 8443 and 10000 that you do not serve
-yet, and shows the link and QR code for `https://<name>.ts.net`. The phone needs the Tailscale app signed in to the
-same account. When the server stops, only the entry azazel added is removed (`tailscale serve --https=<port> off`);
-your other serve settings stay.
+This asks `tailscale status --json` for the name of this machine on your tailnet, runs
+`tailscale serve --bg --https=<port> http://127.0.0.1:<port>` on the first of the HTTPS ports 443, 8443 and 10000
+that you do not serve yet, and shows the link and QR code for `https://<name>.ts.net`. The phone needs the
+Tailscale app signed in to the same account. When the server stops, only the entry azazel added is removed
+(`tailscale serve --https=<port> off`); your other serve settings stay.
 
-If `azazel remote` is killed instead of stopped (a crash, a closed window), its entry stays and points at a port nobody
-listens on. Before it adds the entry, azazel writes a marker, `tailscale-serve-<port>.json` in `~/.azazel/remote/`, with the
-HTTPS port, the address it proxies to and the process id; a clean stop removes it. The next `azazel remote --tailscale` (or
-`/remote tailscale`) looks at each marker: when its process is gone and the entry on that port still proxies to the address
-in the marker, it turns the entry off and says so (`Removed the Tailscale entry an earlier azazel remote left on port
-8443.`). When the entry is gone or points elsewhere now, only the marker is deleted. An entry without a marker is never
-touched, so your own `tailscale serve` settings are safe, even ones that point at a port nothing listens on.
+If `azazel remote` is killed instead of stopped (a crash, a closed window), its entry stays and points at a port
+nobody listens on. Before it adds the entry, azazel writes a marker, `tailscale-serve-<port>.json` in
+`~/.azazel/remote/`, with the HTTPS port, the address it proxies to and the process id; a clean stop removes it.
+The next `azazel remote --tailscale` (or `/remote tailscale`) looks at each marker: when its process is gone and
+the entry on that port still proxies to the address in the marker, it turns the entry off and says so
+(`Removed the Tailscale entry an earlier azazel remote left on port 8443.`). When the entry is gone or points
+elsewhere now, only the marker is deleted. An entry without a marker is never touched, so your own
+`tailscale serve` settings are safe, even ones that point at a port nothing listens on.
 
 azazel never installs Tailscale. When it is missing or not signed in, the run says what to do: install it from
-<https://tailscale.com/download>, sign in with `tailscale up`, and install the app on the phone. Turn on MagicDNS and
-HTTPS certificates in the Tailscale admin console if the machine has no name.
+<https://tailscale.com/download>, sign in with `tailscale up`, and install the app on the phone. Turn on MagicDNS
+and HTTPS certificates in the Tailscale admin console if the machine has no name.
 
 ## The HTTP and WebSocket API
 
@@ -187,16 +201,15 @@ page does goes through the routes below.
 - **Authentication.** Every `/api/` route except `POST /api/pair` needs a signed-in device: the cookie
   `azazel_device` (what a browser has after pairing) or the header `Authorization: Bearer <device token>` (scripts
   and tests). Without one the answer is `401`.
-- **Host check.** The `Host` header must name the server: `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, the
-  host of the tunnel, or the host of `remote.public_url`. Anything else gets `421`. This stops DNS
-  rebinding.
-- **Origin check.** A request that has an `Origin` header must carry one of the allowed origins (the same
-  addresses as above, with the scheme the server uses); otherwise `403`. A request
-  signed in by cookie must have an `Origin`; a request with a Bearer token may leave it out.
+- **Host check.** The `Host` header must name the server: `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`,
+  the host of the tunnel, or the host of `remote.public_url`. Anything else gets `421`. This stops DNS rebinding.
+- **Origin check.** A request that has an `Origin` header must carry one of the allowed origins (the same addresses
+  as above, with the scheme the server uses); otherwise `403`. A request signed in by cookie must have an `Origin`;
+  a request with a Bearer token may leave it out.
 - Answers on `/api/` carry `Cache-Control: no-store`. Every answer carries `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: no-referrer`, and a `Content-Security-Policy` of `default-src 'self'; connect-src 'self';
-  img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'`. A page must therefore
-  have no inline scripts.
+  `Referrer-Policy: no-referrer`, and a `Content-Security-Policy` of
+  `default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'`.
+  A page must therefore have no inline scripts.
 - Limits: a request body is at most 64 KiB; a WebSocket message at most 12 MiB.
 
 ### Routes
@@ -215,7 +228,9 @@ page does goes through the routes below.
 | `DELETE /api/devices` | a control device | Signs every device out and voids every link. |
 | `GET /api/ws/{id}` | a device | Upgrades to a WebSocket on one session. |
 
-`azazel serve` ([hosted](hosted.md)) has an account instead of pairing links, and the routes below. On it `/api/pair`, `/api/links` and `/api/devices` answer `404`, and `/api/account/…`, `/api/login` and `/api/setup` answer `404` on `azazel remote`.
+`azazel serve` ([hosted](hosted.md)) has an account instead of pairing links, and the routes below. On it
+`/api/pair`, `/api/links` and `/api/devices` answer `404`, and `/api/account/…`, `/api/login` and `/api/setup`
+answer `404` on `azazel remote`.
 
 | Route | Needs | What it does |
 |---|---|---|
@@ -228,7 +243,9 @@ page does goes through the routes below.
 | `DELETE /api/account/sessions/{id}` | a session | Signs one session out; its open sockets close with `4401`. |
 | `DELETE /api/account/sessions` | a session | Signs every session out, this one too. |
 
-With an account every request that changes something must carry an `Origin` (unless it sends a Bearer token), and so must every WebSocket upgrade; a missing one is `403`. Five sign-in attempts a minute per address are allowed, and ten failures in a row turn that address away for 15 minutes; the account itself is never locked.
+With an account every request that changes something must carry an `Origin` (unless it sends a Bearer token), and
+so must every WebSocket upgrade; a missing one is `403`. Five sign-in attempts a minute per address are allowed,
+and ten failures in a row turn that address away for 15 minutes; the account itself is never locked.
 
 An unknown route under `/api/` is `404`, a wrong method `405`.
 
@@ -236,10 +253,11 @@ An unknown route under `/api/` is `404`, a wrong method `405`.
 
 Request: `{"secret": "<the part of the link after #pair=>", "bearer": false}`. `bearer` is optional.
 
-Answer `200`: `{"access": "view" | "control", "expires": "<RFC 3339>", "allow_bypass": false, "full_access": false, "can_start": true}`, with a
-`Set-Cookie: azazel_device=<token>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<seconds>` (and `Secure` when the
-page is served over https). With `"bearer": true` the answer also has `"token"`, and no cookie is set: this is for
-programs, which send the token as `Authorization: Bearer`.
+Answer `200`:
+`{"access": "view" | "control", "expires": "<RFC 3339>", "allow_bypass": false, "full_access": false, "can_start": true}`,
+with a `Set-Cookie: azazel_device=<token>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<seconds>` (and `Secure` when
+the page is served over https). With `"bearer": true` the answer also has `"token"`, and no cookie is set: this is
+for programs, which send the token as `Authorization: Bearer`.
 
 The secret works once. The answers: `401` for a secret that is unknown, used or expired, `429` once too many
 attempts failed (see [limits](#limits)).
@@ -264,8 +282,8 @@ Answer `200`:
 `view_files` tells the page whether a view device may open the Code tab.
 
 `allow_bypass` tells the page whether it may offer the `bypass` mode, and `can_start` whether it may start sessions
-(a control device of `azazel remote`; not of `/remote`). The page uses them and `access` to hide what the server would
-refuse anyway.
+(a control device of `azazel remote`; not of `/remote`). The page uses them and `access` to hide what the server
+would refuse anyway.
 
 #### `GET /api/sessions`
 
@@ -301,39 +319,41 @@ A folder that may not be looked into is `403`, one that does not exist `400`. A 
 
 #### `POST /api/sessions` (start)
 
-Request: `{"cwd": "<folder>", "prompt": "…", "mode": "auto", "request_id": "…", "trust": false}`. Only `cwd` is needed; `~` is the
-home directory. Without `prompt` the session waits for a message. `mode` is the configured one when left out, and
-`bypass` is refused unless `remote.allow_bypass` is set. The same `request_id` sent again starts nothing and answers with
-the session the first request started. `trust: true` is for `azazel serve`, where nobody is at a terminal to be asked: it
-confirms a folder whose project is not trusted, for that session only. Without it such a folder is answered `409` with
-`needs_trust: true` and an `error` that says why; start again with `trust: true` to go on. `azazel remote` ignores it and
-asks at its terminal.
+Request: `{"cwd": "<folder>", "prompt": "…", "mode": "auto", "request_id": "…", "trust": false}`. Only `cwd` is
+needed; `~` is the home directory. Without `prompt` the session waits for a message. `mode` is the configured one
+when left out, and `bypass` is refused unless `remote.allow_bypass` is set. The same `request_id` sent again starts
+nothing and answers with the session the first request started. `trust: true` is for `azazel serve`, where nobody
+is at a terminal to be asked: it confirms a folder whose project is not trusted, for that session only. Without it
+such a folder is answered `409` with `needs_trust: true` and an `error` that says why; start again with
+`trust: true` to go on. `azazel remote` ignores it and asks at its terminal.
 
-Answer `200`: `{"id": "<session id>"}`, which goes into `/api/ws/{id}`. The answer waits while the terminal is asked
-about a folder that is not trusted (see [starting a session from the browser](#starting-a-session-from-the-browser)).
-A folder that does not exist or a `cwd` that is not a whole path is `400`; a folder outside those allowed, a refusal at
-the terminal, a view device or a refused mode `403`; more than 10 starts a minute from one device `429`; a session that
-could not start `500`. Each says why in `error`.
+Answer `200`: `{"id": "<session id>"}`, which goes into `/api/ws/{id}`. The answer waits while the terminal is
+asked about a folder that is not trusted (see
+[starting a session from the browser](#starting-a-session-from-the-browser)). A folder that does not exist or a
+`cwd` that is not a whole path is `400`; a folder outside those allowed, a refusal at the terminal, a view device
+or a refused mode `403`; more than 10 starts a minute from one device `429`; a session that could not start `500`.
+Each says why in `error`.
 
 #### `POST /api/sessions` with `resume` (continue)
 
 Request: `{"resume": "<session id>", "prompt": "…", "mode": "auto", "request_id": "…"}`, with an `id` from
-`/api/history` (the start of one, 8 characters or more, is enough when only one listed session has it). `cwd` is not
-needed: the session works in its own folder. A session outside the folders a browser may look into, that the server did not start,
-is answered as an id that does not exist, whether or not a background session has it open. The mode is the one asked for
-or the configured one, never one the earlier session was left in. The answer is `{"id": "<session id>"}` of the new background session, or of
-the one that has the earlier session open already; two requests for the same session at once start one. An id that matches
-no session, no allowed session or several is `400`. A path is never
-accepted. The other answers are those of a start.
+`/api/history` (the start of one, 8 characters or more, is enough when only one listed session has it). `cwd` is
+not needed: the session works in its own folder. A session outside the folders a browser may look into, that the
+server did not start, is answered as an id that does not exist, whether or not a background session has it open.
+The mode is the one asked for or the configured one, never one the earlier session was left in. The answer is
+`{"id": "<session id>"}` of the new background session, or of the one that has the earlier session open already;
+two requests for the same session at once start one. An id that matches no session, no allowed session or several
+is `400`. A path is never accepted. The other answers are those of a start.
 
 #### `POST /api/history`
 
-Request: `{}` for the earlier sessions, most recently used first (at most 100), or `{"query": "<words>"}` for those whose
-name, folder or conversation mention the words.
+Request: `{}` for the earlier sessions, most recently used first (at most 100), or `{"query": "<words>"}` for those
+whose name, folder or conversation mention the words.
 
-Answer `200`: `{"sessions": [...]}`, each with `id`, `name`, `cwd`, `created`, `updated` (RFC 3339), `first_prompt`,
-`messages` and `running` (the id of the background session that has it open, or `null`). Only sessions in folders a browser may look
-into, and those this server started, are listed; `name` and `first_prompt` have secrets hidden when `remote.redact` is on. A view device gets `403`.
+Answer `200`: `{"sessions": [...]}`, each with `id`, `name`, `cwd`, `created`, `updated` (RFC 3339),
+`first_prompt`, `messages` and `running` (the id of the background session that has it open, or `null`). Only
+sessions in folders a browser may look into, and those this server started, are listed; `name` and `first_prompt`
+have secrets hidden when `remote.redact` is on. A view device gets `403`.
 
 #### `POST /api/links`
 
@@ -350,22 +370,24 @@ Signs this device out and clears the cookie. Answer `204`. Its WebSockets close 
 
 Lists the devices that are signed in, the one paired first at the top. A view device gets `403`.
 
-Answer `200`: `{"devices": [{"id": "<short label>", "access": "view" | "control", "paired": "<RFC 3339>",
-"expires": "<RFC 3339>", "current": true}]}`. `id` is the first characters of a hash of the token, only a name for the
-row; no token or pairing secret is ever returned. `current` is true for the device that asked.
+Answer `200`:
+`{"devices": [{"id": "<short label>", "access": "view" | "control", "paired": "<RFC 3339>", "expires": "<RFC 3339>", "current": true}]}`.
+`id` is the first characters of a hash of the token, only a name for the row; no token or pairing secret is ever
+returned. `current` is true for the device that asked.
 
 #### `DELETE /api/devices`
 
 Signs every device out, this one too, and voids every pairing link that was not used: what `r` does in the terminal
-where `azazel remote` runs. It needs the header `X-Azazel: 1` and, as with other changes, an `Origin` when the cookie
-signs the request in. A view device gets `403`. Answer `204` and clears the cookie. Every WebSocket closes with `4401`.
+where `azazel remote` runs. It needs the header `X-Azazel: 1` and, as with other changes, an `Origin` when the
+cookie signs the request in. A view device gets `403`. Answer `204` and clears the cookie. Every WebSocket closes
+with `4401`.
 
 ### The WebSocket
 
 `GET /api/ws/{id}` with the usual upgrade headers (`Upgrade: websocket`, `Sec-WebSocket-Version: 13`, a key). A
-request with a wrong `Host` or `Origin` gets the plain HTTP answer (`421`, `403`) and no upgrade. Everything else is
-accepted and, when it fails, closed with a code, because a browser cannot read the status of a refused upgrade: no
-device is `4401`, an unknown session `4404`, too many sockets `4409`.
+request with a wrong `Host` or `Origin` gets the plain HTTP answer (`421`, `403`) and no upgrade. Everything else
+is accepted and, when it fails, closed with a code, because a browser cannot read the status of a refused upgrade:
+no device is `4401`, an unknown session `4404`, too many sockets `4409`.
 
 Once upgraded:
 
@@ -435,7 +457,9 @@ The server checks every command before it reaches the session; this is the polic
 | **view** | `attach`, `ping`, `get_state`, `get_messages`, `get_agent_messages`, `get_tree`, `get_usage`, `get_theme`, `get_context`, `get_cost`, `list_models`, `list_roles`, `list_commands`, and with `remote.view_browser` also `browser_watch`, and with `remote.view_files` also `list_tree`, `read_file` and `session_diff`. Frames arrive as for any client; a view client shows requests as "waiting for an answer" and cannot answer them. |
 | **control** | Everything, except the commands in the next table. |
 
-A control device may send `handoff` (and the page's `/handoff`), which asks the model for a brief and switches the page to the new session; a view device may not. `get_state` carries the prompt cache's clock, which the status bar shows.
+A control device may send `handoff` (and the page's `/handoff`), which asks the model for a brief and switches the
+page to the new session; a view device may not. `get_state` carries the prompt cache's clock, which the status bar
+shows.
 
 Without `remote.full_access` a control device may not send:
 
@@ -454,11 +478,14 @@ Without `remote.full_access` a control device may not send:
 | `set_setting` with a `scope` other than `session`, or for a trust-gated key or the `remote` table | It would change the config files or what agents may do. `session` scope changes a live setting for this session only. A missing `scope` is `session`. |
 | `trust_project`, `add_dir`, `forget_approvals` | They change what the machine trusts and what agents may reach. |
 
-With `remote.full_access` none of the refusals above applies to a control link (a command with no name is still no command), and the menu of `list_commands` is not filtered. A view link stays view-only. See [full access](#full-access).
+With `remote.full_access` none of the refusals above applies to a control link (a command with no name is still no
+command), and the menu of `list_commands` is not filtered. A view link stays view-only. See
+[full access](#full-access).
 
 The server has no route that reads or writes files, so a browser cannot read `auth.json`, credentials or
-configuration (it lists the names of folders, only where it may [start a session](#starting-a-session-from-the-browser)), cannot sign in or out of a provider and cannot change what is trusted. The server never approves
-anything on its own.
+configuration (it lists the names of folders, only where it may
+[start a session](#starting-a-session-from-the-browser)), cannot sign in or out of a provider and cannot change
+what is trusted. The server never approves anything on its own.
 
 When several clients are attached, the first answer to an approval or a question wins: the others get
 `request_closed`, and a second answer is refused.
@@ -467,25 +494,77 @@ When several clients are attached, the first answer to an approval or a question
 
 The Browser tab of the page shows the tab the agents' browser is on, live, and lets you take over.
 
-- **Who may.** Watching needs a control link by default: the picture is pixels, and `remote.redact` only hides secrets in text. With `[remote] view_browser = true` a view link may watch too. Taking over, clicking, typing, navigating, **Open** and **Sign in** always need a control link, and none of them needs `remote.full_access`.
-- **What a device is told.** A view link is sent nothing of the browser, neither pictures nor the address and title of the page, unless `remote.view_browser` is on; the server drops those frames even if the session sends them. A device is told of the browser only after its first browser command (`browser_watch`, `browser_take`, ...): until then it gets no `browser_state`. With `remote.redact` on, secrets such as tokens are hidden in the address and the title; the pictures are pixels and are not redacted.
-- **The size of the page.** The picture fills the Browser tab, in width and in height. A control device tells the host how much room its picture has (`browser_watch` with `width` and `height`, in CSS pixels), and while it watches the agents' page is laid out for that shape: at that size when both sides are between 320 and 1920 pixels, otherwise at the nearest size of the same shape. So in a tall, narrow pane the page is laid out tall and narrow, as on a phone. The device that has taken the browser over decides; when nobody has, the control device that said its size last. While a device watches, the agent's own screenshots and snapshots are of the page at that size; when the last device stops watching, the page has its own size again. A tab the agent sized itself with the browser tool's `resize` keeps that size, and is shown with bars beside it. A view link never sets the size (a `browser_watch` with a size is refused from one): it sees the page at the size it has.
-- **Bandwidth.** Frames are produced only while at least one device watches, and stop when the last one leaves or disconnects. They are JPEGs, scaled to fit `[browser] live_max_width` (and one and a half times that in height), at most `live_fps` a second and at `live_quality`; a typical frame is 40 to 150 KB. A device that reads slowly is sent fewer frames and is never closed for it. Frames are not logged or replayed.
-- **Take over and hand back.** While you hold the browser, the agents' next browser action waits (other tools keep running) and only your clicks, keys, scrolls and addresses reach the page; Back, Forward and Reload stand beside the address field. Only one device holds it at a time; another control device may take it from the holder with a forced take-over, and the old holder's next input is refused with `take the browser over first`. Taking over is refused until the agent has opened a page (`no browser is running; the agent has not opened a page yet`). It is released when you hand back, when you disconnect, when the session ends, or when you give no input for 10 minutes: the agent's next browser result then says so (`gave no input for 10 minutes, so the browser came back to you`). When you hand back, the agent's next browser result starts with a note of what you did (addresses visited, clicks, scrolls, fields typed into, never the text) and its next snapshot is whole.
-- **Open.** While no browser runs, a control device has an **Open** button in the tab: it starts the agents' browser on a blank page (`browser_open`), with or without a window as `[browser] headless` says, and the tab shows it as **Blank page**. You can then take over and go to an address before the agent has opened anything. A view link has no such button, and the command is refused from one.
-- **Sign in.** Shows the agents' own browser profile in a visible window on the computer that runs azazel, so you can sign in to sites; see [signing in](web-and-browser.md#signing-in). The window stays until the session ends. When the agent had opened no page yet, the browser starts on a blank page: the tab shows it as **Blank page**, and you can take over and go to an address from there.
+- **Who may.** Watching needs a control link by default: the picture is pixels, and `remote.redact` only hides
+  secrets in text. With `[remote] view_browser = true` a view link may watch too. Taking over, clicking, typing,
+  navigating, **Open** and **Sign in** always need a control link, and none of them needs `remote.full_access`.
+- **What a device is told.** A view link is sent nothing of the browser, neither pictures nor the address and title
+  of the page, unless `remote.view_browser` is on; the server drops those frames even if the session sends them. A
+  device is told of the browser only after its first browser command (`browser_watch`, `browser_take`, ...): until
+  then it gets no `browser_state`. With `remote.redact` on, secrets such as tokens are hidden in the address and
+  the title; the pictures are pixels and are not redacted.
+- **The size of the page.** The picture fills the Browser tab, in width and in height. A control device tells the
+  host how much room its picture has (`browser_watch` with `width` and `height`, in CSS pixels), and while it
+  watches the agents' page is laid out for that shape: at that size when both sides are between 320 and 1920
+  pixels, otherwise at the nearest size of the same shape. So in a tall, narrow pane the page is laid out tall and
+  narrow, as on a phone. The device that has taken the browser over decides; when nobody has, the control device
+  that said its size last. While a device watches, the agent's own screenshots and snapshots are of the page at
+  that size; when the last device stops watching, the page has its own size again. A tab the agent sized itself
+  with the browser tool's `resize` keeps that size, and is shown with bars beside it. A view link never sets the
+  size (a `browser_watch` with a size is refused from one): it sees the page at the size it has.
+- **Bandwidth.** Frames are produced only while at least one device watches, and stop when the last one leaves or
+  disconnects. They are JPEGs, scaled to fit `[browser] live_max_width` (and one and a half times that in height),
+  at most `live_fps` a second and at `live_quality`; a typical frame is 40 to 150 KB. A device that reads slowly is
+  sent fewer frames and is never closed for it. Frames are not logged or replayed.
+- **Take over and hand back.** While you hold the browser, the agents' next browser action waits (other tools keep
+  running) and only your clicks, keys, scrolls and addresses reach the page; Back, Forward and Reload stand beside
+  the address field. Only one device holds it at a time; another control device may take it from the holder with a
+  forced take-over, and the old holder's next input is refused with `take the browser over first`. Taking over is
+  refused until the agent has opened a page (`no browser is running; the agent has not opened a page yet`). It is
+  released when you hand back, when you disconnect, when the session ends, or when you give no input for 10
+  minutes: the agent's next browser result then says so
+  (`gave no input for 10 minutes, so the browser came back to you`). When you hand back, the agent's next browser
+  result starts with a note of what you did (addresses visited, clicks, scrolls, fields typed into, never the text)
+  and its next snapshot is whole.
+- **Open.** While no browser runs, a control device has an **Open** button in the tab: it starts the agents'
+  browser on a blank page (`browser_open`), with or without a window as `[browser] headless` says, and the tab
+  shows it as **Blank page**. You can then take over and go to an address before the agent has opened anything. A
+  view link has no such button, and the command is refused from one.
+- **Sign in.** Shows the agents' own browser profile in a visible window on the computer that runs azazel, so you
+  can sign in to sites; see [signing in](web-and-browser.md#signing-in). The window stays until the session ends.
+  When the agent had opened no page yet, the browser starts on a blank page: the tab shows it as **Blank page**,
+  and you can take over and go to an address from there.
 
 ## The Code tab
 
-The Code tab of the page shows what the session changed (**Changes**, each file with its diff) and the files of the session's folder, one level at a time, in a read-only viewer. It reads through `list_tree`, `read_file` and `session_diff` (see [rpc.md](rpc.md)).
+The Code tab of the page shows what the session changed (**Changes**, each file with its diff) and the files of the
+session's folder, one level at a time, in a read-only viewer. It reads through `list_tree`, `read_file` and
+`session_diff` (see [rpc.md](rpc.md)).
 
-- **Who may.** A control link. A view link may too with `[remote] view_files = true`; it is off by default because the files are source code. Under `azazel serve` the signed-in account is the owner.
-- **Redaction.** With `remote.redact` on, secrets are hidden in the text `read_file` returns, so its `len` and `sha256` describe the file on disk, not that text.
-- **What is refused,** in every mode, `bypass` included: a path outside the session's folder (`..`, an absolute, drive-relative or UNC path, a symlink or junction that leaves the folder), secret files (the same list the tools use: `.env`, keys, credentials, `permissions.secret_paths`), anything but a regular file, and a file over 100 MB. Entries `.gitignore` leaves out are not listed.
-- **Large files** are read in ranges of at most 1 MiB, so a large log never travels as one frame. A file with a NUL in its first 8 KB is shown as binary; invalid UTF-8 is shown with replacement marks.
+- **Who may.** A control link. A view link may too with `[remote] view_files = true`; it is off by default because
+  the files are source code. Under `azazel serve` the signed-in account is the owner.
+- **Redaction.** With `remote.redact` on, secrets are hidden in the text `read_file` returns, so its `len` and
+  `sha256` describe the file on disk, not that text.
+- **What is refused,** in every mode, `bypass` included: a path outside the session's folder (`..`, an absolute,
+  drive-relative or UNC path, a symlink or junction that leaves the folder), secret files (the same list the tools
+  use: `.env`, keys, credentials, `permissions.secret_paths`), anything but a regular file, and a file over 100 MB.
+  Entries `.gitignore` leaves out are not listed.
+- **Large files** are read in ranges of at most 1 MiB, so a large log never travels as one frame. A file with a NUL
+  in its first 8 KB is shown as binary; invalid UTF-8 is shown with replacement marks.
 
 ## Full access
 
-By default a control link cannot reach the machine: it cannot run `shell`, write files through `export` or `resume_session` with a path, save presets, save a role or a setting to a config file, run `/login`, `/logout`, `/settings`, `/trust`, `/add-dir`, `/hooks`, `/forget-approvals`, `/reload`, `/bg`, `/preset save`, `/mcp approve` or any other `/mcp`, `/memory` or `/media` subcommand that changes anything, or send `trust_project`, `add_dir` and `forget_approvals`. A browser may run the other commands (reports, `/usage`, `/memory`, `/agents`, `/preset <name>`, `/mcp reconnect`, skills and MCP prompts), and `set_setting` with `scope: session` for a setting that is not trust-gated (never the `remote` table). `get_settings`, `get_theme`, `get_context` and `get_cost` are read-only; the last two and `get_theme` are open to view links.
+By default a control link cannot reach the machine: it cannot run `shell`, write files through `export` or
+`resume_session` with a path, save presets, save a role or a setting to a config file, run `/login`, `/logout`,
+`/settings`, `/trust`, `/add-dir`, `/hooks`, `/forget-approvals`, `/reload`, `/bg`, `/preset save`, `/mcp approve`
+or any other `/mcp`, `/memory` or `/media` subcommand that changes anything, or send `trust_project`, `add_dir` and
+`forget_approvals`. A browser may run the other commands (reports, `/usage`, `/memory`, `/agents`,
+`/preset <name>`, `/mcp reconnect`, skills and MCP prompts), and `set_setting` with `scope: session` for a setting
+that is not trust-gated (never the `remote` table). `get_settings`, `get_theme`, `get_context` and `get_cost` are
+read-only; the last two and `get_theme` are open to view links.
 
-With `[remote] full_access = true` a control link may send everything the terminal can, including every command above, the `bypass` mode, project commands, any `set_setting` scope and sessions in any folder. A view link stays view-only. `azazel remote` prints a warning when it starts with it on, and `/api/me` and `/api/pair` report `full_access` (and `allow_bypass` as on, since full access allows `bypass`) so the page shows a banner and offers the mode. `/remote` in the terminal shows the same warning when it starts sharing. Turn it on only on a machine and with links you trust.
+With `[remote] full_access = true` a control link may send everything the terminal can, including every command
+above, the `bypass` mode, project commands, any `set_setting` scope and sessions in any folder. A view link stays
+view-only. `azazel remote` prints a warning when it starts with it on, and `/api/me` and `/api/pair` report
+`full_access` (and `allow_bypass` as on, since full access allows `bypass`) so the page shows a banner and offers
+the mode. `/remote` in the terminal shows the same warning when it starts sharing. Turn it on only on a machine and
+with links you trust.

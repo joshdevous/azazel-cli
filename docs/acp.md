@@ -1,9 +1,9 @@
 # Agent Client Protocol
 
 `azazel acp` makes azazel an agent of the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP), the
-protocol editors such as Zed speak to coding agents. The editor starts azazel, sends it prompts, shows what it does,
-and asks you when a tool call needs your permission. azazel speaks protocol version 1: JSON-RPC on standard input
-and output.
+protocol editors such as Zed speak to coding agents. The editor starts azazel, sends it prompts, shows what it
+does, and asks you when a tool call needs your permission. azazel speaks protocol version 1: JSON-RPC on standard
+input and output.
 
 azazel works as it does in the terminal: it reads files and runs commands itself, with the same tools, permission
 rules, skills, hooks and MCP servers. Only the interface is the editor's.
@@ -32,9 +32,9 @@ error, which names `azazel init`. See [models and logins](models-and-logins.md).
 
 ## Sessions
 
-Each editor session is an azazel session in the directory the editor names, stored like any other: `azazel sessions
-list` shows it, and `azazel --session <id>` opens it in the terminal. Several sessions in different projects can be
-open at once; each has its own configuration, tools and servers.
+Each editor session is an azazel session in the directory the editor names, stored like any other:
+`azazel sessions list` shows it, and `azazel --session <id>` opens it in the terminal. Several sessions in
+different projects can be open at once; each has its own configuration, tools and servers.
 
 | The editor sends | azazel does |
 |---|---|
@@ -49,12 +49,13 @@ A prompt that arrives while another runs cancels that one first.
 
 ### Sending a prompt again safely
 
-A client may name a prompt with `_meta.requestId` (any string). A `session/prompt` whose `requestId` the session has
-seen starts nothing and cancels nothing: it is answered with the stop reason of the prompt that was sent first, at
-once when that one has ended, or when it ends.
+A client may name a prompt with `_meta.requestId` (any string). A `session/prompt` whose `requestId` the session
+has seen starts nothing and cancels nothing: it is answered with the stop reason of the prompt that was sent first,
+at once when that one has ended, or when it ends.
 
 When the azazel that ran the prompt was killed in the middle and the session is loaded again, the prompt goes on
-from where it stopped instead of starting over. See [interrupted runs](sessions-and-checkpoints.md#interrupted-runs).
+from where it stopped instead of starting over. See
+[interrupted runs](sessions-and-checkpoints.md#interrupted-runs).
 
 ### Trust
 
@@ -90,8 +91,8 @@ The primary agents are offered as the session's configuration option `agent`, a 
 the lead is selected. `session/set_config_option` switches it and answers with the options as they are then.
 
 The permission modes are offered as the session's modes: `plan`, `manual`, `accept-edits` and `auto`. `bypass` is
-offered, and accepted by `session/set_mode`, only when azazel was started in it (`azazel --mode bypass acp`, or your
-own configuration): the protocol has no way to ask you for the confirmation that mode needs. See
+offered, and accepted by `session/set_mode`, only when azazel was started in it (`azazel --mode bypass acp`, or
+your own configuration): the protocol has no way to ask you for the confirmation that mode needs. See
 [permissions](permissions.md).
 
 When a call needs your word, azazel sends `session/request_permission` for it with these options:
@@ -103,8 +104,8 @@ When a call needs your word, azazel sends `session/request_permission` for it wi
 | `allow_always` | Allow it and remember the rule, as "always" does in the terminal. Offered when a rule can express the call |
 | `reject_once` | Refuse it |
 
-Dismissing the request refuses the call. A request about a secret file offers `Allow`, `Allow this file for this
-session` and `Reject`.
+Dismissing the request refuses the call. A request about a secret file offers `Allow`,
+`Allow this file for this session` and `Reject`.
 
 ### Questions
 
@@ -123,7 +124,8 @@ left open, and dismissing any of them declines them all.
 
 ## Not in this version
 
-- azazel does not use the editor's `fs/*` and `terminal/*` methods: it reads, writes and runs commands on its own, so unsaved editor buffers are not seen.
+- azazel does not use the editor's `fs/*` and `terminal/*` methods: it reads, writes and runs commands on its own,
+  so unsaved editor buffers are not seen.
 - Audio in prompts is ignored.
 - Slash commands are not offered to the editor.
 

@@ -1,11 +1,11 @@
 # Hosted: `azazel serve`
 
-`azazel serve` runs the server of [`azazel remote`](remote.md) as a program for a machine nobody sits at: a
-VPS, a home server or a container. Instead of single-use pairing links there is one account with a user name
-and a password. A signed-in browser is the owner: it may do what the terminal could, including shell commands,
-files and the folders under `[serve] workspaces` and the projects sessions have worked in. No other folder of the
-machine can be started in; a project there that is not [trusted](remote.md#starting-a-session-from-the-browser) is
-started only when the request confirms it with `trust: true`.
+`azazel serve` runs the server of [`azazel remote`](remote.md) as a program for a machine nobody sits at: a VPS, a
+home server or a container. Instead of single-use pairing links there is one account with a user name and a
+password. A signed-in browser is the owner: it may do what the terminal could, including shell commands, files and
+the folders under `[serve] workspaces` and the projects sessions have worked in. No other folder of the machine can
+be started in; a project there that is not [trusted](remote.md#starting-a-session-from-the-browser) is started only
+when the request confirms it with `trust: true`.
 
 A program can sign in with `POST /api/login` ([routes](remote.md#routes)).
 
@@ -17,17 +17,19 @@ docker compose up -d --build                                                   #
 ## First sign-in and the security page
 
 Open the server's address in a browser: the page sends you to `/login`. Enter the user name and password you set in
-`AZAZEL_ADMIN_USER` and `AZAZEL_ADMIN_PASSWORD` (or `AZAZEL_ADMIN_PASSWORD_FILE`). A wrong user and a wrong password
-give the same message. After too many attempts the page says how long to wait. When the account has an authenticator
-app, a second step asks for its code. If the server has no account yet, the page says which variables to set.
+`AZAZEL_ADMIN_USER` and `AZAZEL_ADMIN_PASSWORD` (or `AZAZEL_ADMIN_PASSWORD_FILE`). A wrong user and a wrong
+password give the same message. After too many attempts the page says how long to wait. When the account has an
+authenticator app, a second step asks for its code. If the server has no account yet, the page says which variables
+to set.
 
 A deep link survives sign-in: `/login?next=/s/<id>` returns to that page afterwards. Only a path of this site is
-followed; any other `next` is ignored. A request that finds the session ended sends you back to `/login` the same way.
+followed; any other `next` is ignored. A request that finds the session ended sends you back to `/login` the same
+way.
 
-`/settings/security` (Settings > Account > Open) changes the password (every other session is signed out), lists the
-signed-in sessions with the browser and address of each, revokes one or all of them (ending the current one returns
-you to `/login`), and shows recent sign-in attempts. Settings > Account has Sign out as well. Pairing links and the
-"Open on your phone" button do not exist in this mode.
+`/settings/security` (Settings > Account > Open) changes the password (every other session is signed out), lists
+the signed-in sessions with the browser and address of each, revokes one or all of them (ending the current one
+returns you to `/login`), and shows recent sign-in attempts. Settings > Account has Sign out as well. Pairing links
+and the "Open on your phone" button do not exist in this mode.
 
 ## Starting it
 
@@ -35,8 +37,8 @@ you to `/login`), and shows recent sign-in attempts. Settings > Account has Sign
 AZAZEL_ADMIN_USER=owner AZAZEL_ADMIN_PASSWORD='a long password' azazel serve
 ```
 
-It prints `listening on http://127.0.0.1:7420` and serves until Ctrl-C or SIGTERM. Background sessions the
-page started keep running; `azazel ps` lists them.
+It prints `listening on http://127.0.0.1:7420` and serves until Ctrl-C or SIGTERM. Background sessions the page
+started keep running; `azazel ps` lists them.
 
 | Flag | Does |
 |---|---|
@@ -46,8 +48,8 @@ page started keep running; `azazel ps` lists them.
 
 ### Plain HTTP is refused off the loopback
 
-A password must not cross a network in clear text. `azazel serve` refuses to listen on an address other than 127.0.0.1
-or ::1 unless one of these is true, and its message names them:
+A password must not cross a network in clear text. `azazel serve` refuses to listen on an address other than
+127.0.0.1 or ::1 unless one of these is true, and its message names them:
 
 - `[serve] tls_cert` and `tls_key` are set (PEM files): the server speaks HTTPS itself.
 - `[serve] public_url` starts with `https://`: a reverse proxy with HTTPS is in front of it. With no certificate of
@@ -57,8 +59,8 @@ or ::1 unless one of these is true, and its message names them:
 
 Whatever the way, a bind beyond the loopback also needs `[serve] public_url`: the server checks the `Host` and
 `Origin` of requests against that name and refuses to start without one. With `public_url` set, it is the only
-origin a browser may use; the loopback hosts stay for `/health` and the person at the machine. Leave the port
-out of `public_url` when it is 443 (https) or 80 (http), as browsers do. With `tls_cert` and `tls_key` and no
+origin a browser may use; the loopback hosts stay for `/health` and the person at the machine. Leave the port out
+of `public_url` when it is 443 (https) or 80 (http), as browsers do. With `tls_cert` and `tls_key` and no
 `public_url` on a loopback address, the server accepts the `https://` form of its own address.
 
 ### Behind a reverse proxy
@@ -70,8 +72,8 @@ it) changes nothing. The sign-in limits count that client. The server never read
 origin it accepts come from `public_url` alone. These settings, `bind`, `tls_cert`, `tls_key` and `workspaces` can
 be set by a trusted project only.
 
-Trust the proxy's single address, not its subnet. The network's gateway is inside the subnet, and Docker's
-userland proxy relays an IPv6 visitor to a container as the gateway. Trusting the subnet would make those visitors
+Trust the proxy's single address, not its subnet. The network's gateway is inside the subnet, and Docker's userland
+proxy relays an IPv6 visitor to a container as the gateway. Trusting the subnet would make those visitors
 "proxies": they would be exempt from the per-client limits and could forge `X-Forwarded-For`. The setups below pin
 the proxy to `172.30.0.2` on a network whose `ip_range` keeps other containers away from that address. For IPv6
 visitors to get their own address, give the network `enable_ipv6: true` and an IPv6 subnet, or set
@@ -86,8 +88,8 @@ proxy at `172.30.0.2`, HTTPS from Let's Encrypt, `AZAZEL_SERVE__PUBLIC_URL=https
 DNS at the machine, and run `docker compose up -d --build`. Ports 80 and 443 must reach it. Azazel sends HSTS
 itself, so leave it off in the proxy.
 
-- **Caddy** (`deploy/caddy`): a 13-line Caddyfile. WebSockets, the `Host` header and the redirect from http need
-  no setting; Caddy ignores client `X-Forwarded-*` headers unless told otherwise, so do not set its `trusted_proxies`.
+- **Caddy** (`deploy/caddy`): a 13-line Caddyfile. WebSockets, the `Host` header and the redirect from http need no
+  setting; Caddy ignores client `X-Forwarded-*` headers unless told otherwise, so do not set its `trusted_proxies`.
 - **Traefik** (`deploy/traefik`): configuration through labels on the `azazel` service. Traefik reads the Docker
   socket (mounted read-only; a socket proxy is safer). The compose file raises the `websecure` read timeout to 300
   seconds as a precaution against cutting quiet WebSockets; the server pings every 25 seconds.
@@ -111,8 +113,8 @@ The three variables are not passed on to the sessions the server starts, so the 
 inherit them. That is not a wall: a session runs as the server's user, so it can read the files that user can read
 (and `/proc/<pid>/environ` of the server on Linux).
 
-The account and its sessions are two files, `account.json` and `sessions.json`, under `<home>/serve/`, readable
-by their owner only (on Unix; Windows has no owner-only file mode, so protect the directory with its folder
+The account and its sessions are two files, `account.json` and `sessions.json`, under `<home>/serve/`, readable by
+their owner only (on Unix; Windows has no owner-only file mode, so protect the directory with its folder
 permissions). The password is stored as argon2id; a session token is stored only as its SHA-256. Every change of
 the two files is made under a lock file (`lock`, beside them), so `azazel serve password` or a second server never
 loses another process's write.
@@ -134,10 +136,10 @@ Changing the password from the page signs every session out and gives the page t
 
 ## Limits on guessing
 
-- 5 sign-in attempts a minute per client address (an IPv6 client counts as its /64). Checking the old
-  password when you change it counts against the same limits as a sign-in.
-- After 10 failures in a row from one address, that address is turned away for 15 minutes. The account itself
-  is never locked, so somebody guessing cannot keep you out.
+- 5 sign-in attempts a minute per client address (an IPv6 client counts as its /64). Checking the old password when
+  you change it counts against the same limits as a sign-in.
+- After 10 failures in a row from one address, that address is turned away for 15 minutes. The account itself is
+  never locked, so somebody guessing cannot keep you out.
 - At most 64 connections at once from one client address (an IPv6 client counts as its /64, a proxy of yours is not
   counted), and 1024 in all. An open WebSocket counts as a connection.
 - A connection whose client does not read what the server wrote is dropped after 30 seconds, so a client that asks
@@ -151,9 +153,9 @@ token needs none), and so must every WebSocket upgrade.
 ## Run it with Docker
 
 The repository has a `Dockerfile` and a `compose.yaml`. The image builds the web page and `azazel serve` itself, on
-Debian 12, and runs as an unprivileged user (uid 1000). It has `git`, `gh`, `ssh`, `rg` and `fd`, which agents
-use; `--build-arg VARIANT=full` adds Chromium, Python, Node.js and a C toolchain. Everything azazel, git and `gh`
-keep is under `/data`, a volume: sessions, sign-ins, the account, `gh` and git settings and the workspaces in
+Debian 12, and runs as an unprivileged user (uid 1000). It has `git`, `gh`, `ssh`, `rg` and `fd`, which agents use;
+`--build-arg VARIANT=full` adds Chromium, Python, Node.js and a C toolchain. Everything azazel, git and `gh` keep
+is under `/data`, a volume: sessions, sign-ins, the account, `gh` and git settings and the workspaces in
 `/data/workspaces`. Nothing secret is in the image: the account comes from the environment when the container
 starts.
 
@@ -164,16 +166,17 @@ docker compose up -d --build
 docker compose ps
 ```
 
-`compose.yaml` publishes the page on `127.0.0.1:7420` only, over plain HTTP (it starts `azazel serve
---insecure-http`), so nothing is reachable from other machines until you change it. To serve other people, put a
-reverse proxy with HTTPS in front: see [reverse proxies with Docker](#reverse-proxies-with-docker).
+`compose.yaml` publishes the page on `127.0.0.1:7420` only, over plain HTTP (it starts
+`azazel serve --insecure-http`), so nothing is reachable from other machines until you change it. To serve other
+people, put a reverse proxy with HTTPS in front: see [reverse proxies with Docker](#reverse-proxies-with-docker).
 Set `AZAZEL_SERVE__PUBLIC_URL` to the `https://` address and `AZAZEL_SERVE__TRUSTED_PROXIES` to the proxy's address
-(see [behind a reverse proxy](#behind-a-reverse-proxy)), and remove `--insecure-http`. Without a proxy and
-without `--insecure-http`, the container refuses to start and says what is missing.
+(see [behind a reverse proxy](#behind-a-reverse-proxy)), and remove `--insecure-http`. Without a proxy and without
+`--insecure-http`, the container refuses to start and says what is missing.
 
-The image sets `AZAZEL_HOME=/data/azazel`, `AZAZEL_SERVE__BIND=0.0.0.0`, `AZAZEL_SERVE__WORKSPACES=/data/workspaces`
-and `AZAZEL_IN_CONTAINER=1`; any `[serve]` key can be set the same way as `AZAZEL_SERVE__<KEY>`. A health check asks
-`/health` every 30 seconds (every 2 seconds during the first 10), and `docker ps` shows `healthy` once the server is up.
+The image sets `AZAZEL_HOME=/data/azazel`, `AZAZEL_SERVE__BIND=0.0.0.0`,
+`AZAZEL_SERVE__WORKSPACES=/data/workspaces` and `AZAZEL_IN_CONTAINER=1`; any `[serve]` key can be set the same way
+as `AZAZEL_SERVE__<KEY>`. A health check asks `/health` every 30 seconds (every 2 seconds during the first 10), and
+`docker ps` shows `healthy` once the server is up.
 
 The same without compose:
 
@@ -194,16 +197,16 @@ Every compose file here is the project `azazel`, so the data volume is `azazel_a
 `docker exec -i azazel azazel serve password`.
 
 The agents run inside the container as the same user as the server, so they can read everything under `/data`,
-`gh`'s token and your provider credentials included; give `gh` a fine-grained token limited to the repositories they
-need. The Docker socket is never mounted.
+`gh`'s token and your provider credentials included; give `gh` a fine-grained token limited to the repositories
+they need. The Docker socket is never mounted.
 
 `bash tests/docker/smoke.sh <image>` is what CI runs against every build of the image: it starts a container with a
 throwaway account, waits for it to be healthy, signs in over HTTP and checks `/api/me`.
 
 ## Updating
 
-`azazel update` is refused when `AZAZEL_IN_CONTAINER` is set. Rebuild the image (no image is published) and start it
-again with `docker compose up -d --build`; `/data` keeps everything.
+`azazel update` is refused when `AZAZEL_IN_CONTAINER` is set. Rebuild the image (no image is published) and start
+it again with `docker compose up -d --build`; `/data` keeps everything.
 
 ## Settings
 

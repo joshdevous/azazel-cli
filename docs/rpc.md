@@ -21,15 +21,20 @@ azazel rpc --cwd /path/to/project --mode manual
 | `--trust` | Trust the project's configuration for this run |
 | `-c` / `-r <id>` | Continue the latest session or resume one by id; these go before the subcommand: `azazel -c rpc` |
 
-A session whose last process was killed in the middle of a run says so in `get_state` (`interrupted`); `continue_run` goes on with it. See [interrupted runs](sessions-and-checkpoints.md#interrupted-runs).
+A session whose last process was killed in the middle of a run says so in `get_state` (`interrupted`);
+`continue_run` goes on with it. See [interrupted runs](sessions-and-checkpoints.md#interrupted-runs).
 
 Rules of the transport:
 
 - Each line in either direction is one JSON object, ended by a line feed. Blank input lines are ignored.
-- The first line azazel writes is `{"type":"hello","protocol":1,"version":"0.2.0"}`. `protocol` grows when a change would break a client written for the version before.
-- Standard output carries protocol lines only. Logs go to the log file under `~/.azazel/logs`, and startup errors to standard error.
-- The session ends when standard input closes. Open requests are then cancelled and the process exits with code 0. If the session cannot be started, the exit code is 1.
-- RPC mode has no terminal to ask in, so a project that needs trust is treated as untrusted unless it was trusted before or `--trust` is passed. See [configuration](configuration.md).
+- The first line azazel writes is `{"type":"hello","protocol":1,"version":"0.2.0"}`. `protocol` grows when a change
+  would break a client written for the version before.
+- Standard output carries protocol lines only. Logs go to the log file under `~/.azazel/logs`, and startup errors
+  to standard error.
+- The session ends when standard input closes. Open requests are then cancelled and the process exits with code 0.
+  If the session cannot be started, the exit code is 1.
+- RPC mode has no terminal to ask in, so a project that needs trust is treated as untrusted unless it was trusted
+  before or `--trust` is passed. See [configuration](configuration.md).
 
 ## Commands
 
@@ -90,7 +95,8 @@ Every command has a `type` and should carry an `id` of your choosing; the respon
 | `browser_sign_in` | `url?` | Shows the agents' own browser profile in a visible window on the machine that runs azazel, to sign in to sites, opened on `url` (http or https) when given | A [browser state](#browser_state) |
 | `browser_open` | `url?` | Starts the agents' browser when none runs, with or without a window as `[browser] headless` says, on its blank page or on `url` (http or https), so that there is a page to watch and take over before an agent has opened one. A browser that runs is left as it is, and `url` is opened in its tab when given. Refused while another client holds the browser | A [browser state](#browser_state) |
 
-The session commands report the saved sessions and the open one, change which session is open, or change where in it the conversation continues. Those that change something are refused while the lead works; send `abort` first.
+The session commands report the saved sessions and the open one, change which session is open, or change where in
+it the conversation continues. Those that change something are refused while the lead works; send `abort` first.
 
 | `type` | Members | Does | Response `data` |
 |---|---|---|---|
@@ -107,7 +113,9 @@ The session commands report the saved sessions and the open one, change which se
 | `retry` | | Goes back to before the last prompt and sends it again; the earlier attempt stays in the file as a branch | `null` |
 | `rewind` | `entry_id`, `what?` | Goes back to a checkpoint. `entry_id` names a `checkpoint` entry of the tree, or the prompt that followed it; a checkpoint whose snapshot is not done, or never finished, is refused. `what` is `code` (the files), `conversation` or `both` (the default) | `null` |
 
-`resume_session` takes `session_id` rather than `id` because `id` is the command's own id. After a `rewind` of the files only, the lead is told that files changed under it. See [sessions and checkpoints](sessions-and-checkpoints.md).
+`resume_session` takes `session_id` rather than `id` because `id` is the command's own id. After a `rewind` of the
+files only, the lead is told that files changed under it. See
+[sessions and checkpoints](sessions-and-checkpoints.md).
 
 `images` is a list of `{"mime": "image/png", "data": "<base64>"}`.
 
@@ -152,11 +160,14 @@ The session commands report the saved sessions and the open one, change which se
 
 Where `set_role` keeps a change is its `save` member, one of three words (`SaveTo` in the schema): `session`
 changes the running session only, `home` writes `~/.azazel/config.toml` too, and `project` writes the project's
-`.azazel/config.toml`, which a project that is not trusted refuses. Taking a value away (no `chain`) removes it from
-the file `save` names. The other three commands do not take it: `save_preset` always writes the home config, and
-`apply_preset` and `set_profile` change the session only.
+`.azazel/config.toml`, which a project that is not trusted refuses. Taking a value away (no `chain`) removes it
+from the file `save` names. The other three commands do not take it: `save_preset` always writes the home config,
+and `apply_preset` and `set_profile` change the session only.
 
-In a role, `chain` is the value as configured, `resolved` the usable models it comes to in order, `builtin` the value it falls back to when nothing sets it, and `thinking` the level written with its first model (`provider/model:high`). `source` says where the chain comes from: `builtin`, `home`, `project`, `project_local`, `session` (changed in this session and not saved) or `unset` (nothing sets it, so it resolves to no model).
+In a role, `chain` is the value as configured, `resolved` the usable models it comes to in order, `builtin` the
+value it falls back to when nothing sets it, and `thinking` the level written with its first model
+(`provider/model:high`). `source` says where the chain comes from: `builtin`, `home`, `project`, `project_local`,
+`session` (changed in this session and not saved) or `unset` (nothing sets it, so it resolves to no model).
 
 ### Models and providers
 
@@ -174,12 +185,15 @@ A model of `list_models` and `refresh_models`:
 | `login` | Its provider is used through a subscription sign-in, so it is not paid by the token |
 
 A provider of `list_providers` is `{"id", "name", "usable", "login", "source?", "env?", "oauth", "models"}`:
-`source` says where its credential comes from (`OPENAI_API_KEY`, `auth.json (login)`), `env` the variables a
-key is read from, `oauth` whether it can be signed in to, and `models` how many models it has.
+`source` says where its credential comes from (`OPENAI_API_KEY`, `auth.json (login)`), `env` the variables a key is
+read from, `oauth` whether it can be signed in to, and `models` how many models it has.
 
 ### Named prompts
 
-A client that cannot tell whether its `prompt` arrived (a connection that dropped, a retry after a timeout) names it: `request_id` is any string of the client's choosing. The first `prompt` with a given `request_id` starts a run and answers `{"request_id": "...", "state": "queued"}`. Any later `prompt` with the same `request_id` starts nothing, whatever its text, and answers with where that run stands:
+A client that cannot tell whether its `prompt` arrived (a connection that dropped, a retry after a timeout) names
+it: `request_id` is any string of the client's choosing. The first `prompt` with a given `request_id` starts a run
+and answers `{"request_id": "...", "state": "queued"}`. Any later `prompt` with the same `request_id` starts
+nothing, whatever its text, and answers with where that run stands:
 
 | Member | Meaning |
 |---|---|
@@ -190,7 +204,10 @@ A client that cannot tell whether its `prompt` arrived (a connection that droppe
 | `stop` | For an ended run: the `stop` of its `idle` event, or `failed` |
 | `text` | The last thing the lead said in the run |
 
-The events of a run that is still going on arrive on the connection as they would have; a run that has ended is read from the response. The names are kept in the session file, so they hold for as long as the session does, across processes. `azazel bg --request-id <id>` and the `_meta.requestId` of an ACP prompt do the same for those two ways in (see [background sessions](background-and-remote.md) and [ACP](acp.md)).
+The events of a run that is still going on arrive on the connection as they would have; a run that has ended is
+read from the response. The names are kept in the session file, so they hold for as long as the session does,
+across processes. `azazel bg --request-id <id>` and the `_meta.requestId` of an ACP prompt do the same for those
+two ways in (see [background sessions](background-and-remote.md) and [ACP](acp.md)).
 
 ## Responses
 
@@ -199,11 +216,16 @@ The events of a run that is still going on arrive on the connection as they woul
 {"id": 2, "type": "response", "success": false, "error": "unknown command `dance`"}
 ```
 
-A response means the command was accepted or rejected, not that the work is finished: `prompt` answers at once and the work shows up as events. `shell`, `btw` and `run_command` answer when they are done, and other commands are answered meanwhile. A line that is not a JSON object is answered with `"id": null`. A failed response may carry a `code`: `refused` means the server does not allow this device the command (`azazel remote` for a browser). A `prompt` can be rejected, for example by a `user_prompt_submit` hook; the reason is the `error`.
+A response means the command was accepted or rejected, not that the work is finished: `prompt` answers at once and
+the work shows up as events. `shell`, `btw` and `run_command` answer when they are done, and other commands are
+answered meanwhile. A line that is not a JSON object is answered with `"id": null`. A failed response may carry a
+`code`: `refused` means the server does not allow this device the command (`azazel remote` for a browser). A
+`prompt` can be rejected, for example by a `user_prompt_submit` hook; the reason is the `error`.
 
 ## Events
 
-Every event of every agent is written as it happens, with the agent's id added as `agent` (`lead` for the main agent, `<definition>-<n>` for sub-agents).
+Every event of every agent is written as it happens, with the agent's id added as `agent` (`lead` for the main
+agent, `<definition>-<n>` for sub-agents).
 
 | `type` | Members |
 |---|---|
@@ -226,7 +248,10 @@ Every event of every agent is written as it happens, with the agent's id added a
 | `idle` | `stop`: `stop`, `length`, `tool_use`, `error` or `aborted` |
 | `failed` | `error` |
 
-One prompt produces `agent_start`, then per model request `turn_start`, `message_start`, `stream`…, `message_end`, any `tool_start` / `tool_update` / `tool_end`, `turn_end`, and finally `idle` or `failed`. A request whose reply a rule withdrew has `rule` where `message_end` would be. Stream deltas are for display; `message_end` carries the authoritative message.
+One prompt produces `agent_start`, then per model request `turn_start`, `message_start`, `stream`…, `message_end`,
+any `tool_start` / `tool_update` / `tool_end`, `turn_end`, and finally `idle` or `failed`. A request whose reply a
+rule withdrew has `rule` where `message_end` would be. Stream deltas are for display; `message_end` carries the
+authoritative message.
 
 Eight more frame types come from the session rather than an agent.
 
@@ -272,11 +297,13 @@ Sent when a tool call needs the user's permission. The agent waits until the mat
 | `always` | Allow it and add `rule` as an allow rule for the session and in `.azazel/config.local.toml` |
 | `deny` | Refuse; optional `feedback` is passed to the model |
 
-Each request can be answered once. To avoid approvals altogether, start with `--mode auto` or send `set_mode`. See [permissions](permissions.md).
+Each request can be answered once. To avoid approvals altogether, start with `--mode auto` or send `set_mode`. See
+[permissions](permissions.md).
 
 ### `ui_request`
 
-Sent when an agent or extension asks the user something. Answer with `ui_response` and a `value` of the type shown; `null` (or no `value`) dismisses the request.
+Sent when an agent or extension asks the user something. Answer with `ui_response` and a `value` of the type shown;
+`null` (or no `value`) dismisses the request.
 
 | `kind` | Members | Expected `value` |
 |---|---|---|
@@ -288,9 +315,18 @@ Sent when an agent or extension asks the user something. Answer with `ui_respons
 | `plan` | `path`, `plan` | `true` to approve the plan, or a string of feedback to revise it |
 | `notify` | `level` (`info`, `warn`, `error`), `text` | None; no answer is expected |
 
-An `ask` request is a question of the `ask_user` tool (or of an extension). `context`, when present, is what the user needs to know and belongs above the question. `options` is empty for `text` and `confirm`; `multi` is `true` exactly when `expects` is `multiselect`. With `allow_freeform` the user may type an answer instead of choosing: send it as a string, or as a list with that one string. A single chosen option may be sent as a string too, and `yes` and `no` are accepted for a `confirm`. `code` or `diff` (never both) is source text the question is about, to be shown with it: code as it is written, a unified diff as a diff. `recommended` is the answer the agent would give, one of the `options` or `yes` or `no`: mark it, and start the selection on it.
+An `ask` request is a question of the `ask_user` tool (or of an extension). `context`, when present, is what the
+user needs to know and belongs above the question. `options` is empty for `text` and `confirm`; `multi` is `true`
+exactly when `expects` is `multiselect`. With `allow_freeform` the user may type an answer instead of choosing:
+send it as a string, or as a list with that one string. A single chosen option may be sent as a string too, and
+`yes` and `no` are accepted for a `confirm`. `code` or `diff` (never both) is source text the question is about, to
+be shown with it: code as it is written, a unified diff as a diff. `recommended` is the answer the agent would
+give, one of the `options` or `yes` or `no`: mark it, and start the selection on it.
 
-A `select` request is also how azazel asks what to do when a subscription has run out in the middle of a run: its `prompt` starts with the line `Usage limit reached`, and its options are `Use the reset` (when the account holds one), `Wait until reset` and `Pick another model`. Dismissing it lets the run fail with the provider's refusal; see [when every account is out](models-and-logins.md#when-every-account-is-out).
+A `select` request is also how azazel asks what to do when a subscription has run out in the middle of a run: its
+`prompt` starts with the line `Usage limit reached`, and its options are `Use the reset` (when the account holds
+one), `Wait until reset` and `Pick another model`. Dismissing it lets the run fail with the provider's refusal; see
+[when every account is out](models-and-logins.md#when-every-account-is-out).
 
 A `form` request is an `ask_user` call with several `questions`, to be answered together:
 
@@ -302,52 +338,69 @@ A `form` request is an `ask_user` call with several `questions`, to be answered 
 {"id": 9, "type": "ui_response", "request_id": "r4", "value": [["postgres"], null]}
 ```
 
-`header` is a short name for the question (a tab, a label). A list shorter than the questions leaves the rest open, and so does an entry that is no answer to its question; `null` in place of the list dismisses the whole form.
+`header` is a short name for the question (a tab, a label). A list shorter than the questions leaves the rest open,
+and so does an entry that is no answer to its question; `null` in place of the list dismisses the whole form.
 
 ### `user_input`
 
 Without `agent` it is written by a [background session](background-and-remote.md) only: what a client sent the
-lead, `{"type": "user_input", "kind": "prompt", "text": "..."}` with `kind` `prompt`, `steer` or `follow_up`. It
-is in the session's log, in what a client that attaches later is replayed, and in what the session's other
-clients read, so all of them show what was asked. The client that sent the input is not sent the frame.
+lead, `{"type": "user_input", "kind": "prompt", "text": "..."}` with `kind` `prompt`, `steer` or `follow_up`. It is
+in the session's log, in what a client that attaches later is replayed, and in what the session's other clients
+read, so all of them show what was asked. The client that sent the input is not sent the frame.
 
 With `agent` it is what a sub-agent was handed, in every session:
-`{"type": "user_input", "kind": "prompt", "text": "...", "agent": "scout-1"}` for the task the agent started
-with and for each message sent to it since (by the user, by `agent_send`, or by another agent, whose message
-is wrapped in `<agent-message from="...">`). A client that shows an agent's work shows it there.
+`{"type": "user_input", "kind": "prompt", "text": "...", "agent": "scout-1"}` for the task the agent started with
+and for each message sent to it since (by the user, by `agent_send`, or by another agent, whose message is wrapped
+in `<agent-message from="...">`). A client that shows an agent's work shows it there.
 
 ### `request_closed`
 
 Written by a background session only: `{"type": "request_closed", "request_id": "r3"}` says that an
-`approval_request` or `ui_request` no longer waits, because another client answered it or whoever asked gave up.
-A client that shows the request takes it away. The client that answered is not sent the frame.
+`approval_request` or `ui_request` no longer waits, because another client answered it or whoever asked gave up. A
+client that shows the request takes it away. The client that answered is not sent the frame.
 
 ### `gap`
 
-Written by `azazel remote` on a shared terminal only: `{"type": "gap"}` says that frames meant for this
-connection were dropped because it did not keep up. It has no `at` and is not logged. The client attaches again
-with `since` and `epoch` (see [resuming](#resuming-after-a-dropped-connection)).
+Written by `azazel remote` on a shared terminal only: `{"type": "gap"}` says that frames meant for this connection
+were dropped because it did not keep up. It has no `at` and is not logged. The client attaches again with `since`
+and `epoch` (see [resuming](#resuming-after-a-dropped-connection)).
 
 ### `browser_frame`
 
-`{"type": "browser_frame", "tab": "t1", "data": "<base64 JPEG>", "width": 1280, "height": 720, "seq": 41}`: one picture of the tab the agents' browser shows, sent only to the clients that asked with `browser_watch`. Frames are ephemeral: they carry no `at`, are never written to the log of a background session and are never replayed. A client that reads slowly is sent fewer of them, never closed for it. The size and rate are set by `[browser] live_fps`, `live_quality` and `live_max_width`.
+`{"type": "browser_frame", "tab": "t1", "data": "<base64 JPEG>", "width": 1280, "height": 720, "seq": 41}`: one
+picture of the tab the agents' browser shows, sent only to the clients that asked with `browser_watch`. Frames are
+ephemeral: they carry no `at`, are never written to the log of a background session and are never replayed. A
+client that reads slowly is sent fewer of them, never closed for it. The size and rate are set by
+`[browser] live_fps`, `live_quality` and `live_max_width`.
 
 ### `browser_state`
 
-`{"type": "browser_state", "running": true, "visible": false, "tab": "t1", "url": "https://example.com/", "title": "Example", "held": false, "held_by_you": false, "watchers": 1}`: what the agents' browser is doing, sent to every attached client when a browser starts or ends, the tab or its address changes, or a client takes it over or hands it back. `held` is true while a client has taken it over and the agents wait; `held_by_you` is whether that client is the one the frame is sent to. `tab`, `url` and `title` are left out when no browser runs. Ephemeral like `browser_frame`; the responses of the four `browser_*` commands carry the same members. A session without a browser answers `{"running": false, ...}`. A client is sent these frames only after its first `browser_*` command. In a remote session a view link gets none of them unless `remote.view_browser` is on, and with `remote.redact` the `url` and `title` have secrets hidden.
+`{"type": "browser_state", "running": true, "visible": false, "tab": "t1", "url": "https://example.com/", "title": "Example", "held": false, "held_by_you": false, "watchers": 1}`:
+what the agents' browser is doing, sent to every attached client when a browser starts or ends, the tab or its
+address changes, or a client takes it over or hands it back. `held` is true while a client has taken it over and
+the agents wait; `held_by_you` is whether that client is the one the frame is sent to. `tab`, `url` and `title` are
+left out when no browser runs. Ephemeral like `browser_frame`; the responses of the four `browser_*` commands carry
+the same members. A session without a browser answers `{"running": false, ...}`. A client is sent these frames only
+after its first `browser_*` command. In a remote session a view link gets none of them unless `remote.view_browser`
+is on, and with `remote.redact` the `url` and `title` have secrets hidden.
 
 ### `btw_delta`
 
-A piece of the answer to a `btw` command: `{"type": "btw_delta", "id": <the command's id>, "delta": "..."}`. The command's response carries the whole answer.
+A piece of the answer to a `btw` command: `{"type": "btw_delta", "id": <the command's id>, "delta": "..."}`. The
+command's response carries the whole answer.
 
 ### `theme`
 
-Sent when the terminal theme changed because `set_setting` changed `tui.theme`: `{"type": "theme", "name": "nord", "light": false, "roles": {"text": "#d8dee9", "accent": "#88c0d0", ...}}`. It has the members of the `get_theme` response, made for a dark background. It comes before the response to the `set_setting` that caused it. A client that follows the terminal's background should ask `get_theme` again with its own `light`.
+Sent when the terminal theme changed because `set_setting` changed `tui.theme`:
+`{"type": "theme", "name": "nord", "light": false, "roles": {"text": "#d8dee9", "accent": "#88c0d0", ...}}`. It has
+the members of the `get_theme` response, made for a dark background. It comes before the response to the
+`set_setting` that caused it. A client that follows the terminal's background should ask `get_theme` again with its
+own `light`.
 
 ## Background sessions
 
-A background session (`azazel bg`, see [background sessions](background-and-remote.md)) serves this protocol on
-a local socket instead of standard input and output; `azazel rpc --attach <id>` connects your standard input and
+A background session (`azazel bg`, see [background sessions](background-and-remote.md)) serves this protocol on a
+local socket instead of standard input and output; `azazel rpc --attach <id>` connects your standard input and
 output to it. Two commands exist only there:
 
 | `type` | Members | Does | Response `data` |
@@ -360,22 +413,22 @@ Until `attach` has been answered, every other command is refused.
 Any number of clients may be attached. Each is sent every event; any of them may prompt, steer, abort or answer a
 request. A response and the `btw_delta` frames of a `btw` go to the client that sent the command, under the `id`
 that client gave it, so two clients need not agree on ids. What one client sends the lead reaches the others as
-`user_input`, and a request one of them answered closes on the others with `request_closed`. A second answer to
-the same request is refused. Responses, `btw_delta`, `request_closed`, `browser_frame` and `browser_state` are not logged
-or replayed; every other frame is appended to `~/.azazel/run/<id>.log`.
+`user_input`, and a request one of them answered closes on the others with `request_closed`. A second answer to the
+same request is refused. Responses, `btw_delta`, `request_closed`, `browser_frame` and `browser_state` are not
+logged or replayed; every other frame is appended to `~/.azazel/run/<id>.log`.
 
 `replay: "missed"` replays what was written since the last client left (everything, for the first client). When
-another client is attached already, nobody was away: the frames of the run in progress are replayed, from the
-input that started it.
+another client is attached already, nobody was away: the frames of the run in progress are replayed, from the input
+that started it.
 
 ### Resuming after a dropped connection
 
-Every frame a background session logs carries `"at"`: the byte offset of its line in the log, which grows with
-each frame. A client keeps the `at` of the last frame it read. When its connection drops, it connects again and
-sends `attach` with `since` set to that value; it is replayed the frames logged after that one, exactly once each,
-and the requests that still wait for an answer (those it saw before are not sent again). The response's `cursor`
-is the `at` the next frame will have, where live frames begin. When the log has no frame with that `at` (a
-different session, or an `at` that was never one), `gap` is `true`: the client cannot trust what it shows, so it
+Every frame a background session logs carries `"at"`: the byte offset of its line in the log, which grows with each
+frame. A client keeps the `at` of the last frame it read. When its connection drops, it connects again and sends
+`attach` with `since` set to that value; it is replayed the frames logged after that one, exactly once each, and
+the requests that still wait for an answer (those it saw before are not sent again). The response's `cursor` is the
+`at` the next frame will have, where live frames begin. When the log has no frame with that `at` (a different
+session, or an `at` that was never one), `gap` is `true`: the client cannot trust what it shows, so it
 resynchronises with `get_messages`, and the frames of the run in progress are replayed as with `missed`. Frames
 that are not logged (responses, `btw_delta`, `request_closed`) have no `at`.
 
@@ -401,11 +454,16 @@ session's state rather than replaying frames:
 | `epoch` | What numbers this session's frames; a client sends it back with `since`, and `at`s of another epoch are a gap. A client that sends none is held to `since` alone |
 | `last_at` | The `at` of the last frame before `cursor`: what a client that draws from `snapshot` sends as `since` (the frame at `cursor` has not been sent yet). Absent while the session has logged nothing |
 
-A client that resumes with `since` can send a `steer`, `follow_up` or `prompt` again after a dropped connection with the same `request_id`: the session takes it once, answers the repeat as the first, and the `user_input` frame says the `request_id` it came with. A session remembers the last 256 names, and `prompt`, `steer` and `follow_up` share them: use a new `request_id` for every input, whatever its kind. Input refused (for instance while a hand-off brief is written) does not use up its name.
+A client that resumes with `since` can send a `steer`, `follow_up` or `prompt` again after a dropped connection
+with the same `request_id`: the session takes it once, answers the repeat as the first, and the `user_input` frame
+says the `request_id` it came with. A session remembers the last 256 names, and `prompt`, `steer` and `follow_up`
+share them: use a new `request_id` for every input, whatever its kind. Input refused (for instance while a hand-off
+brief is written) does not use up its name.
 
 ## Example
 
-Lines sent by the client are marked `>`, lines from azazel `<`. Long members are shortened with `…` and most `stream` lines are left out.
+Lines sent by the client are marked `>`, lines from azazel `<`. Long members are shortened with `…` and most
+`stream` lines are left out.
 
 ```
 > {"id":1,"type":"prompt","text":"create hello.txt"}
@@ -429,11 +487,13 @@ Lines sent by the client are marked `>`, lines from azazel `<`. Long members are
 < {"type":"idle","stop":"stop","agent":"lead"}
 ```
 
-A client typically reads lines in a loop, routes `response` lines by `id`, renders events by `agent`, and answers every `approval_request` and every `ui_request` other than `notify`.
+A client typically reads lines in a loop, routes `response` lines by `id`, renders events by `agent`, and answers
+every `approval_request` and every `ui_request` other than `notify`.
 
 ## A client in Python
 
-This uses only the standard library. It sends one prompt, prints the reply as it is written, allows every tool call, and stops when the lead is idle.
+This uses only the standard library. It sends one prompt, prints the reply as it is written, allows every tool
+call, and stops when the lead is idle.
 
 ```python
 import json
@@ -481,8 +541,12 @@ azazel.wait()
 
 Two crates of the workspace are for clients. Neither depends on the rest of azazel.
 
-- `azazel-protocol` has the types of every line: `Command`, `Frame`, and the `data` of the responses (`State`, `SessionRow`, `TreeRow`, ...). A `Frame` it does not know reads as `Frame::Unknown`, so a client keeps working with a newer azazel.
-- `azazel-client` starts `azazel rpc` (`Client::spawn`) or connects to one over any pair of byte streams (`Client::connect`), sends commands (`send`), hands out frames (`frames`), and runs one prompt to its end (`prompt_and_wait`).
+- `azazel-protocol` has the types of every line: `Command`, `Frame`, and the `data` of the responses (`State`,
+  `SessionRow`, `TreeRow`, ...). A `Frame` it does not know reads as `Frame::Unknown`, so a client keeps working
+  with a newer azazel.
+- `azazel-client` starts `azazel rpc` (`Client::spawn`) or connects to one over any pair of byte streams
+  (`Client::connect`), sends commands (`send`), hands out frames (`frames`), and runs one prompt to its end
+  (`prompt_and_wait`).
 
 ```rust
 use azazel_client::protocol::{Command, Decision, Frame};
@@ -507,8 +571,11 @@ client.shutdown().await?;
 
 ## Schema
 
-[`rpc.schema.json`](rpc.schema.json) is the JSON Schema of every line and of the responses' `data`, generated from `azazel-protocol` with `cargo xtask rpc-schema`. A test fails when the file is out of date.
+[`rpc.schema.json`](rpc.schema.json) is the JSON Schema of every line and of the responses' `data`, generated from
+`azazel-protocol` with `cargo xtask rpc-schema`. A test fails when the file is out of date.
 
 ## Related
 
-For one-shot scripting without a protocol, `azazel -p "<prompt>" --output json` prints the same agent events, one per line, and exits; see [getting started](getting-started.md). The interactive equivalents of these commands are described in [the TUI](tui.md).
+For one-shot scripting without a protocol, `azazel -p "<prompt>" --output json` prints the same agent events, one
+per line, and exits; see [getting started](getting-started.md). The interactive equivalents of these commands are
+described in [the TUI](tui.md).
