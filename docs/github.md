@@ -48,15 +48,18 @@ Both open a popup list of the repository's issues or pull requests: number, titl
    is pushed before you say yes (in `bypass` mode the question is skipped).
 5. It pushes the branch, runs `gh pr create` and prints the pull request's address.
 
-## Review a pull request with `/review [n]`
+## Review a pull request with `/review <n>`
 
-`/review` reviews pull request `n`, or the one of the current branch, with the `reviewer`
+`/review 12` or `/review #12` reviews pull request 12 with the `reviewer`
 [role](models-and-logins.md) and the `code-review` skill. The request carries the pull request as `pr://<n>`
 reads it and its diff, and nothing is run.
 
 The findings are shown in the transcript as `[P0]` to `[P3]` lines: P0 a blocker, P1 a major defect, P2 minor,
 P3 a nit. Afterwards it asks whether to post them with `gh pr review --comment`. It never approves and never
 requests changes.
+
+`/review` with no number, or with a ref such as `/review main`, is not a pull request review: it reviews local
+changes (see [Team](team.md)). Over RPC and on the web page a number is refused.
 
 ## Reading from the agent
 

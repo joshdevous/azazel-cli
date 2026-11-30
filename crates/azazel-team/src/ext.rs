@@ -463,6 +463,13 @@ impl CommandHandler for ReviewCommand {
             "review"
         };
         let reference = args.trim();
+        // A number is a pull request, which only the terminal UI reviews; never take it for a ref.
+        if !self.security && reference.trim_start_matches('#').parse::<u64>().is_ok() {
+            return CommandOutcome::Error(
+                "/review <number> reviews a pull request, which only the terminal UI does; use /review [ref] here to review local changes"
+                    .to_string(),
+            );
+        }
         if !reference.is_empty() && !usable_ref(reference) {
             return CommandOutcome::Error(format!(
                 "usage: /{name} [ref], where ref is a commit, branch or tag"

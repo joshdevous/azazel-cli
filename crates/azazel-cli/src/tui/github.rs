@@ -274,21 +274,16 @@ impl Tui {
 
     // ------------------------------------------------------------ /review
 
-    /// `/review [n]`: the reviewer reads a pull request (the one of this branch by default) and
-    /// its findings are shown; posting them is asked afterwards.
+    /// `/review 12`: the reviewer reads a pull request and its findings are shown; posting them is
+    /// asked afterwards. Anything that is not a number is for the team's `/review [ref]`.
     pub(super) fn review_command(&mut self, args: &str) {
+        if pull_request_number(args).is_none() {
+            return self.other_command("review", args);
+        }
         let Some((program, cwd)) = self.github_here("/review") else {
             return;
         };
-        let wanted = args.trim().trim_start_matches('#');
-        let number = if wanted.is_empty() {
-            None
-        } else {
-            match wanted.parse::<u64>() {
-                Ok(number) => Some(number),
-                Err(_) => return self.fail("/review takes a pull request number: /review 12"),
-            }
-        };
+        let number = pull_request_number(args);
         let skill = self
             .backend
             .local()
@@ -476,6 +471,11 @@ fn capital(word: &str) -> String {
     }
 }
 
+/// The pull request number in `/review 12` or `/review #12`; `None` for no argument or a ref.
+pub(super) fn pull_request_number(args: &str) -> Option<u64> {
+    args.trim().trim_start_matches('#').parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use azazel_tui::KeyCombo;
@@ -483,6 +483,15 @@ mod tests {
 
     use super::*;
     use crate::tui::overlay::Outcome;
+
+    #[test]
+    fn review_takes_a_pull_request_only_for_a_number() {
+        assert_eq!(pull_request_number("12"), Some(12));
+        assert_eq!(pull_request_number(" #12 "), Some(12));
+        for local in ["", "main", "HEAD~3", "12ab", "#"] {
+            assert_eq!(pull_request_number(local), None, "{local}");
+        }
+    }
 
     fn item(number: u64, title: &str) -> Item {
         Item {

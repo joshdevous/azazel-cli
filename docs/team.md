@@ -376,7 +376,7 @@ Agents · 2 running · 1 queued                                      alt+a hub
 | `/msg <id\|all> <text>` | Sends a message as you |
 | `/stop <id\|all>` | Stops an agent and the agents it started |
 | `/task <agent> [name=<id>] <prompt>` | Starts an agent from any definition yourself; `/task` alone lists the definitions |
-| `/review [ref]`, `/security-review [ref]` | Starts a `reviewer` on the uncommitted changes, or on the commits since `ref`. In the terminal UI `/review` is the pull request review instead; see below |
+| `/review [ref]`, `/security-review [ref]` | Starts a `reviewer` on the uncommitted changes, or on the commits since `ref`. A number (`/review 12`) is a pull request: the terminal UI reviews it (see [GitHub](github.md)); over RPC and on the web page it is refused |
 | `Esc` | Aborts the lead only. Agents a waiting `task` call started stop with it; agents started with `wait: false` keep running. |
 
 ### Starting agents yourself
@@ -395,16 +395,13 @@ The lead decides when to delegate, but you can start an agent without asking it:
   roster like any other, and its report is sent to the lead when it finishes, so the lead can act on it.
 - `@<agent> <prompt>` at the start of a prompt does the same without the command; `@` there completes the
   definitions. When a running agent has that id, the text is a message to it instead.
-- `/security-review [ref]` and, in the web page and over RPC, `/review [ref]` start the `reviewer` on the
-  uncommitted changes: it is told to run `git diff HEAD` and is given the names of new, untracked files to read.
-  With a `ref` (a branch, tag or commit) they review the commits since it, with `git diff <ref>...HEAD`.
-- In the terminal UI `/review` is the [pull request review](github.md#review-a-pull-request-with-review-n)
-  and takes a number only. To review local changes there, use `/security-review`, or
-  `/task reviewer <what to review>`.
-- The reviewer reports findings with `file:line`, a severity and a fix, and may not edit anything. With nothing to
-  review, no agent is started.
-- `/security-review` adds the built-in `security-review` skill to the reviewer's task and limits the review to
-  security.
+- `/review` starts the `reviewer` on the uncommitted changes: it is told to run `git diff HEAD` and is given the
+  names of new, untracked files to read. `/review <ref>` reviews the commits since a branch, tag or commit with
+  `git diff <ref>...HEAD`. The reviewer reports findings with `file:line`, a severity and a fix, and may not edit
+  anything. With nothing to review, no agent is started. `/review 12` or `/review #12` is not a ref: it reviews
+  pull request 12 in the terminal UI, and is refused where there is no such review (RPC, the web page).
+- `/security-review [ref]` starts the same reviewer with the built-in `security-review` skill added to its task,
+  and limits the review to security.
 
 `/coordinator` and `/advise` are described under [coordinator mode](#coordinator-mode) and
 [advisor](#advisor). `/playtest` starts a `playtester` directly; see [screen and playtesting](screen-and-playtesting.md). In print mode's JSON output and in [RPC mode](rpc.md) every event carries the id of the agent it came from.

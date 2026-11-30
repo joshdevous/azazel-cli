@@ -741,6 +741,11 @@ async fn the_user_starts_a_reviewer_or_any_agent_and_the_lead_gets_the_report() 
             .unwrap_err()
             .starts_with("usage: /review")
     );
+    // A bare number is a pull request, which only the terminal UI reviews: never a ref.
+    for number in ["12", "#12"] {
+        let refused = bench.command("review", number).await.unwrap_err();
+        assert!(refused.contains("pull request"), "{refused}");
+    }
     assert_eq!(bench.team.list().len(), 1);
 
     std::fs::write(bench.project().join("f.txt"), "one\ntwo\n").unwrap();

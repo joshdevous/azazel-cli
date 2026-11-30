@@ -1025,7 +1025,7 @@ Session and display:
 | `/issues` | List the repository's GitHub issues; `Tab` steps through open, closed and all, `Enter` puts `#<n>` in the input, `o` opens the issue in the browser. See [GitHub](github.md) |
 | `/prs` | The same for pull requests |
 | `/pr [title]` | Open a pull request from this branch: the lead drafts the title and description, you edit them, and it asks before pushing the branch |
-| `/review [number]` | Review a pull request (this branch's by default) with the `reviewer` role, show the findings, and ask whether to post them as a review comment. In the web page and over RPC, `/review [ref]` is a different command: see [team](team.md#starting-agents-yourself) |
+| `/review [number\|ref]` | A number (`/review 12` or `/review #12`) reviews that pull request with the `reviewer` role, shows the findings and asks whether to post them as a review comment. With no argument or a ref (`/review main`, `/review HEAD~3`) a reviewer reads the uncommitted changes, or the commits since `ref`, and reports findings to the lead (see [Team](team.md)) |
 | `/share` | Upload the conversation, secrets hidden, as a secret gist and print its link; asks first |
 | `/bug [what went wrong]` | Write a bug report to a zip and offer to open an issue |
 | `/transcript` | Read the whole conversation full screen; see [transcript viewer](#transcript-viewer) |

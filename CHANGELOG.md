@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- `/review` means one thing everywhere: `/review 12` or `/review #12` reviews pull request 12 (terminal UI only; RPC and the web page refuse a number), and `/review` or `/review <ref>` reviews local changes. The terminal UI used to refuse anything but a number.
+
 ### Added
 
 - A sign-in page for `azazel serve` (`/login`, with a code step for authenticator apps and a `next` link back to where you were) and a security page (`/settings/security`): change the password, see and revoke signed-in sessions, read recent sign-in attempts. See docs/hosted.md.
