@@ -359,13 +359,17 @@ pub enum Command {
     /// Secret files are left out. Outside a repository the request fails with `not_a_repo`.
     /// Answers with [`GitStatus`].
     GitStatus,
-    /// The commits of `HEAD`, newest first: `limit` (default 50, at most 200), and with `before`
-    /// the commits reached from that commit's parents. Answers with [`GitLog`].
+    /// The commits of the session's folder in topological order, newest first: `limit` (default
+    /// 50, at most 200). `from` pins the start (a commit; default `HEAD`) and `skip` is how many
+    /// commits of that order to leave out, so the next page is `skip` plus the commits already
+    /// had, from the first page's top commit. Answers with [`GitLog`].
     GitLog {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        before: Option<String>,
+        from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skip: Option<u32>,
     },
     /// One commit (a hex id or a ref name) with its files, below the session's folder; with `path`
     /// also that file's patch. Refused for a secret path. Answers with [`GitCommitDetail`].
@@ -1840,6 +1844,9 @@ pub struct GitStatus {
     pub ahead: u64,
     pub behind: u64,
     pub files: Vec<GitFileStatus>,
+    /// There were more changed files than are listed.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// One commit of [`GitLog`] and [`GitCommitDetail`].

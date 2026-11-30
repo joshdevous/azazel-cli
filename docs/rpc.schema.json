@@ -1006,17 +1006,25 @@
               "format": "uint32",
               "minimum": 0
             },
-            "before": {
+            "from": {
               "type": [
                 "string",
                 "null"
               ]
+            },
+            "skip": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
             }
           },
           "required": [
             "type"
           ],
-          "description": "The commits of `HEAD`, newest first: `limit` (default 50, at most 200), and with `before`\nthe commits reached from that commit's parents. Answers with [`GitLog`]."
+          "description": "The commits of the session's folder in topological order, newest first: `limit` (default\n50, at most 200). `from` pins the start (a commit; default `HEAD`) and `skip` is how many\ncommits of that order to leave out, so the next page is `skip` plus the commits already\nhad, from the first page's top commit. Answers with [`GitLog`]."
         },
         {
           "type": "object",
@@ -4987,6 +4995,11 @@
           "items": {
             "$ref": "#/$defs/GitFileStatus"
           }
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "There were more changed files than are listed.",
+          "default": false
         }
       },
       "required": [

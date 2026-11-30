@@ -238,7 +238,8 @@ export type Request1 =
 	| {
 			type: 'git_log';
 			limit?: number | null;
-			before?: string | null;
+			from?: string | null;
+			skip?: number | null;
 	  }
 	| {
 			type: 'git_show';
@@ -2058,6 +2059,10 @@ export interface GitStatus {
 	ahead: number;
 	behind: number;
 	files: GitFileStatus[];
+	/**
+	 * There were more changed files than are listed.
+	 */
+	truncated?: boolean;
 }
 /**
  * One file of [`GitStatus`].

@@ -1109,7 +1109,7 @@ fn git_views_show_status_log_and_commits_and_refuse_bad_names() {
     assert_eq!(log["data"]["commits"][0]["subject"], "first", "{log}");
     assert_eq!(log["data"]["more"], false);
     let hash = log["data"]["commits"][0]["hash"].as_str().unwrap().to_string();
-    let (_, page) = client.ask(4, json!({ "type": "git_log", "before": hash }));
+    let (_, page) = client.ask(4, json!({ "type": "git_log", "from": hash, "skip": 1 }));
     assert_eq!(page["data"]["commits"].as_array().unwrap().len(), 0, "{page}");
 
     let (_, shown) = client.ask(5, json!({ "type": "git_show", "commit": "HEAD" }));
@@ -1128,7 +1128,8 @@ fn git_views_show_status_log_and_commits_and_refuse_bad_names() {
         json!({ "type": "git_show", "commit": "HEAD", "path": ".env" }),
         json!({ "type": "git_show", "commit": "HEAD", "path": "../top.txt" }),
         json!({ "type": "git_show", "commit": "HEAD:top.txt" }),
-        json!({ "type": "git_log", "before": "-p" }),
+        json!({ "type": "git_log", "from": "-p" }),
+        json!({ "type": "git_show", "commit": "^HEAD" }),
     ]
     .into_iter()
     .enumerate()
@@ -1137,4 +1138,57 @@ fn git_views_show_status_log_and_commits_and_refuse_bad_names() {
         assert_eq!(r["success"], false, "{bad}: {r}");
         assert!(!r.to_string().contains("A=1"), "{bad}: {r}");
     }
+}
+
+#[test]
+fn git_log_pages_by_position_across_a_merge_and_the_folder_narrows_it() {
+    let mut client = Client::start("write_read.json");
+    let repo = client.dir.path().to_path_buf();
+    let project = client.project();
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    git_in(&repo, &["config", "user.name", "T"]);
+    git_in(&repo, &["config", "user.email", "t@example.invalid"]);
+    let commit = |dir: &std::path::Path, file: &str, msg: &str| {
+        std::fs::write(dir.join(file), msg).unwrap();
+        git_in(&repo, &["add", "-A"]);
+        git_in(&repo, &["commit", "-qm", msg]);
+    };
+    commit(&project, "r.txt", "root");
+    git_in(&repo, &["checkout", "-q", "-b", "side"]);
+    for i in 1..=3 {
+        commit(&project, &format!("f{i}.txt"), &format!("F{i}"));
+    }
+    git_in(&repo, &["checkout", "-q", "main"]);
+    for i in 1..=5 {
+        commit(&project, &format!("a{i}.txt"), &format!("A{i}"));
+    }
+    git_in(&repo, &["merge", "-q", "--no-ff", "-m", "M", "side"]);
+    commit(&repo, "outside.txt", "outside");
+    let mut seen: Vec<String> = Vec::new();
+    let (_, first) = client.ask(1, json!({ "type": "git_log", "limit": 4 }));
+    let top = first["data"]["commits"][0]["hash"].as_str().unwrap().to_string();
+    let mut page = first;
+    let mut id = 2;
+    loop {
+        for c in page["data"]["commits"].as_array().unwrap() {
+            seen.push(c["subject"].as_str().unwrap().to_string());
+        }
+        if page["data"]["more"] != true {
+            break;
+        }
+        let (_, next) = client.ask(
+            id,
+            json!({ "type": "git_log", "limit": 4, "from": top, "skip": seen.len() }),
+        );
+        id += 1;
+        page = next;
+    }
+    // The commit that touches only the parent folder is not in the session folder's history.
+    assert!(!seen.contains(&"outside".to_string()), "{seen:?}");
+    for want in ["M", "A1", "A5", "F1", "F3", "root"] {
+        assert!(seen.contains(&want.to_string()), "{want} missing from {seen:?}");
+    }
+    assert_eq!(seen.len(), 10, "{seen:?}");
+    let (_, out) = client.ask(id, json!({ "type": "git_show", "commit": "HEAD" }));
+    assert_eq!(out["success"], false, "{out}");
 }

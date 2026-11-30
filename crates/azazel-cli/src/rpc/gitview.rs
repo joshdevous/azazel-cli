@@ -13,6 +13,8 @@ use crate::git;
 
 const DEFAULT_LOG: u32 = 50;
 const MAX_LOG: u32 = 200;
+/// Entries of `git_status` that are listed; the page is told when there were more.
+const MAX_STATUS_FILES: usize = 2000;
 /// An untracked file larger than this has no line count.
 const MAX_COUNTED_BYTES: u64 = 256_000;
 const LOG_FORMAT: &str = "%H%x1f%h%x1f%P%x1f%an%x1f%aI%x1f%s%x1f%D";
@@ -96,6 +98,7 @@ pub(crate) async fn status(root: &Path, is_secret: IsSecret<'_>) -> Result<GitSt
         ahead: 0,
         behind: 0,
         files: Vec::new(),
+        truncated: false,
     };
     let side = |c: char| if c == '.' { " ".to_string() } else { c.to_string() };
     let mut entries = raw.split('\0');
@@ -139,6 +142,12 @@ pub(crate) async fn status(root: &Path, is_secret: IsSecret<'_>) -> Result<GitSt
         if !shown(&top, &root_real, path, is_secret) {
             continue;
         }
+        if out.files.len() >= MAX_STATUS_FILES {
+            out.truncated = true;
+            break;
+        }
+        // The loop reads files without waiting: give the request's timeout a place to act.
+        tokio::task::yield_now().await;
         let mut chars = xy.chars();
         let (x, y) = (chars.next().unwrap_or('.'), chars.next().unwrap_or('.'));
         let (staged_n, unstaged_n) = (staged.get(path), unstaged.get(path));
@@ -198,7 +207,7 @@ fn commit_of(record: &str) -> Option<GitCommit> {
 async fn resolve_commit(top: &Path, name: &str) -> Result<String, String> {
     let plain = !name.is_empty()
         && name.len() <= 200
-        && !name.starts_with('-')
+        && !name.starts_with(['-', '^'])
         && !name.contains("..")
         && name
             .chars()
@@ -218,11 +227,16 @@ async fn resolve_commit(top: &Path, name: &str) -> Result<String, String> {
     }
 }
 
-pub(crate) async fn log(root: &Path, limit: Option<u32>, before: Option<&str>) -> Result<GitLog, String> {
-    let (top, _, _) = repo(root).await?;
+pub(crate) async fn log(
+    root: &Path,
+    limit: Option<u32>,
+    from: Option<&str>,
+    skip: Option<u32>,
+) -> Result<GitLog, String> {
+    let (top, prefix, _) = repo(root).await?;
     let limit = limit.unwrap_or(DEFAULT_LOG).clamp(1, MAX_LOG) as usize;
-    let start = match before {
-        Some(before) => resolve_commit(&top, before).await?,
+    let start = match from {
+        Some(from) => resolve_commit(&top, from).await?,
         None if git::run(&top, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
             .await
             .is_ok() =>
@@ -237,26 +251,33 @@ pub(crate) async fn log(root: &Path, limit: Option<u32>, before: Option<&str>) -
             });
         }
     };
-    // `before` itself is the first line git prints, and one more than asked for says whether
-    // there is a next page.
-    let skip = usize::from(before.is_some());
-    let count = (limit + skip + 1).to_string();
+    // Pages are counted from a start the caller pins: `--skip` of a topological order stays
+    // right across merges, where "the ancestors of the last commit" would leave commits out.
+    // One more than asked for says whether there is a next page.
+    let count = (limit + 1).to_string();
+    let skip = skip.unwrap_or(0).to_string();
     let format = format!("--format={LOG_FORMAT}%x1e");
-    let text = git::run(
-        &top,
-        &[
-            "log",
-            "--topo-order",
-            "--decorate=short",
-            "-n",
-            &count,
-            &format,
-            "--end-of-options",
-            &start,
-        ],
-    )
-    .await?;
-    let mut commits: Vec<GitCommit> = text.split('\x1e').filter_map(commit_of).skip(skip).collect();
+    // The log of the folder, not of the whole repository.
+    let spec = format!(":(top,literal){prefix}");
+    let mut args = vec![
+        "log",
+        "--topo-order",
+        "--decorate=short",
+        "--no-show-signature",
+        "--skip",
+        &skip,
+        "-n",
+        &count,
+        &format,
+        "--end-of-options",
+        &start,
+        "--",
+    ];
+    if !prefix.is_empty() {
+        args.push(&spec);
+    }
+    let text = git::run(&top, &args).await?;
+    let mut commits: Vec<GitCommit> = text.split('\x1e').filter_map(commit_of).collect();
     let more = commits.len() > limit;
     commits.truncate(limit);
     Ok(GitLog { commits, more })
@@ -285,7 +306,15 @@ pub(crate) async fn show(
     let format = format!("--format={LOG_FORMAT}%x1f%b");
     let head = git::run(
         &top,
-        &["show", "-s", "--decorate=short", &format, "--end-of-options", &id],
+        &[
+            "show",
+            "-s",
+            "--no-show-signature",
+            "--decorate=short",
+            &format,
+            "--end-of-options",
+            &id,
+        ],
     )
     .await?;
     // The body is the eighth field; the first seven are the commit.
@@ -312,6 +341,8 @@ pub(crate) async fn show(
             "--no-ext-diff",
             "--no-textconv",
             "--no-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
         ];
         args.extend(extra);
         args.extend([base.as_str(), id.as_str(), "--"]);
@@ -336,6 +367,12 @@ pub(crate) async fn show(
             files: Vec::new(),
             patch,
         });
+    }
+    if narrowed && diff(&["--name-only"]).await?.trim().is_empty() {
+        return Err(format!(
+            "the commit `{}` changes nothing in the session's folder",
+            commit.short
+        ));
     }
     let counts = numstat(&diff(&["--numstat", "-z"]).await?);
     let names = diff(&["--name-status", "-z"]).await?;

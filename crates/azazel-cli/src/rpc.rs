@@ -137,7 +137,9 @@ async fn run_files(app: &Arc<App>, command: Command) -> Result<Value, String> {
         ),
         Command::SessionDiff { path } => data(files::session_diff(&root, path.as_deref(), &secret).await?),
         Command::GitStatus => data(gitview::status(&root, &secret).await?),
-        Command::GitLog { limit, before } => data(gitview::log(&root, limit, before.as_deref()).await?),
+        Command::GitLog { limit, from, skip } => {
+            data(gitview::log(&root, limit, from.as_deref(), skip).await?)
+        }
         Command::GitShow { commit, path } => {
             data(gitview::show(&root, &commit, path.as_deref(), &secret).await?)
         }
