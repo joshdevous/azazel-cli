@@ -1266,3 +1266,33 @@ test('amend brings in the last message, and plan mode disables the git controls'
 	await expect(code.getByRole('button', { name: 'Discard hello.txt', exact: true })).toBeDisabled();
 	await expect(code.getByRole('button', { name: /^Commit/ })).toBeDisabled();
 });
+
+test('Ctrl+F finds in the transcript, steps round the hits and closes with Escape', async ({
+	page,
+	auto
+}) => {
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await ranCleanly(page, auto);
+	await page.locator('[data-transcript]').click();
+	await page.keyboard.press('Control+f');
+	const input = page.getByLabel('Find in this chat', { exact: true });
+	await expect(input).toBeFocused();
+	await input.fill('hello.txt');
+	const count = page.locator('[data-find-count]');
+	await expect(count).toHaveText(/^1 of \d+$/);
+	const total = Number((await count.textContent())!.split(' of ')[1]);
+	await page.getByRole('button', { name: 'Previous match', exact: true }).click();
+	await expect(count).toHaveText(`${total} of ${total}`);
+	await page.getByRole('button', { name: 'Next match', exact: true }).click();
+	await expect(count).toHaveText(`1 of ${total}`);
+	await expect(page.locator('[data-found]')).toHaveCount(1);
+	await input.fill('zzzz-nothing');
+	await expect(count).toHaveText('No matches');
+	// A second Ctrl+F brings the focus back.
+	await page.getByRole('button', { name: 'Close find', exact: true }).focus();
+	await page.keyboard.press('Control+f');
+	await expect(input).toBeFocused();
+	await input.press('Escape');
+	await expect(page.locator('[data-find]')).toHaveCount(0);
+});

@@ -32,6 +32,12 @@
 	import History from '@lucide/svelte/icons/history';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Terminal from '@lucide/svelte/icons/terminal';
+	import X from '@lucide/svelte/icons/x';
+	import ChevronUp from '@lucide/svelte/icons/chevron-up';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import { Input } from '$lib/components/ui/input';
+	import { findHits, step } from '$lib/find';
+	import { isMac, matches } from '$lib/shortcuts';
 	import { tokens } from '$lib/format';
 	import { onMount, tick, untrack } from 'svelte';
 	import { keyboard } from '$lib/keyboard.svelte';
@@ -181,6 +187,47 @@
 		});
 	}
 
+	// Find (Ctrl/Cmd+F): the hits are looked for in the items, so a turn the renderer skipped is found
+	// too, and the hit is brought into view. The Code tab's viewer has its own find: it keeps its keys.
+	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
+	let finding = $state(false);
+	let query = $state('');
+	let cur = $state(-1);
+	let findInput = $state<HTMLInputElement | null>(null);
+	const hits = $derived(finding ? findHits(items, query) : []);
+	const hitId = $derived(cur >= 0 ? hits[cur]?.id : undefined);
+	$effect(() => {
+		void query;
+		cur = untrack(() => (hits.length ? 0 : -1));
+	});
+	$effect(() => {
+		if (cur >= hits.length) cur = hits.length - 1;
+	});
+	$effect(() => {
+		const id = hitId;
+		if (!id || !scroller) return;
+		scroller
+			.querySelector(`[data-id="${CSS.escape(id)}"]`)
+			?.scrollIntoView({ block: 'center', behavior: 'instant' });
+	});
+	function go(dir: 1 | -1) {
+		cur = step(cur, hits.length, dir);
+	}
+	function closeFind() {
+		finding = false;
+		query = '';
+	}
+	function onwindowkey(e: KeyboardEvent) {
+		if (!matches(e, 'mod+f', mac) || e.defaultPrevented) return;
+		if ((e.target as Element | null)?.closest?.('[data-code]')) return;
+		e.preventDefault();
+		finding = true;
+		void tick().then(() => {
+			findInput?.focus();
+			findInput?.select();
+		});
+	}
+
 	let pinned = $state(true);
 	let announce = $state('');
 
@@ -243,6 +290,8 @@
 	<Tip text={label} aria-label={label} onclick={run}><Icon /></Tip>
 {/snippet}
 
+<svelte:window onkeydown={onwindowkey} />
+
 <div class="relative min-h-0 flex-1">
 	<div
 		bind:this={scroller}
@@ -289,7 +338,12 @@
 					{#each turn.parts as item, j (item.id)}
 						{@const at = turn.start + j}
 						{#if item.kind === 'user'}
-							<div class="group/msg flex flex-col items-end" data-item="user">
+							<div
+								class="group/msg flex flex-col items-end"
+								data-item="user"
+								data-id={item.id}
+								data-found={hitId === item.id || undefined}
+							>
 								<!-- The person's own message: no component is a chat bubble, so this is the secondary
 						     surface at the card's radius. -->
 								<div
@@ -330,7 +384,12 @@
 							</div>
 						{:else if item.kind === 'assistant'}
 							<!-- One column that cannot grow past the chat: a long code line scrolls inside its block. -->
-							<div class="group/msg grid grid-cols-1 gap-3" data-item="assistant">
+							<div
+								class="group/msg grid grid-cols-1 gap-3"
+								data-item="assistant"
+								data-id={item.id}
+								data-found={hitId === item.id || undefined}
+							>
 								{#if showAgent && item.agent !== 'lead'}
 									<div class="text-xs text-muted-foreground">{item.agent}</div>
 								{/if}
@@ -420,6 +479,8 @@
 								role="group"
 								aria-label="Result of /{item.name}"
 								data-item="command"
+								data-id={item.id}
+								data-found={hitId === item.id || undefined}
 								data-command={item.name}
 							>
 								<CodeBlock.Header>
@@ -456,6 +517,8 @@
 								variant={item.level === 'error' ? 'destructive' : 'default'}
 								role={item.level === 'error' ? 'alert' : 'note'}
 								data-level={item.level}
+								data-id={item.id}
+								data-found={hitId === item.id || undefined}
 							>
 								<Alert.Description class="break-words {item.level === 'warn' ? 'text-warning' : ''}"
 									>{item.text}</Alert.Description
@@ -472,6 +535,52 @@
 		</div>
 	</div>
 
+	{#if finding}
+		<div
+			class="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+			role="search"
+			aria-label="Find"
+			data-find
+		>
+			<Input
+				bind:ref={findInput}
+				bind:value={query}
+				class="h-8 w-40 sm:w-56"
+				placeholder="Find in this chat"
+				aria-label="Find in this chat"
+				autocomplete="off"
+				onkeydown={(e) => {
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						go(e.shiftKey ? -1 : 1);
+					} else if (e.key === 'Escape') {
+						e.stopPropagation();
+						closeFind();
+					}
+				}}
+			/>
+			<span class="num min-w-12 text-center text-xs text-muted-foreground" data-find-count
+				>{query.trim() ? (hits.length ? `${cur + 1} of ${hits.length}` : 'No matches') : ''}</span
+			>
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				aria-label="Previous match"
+				disabled={!hits.length}
+				onclick={() => go(-1)}><ChevronUp /></Button
+			>
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				aria-label="Next match"
+				disabled={!hits.length}
+				onclick={() => go(1)}><ChevronDown /></Button
+			>
+			<Button variant="ghost" size="icon-sm" aria-label="Close find" onclick={closeFind}
+				><X /></Button
+			>
+		</div>
+	{/if}
 	{#if !pinned}
 		<Button
 			variant="secondary"
