@@ -943,7 +943,10 @@ impl Session {
         options.keep = (200, 800);
         options.cancel = self.cancel.child_token();
         let finished = self.finished.clone();
+        let checkpoints = self.active.checkpoints.clone();
         tokio::spawn(async move {
+            // The prompt's snapshot sees the tree before the command changes it.
+            checkpoints.settled().await;
             let (output, status) = match run_command(&shell, &command, options).await {
                 Ok(result) => {
                     let status = match result.code {

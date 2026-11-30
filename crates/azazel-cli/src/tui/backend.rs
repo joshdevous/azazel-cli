@@ -1228,7 +1228,10 @@ impl Backend for Local {
         let shell = self.app.shell.clone();
         let cwd = self.app.paths.cwd.clone();
         let lead = self.active.lead.clone();
+        let checkpoints = self.active.checkpoints.clone();
         tokio::spawn(async move {
+            // The prompt's snapshot sees the tree before the command changes it.
+            checkpoints.settled().await;
             let mut options = RunOptions::new(cwd);
             options.keep = (200, 800);
             let (output, status) = match run_command(&shell, &command, options).await {
