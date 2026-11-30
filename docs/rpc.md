@@ -24,11 +24,13 @@ azazel rpc --cwd /path/to/project --mode manual
 A session whose last process was killed in the middle of a run says so in `get_state` (`interrupted`);
 `continue_run` goes on with it. See [interrupted runs](sessions-and-checkpoints.md#interrupted-runs).
 
+### Framing
+
 Rules of the transport:
 
 - Each line in either direction is one JSON object, ended by a line feed. Blank input lines are ignored.
-- The first line azazel writes is `{"type":"hello","protocol":1,"version":"0.2.0"}`. `protocol` grows when a change
-  would break a client written for the version before.
+- The first line azazel writes is `{"type":"hello","protocol":1,"version":"0.2.0"}`.
+- `protocol` grows when a change would break a client written for the version before.
 - Standard output carries protocol lines only. Logs go to the log file under `~/.azazel/logs`, and startup errors
   to standard error.
 - The session ends when standard input closes. Open requests are then cancelled and the process exits with code 0.
