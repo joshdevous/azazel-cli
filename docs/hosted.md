@@ -68,15 +68,17 @@ of `public_url` when it is 443 (https) or 80 (http), as browsers do. With `tls_c
 Set `public_url` to the address people use and `trusted_proxies` to the address of the proxy. The server believes
 `X-Forwarded-For` and `X-Forwarded-Proto` only from those peers, and takes the right-most address in
 `X-Forwarded-For` that is not a trusted proxy, so what a client wrote at the front of the list (nginx appends to
-it) changes nothing. The sign-in limits count that client. The server never reads `X-Forwarded-Host`: the host and
-origin it accepts come from `public_url` alone. These settings, `bind`, `tls_cert`, `tls_key` and `workspaces` can
-be set by a trusted project only.
+it) changes nothing. The sign-in limits count that client.
+
+The server never reads `X-Forwarded-Host`: the host and origin it accepts come from `public_url` alone. These
+settings, `bind`, `tls_cert`, `tls_key` and `workspaces` can be set by a trusted project only.
 
 Trust the proxy's single address, not its subnet. The network's gateway is inside the subnet, and Docker's userland
 proxy relays an IPv6 visitor to a container as the gateway. Trusting the subnet would make those visitors
-"proxies": they would be exempt from the per-client limits and could forge `X-Forwarded-For`. The setups below pin
-the proxy to `172.30.0.2` on a network whose `ip_range` keeps other containers away from that address. For IPv6
-visitors to get their own address, give the network `enable_ipv6: true` and an IPv6 subnet, or set
+"proxies": they would be exempt from the per-client limits and could forge `X-Forwarded-For`.
+
+The setups below pin the proxy to `172.30.0.2` on a network whose `ip_range` keeps other containers away from that
+address. For IPv6 visitors to get their own address, give the network `enable_ipv6: true` and an IPv6 subnet, or set
 `"userland-proxy": false` in the Docker daemon; otherwise all of them share the gateway's address and its limits.
 
 ## Reverse proxies with Docker
