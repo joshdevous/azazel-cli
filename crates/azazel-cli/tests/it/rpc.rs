@@ -1370,3 +1370,174 @@ fn git_write_commands_stage_commit_discard_and_refuse_what_is_unsafe() {
     );
     assert_eq!(r["success"], false, "nothing staged: {r}");
 }
+
+fn git_repo(client: &Client) -> PathBuf {
+    let repo = client.dir.path().to_path_buf();
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    git_in(&repo, &["config", "core.autocrlf", "false"]);
+    git_in(&repo, &["config", "user.name", "T"]);
+    git_in(&repo, &["config", "user.email", "t@example.invalid"]);
+    repo
+}
+
+#[test]
+fn git_status_lists_at_most_2000_files_and_says_so() {
+    let mut client = Client::start("write_read.json");
+    git_repo(&client);
+    let many = client.project().join("many");
+    std::fs::create_dir_all(&many).unwrap();
+    for i in 0..2005 {
+        std::fs::write(many.join(format!("f{i}.txt")), "x\n").unwrap();
+    }
+    let (_, st) = client.ask(1, json!({ "type": "git_status" }));
+    assert_eq!(
+        st["success"],
+        true,
+        "{}",
+        st.to_string().chars().take(300).collect::<String>()
+    );
+    assert_eq!(st["data"]["files"].as_array().unwrap().len(), 2000);
+    assert_eq!(st["data"]["truncated"], true);
+}
+
+#[test]
+fn git_views_do_not_follow_a_link_out_of_the_folder_or_show_a_renamed_secret() {
+    let mut client = Client::start("write_read.json");
+    let repo = git_repo(&client);
+    let project = client.project();
+    std::fs::write(project.join("notes.txt"), "TOP SECRET\nmore\nlines\n").unwrap();
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-qm", "notes"]);
+    git_in(&repo, &["mv", "project/notes.txt", "project/.env"]);
+    git_in(&repo, &["commit", "-qm", "rename to a secret"]);
+    let (_, shown) = client.ask(1, json!({ "type": "git_show", "commit": "HEAD" }));
+    assert_eq!(shown["success"], true, "{shown}");
+    let paths: Vec<&str> = shown["data"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert!(!paths.contains(&".env"), "{shown}");
+    let (_, one) = client.ask(2, json!({ "type": "git_show", "commit": "HEAD", "path": ".env" }));
+    assert_eq!(one["success"], false, "{one}");
+    assert!(!one.to_string().contains("TOP SECRET"), "{one}");
+
+    // A link to a file outside the folder is not listed, and cannot be staged.
+    std::fs::write(repo.join("outside.txt"), "outside\n").unwrap();
+    let link = project.join("link.txt");
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(repo.join("outside.txt"), &link).is_ok();
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_file(repo.join("outside.txt"), &link).is_ok();
+    if linked {
+        let (_, st) = client.ask(3, json!({ "type": "git_status" }));
+        let listed = st["data"]["files"].as_array().unwrap();
+        assert!(listed.iter().all(|f| f["path"] != "link.txt"), "{st}");
+        let (_, r) = client.ask(
+            4,
+            json!({ "type": "git_stage", "paths": ["link.txt"], "confirm": true }),
+        );
+        assert_eq!(r["success"], false, "{r}");
+    }
+}
+
+#[test]
+fn git_write_commands_refuse_in_plan_mode_and_while_the_lead_works() {
+    let mut client = Client::start("write_read.json");
+    let repo = git_repo(&client);
+    std::fs::write(client.project().join("a.txt"), "one\n").unwrap();
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-qm", "first"]);
+    std::fs::write(client.project().join("a.txt"), "two\n").unwrap();
+    let discard = json!({ "type": "git_discard", "paths": ["a.txt"], "confirm": true });
+    // The lead waits for an approval: it is busy.
+    client.ask(1, json!({ "type": "prompt", "text": "create hello" }));
+    client.until(|l| l["type"] == "approval_request");
+    let (_, r) = client.ask(2, discard.clone());
+    assert_eq!(r["success"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("working"), "{r}");
+    assert_eq!(
+        std::fs::read_to_string(client.project().join("a.txt")).unwrap(),
+        "two\n"
+    );
+    client.ask(3, json!({ "type": "abort" }));
+    client.until(|l| l["type"] == "agent_end" || l["type"] == "turn_end" || l["type"] == "aborted");
+    client.ask(4, json!({ "type": "set_mode", "mode": "plan" }));
+    for (i, cmd) in [
+        json!({ "type": "git_stage", "paths": ["a.txt"], "confirm": true }),
+        discard,
+        json!({ "type": "git_commit", "message": "m", "confirm": true }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (_, r) = client.ask(10 + i as u64, cmd);
+        assert_eq!(r["success"], false, "{r}");
+        assert!(r["error"].as_str().unwrap().contains("plan mode"), "{r}");
+    }
+}
+
+#[test]
+fn git_commit_amends_refuses_a_merge_and_reports_a_failing_hook() {
+    let mut client = Client::start("write_read.json");
+    let repo = git_repo(&client);
+    let project = client.project();
+    std::fs::write(project.join("a.txt"), "one\n").unwrap();
+    git_in(&repo, &["add", "project"]);
+    let (_, r) = client.ask(
+        1,
+        json!({ "type": "git_commit", "message": "first", "confirm": true }),
+    );
+    assert_eq!(r["success"], true, "{r}");
+    // Amend replaces the message with nothing staged.
+    let (_, r) = client.ask(
+        2,
+        json!({ "type": "git_commit", "message": "renamed", "amend": true, "confirm": true }),
+    );
+    assert_eq!(r["success"], true, "{r}");
+    let (_, log) = client.ask(3, json!({ "type": "git_log" }));
+    let commits = log["data"]["commits"].as_array().unwrap();
+    assert_eq!(
+        (commits.len(), commits[0]["subject"].as_str()),
+        (1, Some("renamed")),
+        "{log}"
+    );
+
+    // A merge in progress.
+    std::fs::write(project.join("a.txt"), "two\n").unwrap();
+    git_in(&repo, &["add", "project"]);
+    let head = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&repo)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    std::fs::write(repo.join(".git/MERGE_HEAD"), head).unwrap();
+    let (_, r) = client.ask(
+        4,
+        json!({ "type": "git_commit", "message": "m", "confirm": true }),
+    );
+    assert_eq!(r["success"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("merge"), "{r}");
+    std::fs::remove_file(repo.join(".git/MERGE_HEAD")).unwrap();
+
+    // A pre-commit hook that fails: its text comes back and nothing is committed.
+    let hook = repo.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho hook says no >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (_, r) = client.ask(
+        5,
+        json!({ "type": "git_commit", "message": "m", "confirm": true }),
+    );
+    assert_eq!(r["success"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("hook says no"), "{r}");
+}
