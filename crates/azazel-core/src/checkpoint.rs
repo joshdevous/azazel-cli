@@ -534,8 +534,7 @@ mod tests {
             let _ = tx.send(outcome);
         });
         // The snapshot is held back: whoever waits on `settled` (the gate) is still waiting.
-        let waiting = tokio::time::timeout(Duration::from_millis(200), ck.settled()).await;
-        assert!(waiting.is_err());
+        assert!(futures::FutureExt::now_or_never(ck.settled()).is_none());
         hold.notify_one();
         ck.settled().await;
         // Only now may a tool overwrite the file.
