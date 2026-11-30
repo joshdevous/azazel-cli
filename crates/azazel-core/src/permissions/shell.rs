@@ -19,6 +19,9 @@ pub const TRIGGER_PUSH_DENIED: &str =
 /// What an agent is told when its command would end processes by a name that can match azazel.
 pub const KILL_DENIED: &str = "this command ends processes by name, and the name can match azazel itself, which would end your session and every agent in it. Kill the process by the PID of the one you started (`taskkill /PID <pid>`, `kill <pid>`, `Stop-Process -Id <pid>`), wait for it to finish, or build into another target dir instead of freeing a locked binary.";
 
+/// What an agent is told when a command has more wrapper or script readings than the guard follows.
+pub const TOO_DEEP_DENIED: &str = "this command has too many wrapper readings (stacked `timeout`, `sudo`, `env` or nested shells with variables) for the kill guard to follow, and it could end azazel itself. Simplify the command.";
+
 /// What an agent is told when its command would end every process, azazel's included.
 pub const MASS_KILL_DENIED: &str = "this command ends every process, azazel's among them, which would end your session and every agent in it. Kill the one process you started by its id (`taskkill /PID <pid>`, `kill <pid>`, `Stop-Process -Id <pid>`).";
 
@@ -570,6 +573,8 @@ struct KillScan {
     budget: u64,
     /// Inline scripts read so far for this command.
     scans: usize,
+    /// A command with more readings than can be followed.
+    too_deep: bool,
     /// An encoded command that cannot be decoded.
     opaque: bool,
     /// The first script file whose text made the command refused.
@@ -689,7 +694,7 @@ impl KillScan {
         // Scripts are read from the words as written; only the words of the command are brace-expanded.
         let Some(tails) = wrapper_tails(words) else {
             // So many stacked wrappers that each reading cannot be followed: no real command, so refuse.
-            self.kills = true;
+            self.too_deep = true;
             return;
         };
         for at in tails {
@@ -906,7 +911,7 @@ impl KillScan {
             self.scans += 1;
             if self.scans > MAX_SCANS {
                 // No real command nests so many readings of scripts: refuse.
-                self.kills = true;
+                self.too_deep = true;
                 return;
             }
             self.block(&parse_statements(&script), depth + 1, Some(&*facts));
@@ -2145,6 +2150,8 @@ fn kill_scan(command: &str, cwd: Option<&std::path::Path>) -> Option<(&'static s
     scan.block(&parse_statements(command), 0, None);
     let reason = if scan.kills {
         KILL_DENIED
+    } else if scan.too_deep {
+        TOO_DEEP_DENIED
     } else if scan.opaque {
         ENCODED_DENIED
     } else if scan.mass {
