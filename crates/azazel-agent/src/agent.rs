@@ -242,6 +242,8 @@ pub struct AgentHandle {
     last_request: Arc<Mutex<Option<Arc<RequestRecord>>>>,
     task: Arc<Mutex<Option<JoinHandle<()>>>>,
     steering: watch::Receiver<u64>,
+    /// Counts a steer from the moment it is sent, not when the actor reads it.
+    steering_tx: Arc<watch::Sender<u64>>,
 }
 
 impl AgentHandle {
@@ -269,7 +271,18 @@ impl AgentHandle {
     }
 
     pub fn steer(&self, input: UserInput) -> bool {
-        self.send(AgentCmd::Steer(input))
+        // Counted as it is sent, not when the actor reads it: a reader that sees no running work
+        // must still see a steer the actor has not read (a background script's wake), or it ends
+        // the run without it. Sent under the counter's lock, so whoever sees the count also finds
+        // the command in the channel.
+        let mut sent = false;
+        self.steering_tx.send_modify(|pending| {
+            sent = self.send(AgentCmd::Steer(input));
+            if sent {
+                *pending += 1;
+            }
+        });
+        sent
     }
 
     pub fn follow_up(&self, input: UserInput) -> bool {
@@ -340,12 +353,14 @@ impl Agent {
         let router = config.router.clone();
         let last_request = Arc::new(Mutex::new(None));
         let (steering_tx, steering) = watch::channel(0);
+        let steering_tx = Arc::new(steering_tx);
         let actor = Actor {
             inbox: Inbox {
                 rx,
                 closed: false,
                 steer: VecDeque::new(),
-                steering: steering_tx,
+                steering: steering_tx.clone(),
+                counted: 0,
                 follow_up: VecDeque::new(),
                 chain: config.chain,
                 thinking: config.thinking,
@@ -388,6 +403,7 @@ impl Agent {
             last_request,
             task: Arc::new(Mutex::new(Some(task))),
             steering,
+            steering_tx,
         }
     }
 }
@@ -399,7 +415,9 @@ struct Inbox {
     closed: bool,
     steer: VecDeque<UserInput>,
     /// The number of steering inputs in `steer`, for [`AgentHandle::steering`].
-    steering: watch::Sender<u64>,
+    steering: Arc<watch::Sender<u64>>,
+    /// How many `Steer` commands `steer` holds, of the ones `steering` counts.
+    counted: u64,
     follow_up: VecDeque<UserInput>,
     chain: Vec<ModelSpec>,
     thinking: Option<ThinkingLevel>,
@@ -415,7 +433,7 @@ impl Inbox {
             AgentCmd::Prompt(input) | AgentCmd::FollowUp(input) => self.follow_up.push_back(input),
             AgentCmd::Steer(input) => {
                 self.steer.push_back(input);
-                self.steering.send_modify(|pending| *pending += 1);
+                self.counted += 1;
             }
             AgentCmd::Append(input) => self.steer.push_back(input),
             AgentCmd::Abort => self.turn_cancel.cancel(),
@@ -451,13 +469,32 @@ impl Inbox {
         }
     }
 
+    /// Reads the steers that are counted but still in the channel. A wait that ended because
+    /// it saw the count (the user typed while a tool waited) must find the input here, not have
+    /// it start a run of its own after this one.
+    fn pull_counted(&mut self) {
+        while !self.closed && *self.steering.borrow() > self.counted {
+            match self.rx.try_recv() {
+                Ok(command) => self.while_busy(command),
+                Err(mpsc::error::TryRecvError::Empty) => break,
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    self.closed = true;
+                    self.stop();
+                }
+            }
+        }
+    }
+
     /// All queued steering inputs as one user message.
     fn take_steer(&mut self) -> Option<Message> {
+        self.pull_counted();
         if self.steer.is_empty() {
             return None;
         }
         let content: Vec<Block> = self.steer.drain(..).flat_map(|input| input.content).collect();
-        self.steering.send_replace(0);
+        let taken = std::mem::take(&mut self.counted);
+        self.steering
+            .send_modify(|pending| *pending = pending.saturating_sub(taken));
         Some(Message::user_blocks(content))
     }
 }
@@ -523,7 +560,11 @@ impl Actor {
                 },
             };
             match command {
-                AgentCmd::Prompt(input) | AgentCmd::Steer(input) | AgentCmd::FollowUp(input) => {
+                AgentCmd::Prompt(input) | AgentCmd::FollowUp(input) => self.run_prompt(input).await,
+                AgentCmd::Steer(input) => {
+                    self.inbox
+                        .steering
+                        .send_modify(|pending| *pending = pending.saturating_sub(1));
                     self.run_prompt(input).await
                 }
                 AgentCmd::Append(input) => self.core.push(input.into_message()),

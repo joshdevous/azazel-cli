@@ -269,7 +269,9 @@ pub async fn run(app: &App, active: &Active, what: What<'_>, format: OutputForma
                         Some(tokio::time::Instant::now() + wait + Duration::from_secs(10))
                     }
                 };
-                if !pending && !scripts {
+                // A wake the lead has not read yet (a script that ended while it finished its turn).
+                let unread = *active.lead.steering().borrow() > 0;
+                if !pending && !scripts && !unread {
                     #[cfg(feature = "test-support")]
                     if let Some((text, images)) = queued.next(app.config.tui.queue_mode) {
                         match app.submit(active, text, images).await {

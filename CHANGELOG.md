@@ -7,6 +7,7 @@ GitHub are its section here.
 
 ### Fixed
 
+- Print mode no longer ends before the lead has read the result of a background script that finished just as the lead's turn ended; the lead gets its turn with the result.
 - `/review` means one thing everywhere: `/review 12` or `/review #12` reviews pull request 12 (terminal UI only; RPC and the web page refuse a number), and `/review` or `/review <ref>` reviews local changes. The terminal UI used to refuse anything but a number.
 
 ### Added
