@@ -689,26 +689,42 @@ The agent then works with it through `pty`:
 | `stop` | `id?` | Ends the program. Its last screen stays to be read |
 | `list` | | Every terminal of the session with its state and command |
 
-- `id` may be left out while only one terminal is open.
+`id` may be left out while only one terminal is open.
+
+#### Keys and the screen
+
 - Keys are `enter`, `tab`, `esc`, `backspace`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`,
   `pageup`, `pagedown`, `space`, `f1` to `f12` and single characters, with `ctrl+`, `alt+` or `shift+` in front:
-  `ctrl+c`, `alt+x`, `shift+tab`, `ctrl+left`. They are sent as xterm sends them, and the arrow keys follow the
-  mode a full-screen program sets.
+  `ctrl+c`, `alt+x`, `shift+tab`, `ctrl+left`.
+- Keys are sent as xterm sends them, and the arrow keys follow the mode a full-screen program sets.
 - The screen is 100 columns by 30 rows until the [interface shows it](tui.md#terminals), which gives the program
   the size of its box. The status line of a result has the size and where the cursor is.
+
+#### Waiting for the program
+
 - With `wake_on_exit: true` the agent need not watch the program. When it ends, the lead gets a message with the
-  last screen and the address of the log: at once if it is working, as a new prompt if it is idle. Only the lead
-  can be woken; a sub-agent waits with `read` and `wait: "exit"`.
+  last screen and the address of the log: at once if it is working, as a new prompt if it is idle.
+- Only the lead can be woken. A sub-agent waits with `read` and `wait: "exit"`.
+
+#### Output and the log
+
 - Everything the program printed is saved: the rows that scrolled off the screen as they do, and the last screen
-  when the program ends. A result names the log once the program has ended (`artifact://pty-<start time>-<n>.log`),
-  and `read` takes that address. What a full-screen program (an editor, a pager) scrolled within its own screen is
-  not output and is not kept.
-- You see the terminal live and can type into it yourself; see [terminals](tui.md#terminals). While you have the
-  keyboard an agent's `send` waits (up to two minutes) for you to hand it back, and the next result the agent gets
-  says that you typed.
-- At most eight programs run in terminals at once. They are ended when the session ends. `timeout_secs` of `shell`
-  does not apply to an interactive command, and `background` cannot be combined with `interactive`: the program
-  goes on after the call returns anyway.
+  when the program ends.
+- A result names the log once the program has ended (`artifact://pty-<start time>-<n>.log`), and `read` takes that
+  address.
+- What a full-screen program (an editor, a pager) scrolled within its own screen is not output and is not kept.
+
+#### You and the agent
+
+- You see the terminal live and can type into it yourself; see [terminals](tui.md#terminals).
+- While you have the keyboard an agent's `send` waits (up to two minutes) for you to hand it back, and the next
+  result the agent gets says that you typed.
+
+#### Limits
+
+- At most eight programs run in terminals at once. They are ended when the session ends.
+- `timeout_secs` of `shell` does not apply to an interactive command, and `background` cannot be combined with
+  `interactive`: the program goes on after the call returns anyway.
 - An agent whose definition lists its tools needs `pty` beside `shell` to work with what it starts, as it needs
   `job` for background jobs.
 - A terminal exists in the process the session runs in. A session that runs elsewhere (a background session,
