@@ -299,10 +299,11 @@ With `isolation: worktree` (in the definition, or per agent in a `task` call) th
 
 ### Build output of worktrees
 
-A worktree has no `target/` yet, so every agent's first build would start from scratch, and several agents would compile the same dependencies at once. With `[team] worktree_target = "shared"` (the default) the processes of an agent in a worktree of a Cargo project get `CARGO_TARGET_DIR` set to the main checkout's `target/`, unless your environment already sets it. Cargo takes a lock on the target directory, so builds that share one wait for each other instead of corrupting it; fewer compiles run at the same time, which is also the point. The cost is that two agents building different code take turns, and each may rebuild what the other's changes touched.
+A worktree has no `target/` yet, so every agent's first build would start from scratch, and several agents would compile the same dependencies at once. By default (`own`) each worktree builds into its own `target/`, which `git worktree remove --force` deletes with the worktree. With `[team] worktree_target = "shared"` the processes of an agent in a worktree of a Cargo project get `CARGO_TARGET_DIR` set to the main checkout's `target/`, unless your environment already sets it. Cargo takes a lock on the target directory, so builds that share one wait for each other instead of corrupting it; fewer compiles run at the same time, which is also the point. The cost is that two agents building different code take turns, and each may rebuild what the other's changes touched.
 
-- `own`: each worktree builds into its own `target/`.
-- `sccache`: each worktree builds into its own `target/` with `RUSTC_WRAPPER=sccache`, when `sccache` is installed (azazel does not install it) and `RUSTC_WRAPPER` is not set.
+- `shared` is only safe when the worktrees do not differ in workspace crates. Cargo names the artifacts of workspace members by their path inside the workspace, so the same crate in two worktrees maps to one artifact and freshness is decided by file times: a build can silently link another worktree's code. Use `own` or `sccache` otherwise.
+- `own` (the default): each worktree builds into its own `target/`.
+- `sccache`: the safe way to share compiled crates; each worktree builds into its own `target/` with `RUSTC_WRAPPER=sccache`, when `sccache` is installed (azazel does not install it) and `RUSTC_WRAPPER` is not set.
 
 `cargo clean` and `cargo xtask prune` in the main checkout act on the shared directory.
 
@@ -375,7 +376,7 @@ max_depth = 2      # levels of agents below the lead
 wait_secs = 300    # a task call waits this long for its agents; 0 waits for all
 max_turns = 200    # requests per task for an agent whose definition has no max-turns; 0 is no limit
 coordinator = false  # true: the lead only plans and delegates (coordinator mode)
-worktree_target = "shared"  # shared | own | sccache: where agents in worktrees build
+worktree_target = "own"  # own | sccache | shared: where agents in worktrees build
 model_routing = "off"  # off | suggest | auto: rate each task and pick the sub-agent's model; see Model routing
 ```
 

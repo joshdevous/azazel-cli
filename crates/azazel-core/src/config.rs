@@ -234,7 +234,7 @@ config_table!(TeamConfig {
     /// The lead only plans and delegates: it is offered no tool that edits or runs commands.
     coordinator: bool = false,
     /// Where builds of an agent working in a worktree of a Cargo project put their output.
-    worktree_target: WorktreeTarget = WorktreeTarget::Shared,
+    worktree_target: WorktreeTarget = WorktreeTarget::Own,
     /// Whether the `smol` role rates a sub-agent's task and picks its model by the rating.
     model_routing: ModelRouting = ModelRouting::Off,
     /// The models of the three ratings: mechanical work, ordinary work, hard work.
@@ -892,7 +892,7 @@ config_enum!(
     /// `shared`: an agent in a worktree of a Cargo project builds into the main checkout's
     /// `target/`; `own`: into the worktree's own; `sccache`: into its own, with `RUSTC_WRAPPER=sccache`
     /// when `sccache` is installed.
-    WorktreeTarget { Shared = "shared", Own = "own", Sccache = "sccache" } default Shared
+    WorktreeTarget { Shared = "shared", Own = "own", Sccache = "sccache" } default Own
 );
 config_enum!(
     /// `off`: a sub-agent runs on its definition's model; `suggest`: the rating is only recorded;

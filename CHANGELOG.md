@@ -10,6 +10,10 @@ GitHub are its section here.
 - The remote page has a read-only Code tab: the files the session changed with their diffs, and the session's folder with a viewer that opens files up to 100 MB. Secret files and paths outside the folder are never shown. View links need `[remote] view_files = true`. An untracked symlink in a diff shows its target.
 - A Docker image for `azazel serve` (`Dockerfile`, `compose.yaml`, `.env.example`): `docker compose up -d --build` runs the server with the account from your `.env`, its data in one volume; CI builds the image and signs in to it. `deploy/` has ready setups behind a reverse proxy with HTTPS: Caddy, Traefik and Nginx Proxy Manager. See docs/hosted.md.
 
+### Changed
+
+- `[team] worktree_target` now defaults to `own`. With `shared`, worktrees of one workspace with different code reused each other's workspace-crate artifacts (cargo names them by their path in the workspace, so freshness came down to file times), and builds or clippy runs could silently use another worktree's code. `shared` still works but is only safe when worktrees do not differ in workspace crates; `sccache` shares compiled crates safely.
+
 ### Fixed
 
 - Stopping agents or ending a session no longer deletes a worktree or branch that holds commits on no other branch, or uncommitted changes. They are kept and the report or session note says where; `worktree_discard` keeps such a branch and gives the `git branch -D` command.

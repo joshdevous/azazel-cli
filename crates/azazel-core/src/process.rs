@@ -1110,6 +1110,17 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_builds_into_its_own_target_by_default() {
+        let main = tempfile::tempdir().unwrap();
+        std::fs::write(main.path().join("Cargo.toml"), "[package]
+").unwrap();
+        let dir = worktree_of(main.path());
+        assert_eq!(WorktreeTarget::default(), WorktreeTarget::Own);
+        let env = AgentEnv::default();
+        assert!(env.for_agent_with(1, &dir, &|_| false).iter().all(|(n, _)| n != "CARGO_TARGET_DIR"));
+    }
+
+    #[test]
     fn sccache_is_used_only_when_it_is_installed() {
         let main = tempfile::tempdir().unwrap();
         std::fs::write(

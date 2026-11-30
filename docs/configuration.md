@@ -182,7 +182,7 @@ thinking = "low"
 | | `max_turns` | `200` | Requests per task for a sub-agent whose definition sets no `max-turns`; `0` is no limit |
 | | `agent_retention_days` | `14` | Days a finished sub-agent stays in the [agent hub](tui.md#the-agent-hub); after that its transcript file is deleted at the next start. `0` keeps them as long as the session |
 | | `coordinator` | `false` | The lead only plans and delegates; see [coordinator mode](team.md#coordinator-mode) |
-| | `worktree_target` | `"shared"` | Where an agent in a worktree of a Cargo project builds: `shared` (the main checkout's `target/`), `own`, or `sccache`; see [worktrees](team.md#build-output-of-worktrees) |
+| | `worktree_target` | `"own"` | Where an agent in a worktree of a Cargo project builds: `shared` (the main checkout's `target/`), `own`, or `sccache`; see [worktrees](team.md#build-output-of-worktrees) |
 | | `model_routing` | `"off"` | `suggest` has the `smol` role rate each sub-agent's task and records the model it would pick; `auto` moves the agent to that model; see [model routing](team.md#model-routing) |
 | | `routing_fast` | `"@smol"` | Model or `@role` for tasks rated `fast` (mechanical, local, well specified) |
 | | `routing_balanced` | `"@default"` | Model or `@role` for tasks rated `balanced` (ordinary engineering) |
