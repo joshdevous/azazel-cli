@@ -218,7 +218,7 @@ const MAX_WRAPPER_ROUNDS: usize = 32;
 fn wrapper_tails(words: &[String]) -> Option<Vec<usize>> {
     let mut seen = std::collections::HashSet::new();
     let mut work = vec![0];
-    let mut tails = Vec::new();
+    let mut tails = vec![plain_tail(words)];
     while let Some(start) = work.pop() {
         if !seen.insert(start) {
             continue;
@@ -237,6 +237,63 @@ fn wrapper_tails(words: &[String]) -> Option<Vec<usize>> {
     tails.sort_unstable();
     tails.dedup();
     Some(tails)
+}
+
+/// The options of a wrapper that take a value; `None` when the word is no wrapper.
+fn wrapper_options(word: &str, for_kill_guard: bool) -> Option<&'static [&'static str]> {
+    Some(match program(word) {
+        "sudo" => &["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"],
+        "xargs" => &["-n", "-P", "-I", "-L", "-s", "-E", "-d", "-a"],
+        "env" => &["-u", "-C", "-S"],
+        "time" => &["-f", "-o"],
+        "command" | "nohup" => &[],
+        "timeout" if for_kill_guard => &["-s", "-k", "--signal", "--kill-after"],
+        "nice" if for_kill_guard => &["-n", "--adjustment"],
+        "exec" | "winpty" if for_kill_guard => &[],
+        // `cmd /c start /b "" program`: the options, then the title, which is empty once unquoted.
+        "start" if for_kill_guard => &[],
+        _ => return None,
+    })
+}
+
+/// Where the command starts by the plain rule: options and `$TOO_MANY` are skipped, and
+/// `timeout` takes exactly one word as its duration, whatever it is. `wrapper_tails` always
+/// includes it, so the readings it adds can only widen what the guard looks at.
+fn plain_tail(words: &[String]) -> usize {
+    let mut start = 0;
+    for _ in 0..8 {
+        let rest = &words[start..];
+        let Some(first) = rest.first() else { break };
+        let Some(takes_value) = wrapper_options(&unquote(first), true) else {
+            break;
+        };
+        let wrapper = program(&unquote(first)).to_string();
+        let mut i = 1;
+        while i < rest.len() {
+            let word = rest[i].as_str();
+            if word == "--" {
+                i += 1;
+                break;
+            }
+            if word.starts_with('-') || (wrapper == "start" && word.starts_with('/')) {
+                i += if takes_value.contains(&word) { 2 } else { 1 };
+            } else if (wrapper == "env" && word.contains('=')) || word == TOO_MANY {
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if (wrapper == "timeout" || (wrapper == "start" && rest.get(i).is_some_and(String::is_empty)))
+            && i < rest.len()
+        {
+            i += 1;
+        }
+        if i >= rest.len() {
+            break;
+        }
+        start += i;
+    }
+    start
 }
 
 enum Round {
@@ -261,18 +318,8 @@ fn wrapper_round(words: &[String], start: usize, for_kill_guard: bool) -> Round 
     let Some(first) = rest.first() else {
         return Round::Done(start);
     };
-    let takes_value: &[&str] = match program(&unquote(first)) {
-        "sudo" => &["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"],
-        "xargs" => &["-n", "-P", "-I", "-L", "-s", "-E", "-d", "-a"],
-        "env" => &["-u", "-C", "-S"],
-        "time" => &["-f", "-o"],
-        "command" | "nohup" => &[],
-        "timeout" if for_kill_guard => &["-s", "-k", "--signal", "--kill-after"],
-        "nice" if for_kill_guard => &["-n", "--adjustment"],
-        "exec" | "winpty" if for_kill_guard => &[],
-        // `cmd /c start /b "" program`: the options, then the title, which is empty once unquoted.
-        "start" if for_kill_guard => &[],
-        _ => return Round::Done(start),
+    let Some(takes_value) = wrapper_options(&unquote(first), for_kill_guard) else {
+        return Round::Done(start);
     };
     let wrapper = program(&unquote(first)).to_string();
     let is_env = wrapper == "env";
@@ -305,13 +352,12 @@ fn wrapper_round(words: &[String], start: usize, for_kill_guard: bool) -> Round 
     // `timeout $T cmd`: the variable may have been the duration, so `cmd` may be one word later.
     // A word that is no duration and no variable can only be the command then.
     let after = rest.get(i).map(|w| unquote(w));
-    // Anything that could be one: a number in any spelling, `inf`, or text computed at run time.
+    // Only text that starts like a program name is surely no duration; anything else (a digit, a
+    // sign, a quote, a backslash, a brace, a variable) keeps both readings.
     let may_be_duration = |w: &str| {
-        w.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '+')
-            || w.eq_ignore_ascii_case("inf")
-            || w.eq_ignore_ascii_case("infinity")
-            || w.contains('$')
-            || w.contains('`')
+        let lower = w.to_ascii_lowercase();
+        lower.starts_with("inf")
+            || !w.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '~' | '_'))
     };
     let other = (wrapper == "timeout" && substituted && i < rest.len()).then_some(start + i);
     if other.is_some() && after.as_deref().is_some_and(|w| !may_be_duration(w)) {
@@ -4246,6 +4292,20 @@ pkill azazel",
         assert_eq!(kill_guard_in("bash big.sh", Some(dir.path())), None);
         let inline = format!("sh -c '{}'", "eval x=1; ".repeat(300));
         assert_eq!(kill_guard(&inline), None);
+    }
+
+    #[test]
+    fn every_duration_spelling_main_skips_is_refused() {
+        assert_refused(&[
+            "timeout $(x) \\5 pkill $n",
+            "timeout $(x) {5,} killall az{azel,azel.exe}",
+            "timeout $(x) ' 5' killall az{azel,azel.exe}",
+            "timeout $(x) infs killall az{azel,azel.exe}",
+            "timeout $(x) infinityd killall azaz?l",
+            "timeout $(x) -scont 5 killall az{azel,azel.exe}",
+            "timeout $(x) -schld 5 pkill $n",
+        ]);
+        assert_allowed(&["timeout 60 cargo test", "timeout $T cargo test", "$CARGO build"]);
     }
 
     #[test]
