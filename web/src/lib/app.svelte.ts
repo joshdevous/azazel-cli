@@ -279,9 +279,10 @@ class App {
 	}
 	/** The session is already gone on the server (revoked): show the sign-in page, with one navigation. */
 	async signedOut() {
+		// Navigate first: the layout sends a signed-out page to /login?next=…, which is not wanted here.
+		await goto('/login', { replaceState: true }).catch(() => {});
 		this.me = null;
 		this.auth = 'login';
-		await goto('/login', { replaceState: true }).catch(() => {});
 	}
 }
 
