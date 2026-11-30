@@ -726,6 +726,19 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_repository_is_for_control_links_even_with_view_files() {
+        let open = Grants {
+            view_files: true,
+            ..Grants::default()
+        };
+        for kind in ["git_stage", "git_unstage", "git_discard", "git_commit"] {
+            let command = json!({ "type": kind, "paths": ["a"], "message": "m", "confirm": true });
+            assert!(check(Access::View, &command, open).is_err(), "{kind}");
+            assert!(check(Access::Control, &command, bypass(false)).is_ok(), "{kind}");
+        }
+    }
+
+    #[test]
     fn reading_the_files_is_for_control_links_unless_view_files_opens_it_to_view_links() {
         let files = [
             json!({ "type": "list_tree" }),

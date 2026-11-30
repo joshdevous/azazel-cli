@@ -1054,6 +1054,107 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "git_stage"
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "confirm": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "type",
+            "paths"
+          ],
+          "description": "Stages whole files (`git add`). `paths` are relative to the session's folder; a folder\nstages the changed files under it. Control links only, with `confirm: true`; refused for\nsecret files and paths outside the folder. Answers with [`GitDone`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "git_unstage"
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "confirm": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "type",
+            "paths"
+          ],
+          "description": "Unstages whole files; works before the first commit. Same rules as `git_stage`."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "git_discard"
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "confirm": {
+              "type": "boolean",
+              "default": false
+            },
+            "untracked": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "type",
+            "paths"
+          ],
+          "description": "Throws away changes: tracked files go back to the index; untracked files are deleted only\nwith `untracked: true`. Only while the lead is idle; needs `confirm: true`. It cannot be\nrewound. Answers with [`GitDone`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "git_commit"
+            },
+            "message": {
+              "type": "string"
+            },
+            "confirm": {
+              "type": "boolean",
+              "default": false
+            },
+            "amend": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "description": "Commits what is staged with the user's git config and hooks; never pushes. Refused for an\nempty message, nothing staged, or a merge or rebase in progress. Needs `confirm: true`.\nAnswers with [`GitCommitted`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "get_usage"
             }
           },
@@ -5062,6 +5163,38 @@
         "removed"
       ],
       "description": "One file of [`GitStatus`]."
+    },
+    "GitDone": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How many files were acted on."
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "description": "The data of `git_stage`, `git_unstage` and `git_discard`."
+    },
+    "GitCommitted": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string",
+          "description": "Full id of the new commit."
+        },
+        "short": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "short"
+      ],
+      "description": "The data of `git_commit`."
     },
     "GitLog": {
       "type": "object",
