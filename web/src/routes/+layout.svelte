@@ -47,9 +47,19 @@
 		// A tab left open across an upgrade asks for files that are gone: load the page again, once.
 		// Only when the server serves another build and a reload may be tried; otherwise the import is
 		// left to reject (no preventDefault), and the fallback says so.
-		const stale = () => void reloadIfBuildChanged(version);
+		// A navigation that failed is repeated as a page load of its target; reloading the current
+		// address would land the user on the page they were leaving.
+		const again = () =>
+			void reloadIfBuildChanged(version, {
+				reload: () => {
+					const to = navigating.to?.url;
+					if (to) location.assign(to.href);
+					else location.reload();
+				}
+			});
+		const stale = again;
 		const rejected = (e: PromiseRejectionEvent) => {
-			if (isStaleChunk(e.reason)) void reloadIfBuildChanged(version);
+			if (isStaleChunk(e.reason)) again();
 		};
 		addEventListener('vite:preloadError', stale);
 		addEventListener('unhandledrejection', rejected);
