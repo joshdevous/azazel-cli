@@ -1308,3 +1308,16 @@ test('a session that waits for you is in Needs you with a labelled status icon',
 	await expect(group.locator('[data-row-status]')).toHaveText('Needs you');
 	await expect(group.locator('[data-slot="state-dot"]')).toHaveAttribute('data-state', 'waiting');
 });
+
+test('the approval offers Deny first and Allow once last', async ({ page, manual }) => {
+	await page.goto(manual.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	const sheet = page.locator('[data-request="approval"]');
+	await expect(sheet).toBeVisible();
+	const row = page.getByRole('button', { name: /^(Deny|Allow for session|Always|Allow once)$/ });
+	const names = await row.allTextContents();
+	expect(names[0]).toBe('Deny');
+	expect(names[names.length - 1]).toBe('Allow once');
+	await page.getByRole('button', { name: 'Allow once', exact: true }).click();
+	await expect(sheet).toHaveCount(0);
+});

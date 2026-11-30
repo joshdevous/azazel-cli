@@ -6,6 +6,7 @@
 	import Sheet from './Sheet.svelte';
 	import DiffView from './DiffView.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import * as Field from '$lib/components/ui/field';
@@ -28,6 +29,8 @@
 	let denying = $state(false);
 	let feedback = $state('');
 	let busy = $state(false);
+	/** The answer that was pressed: it spins while the others are disabled. */
+	let chosen = $state<string | null>(null);
 	let error = $state<string | null>(null);
 	let holding = $state(false);
 	let holdTimer: ReturnType<typeof setTimeout> | null = null;
@@ -43,12 +46,14 @@
 	async function answer(d: Decision, fb?: string) {
 		if (busy) return;
 		busy = true;
+		chosen = d;
 		error = null;
 		try {
 			await onanswer(d, fb);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 			busy = false;
+			chosen = null;
 		}
 	}
 
@@ -147,21 +152,21 @@
 			<Button
 				variant="destructive"
 				disabled={busy}
-				onclick={() => answer('deny', feedback.trim() || undefined)}>Deny</Button
+				onclick={() => answer('deny', feedback.trim() || undefined)}
+				>{#if chosen === 'deny'}<Spinner />{/if}Deny</Button
 			>
 		{:else}
-			<Button
-				variant="destructive"
-				class="sm:mr-auto"
-				disabled={busy}
-				onclick={() => (denying = true)}>Deny…</Button
+			<Button class="sm:mr-auto" variant="ghost" disabled={busy} onclick={() => (denying = true)}
+				>Deny</Button
 			>
 			{#if f.rule}
 				{#if !f.secret}
-					<Button variant="outline" disabled={busy} onclick={() => answer('always')}>Always</Button>
+					<Button variant="outline" disabled={busy} onclick={() => answer('always')}
+						>{#if chosen === 'always'}<Spinner />{/if}Always</Button
+					>
 				{/if}
 				<Button variant="outline" disabled={busy} onclick={() => answer('session')}
-					>This session</Button
+					>{#if chosen === 'session'}<Spinner />{/if}Allow for session</Button
 				>
 			{/if}
 			{#if f.destructive}
@@ -188,11 +193,15 @@
 						style="transition-duration: {holding ? HOLD_MS : 120}ms"
 						aria-hidden="true"
 					></span>
-					<span class="relative">{holding ? 'Keep holding…' : 'Hold to allow'}</span>
+					<span class="relative flex items-center gap-1.5"
+						>{#if chosen === 'allow'}<Spinner />{/if}{holding
+							? 'Keep holding…'
+							: 'Hold to allow'}</span
+					>
 				</Button>
 			{:else}
 				<Button class="sm:min-w-36" disabled={busy} onclick={() => answer('allow')}
-					>Allow once</Button
+					>{#if chosen === 'allow'}<Spinner />{/if}Allow once</Button
 				>
 			{/if}
 		{/if}
