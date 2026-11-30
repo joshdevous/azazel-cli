@@ -365,6 +365,66 @@ export class Stack {
 	}
 }
 
+/** `azazel serve --insecure-http` with one account, in a home and project of its own. */
+export class ServeStack {
+	readonly dir = mkdtempSync(join(tmpdir(), 'azazel-serve-e2e-'));
+	readonly user = 'owner';
+	readonly password = 'a long test password';
+	url = '';
+	private child: ChildProcess | null = null;
+
+	async start() {
+		if (!existsSync(binary))
+			throw new Error(`${binary} is missing: build it with --features test-support,remote,serve`);
+		mkdirSync(join(this.dir, 'home'), { recursive: true });
+		mkdirSync(join(this.dir, 'project', '.git'), { recursive: true });
+		mkdirSync(join(this.dir, 'workspaces'), { recursive: true });
+		this.child = spawn(
+			binary,
+			[
+				'--set',
+				'session.auto_name=false',
+				'--no-memory',
+				'--cwd',
+				join(this.dir, 'project'),
+				'--set',
+				`serve.workspaces=${JSON.stringify(join(this.dir, 'workspaces'))}`,
+				'serve',
+				'--port',
+				'0',
+				'--insecure-http'
+			],
+			{
+				env: {
+					...process.env,
+					AZAZEL_HOME: join(this.dir, 'home'),
+					AZAZEL_ADMIN_USER: this.user,
+					AZAZEL_ADMIN_PASSWORD: this.password
+				},
+				stdio: ['pipe', 'pipe', 'pipe']
+			}
+		);
+		createInterface({ input: this.child.stderr! }).on('line', () => {});
+		const out = createInterface({ input: this.child.stdout! });
+		this.url = await new Promise<string>((res, rej) => {
+			out.on('line', (l) => {
+				const m = /listening on (http[^\s]+)/.exec(l);
+				if (m) res(m[1]);
+			});
+			this.child!.once('exit', () => rej(new Error('azazel serve ended before it listened')));
+		});
+	}
+
+	async stop() {
+		this.child?.kill();
+		try {
+			rmSync(this.dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+		} catch (e) {
+			console.warn(`could not remove ${this.dir}: ${e}`);
+		}
+	}
+}
+
 /** Resumes the session that `stack.endSession()` left, from the sidebar, and waits for its transcript. */
 export async function resumeEarlier(page: Page, stack: Stack) {
 	await page.goto(stack.pair);
@@ -394,7 +454,17 @@ export function seedInstallSeen() {
 	localStorage.setItem('azazel-install-seen', '1');
 }
 
-export const test = base.extend<{ manual: Stack; auto: Stack }>({
+export const test = base.extend<{ manual: Stack; auto: Stack; hosted: ServeStack }>({
+	// eslint-disable-next-line no-empty-pattern
+	hosted: async ({}, use) => {
+		const stack = new ServeStack();
+		try {
+			await stack.start();
+			await use(stack);
+		} finally {
+			await stack.stop();
+		}
+	},
 	// The install sheet opens once on a touch screen (headless Chromium reports a coarse pointer
 	// everywhere) and would cover every test; the test of the sheet itself removes the mark. Contexts
 	// a test makes by hand get the mark too.

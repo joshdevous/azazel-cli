@@ -187,6 +187,8 @@ class App {
 				this.me = await api.me();
 			}
 			this.loadedVersion ??= this.me.version;
+			// Only a server with an account answers this; the pairing server's 404 is the answer "no".
+			if (!secret) await this.hasAccounts();
 			this.auth = 'ok';
 		} catch (e) {
 			this.me = null;
