@@ -192,7 +192,12 @@ class App {
 			this.auth = 'ok';
 		} catch (e) {
 			this.me = null;
-			if (e instanceof ApiError && e.status === 401 && !secret && (await this.hasAccounts())) {
+			if (
+				e instanceof ApiError &&
+				e.status === 401 &&
+				!secret &&
+				(await this.hasAccounts().catch(() => false))
+			) {
 				this.auth = 'login';
 				this.error = null;
 				if (location.pathname !== '/login')
@@ -218,9 +223,13 @@ class App {
 
 	/** Asks `/api/setup`, which only a server with an account answers; remembers the answer. */
 	private async hasAccounts() {
+		// Only a 404 means "no accounts"; any other failure is a real error.
 		this.accounts = await api.setup().then(
 			() => true,
-			() => false
+			(e) => {
+				if (e instanceof ApiError && e.status === 404) return false;
+				throw e;
+			}
 		);
 		return this.accounts;
 	}
