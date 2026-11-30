@@ -1,6 +1,16 @@
 # Models and logins
 
-Azazel talks to any number of model providers, local or cloud. You name models with a short spec, group them into roles with fallback chains, and give each provider a credential: an environment variable, a stored API key, a subscription sign-in, or the cloud platform's own identity. No model id is built in; you choose one with `azazel init`, `/settings`, or `--model`.
+Azazel talks to any number of model providers, local or cloud. You name models with a short spec, group them into
+roles with fallback chains, and give each provider a credential: an environment variable, a stored API key, a
+subscription sign-in, or the cloud platform's own identity. No model id is built in; you choose one with
+`azazel init`, `/settings`, or `--model`.
+
+```sh
+azazel login anthropic                       # sign in (or `azazel login groq` for a key)
+azazel models                                # the models you now have a credential for
+azazel --model anthropic/claude-sonnet-4-5   # start on one of them
+azazel roles set smol anthropic/claude-haiku-4-5 @default   # give a class of work its own chain
+```
 
 ## Model specs
 
@@ -13,6 +23,50 @@ Azazel talks to any number of model providers, local or cloud. You name models w
 The provider is everything before the first `/`. Model ids may contain `/` and `:` themselves (`openrouter/anthropic/claude-haiku-4.5`); a trailing `:suffix` is read as a thinking level only when it names one.
 
 A list of specs is a fallback chain: the first model that answers is used.
+
+## Logging in and out
+
+```sh
+azazel login                  # lists providers and asks
+azazel login groq             # asks for the key (not echoed) and stores it
+azazel login anthropic        # browser sign-in with a Claude Pro or Max subscription
+azazel login anthropic --key  # store an API key instead of signing in
+azazel login openai-codex     # browser sign-in with a ChatGPT subscription
+azazel login github-copilot   # enter a code on github.com
+azazel login github-copilot --enterprise company.ghe.com   # through a GitHub Enterprise
+azazel login openai-codex --device   # ChatGPT on a machine without a browser: enter a code on any device
+azazel login digitalocean     # browser sign-in to DigitalOcean's inference API
+azazel login poe              # creates a Poe API key in the browser (--key to paste one)
+azazel login snowflake        # Snowflake's browser sign-in, beside SNOWFLAKE_PAT
+azazel login openrouter       # creates an OpenRouter key in the browser (--key to paste one)
+azazel logout anthropic       # forget the stored key or sign-in
+azazel login anthropic --as work         # keep it as a second account (see "Several accounts")
+azazel logout anthropic --account work   # forget that account only
+```
+
+| Provider | Sign-in | Notes |
+|---|---|---|
+| `anthropic` | Claude Pro or Max | Browser redirects to `localhost:54545`; if it cannot reach this machine, paste the address it ends up at |
+| `openai-codex` | ChatGPT Plus or Pro | The redirect address is fixed: port 1455 must be free while the login runs |
+| `openai-codex --device` | ChatGPT Plus or Pro, without a browser here | Open `auth.openai.com/codex/device` on any device, sign in and enter the code shown. The login is the same as the browser one's and renews the same way |
+| `github-copilot` | GitHub Copilot | Device flow: enter the code shown on `github.com/login/device`. The token does not expire; revoke the app on GitHub to end it |
+| `github-copilot --enterprise <domain>` | GitHub Copilot through a GitHub Enterprise | The same device flow at `https://<domain>/login/device`; requests go to `https://copilot-api.<domain>`, which the login keeps |
+| `digitalocean` | A DigitalOcean account | The browser returns to `localhost:1456`, which must be free, with a token for the inference API. It cannot be renewed: sign in again when it runs out |
+| `poe` | Poe's key flow for applications | Any free local port. What is stored is a Poe API key, valid as long as Poe says (or until revoked) |
+| `snowflake` | A Snowflake user, through the browser | Asks for the account (`SNOWFLAKE_ACCOUNT` when set; `myorg-myaccount`) and a role (`SNOWFLAKE_ROLE`, or empty for the default role). The account is kept with the login, so `SNOWFLAKE_ACCOUNT` is not needed afterwards. `SNOWFLAKE_PAT` still wins when it is set |
+| `google-gemini-cli` | A Google account, as the Gemini CLI signs in | Port 8085 must be free. The Cloud project requests are made in is looked up on first use and kept with the login; accounts on a paid tier set `GOOGLE_CLOUD_PROJECT` |
+| `openrouter` | OpenRouter's key flow for applications | Port 54549. What is stored is a lasting API key |
+| `xai-oauth` | SuperGrok or X Premium+ | Device flow at `auth.x.ai` |
+
+A sign-in must be finished within ten minutes; `Ctrl+C` cancels it. Providers may restrict the use of subscription accounts from third-party clients; check their terms before relying on one.
+
+`azazel login` reads providers from the built-in list and the files in `~/.azazel` only, so a project file cannot redirect where a key is sent.
+
+In the TUI:
+
+- `/login [provider] [account]` signs in, or asks for the key of a provider without a sign-in; with an account label it is kept as another account. `--device` and `--enterprise <domain>` work as on the command line. `/logout <provider> [account]` forgets it.
+- `/account [provider]` lists a provider's accounts with their usage and switches between them.
+- `/settings` has an Accounts page (sign in with a subscription, add an API key, sign out or forget a key, the credentials in use) and a Models page (the default model and the model of every role). After the first credential it goes straight on to choosing a default model. See [settings](tui.md#settings).
 
 ## Roles
 
@@ -997,50 +1051,6 @@ export OPENAI_API_KEY="sk-..."
 environment variable, a `.env` file, `api_key_command`, the configuration, or `auth.json`), and for logins the
 account and when the token expires. A provider with several stored accounts lists their labels, and its source names the one in
 use (`auth.json (login, account work)`). Keys and tokens are never printed.
-
-## Logging in and out
-
-```sh
-azazel login                  # lists providers and asks
-azazel login groq             # asks for the key (not echoed) and stores it
-azazel login anthropic        # browser sign-in with a Claude Pro or Max subscription
-azazel login anthropic --key  # store an API key instead of signing in
-azazel login openai-codex     # browser sign-in with a ChatGPT subscription
-azazel login github-copilot   # enter a code on github.com
-azazel login github-copilot --enterprise company.ghe.com   # through a GitHub Enterprise
-azazel login openai-codex --device   # ChatGPT on a machine without a browser: enter a code on any device
-azazel login digitalocean     # browser sign-in to DigitalOcean's inference API
-azazel login poe              # creates a Poe API key in the browser (--key to paste one)
-azazel login snowflake        # Snowflake's browser sign-in, beside SNOWFLAKE_PAT
-azazel login openrouter       # creates an OpenRouter key in the browser (--key to paste one)
-azazel logout anthropic       # forget the stored key or sign-in
-azazel login anthropic --as work         # keep it as a second account (see "Several accounts")
-azazel logout anthropic --account work   # forget that account only
-```
-
-| Provider | Sign-in | Notes |
-|---|---|---|
-| `anthropic` | Claude Pro or Max | Browser redirects to `localhost:54545`; if it cannot reach this machine, paste the address it ends up at |
-| `openai-codex` | ChatGPT Plus or Pro | The redirect address is fixed: port 1455 must be free while the login runs |
-| `openai-codex --device` | ChatGPT Plus or Pro, without a browser here | Open `auth.openai.com/codex/device` on any device, sign in and enter the code shown. The login is the same as the browser one's and renews the same way |
-| `github-copilot` | GitHub Copilot | Device flow: enter the code shown on `github.com/login/device`. The token does not expire; revoke the app on GitHub to end it |
-| `github-copilot --enterprise <domain>` | GitHub Copilot through a GitHub Enterprise | The same device flow at `https://<domain>/login/device`; requests go to `https://copilot-api.<domain>`, which the login keeps |
-| `digitalocean` | A DigitalOcean account | The browser returns to `localhost:1456`, which must be free, with a token for the inference API. It cannot be renewed: sign in again when it runs out |
-| `poe` | Poe's key flow for applications | Any free local port. What is stored is a Poe API key, valid as long as Poe says (or until revoked) |
-| `snowflake` | A Snowflake user, through the browser | Asks for the account (`SNOWFLAKE_ACCOUNT` when set; `myorg-myaccount`) and a role (`SNOWFLAKE_ROLE`, or empty for the default role). The account is kept with the login, so `SNOWFLAKE_ACCOUNT` is not needed afterwards. `SNOWFLAKE_PAT` still wins when it is set |
-| `google-gemini-cli` | A Google account, as the Gemini CLI signs in | Port 8085 must be free. The Cloud project requests are made in is looked up on first use and kept with the login; accounts on a paid tier set `GOOGLE_CLOUD_PROJECT` |
-| `openrouter` | OpenRouter's key flow for applications | Port 54549. What is stored is a lasting API key |
-| `xai-oauth` | SuperGrok or X Premium+ | Device flow at `auth.x.ai` |
-
-A sign-in must be finished within ten minutes; `Ctrl+C` cancels it. Providers may restrict the use of subscription accounts from third-party clients; check their terms before relying on one.
-
-`azazel login` reads providers from the built-in list and the files in `~/.azazel` only, so a project file cannot redirect where a key is sent.
-
-In the TUI:
-
-- `/login [provider] [account]` signs in, or asks for the key of a provider without a sign-in; with an account label it is kept as another account. `--device` and `--enterprise <domain>` work as on the command line. `/logout <provider> [account]` forgets it.
-- `/account [provider]` lists a provider's accounts with their usage and switches between them.
-- `/settings` has an Accounts page (sign in with a subscription, add an API key, sign out or forget a key, the credentials in use) and a Models page (the default model and the model of every role). After the first credential it goes straight on to choosing a default model. See [settings](tui.md#settings).
 
 ## Bedrock, Vertex and Azure
 
