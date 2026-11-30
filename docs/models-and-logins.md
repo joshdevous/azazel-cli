@@ -346,12 +346,19 @@ refuse a virtual model that no loaded extension defines, and name the ones there
 | Field of `request` | Meaning |
 |---|---|
 | `name` | The virtual model's name, without `virtual/` |
-| `reason` | `user`: the first request after something you wrote, steering included. `continuation`: any other request of a turn, such as the one after tool results. `retry`: the request is sent again after an attempt that failed while its reply was arriving. `direct`: a request from outside a conversation, such as a summary or a side question |
+| `reason` | Why the request is made: `user`, `continuation`, `retry` or `direct`; see below |
 | `thinking` | The thinking level the request asks for |
 | `previous` | The model that wrote the latest reply of the conversation, as `provider/model` |
 | `failed` | For a `retry`: `{ model, error }` of the attempt that failed |
 | `text` | The latest message you wrote |
 | `messages` | The conversation: `{ role, text, tools }` per message, with the first 2000 characters of its text and the names of the tools an assistant message calls |
+
+The four reasons:
+
+- `user`: the first request after something you wrote, steering included.
+- `continuation`: any other request of a turn, such as the one after tool results.
+- `retry`: the request is sent again after an attempt that failed while its reply was arriving.
+- `direct`: a request from outside a conversation, such as a summary or a side question.
 
 Returning `previous` for a `continuation` keeps the provider's prompt cache valid; changing models in the
 middle of a turn is allowed and pays for the context once more. The function may wait: it can ask
@@ -369,6 +376,8 @@ When the router raises an error, returns nothing or names no model that is confi
 with `virtual/<name>: <reason>`, unless the chain has a model after the virtual one, which then answers. When
 the extension is no longer loaded, a session that was left on its virtual model goes on with the default
 chain; the interactive UI says so. `/reload` registers the routers of the scripts that are there then.
+
+See [extensions](extensions.md) for writing one.
 
 ## Retry, cooldown and fallback
 
