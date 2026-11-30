@@ -404,15 +404,29 @@ export class ServeStack {
 				stdio: ['pipe', 'pipe', 'pipe']
 			}
 		);
-		createInterface({ input: this.child.stderr! }).on('line', () => {});
-		const out = createInterface({ input: this.child.stdout! });
-		this.url = await new Promise<string>((res, rej) => {
-			out.on('line', (l) => {
-				const m = /listening on (http[^\s]+)/.exec(l);
-				if (m) res(m[1]);
+		const child = this.child;
+		const errors: string[] = [];
+		createInterface({ input: child.stderr! }).on('line', (l) => errors.push(l));
+		const out = createInterface({ input: child.stdout! });
+		let timer: NodeJS.Timeout | undefined;
+		try {
+			this.url = await new Promise<string>((res, rej) => {
+				out.on('line', (l) => {
+					const m = /listening on (http[^\s]+)/.exec(l);
+					if (m) res(m[1]);
+				});
+				child.once('error', rej);
+				child.once('exit', () => rej(new Error('azazel serve ended before it listened')));
+				timer = setTimeout(() => rej(new Error('azazel serve did not listen in 30 s')), 30_000);
 			});
-			this.child!.once('exit', () => rej(new Error('azazel serve ended before it listened')));
-		});
+		} catch (e) {
+			child.kill();
+			throw new Error(`${e instanceof Error ? e.message : e}
+${errors.join('
+')}`);
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 
 	async stop() {
