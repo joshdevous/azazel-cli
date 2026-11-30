@@ -26,11 +26,15 @@ Flags that go before a subcommand apply to every session the editor opens:
 azazel --model anthropic/claude-fable-5 --mode accept-edits acp
 ```
 
-There is nothing to sign in to from the editor. azazel uses the logins and keys it already has (`azazel login`, `azazel init`, environment variables); see [models and logins](models-and-logins.md). A session cannot start without a model: the editor then shows azazel's error, which names `azazel init`.
+There is nothing to sign in to from the editor. azazel uses the logins and keys it already has (`azazel login`,
+`azazel init`, environment variables). A session cannot start without a model: the editor then shows azazel's
+error, which names `azazel init`. See [models and logins](models-and-logins.md).
 
 ## Sessions
 
-Each editor session is an azazel session in the directory the editor names, stored like any other: `azazel sessions list` shows it, and `azazel --session <id>` opens it in the terminal. Several sessions in different projects can be open at once; each has its own configuration, tools and servers.
+Each editor session is an azazel session in the directory the editor names, stored like any other: `azazel sessions
+list` shows it, and `azazel --session <id>` opens it in the terminal. Several sessions in different projects can be
+open at once; each has its own configuration, tools and servers.
 
 | The editor sends | azazel does |
 |---|---|
@@ -43,13 +47,19 @@ Each editor session is an azazel session in the directory the editor names, stor
 
 A prompt that arrives while another runs cancels that one first.
 
-A client may name a prompt with `_meta.requestId` (any string) to be able to send it again safely. A
-`session/prompt` whose `requestId` the session has seen starts nothing and cancels nothing: it is answered with
-the stop reason of the prompt that was sent first, at once when that one has ended, or when it ends. When the
-azazel that ran it was killed in the middle and the session was loaded again, the prompt goes on from where it
-stopped instead of starting over (see [interrupted runs](sessions-and-checkpoints.md#interrupted-runs)).
+### Sending a prompt again safely
 
-A project's own configuration counts only when the project is trusted: nobody is asked in this mode, so trust it once from a terminal (`azazel` there asks), or pass `--trust`. See [configuration](configuration.md).
+A client may name a prompt with `_meta.requestId` (any string). A `session/prompt` whose `requestId` the session has
+seen starts nothing and cancels nothing: it is answered with the stop reason of the prompt that was sent first, at
+once when that one has ended, or when it ends.
+
+When the azazel that ran the prompt was killed in the middle and the session is loaded again, the prompt goes on
+from where it stopped instead of starting over. See [interrupted runs](sessions-and-checkpoints.md#interrupted-runs).
+
+### Trust
+
+A project's own configuration counts only when the project is trusted. Nobody is asked in this mode, so trust the
+project once from a terminal (`azazel` there asks), or pass `--trust`. See [configuration](configuration.md).
 
 ## What the editor shows
 
@@ -66,13 +76,23 @@ While a prompt runs azazel sends `session/update` notifications:
 
 The work of sub-agents shows as the lead's `task` call and its result, not step by step.
 
-The prompt's answer carries why the lead stopped: `end_turn`, `max_tokens`, `max_turn_requests` (the turn cap was reached while tools were still wanted), `cancelled`, or `refusal` when the model's reply ended in an error. A run that fails outright is a JSON-RPC error with the reason.
+The prompt's answer says why the lead stopped:
+
+- `end_turn`, `max_tokens` and `cancelled`.
+- `max_turn_requests`: the turn cap was reached while tools were still wanted.
+- `refusal`: the model's reply ended in an error.
+
+A run that fails outright is a JSON-RPC error with the reason.
 
 ## Permissions and questions
 
-The primary agents are offered as the session's configuration option `agent`, a choice of their names with the one the lead is selected; `session/set_config_option` switches it and answers with the options as they are then.
+The primary agents are offered as the session's configuration option `agent`, a choice of their names with the one
+the lead is selected. `session/set_config_option` switches it and answers with the options as they are then.
 
-The permission modes are offered as the session's modes: `plan`, `manual`, `accept-edits` and `auto`. `bypass` is offered, and accepted by `session/set_mode`, only when azazel was started in it (`azazel --mode bypass acp`, or your own configuration): the protocol has no way to ask you for the confirmation that mode needs. A permission request about a secret file offers `Allow`, `Allow this file for this session` and `Reject`. See [permissions](permissions.md).
+The permission modes are offered as the session's modes: `plan`, `manual`, `accept-edits` and `auto`. `bypass` is
+offered, and accepted by `session/set_mode`, only when azazel was started in it (`azazel --mode bypass acp`, or your
+own configuration): the protocol has no way to ask you for the confirmation that mode needs. See
+[permissions](permissions.md).
 
 When a call needs your word, azazel sends `session/request_permission` for it with these options:
 
@@ -83,9 +103,23 @@ When a call needs your word, azazel sends `session/request_permission` for it wi
 | `allow_always` | Allow it and remember the rule, as "always" does in the terminal. Offered when a rule can express the call |
 | `reject_once` | Refuse it |
 
-Dismissing the request refuses the call.
+Dismissing the request refuses the call. A request about a secret file offers `Allow`, `Allow this file for this
+session` and `Reject`.
 
-Questions use the same request, with one option per choice: the `ask_user` tool's choices (its `context` is the request's text), a yes-or-no confirmation, and the review of a plan (approve it, or keep planning). A question that needs a typed answer cannot be asked this way: the agent is told the user declined to answer, and a choice that would let you type another answer offers its options only. The option the agent would take reads `(recommended)`, and code or a diff the question is about follows the context in the request's text, fenced. Several questions asked together (`questions`) come as one request each, in their order; one that needs typing is left open, and dismissing any of them declines them all.
+### Questions
+
+Questions use the same request, with one option per choice. Three kinds are asked:
+
+- The `ask_user` tool's choices; its `context` is the request's text.
+- A yes-or-no confirmation.
+- The review of a plan: approve it, or keep planning.
+
+A question that needs a typed answer cannot be asked this way: the agent is told the user declined to answer, and a
+choice that would let you type another answer offers its options only. The option the agent would take reads
+`(recommended)`, and code or a diff the question is about follows the context in the request's text, fenced.
+
+Several questions asked together (`questions`) come as one request each, in their order. One that needs typing is
+left open, and dismissing any of them declines them all.
 
 ## Not in this version
 
