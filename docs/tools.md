@@ -105,50 +105,65 @@ A build without the cargo feature `office` (part of the default build) reports t
 
 ### The read guard
 
-An agent may only change what it has read. For `write` and `edit` that means three things:
+An agent may only change what it has read. A file it never read, or that changed since, is refused:
 
-- The file must have been read (or written) by this agent and must not have changed since. Otherwise the call fails
-  with `read the file before overwriting it` or `file changed since you last read it; read it again`. The check
-  compares content, not timestamps.
+```text
+read the file before overwriting it
+file changed since you last read it; read it again
+```
+
+The check compares content, not timestamps. Beyond that, `write` and `edit` are held to these rules:
+
 - `edit` must be of lines the agent has read. A `read` with `offset` and `limit` counts for the lines it returned
-  and no others, and several reads add up. An edit whose `old` text lies on other lines fails with `edit targets
-  lines 40-52 of src/a.rs, which you have not read; read them first`, naming exactly the lines still to read, and
-  writes nothing.
+  and no others, and several reads add up. An edit whose `old` text lies on other lines writes nothing and fails
+  with `edit targets lines 40-52 of src/a.rs, which you have not read; read them first`, naming exactly the lines
+  still to read.
 - `write` over an existing file takes having read all of it: `you have read only part of src/a.rs; read the rest
   before overwriting it, or change it with edit`.
 
 What counts as read:
 
-- The lines a `read` returned; a read cut off at 2000 lines or 256 KB covers what it showed. The lines `lsp`
-  `read_symbol` returned, and the lines an `ast_grep` preview showed being replaced.
+- The lines a `read` returned; a read cut off at 2000 lines or 256 KB covers what it showed.
+- The lines `lsp` `read_symbol` returned, and the lines an `ast_grep` preview showed being replaced.
 - Everything the agent wrote itself. After its own edit the lines it wrote are read, and the lines it had read are
   still read where they now are.
 - A whole file you attach with `@path`, and any read of a notebook.
-- When a file changes under an agent that has read part of it (another agent, you, a formatter), the lines above
-  and below the change are still read after the next read of any part of the file; the changed lines are not. Files
-  of more than 3000 lines are not followed line by line: after a change, only what is read again counts. When
-  format on write rewrites lines the agent had read, the formatted lines count as read.
+
+When a file changes under an agent that has read part of it (another agent, you, a formatter), the lines above and
+below the change are still read after the next read of any part of the file; the changed lines are not. Files of
+more than 3000 lines are not followed line by line: after a change, only what is read again counts. When format on
+write rewrites lines the agent had read, the formatted lines count as read.
 
 Notes and logs (`.md`, `.txt`, `.log`) are not held to lines: any read of one lets it be edited or replaced.
 
-`tools.read_guard` sets how much is asked: `range` (the default, as above), `file` (any read of the file lets any
-of it be changed, as before this guard knew lines) or `off` (nothing has to have been read, and a file that changed
-since is overwritten without a word).
+When one agent writes a file another agent has read, the other agent is told to read it again before editing.
+
+`tools.read_guard` sets how much is asked:
+
+| Value | Meaning |
+|---|---|
+| `range` (default) | The lines an edit changes must have been read, as above |
+| `file` | Any read of the file lets any of it be changed, as before the guard knew lines |
+| `off` | Nothing has to have been read, and a file that changed since is overwritten without a word |
 
 `/allow-edit <path>` lets the next `edit` or `write` of one file through whatever the agent has read of it, once.
 An edit that fails for another reason does not use the allowance up.
 
-When one agent writes a file another agent has read, the other agent is told to read it again before editing.
+#### How `edit` and `write` write
 
 `edit` applies its edits in order and writes nothing if any of them fails. Each `old` must occur exactly once
 unless `replace_all` is true; the errors are `old text not found (edit #N)` and `old text matches N times (edit
-#N); add surrounding lines or set replace_all`. CRLF line endings and a byte-order mark are preserved. Both tools
-write through a temporary file and a rename. `write` refuses a file name whose stem is a Windows device name
-(`con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`, so `aux.c` and `NUL` too) with `` `aux.c` is a
-reserved Windows device name; pick another file name ``, on every system: such a file cannot be opened on Windows,
-where the project may be cloned. When a language server covers the file, its errors for the new content are
-appended to the result; see [lsp](lsp.md). When a checker covers it, so are the checker's errors; see [checks on
-write](#checks-on-write).
+#N); add surrounding lines or set replace_all`.
+
+CRLF line endings and a byte-order mark are preserved. Both tools write through a temporary file and a rename.
+
+`write` refuses a file name whose stem is a Windows device name (`con`, `prn`, `aux`, `nul`, `com1` to `com9`,
+`lpt1` to `lpt9`, so `aux.c` and `NUL` too) with `` `aux.c` is a reserved Windows device name; pick another file
+name ``. It does so on every system, because such a file cannot be opened on Windows, where the project may be
+cloned.
+
+When a language server covers the file, its errors for the new content are appended to the result; see
+[lsp](lsp.md). When a checker covers it, so are the checker's errors; see [checks on write](#checks-on-write).
 
 ### Patch
 
