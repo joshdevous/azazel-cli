@@ -70,7 +70,8 @@ The lead is told each definition's name and description and decides when to dele
 
 ## Writing your own agent
 
-A definition is a Markdown file: YAML frontmatter, then the system prompt.
+A definition is a Markdown file: YAML frontmatter, then the system prompt. Put it in `.azazel/agents/` (project) or
+`~/.azazel/agents/` and the lead can start it by name; `/agents` lists what is loaded.
 
 ```markdown
 ---
@@ -89,16 +90,16 @@ already been applied. Report the files you created and the commands you ran.
 
 | Key | Value | Default |
 |---|---|---|
-| `name` | Required. Lowercase words joined by hyphens, at most 64 characters | |
+| `name` | Required. Lowercase letters and digits in words joined by hyphens, at most 64 characters | |
 | `description` | Required. Shown to the lead: say when to use the agent | |
 | `tools` | Comma-separated string or list. `tool(pattern)` grants the tool and restricts this agent to calls matching the pattern ([rule grammar](permissions.md#rules)) | every tool |
-| `disallowed-tools` | Tool names removed from the set | none |
+| `disallowed-tools` | Tool names removed from the set; a name only, no `(pattern)` | none |
 | `model` | A spec or a list of specs (fallback chain) | `@default` |
 | `thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | `off` |
 | `mode` | `subagent` (the team starts it with `task`), `primary` (a persona of the lead, see [primary agents](#primary-agents)) or `all` (both) | `subagent` |
 | `permission-mode` | `inherit` or `plan` (read-only whatever the session mode is). A definition can only narrow the session's mode, never widen it | `inherit` |
-| `color` | `#rrggbb`, or `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `magenta`, `pink`, `gray`: the colour the UI shows a primary agent in | none |
-| `max-turns` | Model requests per prompt before the agent is told to give its final report | `[team] max_turns` (200) |
+| `color` | `#rrggbb`, or `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `magenta`, `pink`, `gray` (or `grey`): the colour the UI shows a primary agent in | none |
+| `max-turns` | A positive integer: model requests per prompt before the agent is told to give its final report | `[team] max_turns` (200) |
 | `skills` | [Skills](skills-and-commands.md) whose text is appended to the system prompt | none |
 | `spawns` | Definitions this agent may itself start | none |
 | `isolation` | `none` or `worktree` | `none` |
