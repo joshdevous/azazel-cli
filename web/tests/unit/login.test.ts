@@ -29,6 +29,7 @@ describe('the sign-in form', () => {
 		const b = await signIn('o', 'x', undefined, failing(401));
 		expect(a).toEqual(b);
 		expect(a.kind).toBe('wrong');
+		expect(await signIn('o', 'p', '   ', failing(500))).toMatchObject({ kind: 'wrong' });
 	});
 	it('reports no account, a limit with its wait, and other errors', async () => {
 		expect(await signIn('o', 'p', undefined, failing(409, { noAccount: true }))).toEqual({
@@ -57,5 +58,6 @@ describe('where sign-in leads', () => {
 		expect(loginUrl('/s/abc?x=1')).toBe('/login?next=%2Fs%2Fabc%3Fx%3D1');
 		expect(loginUrl('/')).toBe('/login');
 		expect(loginUrl('//evil')).toBe('/login');
+		expect(loginUrl('/login?next=%2Fx')).toBe('/login');
 	});
 });

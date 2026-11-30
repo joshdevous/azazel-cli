@@ -19,6 +19,7 @@ export async function signIn(
 	totp?: string,
 	login: typeof api.login = api.login
 ): Promise<SignIn> {
+	if (totp !== undefined && !totp.trim()) return { kind: 'wrong', message: 'Enter the code.' };
 	try {
 		await login(user, password, totp?.trim() || undefined);
 		return { kind: 'ok' };
@@ -41,5 +42,7 @@ export function landing(search: string): string {
 /** The sign-in address that brings the person back to `path`. */
 export function loginUrl(path: string): string {
 	const next = safeNext(path);
-	return !next || next === '/' ? '/login' : `/login?next=${encodeURIComponent(next)}`;
+	return !next || next === '/' || next.startsWith('/login')
+		? '/login'
+		: `/login?next=${encodeURIComponent(next)}`;
 }

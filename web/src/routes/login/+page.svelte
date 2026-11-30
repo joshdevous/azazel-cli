@@ -21,7 +21,11 @@
 	let busy = $state(false);
 	let result = $state<SignIn | null>(null);
 	let noAccount = $state(false);
-	let wait = $state(0);
+	// A deadline, not a counter: a throttled background tab still counts down right.
+	let until = $state(0);
+	let now = $state(Date.now());
+	const wait = $derived(Math.max(0, Math.ceil((until - now) / 1000)));
+	const waitText = $derived(wait >= 60 ? `${Math.ceil(wait / 60)} minutes` : `${wait} seconds`);
 
 	onMount(() => {
 		// Already signed in: go where the address says. A server without accounts has no sign-in page.
@@ -33,9 +37,7 @@
 			(s) => (noAccount = !s.exists),
 			() => void goto('/', { replaceState: true })
 		);
-		const tick = setInterval(() => {
-			if (wait > 0) wait -= 1;
-		}, 1000);
+		const tick = setInterval(() => (now = Date.now()), 1000);
 		return () => clearInterval(tick);
 	});
 
@@ -45,7 +47,8 @@
 		else
 			result = {
 				kind: 'error',
-				message: 'Signed in, but this browser did not keep the session. Allow cookies and try again.'
+				message:
+					'Signed in, but this browser did not keep the session. Allow cookies and try again.'
 			};
 	}
 
@@ -62,8 +65,10 @@
 			step = 'code';
 			result = null;
 		} else if (result.kind === 'no-account') noAccount = true;
-		else if (result.kind === 'limited') wait = result.seconds;
-		else if (result.kind === 'wrong' && step === 'code') {
+		else if (result.kind === 'limited') {
+			now = Date.now();
+			until = now + result.seconds * 1000;
+		} else if (result.kind === 'wrong' && step === 'code') {
 			result = { kind: 'wrong', message: 'That code is wrong or has expired.' };
 		}
 	}
@@ -98,7 +103,7 @@
 				{/if}
 				{#if wait > 0}
 					<Alert.Root variant="destructive" role="alert" data-state="limited">
-						<Alert.Description>Too many attempts. Try again in {wait} seconds.</Alert.Description>
+						<Alert.Description>Too many attempts. Try again in {waitText}.</Alert.Description>
 					</Alert.Root>
 				{:else if result?.kind === 'wrong' || result?.kind === 'error'}
 					<Alert.Root variant="destructive" role="alert" data-state="wrong">
