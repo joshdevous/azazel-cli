@@ -877,6 +877,27 @@ async fn headless_prompts_become_denials_that_say_how_to_proceed() {
 }
 
 #[tokio::test]
+async fn the_gate_waits_for_the_prompts_snapshot_and_proceeds_after_it() {
+    let rig = rig("");
+    let (checkpoints, release) =
+        crate::checkpoint::Checkpoints::new(&rig.f.paths, "s", &crate::config::CheckpointsConfig::default())
+            .held();
+    let checkpoints = Arc::new(checkpoints);
+    checkpoints.begin("prompt", |_| {});
+    rig.services.insert(checkpoints);
+    let input = json!({"command": "make"});
+    let mut pending = Box::pin(before(&rig, &SHELL, input));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(500), &mut pending)
+            .await
+            .is_err()
+    );
+    release.notify_one();
+    // Whatever the verdict is, the gate has answered.
+    let _ = pending.await;
+}
+
+#[tokio::test]
 async fn the_user_can_allow_once_allow_always_or_deny_with_feedback() {
     let rig = rig("");
     let answers = Arc::new(Answers(
