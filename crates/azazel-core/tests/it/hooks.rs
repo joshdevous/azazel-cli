@@ -568,6 +568,33 @@ async fn a_command_hook_receives_the_event_on_stdin_and_the_session_in_its_envir
 }
 
 #[tokio::test]
+async fn a_command_hook_waits_for_the_prompts_snapshot_before_it_runs() {
+    let bench = Bench::new();
+    let (checkpoints, release) = azazel_core::checkpoint::Checkpoints::new(
+        &bench.paths,
+        SESSION,
+        &azazel_core::config::CheckpointsConfig::default(),
+    )
+    .held();
+    let checkpoints = Arc::new(checkpoints);
+    checkpoints.begin("prompt", |_| {});
+    bench.services.insert(checkpoints);
+    let registry = bench.load(vec![("pre_tool_use", command("echo ran > ran.txt"))]);
+    let mut event = tool_call("shell", json!({"command": "ls"}));
+    let mut run = Box::pin(registry.bus.emit(&mut event));
+    // Held: the hook has not started, however long it is given.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut run)
+            .await
+            .is_err()
+    );
+    assert_eq!(bench.written("ran.txt"), None);
+    release.notify_one();
+    assert_eq!(run.await, Outcome::Continue);
+    assert!(bench.written("ran.txt").is_some());
+}
+
+#[tokio::test]
 async fn an_http_hook_blocks_with_the_servers_answer_and_a_failing_server_does_not() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
