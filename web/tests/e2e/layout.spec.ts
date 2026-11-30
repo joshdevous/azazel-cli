@@ -3378,6 +3378,30 @@ for (const view of VIEWS)
 					}
 				],
 				[
+					'diff',
+					async () => {
+						const row = code.getByRole('button', { name: /^seed\.txt/ });
+						await row.click();
+						await expect(code.locator('[data-code-diff]')).toBeVisible();
+						// The name button keeps its width and the diff sits below the row's line.
+						const m = await code.locator('li[aria-level]').evaluateAll((els) => {
+							const li = els.find((e) => e.querySelector('[data-code-diff]'))!;
+							const name = li.querySelector('button')!.getBoundingClientRect();
+							const diff = li.querySelector('[data-code-diff]')!.getBoundingClientRect();
+							const all = li.getBoundingClientRect();
+							return {
+								nameW: name.width,
+								nameBottom: name.bottom,
+								diffTop: diff.top,
+								liW: all.width
+							};
+						});
+						expect(m.nameW, 'name button keeps its width').toBeGreaterThan(m.liW * 0.4);
+						expect(m.diffTop, 'diff below the row').toBeGreaterThanOrEqual(m.nameBottom - 1);
+						await row.click();
+					}
+				],
+				[
 					'discard',
 					async () => {
 						await code.getByRole('button', { name: 'Discard seed.txt', exact: true }).click();

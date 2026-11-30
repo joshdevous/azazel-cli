@@ -1244,3 +1244,22 @@ test('a view link sees the changes without any git buttons', async ({ browser })
 		await auto.stop();
 	}
 });
+
+test('amend brings in the last message, and plan mode disables the git controls', async ({
+	page,
+	auto
+}) => {
+	repoWithSeed(auto);
+	const code = await openChanges(page, auto);
+	await code.getByLabel('Amend the last commit').click();
+	await expect(code.getByLabel('Commit message')).toHaveValue('seed the repository');
+	await code.getByLabel('Amend the last commit').click();
+	await page
+		.getByRole('button', { name: /^Mode:/ })
+		.first()
+		.click();
+	await page.getByRole('menuitemradio', { name: /^plan/i }).click();
+	await expect(code.getByRole('button', { name: 'Stage hello.txt', exact: true })).toBeDisabled();
+	await expect(code.getByRole('button', { name: 'Discard hello.txt', exact: true })).toBeDisabled();
+	await expect(code.getByRole('button', { name: /^Commit/ })).toBeDisabled();
+});
