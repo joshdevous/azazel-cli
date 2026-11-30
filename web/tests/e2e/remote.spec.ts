@@ -1296,3 +1296,15 @@ test('Ctrl+F finds in the transcript, steps round the hits and closes with Escap
 	await input.press('Escape');
 	await expect(page.locator('[data-find]')).toHaveCount(0);
 });
+
+test('a session that waits for you is in Needs you with a labelled status icon', async ({
+	page,
+	manual
+}) => {
+	await page.goto(manual.pair);
+	const list = page.locator('[data-session-list]:visible').first();
+	const group = list.locator('[aria-labelledby="sl-needs"]');
+	await expect(group.locator('[data-session-row]')).toHaveCount(1);
+	await expect(group.locator('[data-row-status]')).toHaveText('Needs you');
+	await expect(group.locator('[data-slot="state-dot"]')).toHaveAttribute('data-state', 'waiting');
+});

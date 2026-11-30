@@ -11,6 +11,7 @@
 	import { toasts } from '$lib/toasts.svelte';
 	import { oneShot } from '$lib/rpc/oneshot';
 	import { arrange, homePath, titleOf } from '$lib/sidebar';
+	import { inbox, markOf, MARK_LABEL, type Mark } from '$lib/attention';
 	import { ago, basename } from '$lib/format';
 	import type { SessionInfo } from '$lib/protocol';
 	import * as Sidebar from '$lib/components/ui/sidebar';
@@ -41,7 +42,34 @@
 	} = $props();
 	onMount(() => sessions.watch());
 
-	const view = $derived(arrange(sessions.list));
+	// One rule decides what needs the reader (lib/attention.ts): the Needs you group, the icon of a row.
+	const attention = $derived(inbox(sessions.list, sessions.unread));
+	const asking = $derived(new Set(attention.map((a) => a.session.id)));
+	const view = $derived(arrange(sessions.list.filter((s) => !asking.has(s.id))));
+	const agentsAt = $derived(
+		ui.session?.model.roster.filter((m) => m.id !== 'lead' && m.state === 'running').length ?? 0
+	);
+	const markFor = (s: SessionInfo): Mark | null =>
+		markOf(s, {
+			unread: sessions.unread.has(s.id),
+			agents: ui.session?.id === s.id ? agentsAt : 0
+		});
+	const DOT_OF = (s: SessionInfo) => {
+		const m = markFor(s);
+		return m ? DOT[m] : s.state;
+	};
+	const LABEL_OF = (s: SessionInfo) => {
+		const m = markFor(s);
+		return m ? MARK_LABEL[m] : (STATE_LABEL[s.state] ?? s.state);
+	};
+	/** The state dot that draws a mark. */
+	const DOT: Record<Mark, string> = {
+		error: 'failed',
+		waiting: 'waiting for you',
+		agents: 'sub-agents',
+		running: 'working',
+		unread: 'unread'
+	};
 	// Beside the row where there is a page beside the sidebar; on a narrow screen the sidebar is a
 	// sheet with no room at its side, and the tip goes under the row.
 	const tipSide = $derived(viewport.wide ? 'right' : 'bottom');
@@ -120,8 +148,8 @@
 							aria-current={current === s.id ? 'page' : undefined}
 							onclick={onnavigate}
 						>
-							<StateDot state={s.state} />
-							<span class="sr-only">{STATE_LABEL[s.state] ?? s.state}</span>
+							<StateDot state={DOT_OF(s)} />
+							<span class="sr-only" data-row-status>{LABEL_OF(s)}</span>
 							{#if folder}
 								<span class="grid min-w-0 flex-1 gap-0.5">
 									<span class="truncate" data-row-text>{titleOf(s)}</span>
@@ -189,7 +217,7 @@
 				<Alert.Description>{sessions.error}</Alert.Description>
 			</Alert.Root>
 		</Sidebar.Group>
-	{:else if view.total === 0}
+	{:else if sessions.list.length === 0}
 		<Sidebar.Group>
 			<Empty.Root class="items-start gap-1 p-2 text-left">
 				<Empty.Title>No sessions yet</Empty.Title>
@@ -199,11 +227,11 @@
 			</Empty.Root>
 		</Sidebar.Group>
 	{:else}
-		{#if view.needs.length}
+		{#if attention.length}
 			<Sidebar.Group aria-labelledby="sl-needs">
 				<Sidebar.GroupLabel id="sl-needs" class="text-warning">Needs you</Sidebar.GroupLabel>
 				<Sidebar.Menu>
-					{#each view.needs as s (s.id)}{@render row(s, true)}{/each}
+					{#each attention as a (a.session.id)}{@render row(a.session, true)}{/each}
 				</Sidebar.Menu>
 			</Sidebar.Group>
 		{/if}

@@ -9,6 +9,7 @@
 	import { newChat } from '$lib/newchat.svelte';
 	import { resume } from '$lib/resume.svelte';
 	import { sessions } from '$lib/sessions.svelte';
+	import { inbox } from '$lib/attention';
 	import { isMac, keysOf } from '$lib/shortcuts';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import Brand from './Brand.svelte';
@@ -29,7 +30,7 @@
 	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
 	const keys = (combo: string) => keysOf(combo, mac).join(mac ? '' : '+');
 	const current = $derived(page.params.id ?? null);
-	const waiting = $derived(sessions.list.filter((s) => s.state === 'waiting for you').length);
+	const waiting = $derived(inbox(sessions.list, sessions.unread).length);
 	const access = $derived(
 		app.fullAccess ? 'Full access' : app.canControl ? 'Full control' : 'Watch only'
 	);

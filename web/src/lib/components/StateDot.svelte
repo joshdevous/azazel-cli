@@ -13,9 +13,13 @@
 					? 'failed'
 					: state === 'done'
 						? 'done'
-						: state === 'queued'
-							? 'queued'
-							: 'idle'
+						: state === 'sub-agents'
+							? 'agents'
+							: state === 'unread'
+								? 'unread'
+								: state === 'queued'
+									? 'queued'
+									: 'idle'
 	);
 </script>
 
@@ -34,6 +38,12 @@
 		<span class="size-2 rounded-full bg-destructive"></span>
 	{:else if kind === 'done'}
 		<span class="size-2 rounded-full bg-success"></span>
+	{:else if kind === 'agents'}
+		<span class="absolute size-3 animate-ping rounded-full border-[1.5px] border-brand opacity-60"
+		></span>
+		<span class="size-2 rounded-full bg-brand"></span>
+	{:else if kind === 'unread'}
+		<span class="size-2 rounded-full bg-brand ring-2 ring-brand/30"></span>
 	{:else if kind === 'queued'}
 		<span class="size-2 rounded-full border-[1.5px] border-muted-foreground"></span>
 	{:else}
