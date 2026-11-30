@@ -44,7 +44,6 @@ pub struct Checkpoints {
     /// How many snapshots started by [`Checkpoints::begin`] have not settled yet.
     pending: watch::Sender<u32>,
     /// Holds a started snapshot back until it is notified; only in tests.
-    #[cfg(test)]
     hold: Option<std::sync::Arc<tokio::sync::Notify>>,
 }
 
@@ -101,7 +100,6 @@ impl Checkpoints {
                 last_tree: None,
             }),
             pending: watch::channel(0).0,
-            #[cfg(test)]
             hold: None,
         }
     }
@@ -117,13 +115,28 @@ impl Checkpoints {
         self.pending.send_modify(|n| *n += 1);
         let this = self.clone();
         tokio::spawn(async move {
-            #[cfg(test)]
+            // Decremented even when the snapshot or `done` panics, or every later tool call would wait.
+            struct Settle(std::sync::Arc<Checkpoints>);
+            impl Drop for Settle {
+                fn drop(&mut self) {
+                    self.0.pending.send_modify(|n| *n -= 1);
+                }
+            }
+            let _settle = Settle(this.clone());
             if let Some(hold) = &this.hold {
                 hold.notified().await;
             }
             done(this.snapshot(label).await);
-            this.pending.send_modify(|n| *n -= 1);
         });
+    }
+
+    /// Holds every snapshot started afterwards back until the returned handle is notified. For
+    /// tests of what waits on a snapshot.
+    #[doc(hidden)]
+    pub fn held(mut self) -> (Self, std::sync::Arc<tokio::sync::Notify>) {
+        let hold = std::sync::Arc::new(tokio::sync::Notify::new());
+        self.hold = Some(hold.clone());
+        (self, hold)
     }
 
     /// Waits until every snapshot started by [`Checkpoints::begin`] has settled.
@@ -542,6 +555,16 @@ mod tests {
         let commit = rx.await.unwrap().unwrap().unwrap();
         ck.restore(&commit).await.unwrap();
         assert_eq!(read(&f, "a.txt").as_deref(), Some(&b"v1"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_panicking_snapshot_still_settles() {
+        let f = fixture();
+        let ck = std::sync::Arc::new(checkpoints(&f, 100_000));
+        ck.begin("prompt", |_| panic!("done failed"));
+        tokio::time::timeout(Duration::from_secs(20), ck.settled())
+            .await
+            .expect("settled never returned after a panic");
     }
 
     #[tokio::test]
