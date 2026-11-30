@@ -1264,12 +1264,16 @@ expired login, a changed endpoint), the block shows its last answer with its age
 never been one, what the headers of this session's responses said about the account. Providers used with an API key
 have no usage windows to show.
 
-`azazel usage --json` prints one array with an object per account: `provider`, `account`, `email` (hidden the same
-way), `in_use`, `plan`, `windows` (`name`, `label`, `scope`, `used` from 0 to 1, `resets_at` in Unix seconds,
-`status`), `extra_usage`, `spend` (`used`, `limit`, `currency`), `resets` (`kind`: `credits`, `session` or
-`weekly`; `available`; `expires_at` and `next_available_at` in Unix seconds; `eligible`; `usable`), `blocks`
-(`until`, `since`, `window`, `scope`), `fetched_at` and `error`. The command exits with 1 when there are logins and
-nothing could be shown for any of them.
+`azazel usage --json` prints one array with an object per account:
+
+- `provider`, `account`, `email` (hidden the same way), `in_use`, `plan`, `fetched_at` and `error`;
+- `windows`: `name`, `label`, `scope`, `used` from 0 to 1, `resets_at` in Unix seconds, `status`;
+- `extra_usage`, and `spend`: `used`, `limit`, `currency`;
+- `resets`: `kind` (`credits`, `session` or `weekly`), `available`, `expires_at` and `next_available_at` in Unix
+  seconds, `eligible`, `usable`;
+- `blocks`: `until`, `since`, `window`, `scope`.
+
+The command exits with 1 when there are logins and nothing could be shown for any of them.
 
 Between looks, the windows are kept up to date from response headers (Anthropic's unified rate-limit headers, its
 `7d_oi` headers for the weekly window of the Fable models included, and the `x-codex-primary-*` and
@@ -1337,12 +1341,16 @@ api = "azure-openai-chat"    # default: azure-openai-responses
 auth = "azure-cli"           # optional: a Microsoft Entra token from `az` instead of a key
 ```
 
-- **Bedrock** and **Vertex** are listed only when they are set up, which is judged without asking the network:
-  Bedrock when `region` or `profile` is set, an AWS credential variable is (`AWS_ACCESS_KEY_ID`, `AWS_PROFILE`,
-  `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` or `_FULL_URI`), or `~/.aws/credentials`
-  or `~/.aws/config` exists (or the files `AWS_SHARED_CREDENTIALS_FILE` and `AWS_CONFIG_FILE` name); Vertex when
-  `project` is set, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT` or `GCLOUD_PROJECT` is, or the file
-  `gcloud auth application-default login` writes exists. A model named in full works either way.
+Bedrock and Vertex are listed only when they are set up, which is judged without asking the network. A model
+named in full works either way.
+
+- **Bedrock** is set up when `region` or `profile` is set, or an AWS credential variable is (`AWS_ACCESS_KEY_ID`,
+  `AWS_PROFILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` or `_FULL_URI`), or
+  `~/.aws/credentials` or `~/.aws/config` exists (or the files `AWS_SHARED_CREDENTIALS_FILE` and `AWS_CONFIG_FILE`
+  name).
+- **Vertex** is set up when `project` is set, or `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT` or
+  `GCLOUD_PROJECT` is, or the file `gcloud auth application-default login` writes exists.
+
 - **Bedrock** uses the AWS default credential chain and region unless `region` or `profile` is set. Models are
   `bedrock/<model id>`, for example `bedrock/anthropic.claude-haiku-4-5-20251001-v1:0`. Thinking is requested for
   Claude models only.
