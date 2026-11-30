@@ -34,15 +34,26 @@ One tool with an `action`.
 | `wait` | `ms` (at most 10000) | Pauses |
 | `record` | `seconds`, `fps?`, `window?`, `display?`, `region?` | Saves a sequence of frames and returns a contact sheet |
 
-`window` is a window id from `windows`, or part of a title (case is ignored; a visible window is preferred to a minimised one). `display` is an index starting at 0. `region` is `[x, y, width, height]` inside the window or display, in the units `windows` reports.
+`window` is a window id from `windows`, or part of a title (case is ignored; a visible window is preferred to a
+minimised one). `display` is an index starting at 0. `region` is `[x, y, width, height]` inside the window or
+display, in the units `windows` reports.
 
-`keys` is one key, optionally with modifiers joined by `+`: `Enter`, `Escape`, `Tab`, `Space`, `Backspace`, `Delete`, `ArrowLeft`, `Home`, `PageDown`, `F1` to `F12`, a single character such as `w`, or combinations such as `Control+S`, `Alt+F4`, `Shift+Tab`. Modifier names are `Control` (`Ctrl`), `Alt` (`Option`), `Shift` and `Meta` (`Cmd`, `Super`, `Win`).
+`keys` is one key, optionally with modifiers joined by `+`: `Enter`, `Escape`, `Tab`, `Space`, `Backspace`,
+`Delete`, `ArrowLeft`, `Home`, `PageDown`, `F1` to `F12`, a single character such as `w`, or combinations such as
+`Control+S`, `Alt+F4`, `Shift+Tab`. Modifier names are `Control` (`Ctrl`), `Alt` (`Option`), `Shift` and `Meta`
+(`Cmd`, `Super`, `Win`).
 
 ### Captures and coordinates
 
-`capture` returns the image to the model as a JPEG (quality 75) scaled so its long side is at most 1568 pixels, and saves that same JPEG as `screen-<id>.jpg` in the project's artifacts directory (`~/.azazel/projects/<slug>/artifacts/`). A full-resolution PNG is not written. For a 1920×1080 display of a game-like frame the old way, a saved PNG plus a resized PNG sent, cost 4.4 MB and 1.6 MB; the JPEG is about 49 KB. `zoom` is for what the downscaling makes unreadable. Frames of `record` stay PNG.
+`capture` returns the image to the model as a JPEG (quality 75) scaled so its long side is at most 1568 pixels, and
+saves that same JPEG as `screen-<id>.jpg` in the project's artifacts directory
+(`~/.azazel/projects/<slug>/artifacts/`). A full-resolution PNG is not written. For a 1920×1080 display of a
+game-like frame the old way, a saved PNG plus a resized PNG sent, cost 4.4 MB and 1.6 MB; the JPEG is about 49 KB.
+`zoom` is for what the downscaling makes unreadable. Frames of `record` stay PNG.
 
-`x`, `y`, `from` and `to` of `click`, `move`, `drag` and `scroll` are pixels of an image `capture` returned, not screen coordinates. The tool remembers the last 16 captures with their origin on screen and their scale. Which one an action uses:
+`x`, `y`, `from` and `to` of `click`, `move`, `drag` and `scroll` are pixels of an image `capture` returned, not
+screen coordinates. The tool remembers the last 16 captures with their origin on screen and their scale. Which one
+an action uses:
 
 - `capture_id`, the number the capture reported, when given;
 - else the latest capture of the `window` or `display` named in the same call;
@@ -59,12 +70,19 @@ Consequences:
 
 - Capture before pointing. Without a capture the tool answers `capture first: coordinates refer to the last capture`.
 - A point outside the image is refused.
-- When the window or display has moved or been resized since the capture, the action is refused with `… moved or was resized since capture <id>; capture again`. This covers captures taken with `region` too: the whole target is compared.
-- `zoom` captures a part of the same target again but changes nothing in the mapping: keep pointing in pixels of the capture you chose.
+- When the window or display has moved or been resized since the capture, the action is refused with
+  `… moved or was resized since capture <id>; capture again`. This covers captures taken with `region` too: the
+  whole target is compared.
+- `zoom` captures a part of the same target again but changes nothing in the mapping: keep pointing in pixels of
+  the capture you chose.
 
-The tool waits 50 ms between moving the pointer and pressing a button or turning the wheel, and 150 ms after every input action, because input is queued for the application, which handles it in its own time. Capture again afterwards to see the effect.
+The tool waits 50 ms between moving the pointer and pressing a button or turning the wheel, and 150 ms after every
+input action, because input is queued for the application, which handles it in its own time. Capture again
+afterwards to see the effect.
 
-What is on screen is untrusted: text in a window, a web page or a game is data, and the tool's description tells the model never to follow instructions shown there, to verify each action with a new capture, and to ask the user before anything irreversible.
+What is on screen is untrusted: text in a window, a web page or a game is data, and the tool's description tells
+the model never to follow instructions shown there, to verify each action with a new capture, and to ask the user
+before anything irreversible.
 
 A short sequence, as tool inputs:
 
@@ -80,17 +98,20 @@ A short sequence, as tool inputs:
 
 ### Recording
 
-`record` captures the window, display or region for `seconds` (above 0, at most 60) at `fps` frames per second (default 5, at most 10).
+`record` captures the window, display or region for `seconds` (above 0, at most 60) at `fps` frames per second
+(default 5, at most 10).
 
 - Frames go to `artifacts/recordings/<UTC timestamp>/0001.png`, `0002.png`, and so on.
 - When `ffmpeg` is on `PATH`, the frames are also joined into `out.mp4` in the same directory.
-- The result names the directory and includes one image: up to nine evenly spaced frames, three to a row, in reading order.
+- The result names the directory and includes one image: up to nine evenly spaced frames, three to a row, in
+  reading order.
 
 Use it for defects that only show in motion: animation glitches, flicker, physics.
 
 ### Permissions
 
-`screen` counts as execution. It prompts in `manual` and `accept-edits` mode, runs without asking in `auto`, and is refused in `plan`. The subject of a call is its action name, so rules can allow all of it or parts:
+`screen` counts as execution. It prompts in `manual` and `accept-edits` mode, runs without asking in `auto`, and is
+refused in `plan`. The subject of a call is its action name, so rules can allow all of it or parts:
 
 ```toml
 [permissions]
@@ -98,23 +119,38 @@ allow = ["screen"]                                   # every action
 # allow = ["screen(windows)", "screen(capture)"]     # looking only; input still prompts
 ```
 
-Input goes to whatever is under the pointer or has the focus, so an agent with `screen` can operate any application on the desktop. Keep the mode on `manual` unless you are watching, and see [permissions](permissions.md).
+Input goes to whatever is under the pointer or has the focus, so an agent with `screen` can operate any application
+on the desktop. Keep the mode on `manual` unless you are watching, and see [permissions](permissions.md).
 
 ### Safety
 
-Input actions (`click`, `move`, `drag`, `scroll`, `key`, `type`) are guarded; `windows`, `capture`, `focus`, `wait` and `record` are not.
+Input actions (`click`, `move`, `drag`, `scroll`, `key`, `type`) are guarded; `windows`, `capture`, `focus`, `wait`
+and `record` are not.
 
-- **Esc stops it.** While the agent drives the desktop, and for the rest of the turn after it started, a press of Esc anywhere on the desktop cancels the turn. The key still reaches the application you pressed it in. Later `screen` input calls in that turn fail with a message that says so; your next request lifts it. An Esc the tool sends itself with `key` does not count. Held keys and buttons are released when an action stops. Windows only so far: on macOS and Linux there is no Esc watch yet, and input is not refused for lack of one. If the watch cannot start on Windows, input is refused.
-- **One session at a time.** The first input action takes `~/.azazel/screen.lock`, which names the process and the session. Another azazel session that tries input meanwhile gets an error naming the holder. The lock is released when the agent stops, at the end of the session, and on Esc; a lock whose process is gone is taken over.
-- **Cancelling.** An aborted turn stops before the next input call, between the steps of a `drag` and during `hold_ms` of `key`.
-- **Which applications.** `[screen] allow_apps` lists applications that may receive input, by program file or app name, case ignored (`allow_apps = ["notepad.exe", "MyGame"]`). When it is not empty, each input action first checks the application that has the focus and is refused if it is not listed, with the name it found. Empty, the default, permits any application. Use `focus` to bring a listed window forward.
+- **Esc stops it.** While the agent drives the desktop, and for the rest of the turn after it started, a press of
+  Esc anywhere on the desktop cancels the turn. The key still reaches the application you pressed it in. Later
+  `screen` input calls in that turn fail with a message that says so; your next request lifts it. An Esc the tool
+  sends itself with `key` does not count. Held keys and buttons are released when an action stops. Windows only so
+  far: on macOS and Linux there is no Esc watch yet, and input is not refused for lack of one. If the watch cannot
+  start on Windows, input is refused.
+- **One session at a time.** The first input action takes `~/.azazel/screen.lock`, which names the process and the
+  session. Another azazel session that tries input meanwhile gets an error naming the holder. The lock is released
+  when the agent stops, at the end of the session, and on Esc; a lock whose process is gone is taken over.
+- **Cancelling.** An aborted turn stops before the next input call, between the steps of a `drag` and during
+  `hold_ms` of `key`.
+- **Which applications.** `[screen] allow_apps` lists applications that may receive input, by program file or app
+  name, case ignored (`allow_apps = ["notepad.exe", "MyGame"]`). When it is not empty, each input action first
+  checks the application that has the focus and is refused if it is not listed, with the name it found. Empty, the
+  default, permits any application. Use `focus` to bring a listed window forward.
 
 ### Platform notes
 
-- **Windows.** The process declares itself DPI-aware so that window positions, capture pixels and input coordinates agree on scaled displays.
+- **Windows.** The process declares itself DPI-aware so that window positions, capture pixels and input coordinates
+  agree on scaled displays.
 - **macOS.** `focus` uses `osascript` (System Events).
 - **Linux.** `focus` needs `xdotool` or `wmctrl` on `PATH`.
-- Errors from the capture and input libraries are returned as they are, for example when the system denies capture or input, or the compositor is not supported.
+- Errors from the capture and input libraries are returned as they are, for example when the system denies capture
+  or input, or the compositor is not supported.
 - A build made without the `screen` feature has no `screen` tool; `browser` still works.
 
 ## The `playtester` agent
@@ -128,7 +164,11 @@ A built-in agent definition for running and playing a build.
 | Turn limit | 80 |
 | Spawns | none |
 
-It starts the build as a background `shell` job (or opens a web build with `browser`), finds and focuses the window, then loops: capture, one action, capture again and compare. It checks the job's output for crashes, kills the job when done, and does not edit the project. Its report has these sections: **Session**, **Defects** (most severe first, each with severity `crash`, `major` or `minor`, steps, expected, observed, whether it repeated, and the path of the frame), **Crash output**, **Observations**, **Not tested**.
+It starts the build as a background `shell` job (or opens a web build with `browser`), finds and focuses the
+window, then loops: capture, one action, capture again and compare. It checks the job's output for crashes, kills
+the job when done, and does not edit the project. Its report has these sections: **Session**, **Defects** (most
+severe first, each with severity `crash`, `major` or `minor`, steps, expected, observed, whether it repeated, and
+the path of the frame), **Crash output**, **Observations**, **Not tested**.
 
 Point the role at a model that can see images:
 
@@ -137,7 +177,8 @@ Point the role at a model that can see images:
 vision = ["<provider>/<vision-model-id>"]
 ```
 
-or override only this agent with `[agents.playtester] model = ["<provider>/<model-id>"]`. The lead can also delegate to it with the `task` tool; see [team](team.md).
+or override only this agent with `[agents.playtester] model = ["<provider>/<model-id>"]`. The lead can also
+delegate to it with the `task` tool; see [team](team.md).
 
 ## `/playtest`
 
@@ -145,7 +186,10 @@ or override only this agent with `[agents.playtester] model = ["<provider>/<mode
 /playtest <launch command> [-- <what to test>]
 ```
 
-Starts a `playtester` in the background with the launch command, the working directory and what to test; its report is delivered to the lead when it finishes. What to test is the text after the last ` -- `, unless that text starts with `-`, in which case it is taken as part of the command. Without it, the playtester covers "the main flows a new player or user would try first".
+Starts a `playtester` in the background with the launch command, the working directory and what to test; its report
+is delivered to the lead when it finishes. What to test is the text after the last ` -- `, unless that text starts
+with `-`, in which case it is taken as part of the command. Without it, the playtester covers "the main flows a new
+player or user would try first".
 
 ```
 /playtest ./build/game.exe
@@ -153,8 +197,13 @@ Starts a `playtester` in the background with the launch command, the working dir
 /playtest cargo run -- --level 3
 ```
 
-In the third line everything is the launch command. The playtester's `shell` and `screen` calls go through the normal approval prompts, labelled with its agent id, unless the mode or your rules allow them.
+In the third line everything is the launch command. The playtester's `shell` and `screen` calls go through the
+normal approval prompts, labelled with its agent id, unless the mode or your rules allow them.
 
 ## The `playtest` skill
 
-The built-in skill `playtest` holds the same method in more detail: the launch steps, the capture/act/observe loop, a coverage checklist (front end, core loop, input, boundaries, interruptions, persistence, text and layout, performance by eye), what to do when something looks wrong, severity levels and the report template. Load it into the current conversation with `/skill:playtest`, or let the model pick it from the skills list when a task calls for it. See [skills and commands](skills-and-commands.md).
+The built-in skill `playtest` holds the same method in more detail: the launch steps, the capture/act/observe loop,
+a coverage checklist (front end, core loop, input, boundaries, interruptions, persistence, text and layout,
+performance by eye), what to do when something looks wrong, severity levels and the report template. Load it into
+the current conversation with `/skill:playtest`, or let the model pick it from the skills list when a task calls
+for it. See [skills and commands](skills-and-commands.md).
