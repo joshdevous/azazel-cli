@@ -428,19 +428,20 @@ project is trusted.
 
 ## Guards
 
-Four guards watch the quality of a turn. They are not about permission: they run in every [mode](permissions.md),
-for the lead and, where it says so, for the agents it starts.
+Four guards watch the quality of a turn: the done-check, the loop guard, the stuck note and the runaway stop. They
+are not about permission. They run in every [mode](permissions.md), for the lead and, where it says so, for the
+agents it starts. All are on by default; these are the settings, with their defaults:
 
 ```toml
 [guards]
-done_check = true   # send the lead back when it stops on unchecked changes
-stuck_after = 3          # note on a call that failed this often in a row, then refuse it; 0 is off
-tool_fail_after = 5     # note on a tool that failed this often in a row; 0 is off
-cycle_after = 3         # warn on a cycle of calls this many rounds long; 0 is off
-max_web_per_turn = 50   # web calls per prompt; 0 is no limit
-max_spawns_per_turn = 50  # sub-agents per prompt; 0 is no limit
-stop_unattended = true  # end an unattended run when the loop guard refuses a repeated failure or a cycle
-runaway = true          # stop a reply that repeats itself
+done_check = true          # send the lead back when it stops on unchecked changes
+stuck_after = 3            # note on a call that failed this often in a row, then refuse it; 0 is off
+tool_fail_after = 5        # note on a tool that failed this often in a row; 0 is off
+cycle_after = 3            # warn on a cycle of calls this many rounds long; 0 is off
+max_web_per_turn = 50      # web calls per prompt; 0 is no limit
+max_spawns_per_turn = 50   # sub-agents per prompt; 0 is no limit
+stop_unattended = true     # end an unattended run when the loop guard refuses a repeated failure or a cycle
+runaway = true             # stop a reply that repeats itself
 ```
 
 ### Done-check
