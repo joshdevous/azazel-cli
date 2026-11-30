@@ -70,6 +70,7 @@ commands, Luau scripts and MCP configuration, not a Node program.
 3. The files are unpacked into `~/.azazel/packages/<name>` without the `package/` directory npm wraps them in, so
    the package looks like a clone of its repository and is [read the same way](#what-a-package-contains). Only
    plain files are written: links are skipped, and an archive with a path that leaves the package is refused whole.
+   An archive that unpacks to more than 512 MB or holds more than 100,000 entries is refused too.
 
 The package name defaults to the last part of the npm name (`@acme/review-kit` is `review-kit`).
 
