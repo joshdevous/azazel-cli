@@ -3275,8 +3275,18 @@ for (const view of VIEWS)
 					}
 				],
 				[
+					'file',
+					async () => {
+						await code.getByRole('button', { name: 'Open the file' }).click();
+						await expect(code.locator('[data-viewer] .cm-content')).toContainText(
+							'hello from azazel'
+						);
+					}
+				],
+				[
 					'history',
 					async () => {
+						await code.getByRole('button', { name: 'Back to the list' }).click();
 						await code.getByRole('radio', { name: 'History' }).click();
 						await expect(code.locator('[data-git-log]')).toContainText('seed the repository');
 					}
@@ -3287,17 +3297,6 @@ for (const view of VIEWS)
 						await code.getByRole('button', { name: /seed the repository/ }).click();
 						await code.getByRole('button', { name: /seed\.txt/ }).click();
 						await expect(code.locator('[data-commit-diff]')).toContainText('seed line');
-						await code.getByRole('button', { name: 'Back to the history' }).click();
-						await code.getByRole('radio', { name: 'Changes' }).click();
-					}
-				],
-				[
-					'file',
-					async () => {
-						await code.getByRole('button', { name: 'Open the file' }).click();
-						await expect(code.locator('[data-viewer] .cm-content')).toContainText(
-							'hello from azazel'
-						);
 					}
 				]
 			];
