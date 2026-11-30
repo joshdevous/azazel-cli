@@ -525,7 +525,7 @@ where
     if has_head(&top).await {
         // A staged rename is two paths in the index: reset both, or it stays half staged.
         let names = git::run(&top, &["diff", "--cached", "--name-status", "-z", "-M", "-C"]).await?;
-        let mut it = names.split(' ');
+        let mut it = names.split('\0');
         while let Some(code) = it.next() {
             if code.starts_with(['R', 'C']) {
                 let (Some(old), Some(new)) = (it.next(), it.next()) else {
