@@ -1,6 +1,18 @@
 # Skills and custom commands
 
-A **skill** is a pack of instructions the model loads only when a task calls for it: how to review code, how to debug, how your team writes release notes. The model sees one line per skill and reads the full text on demand, so many skills cost little context. A **custom command** is a Markdown prompt template you start yourself with `/name`. Both are plain files; neither runs code (except the optional hooks and `` !`cmd` `` lines described below).
+A **skill** is a pack of instructions the model loads only when a task calls for it: how to review code, how to
+debug, how your team writes release notes. The model sees one line per skill and reads the full text on demand, so
+many skills cost little context. A **custom command** is a Markdown prompt template you start yourself with `/name`.
+
+Both are plain files. Neither runs code, except the optional hooks and `` !`cmd` `` lines described below.
+
+```sh
+mkdir -p ~/.azazel/skills/release-notes       # a skill: write SKILL.md in it (see below)
+azazel skills list                            # check it loaded, or why it did not
+# in a session:
+#   /skill:release-notes v2   run it yourself
+#   /skills                   list skills and their errors
+```
 
 ## Skills
 

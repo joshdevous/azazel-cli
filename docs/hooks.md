@@ -1,8 +1,11 @@
 # Hooks
 
-A hook is something you configure to run at a fixed point of a session: before a tool call, when you submit a prompt, when the agent is about to stop. A hook can block the event, rewrite a tool's input, settle a permission request or add context for the model. Hooks are shell commands by default; they can also be HTTP calls, a one-off model check or a verifier agent. Use them for policy and automation that must not depend on the model remembering an instruction.
+A hook runs at a fixed point of a session: before a tool call, when you submit a prompt, when the agent is about
+to stop. It can block the event, rewrite a tool's input, settle a permission request or add context for the model.
+Use hooks for policy and automation that must not depend on the model remembering an instruction.
 
-For logic that needs state or new tools, write an [extension](extensions.md) instead.
+Hooks are shell commands by default. They can also be HTTP calls, a one-off model check or a verifier agent. For
+logic that needs state or new tools, write an [extension](extensions.md) instead.
 
 ## Configuration
 

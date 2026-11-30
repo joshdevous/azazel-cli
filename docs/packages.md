@@ -1,6 +1,12 @@
 # Packages
 
-A package is a directory, usually a git repository, that bundles things Azazel can load: skills, agent definitions, slash commands, Luau extensions and MCP servers. `azazel pkg` installs packages from git, from the npm registry, from a local directory or by a short registry name, and `azazel skills` is a shortcut for the common case of a package of skills. Packages are per user: they live under `~/.azazel` and apply to every project. To use a directory for one run without installing it, pass it as [`--extension`](configuration.md#resources-for-one-run).
+A package is a directory, usually a git repository, that bundles things Azazel can load: skills, agent definitions,
+slash commands, Luau extensions and MCP servers. `azazel pkg` installs packages from git, from the npm registry, from
+a local directory or by a short registry name. `azazel skills` is a shortcut for the common case of a package of
+skills.
+
+Packages are per user: they live under `~/.azazel` and apply to every project. To use a directory for one run
+without installing it, pass it as [`--extension`](configuration.md#resources-for-one-run).
 
 ## Commands
 

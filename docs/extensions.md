@@ -1,8 +1,20 @@
 # Extensions
 
-Extensions add behaviour to Azazel in code. There are two kinds. A **Luau extension** is a script dropped into an `extensions` directory: it can add tools, react to events, add slash commands and key bindings, show status in the UI, and register model providers and MCP servers, with no compiling. A **Rust extension** is a type implementing the `Extension` trait, compiled into a binary of your own that is otherwise the stock harness.
+Extensions add behaviour to Azazel in code, in two kinds. A **Luau extension** is a script in an `extensions`
+directory. It can add tools, react to events, add slash commands and key bindings, show status in the UI, and
+register model providers and MCP servers, with no compiling. A **Rust extension** is a type implementing the
+`Extension` trait, compiled into a binary of your own that is otherwise the stock harness.
 
-If a shell script at a fixed event is enough, use a [hook](hooks.md). To share extensions, put them in a [package](packages.md).
+```sh
+cp examples/extensions/word_count.luau ~/.azazel/extensions/   # a tool the agents can call
+azazel ext types                                               # type declarations for your editor
+# then, in a session:
+#   /reload     load the script
+#   /ext        see it, or the error that disabled it
+```
+
+If a shell script at a fixed event is enough, use a [hook](hooks.md). To share extensions, put them in a
+[package](packages.md).
 
 ## Luau extensions
 

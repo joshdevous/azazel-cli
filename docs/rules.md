@@ -1,8 +1,18 @@
 # Rules
 
-A rule is a Markdown file of instructions for agents. Unlike `AGENTS.md`, which is always in the prompt, a rule can apply only when it is needed: always, when an agent touches matching files, when a reply matches a pattern as it is written, or when the agent asks for it. Rules are text for the model. They run nothing, so they load whether or not the project is trusted.
+A rule is a Markdown file of instructions for agents. Unlike `AGENTS.md`, which is always in the prompt, a rule can
+apply only when it is needed: always, when an agent touches matching files, when a reply matches a pattern as it is
+written, or when the agent asks for it. Rules are text for the model. They run nothing, so they load whether or not
+the project is trusted.
 
-For instructions that must run a program, use a [hook](hooks.md). For a pack of instructions the model loads by task, use a [skill](skills-and-commands.md).
+```sh
+mkdir -p .azazel/rules/rust
+printf -- '---\npaths: ["crates/**/*.rs"]\n---\nNever use unwrap() outside tests.\n' > .azazel/rules/rust/errors.md
+azazel rules test .azazel/rules/rust/errors.md --path crates/core/src/lib.rs   # does it cover that file?
+```
+
+For instructions that must run a program, use a [hook](hooks.md). For a pack of instructions the model loads by
+task, use a [skill](skills-and-commands.md).
 
 ## Context files
 

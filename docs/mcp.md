@@ -1,8 +1,13 @@
 # MCP servers
 
-Azazel is a Model Context Protocol client. An MCP server gives agents extra tools, readable resources and prompt templates: a database, an issue tracker, a disassembler, anything that speaks the protocol. This page covers where servers are configured, the transports, how their tools appear to agents, logins, and what happens when a server calls back into the client.
+Azazel is a Model Context Protocol client. An MCP server gives agents extra tools, readable resources and prompt
+templates: a database, an issue tracker, a disassembler, anything that speaks the protocol. MCP is part of the
+default build (cargo feature `mcp`).
 
-MCP is part of the default build (cargo feature `mcp`).
+```sh
+azazel mcp add fs -- npx -y @modelcontextprotocol/server-filesystem .   # add a server to ~/.azazel/mcp.json
+azazel mcp list                                                         # its state, tools and prompts
+```
 
 ## Configuration files
 
