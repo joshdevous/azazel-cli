@@ -3,7 +3,7 @@
 	// staged/unstaged state and +/-, a folder rolling up its files) and History (commits beside a
 	// lane graph; a commit opens its files and their diffs). A patch is fetched only when its file
 	// is expanded; the file list shows 200 rows, then 300 more.
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { Session } from '$lib/session/session.svelte';
 	import type { GitCommit, GitCommitDetail, GitStatus } from '$lib/protocol';
@@ -28,12 +28,15 @@
 		session,
 		mode,
 		active = true,
-		onopen
+		onopen,
+		notrepo
 	}: {
 		session: Session;
 		mode: 'changes' | 'history';
 		active?: boolean;
 		onopen?: (path: string) => void;
+		/** Shown in place of the Changes view outside a repository. */
+		notrepo?: Snippet;
 	} = $props();
 
 	let error = $state<string | null>(null);
@@ -61,6 +64,7 @@
 	let limit = $state(FIRST_PAGE);
 	let openFile = $state<string | null>(null);
 	let patch = $state<string | null>(null);
+	let patchError = $state(false);
 	let seq = 0;
 	async function loadStatus() {
 		const mine = ++seq;
@@ -82,11 +86,14 @@
 		}
 		openFile = path;
 		patch = null;
+		patchError = false;
 		try {
 			const r = await session.sessionDiff(path);
 			if (openFile === path) patch = r.patch ?? '';
 		} catch (e) {
-			if (openFile === path) patch = e instanceof Error ? e.message : String(e);
+			if (openFile !== path) return;
+			patchError = true;
+			patch = e instanceof Error ? e.message : String(e);
 		}
 	}
 	$effect(() => {
@@ -106,18 +113,35 @@
 	let loadedLog = $state(false);
 	let loadingMore = $state(false);
 	const lanes = $derived(graph(commits));
+	// Pages count from the first page's top commit, which stays pinned while the history grows.
+	let logSeq = 0;
+	let top: string | undefined;
 	async function loadLog(append = false) {
+		if (append && loadingMore) return;
+		const mine = ++logSeq;
 		loadingMore = true;
 		try {
-			const r = await session.gitLog(append ? commits.at(-1)?.hash : undefined);
-			commits = append ? [...commits, ...r.commits] : r.commits;
+			// A refresh keeps the depth already loaded.
+			const r = append
+				? await session.gitLog(top, commits.length)
+				: await session.gitLog(undefined, 0, Math.min(200, Math.max(50, commits.length)));
+			if (mine !== logSeq) return;
+			if (append) {
+				const had = new Set(commits.map((c) => c.hash));
+				commits = [...commits, ...r.commits.filter((c) => !had.has(c.hash))];
+			} else {
+				commits = r.commits;
+				top = r.commits[0]?.hash;
+			}
 			more = r.more;
 			error = null;
 		} catch (e) {
-			fail(e);
+			if (mine === logSeq) fail(e);
 		} finally {
-			loadedLog = true;
-			loadingMore = false;
+			if (mine === logSeq) {
+				loadedLog = true;
+				loadingMore = false;
+			}
 		}
 	}
 	$effect(() => {
@@ -127,6 +151,7 @@
 	let detail = $state.raw<GitCommitDetail | null>(null);
 	let commitFile = $state<string | null>(null);
 	let commitPatch = $state<string | null>(null);
+	let commitPatchError = $state(false);
 	async function openCommit(c: GitCommit) {
 		detail = null;
 		commitFile = null;
@@ -146,11 +171,14 @@
 		if (!hash) return;
 		commitFile = path;
 		commitPatch = null;
+		commitPatchError = false;
 		try {
 			const r = await session.gitShow(hash, path);
 			if (commitFile === path) commitPatch = r.patch ?? '';
 		} catch (e) {
-			if (commitFile === path) commitPatch = e instanceof Error ? e.message : String(e);
+			if (commitFile !== path) return;
+			commitPatchError = true;
+			commitPatch = e instanceof Error ? e.message : String(e);
 		}
 	}
 	const when = (iso: string) =>
@@ -161,11 +189,14 @@
 	const x = (lane: number) => LANE / 2 + lane * LANE;
 	const COLORS = [
 		'var(--brand)',
-		'var(--success)',
-		'var(--warning)',
-		'var(--destructive)',
-		'var(--chart-3)'
+		'var(--chart-1)',
+		'var(--chart-2)',
+		'var(--chart-3)',
+		'var(--chart-4)',
+		'var(--chart-5)'
 	];
+	// Lanes past this are not drawn, so the row keeps room for the subject.
+	const MAX_LANES = 8;
 	const color = (lane: number) => COLORS[lane % COLORS.length];
 </script>
 
@@ -177,7 +208,9 @@
 
 {#if error && !notRepo}<p class="p-2 text-sm text-destructive" role="alert">{error}</p>{/if}
 {#if notRepo}
-	<p class="p-2 text-sm text-muted-foreground">This folder is not in a git repository.</p>
+	{#if notrepo && mode === 'changes'}{@render notrepo()}{:else}
+		<p class="p-2 text-sm text-muted-foreground">This folder is not in a git repository.</p>
+	{/if}
 {:else if mode === 'changes'}
 	{#if !status}
 		{#if !error}{@render skeleton()}{/if}
@@ -190,15 +223,22 @@
 					: (status.branch ?? 'no commits')}</span
 			>
 			{#if status.upstream}
-				<Badge variant="outline" title={status.upstream}>↑{status.ahead} ↓{status.behind}</Badge>
+				<Badge variant="outline" title={status.upstream}
+					><span aria-hidden="true">↑{status.ahead} ↓{status.behind}</span><span class="sr-only"
+						>{status.ahead} ahead, {status.behind} behind {status.upstream}</span
+					></Badge
+				>
 			{/if}
 		</div>
 		{#if status.files.length === 0}
 			<p class="p-2 text-sm text-muted-foreground">Nothing has changed yet.</p>
 		{/if}
+		{#if status.truncated}<p class="px-2 pb-2 text-xs text-muted-foreground">
+				Only the first {status.files.length} changed files are listed.
+			</p>{/if}
 		<ul class="flex flex-col gap-0.5">
 			{#each shown as { node, depth } (node.path + node.dir)}
-				<li>
+				<li aria-level={depth + 1}>
 					<button
 						type="button"
 						class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
@@ -222,6 +262,7 @@
 					{#if !node.dir && openFile === node.path}
 						<div class="my-1" data-code-diff>
 							{#if patch === null}{@render skeleton()}
+							{:else if patchError}<p class="p-2 text-xs text-destructive" role="alert">{patch}</p>
 							{:else if patch}<DiffView diff={patch} file={node.path} />
 							{:else}<p class="p-2 text-xs text-muted-foreground">No patch to show.</p>{/if}
 							{#if onopen}<Button
@@ -279,6 +320,9 @@
 				{#if commitFile === f.path}
 					<div class="my-1" data-commit-diff>
 						{#if commitPatch === null}{@render skeleton()}
+						{:else if commitPatchError}<p class="p-2 text-xs text-destructive" role="alert">
+								{commitPatch}
+							</p>
 						{:else if commitPatch}<DiffView diff={commitPatch} file={f.path} />
 						{:else}<p class="p-2 text-xs text-muted-foreground">No patch to show.</p>{/if}
 					</div>
@@ -303,7 +347,7 @@
 					onclick={() => openCommit(c)}
 				>
 					<svg
-						width={lanes.lanes * LANE}
+						width={Math.min(lanes.lanes, MAX_LANES) * LANE}
 						height={ROW}
 						class="shrink-0"
 						aria-hidden="true"
@@ -340,8 +384,9 @@
 							><span class="font-mono">{c.short}</span> · {c.author} · {when(c.date)}</span
 						>
 					</span>
-					{#each c.refs.slice(0, 2) as r (r)}<Badge variant="outline" class="max-w-24 truncate"
-							>{r}</Badge
+					{#each c.refs.slice(0, 2) as r (r)}<Badge
+							variant="outline"
+							class="max-w-24 min-w-0 shrink truncate max-sm:hidden">{r}</Badge
 						>{/each}
 				</button>
 			</li>

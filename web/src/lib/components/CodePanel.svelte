@@ -5,9 +5,8 @@
 	// 100 MB log never sits in the browser.
 	import { onDestroy, untrack } from 'svelte';
 	import type { Session } from '$lib/session/session.svelte';
-	import type { ChangedFile, FileRange, TreeEntry } from '$lib/protocol';
+	import type { FileRange, TreeEntry } from '$lib/protocol';
 	import Segmented from '$lib/components/Segmented.svelte';
-	import DiffView from '$lib/components/DiffView.svelte';
 	import GitPanel from '$lib/components/GitPanel.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
@@ -25,54 +24,6 @@
 
 	let view = $state<'changes' | 'history' | 'files'>('changes');
 	let error = $state<string | null>(null);
-
-	// Changes
-	let git = $state(true);
-	let files = $state.raw<ChangedFile[]>([]);
-	let loadedChanges = $state(false);
-	let openDiff = $state<string | null>(null);
-	let patch = $state<string | null>(null);
-	let patchError = $state(false);
-
-	let changesSeq = 0;
-	async function loadChanges() {
-		const mine = ++changesSeq;
-		try {
-			const r = await session.sessionDiff();
-			if (mine !== changesSeq) return;
-			git = r.git;
-			files = r.files;
-			error = null;
-		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
-		} finally {
-			loadedChanges = true;
-		}
-		const was = openDiff;
-		if (was && files.some((f) => f.path === was)) await showDiff(was, true);
-	}
-	async function showDiff(path: string, keep = false) {
-		if (!keep && openDiff === path) {
-			openDiff = null;
-			return;
-		}
-		openDiff = path;
-		patch = null;
-		patchError = false;
-		try {
-			const r = await session.sessionDiff(path);
-			if (openDiff === path) patch = r.patch ?? '';
-		} catch (e) {
-			if (openDiff !== path) return;
-			patchError = true;
-			patch = e instanceof Error ? e.message : String(e);
-		}
-	}
-	// Refreshes when a tool call that writes finishes, not by polling.
-	$effect(() => {
-		void session.writes;
-		if (active) untrack(() => void loadChanges());
-	});
 
 	// Files
 	let dir = $state('');
@@ -238,63 +189,26 @@
 			{#if error}<p class="p-2 text-sm text-destructive" role="alert">{error}</p>{/if}
 			{#if view === 'history'}
 				<GitPanel {session} mode="history" {active} />
-			{:else if view === 'changes' && git && loadedChanges}
-				<GitPanel {session} mode="changes" {active} onopen={show} />
 			{:else if view === 'changes'}
-				{#if !loadedChanges}
-					<p class="p-2 text-sm text-muted-foreground">Looking for changes…</p>
-				{:else if !git}
-					<p class="p-2 text-sm text-muted-foreground">
-						This folder is not a git repository, so there are no diffs. These are the files the
-						session wrote:
-					</p>
-					<ul>
-						{#each session.written as w (w)}
-							<li>
-								<button
-									type="button"
-									class="w-full truncate rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent"
-									onclick={() => show(w)}>{w}</button
-								>
-							</li>
-						{/each}
-					</ul>
-				{:else if files.length === 0}
-					<p class="p-2 text-sm text-muted-foreground">Nothing has changed yet.</p>
-				{/if}
-				<ul class="flex flex-col gap-1">
-					{#each files as f (f.path)}
-						<li>
-							<button
-								type="button"
-								class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
-								aria-expanded={openDiff === f.path}
-								onclick={() => showDiff(f.path)}
-							>
-								<Badge variant="outline" class="font-mono">{f.status}</Badge>
-								<span class="min-w-0 flex-1 truncate font-mono text-xs" title={f.path}
-									>{f.path}</span
-								>
-								<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
-									>+{f.added} −{f.removed}</span
-								>
-							</button>
-							{#if openDiff === f.path}
-								<div class="my-1" data-code-diff>
-									{#if patch === null}<p class="p-2 text-xs text-muted-foreground">Loading…</p>
-									{:else if patchError}<p class="p-2 text-xs text-destructive" role="alert">
-											{patch}
-										</p>
-									{:else if patch}<DiffView diff={patch} file={f.path} />
-									{:else}<p class="p-2 text-xs text-muted-foreground">No patch to show.</p>{/if}
-									<Button variant="outline" size="sm" class="mt-1" onclick={() => show(f.path)}
-										>Open the file</Button
+				<GitPanel {session} mode="changes" {active} onopen={show}>
+					{#snippet notrepo()}
+						<p class="p-2 text-sm text-muted-foreground">
+							This folder is not a git repository, so there are no diffs. These are the files the
+							session wrote:
+						</p>
+						<ul>
+							{#each session.written as w (w)}
+								<li>
+									<button
+										type="button"
+										class="w-full truncate rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent"
+										onclick={() => show(w)}>{w}</button
 									>
-								</div>
-							{/if}
-						</li>
-					{/each}
-				</ul>
+								</li>
+							{/each}
+						</ul>
+					{/snippet}
+				</GitPanel>
 			{:else}
 				{#if dir}
 					<Button

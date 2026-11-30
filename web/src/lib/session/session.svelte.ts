@@ -476,8 +476,13 @@ export class Session {
 	gitStatus() {
 		return this.client.send<GitStatus>({ type: 'git_status' });
 	}
-	gitLog(before?: string) {
-		return this.client.send<GitLog>({ type: 'git_log', limit: 50, before: before ?? null });
+	gitLog(from?: string, skip?: number, limit = 50) {
+		return this.client.send<GitLog>({
+			type: 'git_log',
+			limit,
+			from: from ?? null,
+			skip: skip ?? null
+		});
 	}
 	gitShow(commit: string, path?: string) {
 		return this.client.send<GitCommitDetail>({ type: 'git_show', commit, path: path ?? null });

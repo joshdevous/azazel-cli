@@ -39,6 +39,7 @@ export function buildTree(files: GitFileStatus[]): TreeNode[] {
 		files: 0,
 		children: []
 	};
+	const index = new Map<TreeNode, Map<string, TreeNode>>();
 	for (const f of files) {
 		const state = stateOf(f);
 		const added = f.added + f.staged_added;
@@ -49,10 +50,14 @@ export function buildTree(files: GitFileStatus[]): TreeNode[] {
 		parts.forEach((name, i) => {
 			const path = parts.slice(0, i + 1).join('/');
 			const dir = i < parts.length - 1;
-			let next = at.children.find((c) => c.name === name && c.dir === dir);
+			let kids = index.get(at);
+			if (!kids) index.set(at, (kids = new Map()));
+			const key = `${dir ? 'd' : 'f'}${name}`;
+			let next = kids.get(key);
 			if (!next) {
 				next = { name, path, dir, state, added: 0, removed: 0, files: 0, children: [] };
 				at.children.push(next);
+				kids.set(key, next);
 			}
 			at = next;
 			seen.push(next);
@@ -73,11 +78,15 @@ export function buildTree(files: GitFileStatus[]): TreeNode[] {
 }
 
 /** The rows in view order; a folder in `closed` hides what is below it. */
-export function rows(nodes: TreeNode[], closed: ReadonlySet<string>, depth = 0) {
-	const out: { node: TreeNode; depth: number }[] = [];
+export function rows(
+	nodes: TreeNode[],
+	closed: ReadonlySet<string>,
+	depth = 0,
+	out: { node: TreeNode; depth: number }[] = []
+) {
 	for (const node of nodes) {
 		out.push({ node, depth });
-		if (node.dir && !closed.has(node.path)) out.push(...rows(node.children, closed, depth + 1));
+		if (node.dir && !closed.has(node.path)) rows(node.children, closed, depth + 1, out);
 	}
 	return out;
 }
