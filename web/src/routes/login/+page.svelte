@@ -41,7 +41,12 @@
 
 	async function go() {
 		await app.init();
-		await goto(landing(location.search), { replaceState: true });
+		if (app.auth === 'ok') await goto(landing(location.search), { replaceState: true });
+		else
+			result = {
+				kind: 'error',
+				message: 'Signed in, but this browser did not keep the session. Allow cookies and try again.'
+			};
 	}
 
 	async function submit(e: SubmitEvent) {

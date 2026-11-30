@@ -7,6 +7,8 @@
 	import '../app.css';
 	import { onMount, type Snippet } from 'svelte';
 	import { navigating, page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { loginUrl } from '$lib/login';
 	import { loadBar } from '$lib/load-bar.svelte';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
@@ -81,6 +83,15 @@
 	$effect(() => {
 		if (app.reloadWanted && !reloadHeld(ui.composing, ui.session?.model.requests.length ?? 0))
 			reloadOnce();
+	});
+
+	// Signed out on any page but the sign-in page (Back after signing out): go there, or the page would
+	// say "Connecting…" for good.
+	$effect(() => {
+		if (app.auth === 'login' && page.url.pathname !== '/login')
+			void goto(loginUrl(page.url.pathname + page.url.search), { replaceState: true }).catch(
+				() => {}
+			);
 	});
 
 	$effect(() => loadBar.set(navigating.to !== null));
