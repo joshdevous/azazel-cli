@@ -241,7 +241,7 @@ whole conversation is sent to the new model once and the next reply costs more.
 | `azazel init` | Asks for a provider and model, writes `roles.default` to `~/.azazel/config.toml` |
 | `/settings` → Models → `default` | Same, from inside the TUI; takes effect at once |
 | `--model <spec>` | The lead's chain for this run; repeat the flag to add fallbacks. Part of a name is enough |
-| `--provider <id>` | Only this provider's models for this run: part of a name given to `--model` or `/model` is looked up among them, `provider/model` of another provider is refused, and the `/model` picker lists only them. Without `--model` the lead keeps the models of its configured chain that are this provider's, and the run ends with status 2 when there are none. Roles that name their own models (`smol`, `verify`, agent definitions) are not changed. A [virtual model](#virtual-models) picks among every provider's models, so it is refused and left out of the picker while `--provider` is given |
+| `--provider <id>` | Only this provider's models for this run; details below |
 | `/models` (or `/model` alone) | [One screen](tui.md#models) for the model of every role, its fallbacks and thinking level, the `Ctrl+P` cycle and profiles, with the models of every provider; providers without a credential are signed in to or given a key from there. Changes go to `~/.azazel/config.toml`, or the project's config |
 | `Ctrl+L` or `Alt+P` | Picker over roles, favourites, the models chosen lately, [virtual models](#virtual-models) and the models of providers that have a credential: the lead's model for this session |
 | `Ctrl+P`, `Ctrl+Shift+P` | The next or previous favourite model or role (`tui.favourites`, or `--models a,b,c` for one run); a step onto a role makes its chain the lead's. See [models and roles at a key](tui.md#models-and-roles-at-a-key) |
@@ -251,6 +251,16 @@ whole conversation is sent to the new model once and the next reply costs more.
 
 When every `--model` is a concrete model, that chain also becomes this run's `default` role, so the roles and
 agents built on `@default` follow it.
+
+`--provider <id>` limits a run to one provider:
+
+- Part of a name given to `--model` or `/model` is looked up among that provider's models. A `provider/model` of
+  another provider is refused, and the `/model` picker lists only the provider's models.
+- Without `--model`, the lead keeps the models of its configured chain that belong to the provider. The run ends
+  with status 2 when there are none.
+- Roles that name their own models (`smol`, `verify`, agent definitions) are not changed.
+- A [virtual model](#virtual-models) picks among every provider's models, so it is refused and left out of the
+  picker while `--provider` is given.
 
 On the command line, in `/model` and in the RPC `set_model` command a model may be named loosely. Each name is
 resolved in this order:
@@ -266,13 +276,20 @@ When several models match equally well, the run stops with status 2 and names up
 files stay strict: they need `provider/id` or `@role`.
 
 `azazel models [QUERY] [--provider ID] [--all] [--json]` lists the models of the providers you have a credential
-for, under a heading per provider that says where its credential comes from (`subscription` for a sign-in). Each
-row has the model, its context window, output limit, price per million tokens in and out (`subscription` for a
-provider you signed in to, `free`), the thinking levels it takes (`yes` when the catalogue names none), whether it
-reads images, and the roles that answer with it first. `--all` lists every provider in the catalogue, those without
-a credential headed `no credential`. With `--json` each model is one object: `model`, `name`, `context_window`,
-`max_output`, `vision`, `reasoning`, `thinking_levels`, `cost`, `roles` (the roles that answer with it), `login`
-(used through a sign-in) and `usable` (its provider is set up).
+for, under a heading per provider that says where its credential comes from (`subscription` for a sign-in).
+
+Each row has:
+
+- the model, its context window and output limit;
+- the price per million tokens in and out (`subscription` for a provider you signed in to, or `free`);
+- the thinking levels it takes (`yes` when the catalogue names none);
+- whether it reads images;
+- the roles that answer with it first.
+
+`--all` lists every provider in the catalogue, those without a credential headed `no credential`. With `--json`
+each model is one object: `model`, `name`, `context_window`, `max_output`, `vision`, `reasoning`,
+`thinking_levels`, `cost`, `roles` (the roles that answer with it), `login` (used through a sign-in) and `usable`
+(its provider is set up).
 
 ### Which providers are listed
 
