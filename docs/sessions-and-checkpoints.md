@@ -48,6 +48,7 @@ A session file is append-only JSON Lines. The first line is a header; every othe
 | `thinking_change` | A thinking level chosen with `/thinking`, the thinking key or `--thinking` |
 | `mode_change` | A change of permission mode |
 | `agent_change` | The [primary agent](team.md#primary-agents) the lead switched to, with `tab`, `/agent` or `--agent`; resuming the session comes back on it |
+| `profile_change` | The profile (a named set of roles) the session switched to; an empty name means no named profile |
 | `context_edit` | An old tool result replaced by a short note (see compaction) |
 | `compaction` | A summary standing in for older history |
 | `checkpoint` | The snapshot taken before a prompt. Its `commit` is empty while the snapshot is still being taken in the background |
@@ -572,6 +573,9 @@ keep_tool_results = 8
 micro_threshold = 0.6
 micro_min_savings = 0.1
 ```
+
+`auto_percent`, `keep_user_messages` and `login_max_tokens` also tune compaction; see
+[configuration](configuration.md).
 
 `pre_compact` and `post_compact` [hooks](hooks.md) run around a summary; a `pre_compact` hook can cancel `/compact`.
 
