@@ -1170,7 +1170,7 @@ is older than five minutes; an answer older than an hour is no longer shown, so 
 was true yesterday, and what was known is dropped the moment a reset of the account is sent. Asking spends nothing.
 
 `/reset-usage [provider]` spends one on purpose. It reads what the account holds, shows the reset (what it gives
-back, how many are left, when it lapses) and asks; the row a stray `enter` lands on is "Cancel". With several
+back, how many are left, when it lapses) and asks. The row a stray `enter` lands on is "Cancel". With several
 logins of the provider it asks which account; with several resets, which one.
 
 A reset that is spent cannot be taken back, so every redemption goes the same way, whoever asked for it:
@@ -1198,9 +1198,11 @@ after "reset" and after "no window is full"; after "already spent" and after an 
 when the usage report shows room. Otherwise the question is put again with what is known now.
 
 Reading uses `GET /wham/rate-limit-reset-credits` on the ChatGPT backend, and Anthropic's usage endpoint with
-`?cedar_ember=1&skip_spend=1` (weekly resets) and `?at_wall=1&skip_spend=1` (the session reset). Spending uses
-`POST /wham/rate-limit-reset-credits/consume` and `POST /api/organizations/<organisation>/reset_rate_limits`. As
-with the usage endpoints, none of this is documented by the vendors; it is what their own clients do.
+`?cedar_ember=1&skip_spend=1` (weekly resets) and `?at_wall=1&skip_spend=1` (the session reset).
+
+Spending uses `POST /wham/rate-limit-reset-credits/consume` and
+`POST /api/organizations/<organisation>/reset_rate_limits`. As with the usage endpoints, none of this is documented
+by the vendors; it is what their own clients do.
 
 ### Usage
 
