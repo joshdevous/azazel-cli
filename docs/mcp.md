@@ -76,42 +76,6 @@ environment, not in the file. `{env:VAR}` and `{file:path}` work in every string
 ([references](configuration.md#references-to-the-environment-and-to-files)); one that cannot be filled disables the
 server with the file and the key named.
 
-## Transports
-
-| Type | How it connects |
-|---|---|
-| `stdio` | Starts the command and speaks MCP over its stdin and stdout. Its stderr goes to the log file at debug level (`azazel --debug`) |
-| `http` | Streamable HTTP to `url` |
-| `sse` | Tries streamable HTTP first; when the server refuses it, falls back to the legacy SSE transport |
-
-### When servers start
-
-| `lifecycle` | Starts | Stops |
-|---|---|---|
-| `eager` | When the session starts, in the background | When the session ends |
-| `lazy` | With the first call into it: a tool call, a prompt, a resource read | After `mcp.idle_timeout_secs` (default 600) without a call; the next call starts it again. `0` never stops it |
-| `lazy-keep-alive` | With the first call into it | When the session ends |
-
-A local program (`stdio`) is `lazy` unless its entry says otherwise, so a session with ten configured servers
-starts none of them until an agent uses one. A remote server (`http`, `sse`) is `eager`: a connection costs nothing
-to keep.
-
-A server that is not running can still be offered because azazel keeps what each `lazy` server said it has (tools
-with their schemas, prompts, instructions) in `~/.azazel/cache/mcp/<server>.json`. From that file the tools are
-listed and found by `tool_search`, the prompts are slash commands and the instructions are in the system prompt,
-all without starting anything. The file holds for one version of the entry: a server whose entry changed, or that
-has no file yet, is started once when the session starts, asked, and from then on treated as its lifecycle says.
-Every connection refreshes the file.
-
-Eager servers start connecting in the background when a session starts. The first request of the session waits at
-most `startup_wait_ms` for them; servers that come up later add their tools to a later request. A server that fails
-or disconnects is retried after 1, 2, 4, 8 and 16 seconds, then marked `failed` and tried again every 60 seconds (a
-connection that lasted 30 seconds starts the count over). A failed server is also tried again at once at the start
-of each turn, by a call to one of its tools and by `tool_search`, so a local server started after the session joins
-it without `/mcp reconnect`. A `lazy` server whose connection ends is not retried; the next call starts it. States
-shown by the tools below: `ready`, `connecting`, `not started`, `not started (cached N tools)` for a server that
-waits for its first call, `disabled`, `waiting for approval`, `rejected`, `needs login`, `failed: <why>`.
-
 ## Managing servers
 
 ```bash
@@ -168,6 +132,43 @@ environment values and headers are copied but not printed.
 
 The servers of pi, omp and Codex CLI, and Claude Code's together with everything else it holds, come over with
 [`azazel migrate --only mcp`](migrating.md#mcp-servers).
+
+## Transports
+
+| Type | How it connects |
+|---|---|
+| `stdio` | Starts the command and speaks MCP over its stdin and stdout. Its stderr goes to the log file at debug level (`azazel --debug`) |
+| `http` | Streamable HTTP to `url` |
+| `sse` | Tries streamable HTTP first; when the server refuses it, falls back to the legacy SSE transport |
+
+### When servers start
+
+| `lifecycle` | Starts | Stops |
+|---|---|---|
+| `eager` | When the session starts, in the background | When the session ends |
+| `lazy` | With the first call into it: a tool call, a prompt, a resource read | After `mcp.idle_timeout_secs` (default 600) without a call; the next call starts it again. `0` never stops it |
+| `lazy-keep-alive` | With the first call into it | When the session ends |
+
+A local program (`stdio`) is `lazy` unless its entry says otherwise, so a session with ten configured servers
+starts none of them until an agent uses one. A remote server (`http`, `sse`) is `eager`: a connection costs nothing
+to keep.
+
+A server that is not running can still be offered because azazel keeps what each `lazy` server said it has (tools
+with their schemas, prompts, instructions) in `~/.azazel/cache/mcp/<server>.json`. From that file the tools are
+listed and found by `tool_search`, the prompts are slash commands and the instructions are in the system prompt,
+all without starting anything. The file holds for one version of the entry: a server whose entry changed, or that
+has no file yet, is started once when the session starts, asked, and from then on treated as its lifecycle says.
+Every connection refreshes the file.
+
+Eager servers start connecting in the background when a session starts. The first request of the session waits at
+most `startup_wait_ms` for them; servers that come up later add their tools to a later request. A server that fails
+or disconnects is retried after 1, 2, 4, 8 and 16 seconds, then marked `failed` and tried again every 60 seconds (a
+connection that lasted 30 seconds starts the count over). A failed server is also tried again at once at the start
+of each turn, by a call to one of its tools and by `tool_search`, so a local server started after the session joins
+it without `/mcp reconnect`. A `lazy` server whose connection ends is not retried; the next call starts it.
+
+`azazel mcp list` and `/mcp` show these states: `ready`, `connecting`, `not started`, `not started (cached N tools)` for a server that
+waits for its first call, `disabled`, `waiting for approval`, `rejected`, `needs login`, `failed: <why>`.
 
 ## Tools
 
