@@ -107,11 +107,17 @@ and reads lines from you:
 |---|---|
 | any text | Sent to the session as a message |
 | `/approve`, `/session`, `/always`, `/deny [what to do instead]` | Answers the oldest permission request: once, for the rest of the session, for good, or not at all |
-| `/answer <text>` | Answers the oldest question: text, the number of an option (several, separated by commas, where several may be chosen), `yes` or `no`. Where the question lets you type your own answer, anything that is not an option is that answer. Several questions asked together are printed numbered and take one answer each, separated by `;` (`/answer 2; yes; ship it`); an empty one leaves its question open. `/answer` alone dismisses it |
+| `/answer <text>` | Answers the oldest question; see below the table. `/answer` alone dismisses it |
 | `/abort` | Stops the current work |
 | `/continue` | Goes on with a run that was interrupted (see [below](#when-a-background-session-dies)) |
 | `/detach` | Leaves; the session goes on (so does the end of the input, and `Ctrl+C`) |
 | `/kill` | Ends the session |
+
+An answer is text, the number of an option (several, separated by commas, where several may be chosen), `yes` or
+`no`. Where the question lets you type your own answer, anything that is not an option is that answer.
+
+Several questions asked together are printed numbered and take one answer each, separated by `;`
+(`/answer 2; yes; ship it`). An empty one leaves its question open.
 
 It first prints what you missed: everything since the last client left, or since the start for the first one. When
 somebody else is attached already, it prints the run in progress from the prompt that started it.
@@ -231,13 +237,14 @@ azazel schedule rm 1a2b
 | `azazel schedule pause <id>` | Stops a schedule from running, and takes it out of the system's scheduler, until it is resumed |
 | `azazel schedule resume <id>` | Lets a paused schedule run again and hands it back to the system's scheduler. An ended schedule is not resumed: add it again |
 | `azazel schedule rm <id>` | Removes a schedule, from the system's scheduler too |
-| `azazel schedule run <id>` | Runs it now, its checks first. `--due` runs it only when it is due; `azazel schedule run --due` runs every schedule of the project that is due at this moment. A paused or ended schedule does not run |
+| `azazel schedule run <id>` | Runs it now, its checks first. `--due` runs it only when it is due. A paused or ended schedule does not run |
+| `azazel schedule run --due` | Runs every schedule of the project that is due at this moment |
 
 `<when>` is one of:
 
 | Form | Meaning |
 |---|---|
-| `"<minute> <hour> <day> <month> <weekday>"` | A cron expression, in local time: lists (`1,15`), ranges (`9-17`), steps (`*/15`, `5/20`), month and weekday names (`jan`, `mon-fri`), `7` or `0` for Sunday; when both days are given, either one counts. `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` work too. Quote it: a shell expands `*` |
+| `"<minute> <hour> <day> <month> <weekday>"` | A cron expression, in local time. Lists (`1,15`), ranges (`9-17`), steps (`*/15`, `5/20`), names (`jan`, `mon-fri`) and `7` or `0` for Sunday work; when both days are given, either counts. `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` work too. Quote it: a shell expands `*` |
 | `every <length>` | Again and again, counted from when the schedule was added: `every 10m`, `every 2h`, `every 1d`, `every 1h30m`. Whole minutes, from one minute to 31 days |
 | `at <time>` | Once: `at +2h`, `at 17:30` (the next time the clock shows it), `at 2026-12-01 09:00`, or a full timestamp. The schedule is removed after its run |
 
