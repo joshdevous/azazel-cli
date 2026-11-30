@@ -575,6 +575,11 @@ pub struct Committed {
 /// Commits with `message` as the user would: their identity, their hooks, their signing. With
 /// `stage_all` everything is staged first. Never amends and never pushes.
 pub async fn commit(top: &Path, message: &str, stage_all: bool) -> Committed {
+    commit_with(top, message, stage_all, false).await
+}
+
+/// [`commit`], optionally replacing the last commit; only the web page's Git panel amends.
+pub(crate) async fn commit_with(top: &Path, message: &str, stage_all: bool, amend: bool) -> Committed {
     let subject = message.lines().next().unwrap_or_default();
     let command = if stage_all {
         format!("git add -A && git commit -m \"{subject}\"")
@@ -592,6 +597,7 @@ pub async fn commit(top: &Path, message: &str, stage_all: bool) -> Committed {
     // The message goes in on standard input, so that no shell or argument quoting touches it.
     let mut child = match git(top)
         .args(["commit", "-F", "-"])
+        .args(amend.then_some("--amend"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

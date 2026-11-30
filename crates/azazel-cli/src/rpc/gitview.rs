@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use azazel_core::paths::canonical;
-use azazel_protocol::{ChangedFile, GitCommit, GitCommitDetail, GitFileStatus, GitLog, GitStatus};
+use azazel_protocol::{
+    ChangedFile, GitCommit, GitCommitDetail, GitCommitted, GitDone, GitFileStatus, GitLog, GitStatus,
+};
 
 use super::files::{IsSecret, written_path};
 use crate::git;
@@ -75,7 +77,10 @@ fn lines_of(path: &Path) -> u64 {
     newlines + u64::from(bytes.last().is_some_and(|b| *b != b'\n'))
 }
 
-pub(crate) async fn status(root: &Path, is_secret: IsSecret<'_>) -> Result<GitStatus, String> {
+pub(crate) async fn status(
+    root: &Path,
+    is_secret: impl Fn(&Path) -> bool + Send + Sync + 'static,
+) -> Result<GitStatus, String> {
     let (top, prefix, root_real) = repo(root).await?;
     let raw = git::run(
         &top,
@@ -90,85 +95,90 @@ pub(crate) async fn status(root: &Path, is_secret: IsSecret<'_>) -> Result<GitSt
     .await?;
     let staged = numstat(&git::run(&top, &["diff", "--cached", "--numstat", "-z", "--no-renames"]).await?);
     let unstaged = numstat(&git::run(&top, &["diff", "--numstat", "-z", "--no-renames"]).await?);
-    let mut out = GitStatus {
-        branch: None,
-        detached: false,
-        head: None,
-        upstream: None,
-        ahead: 0,
-        behind: 0,
-        files: Vec::new(),
-        truncated: false,
-    };
-    let side = |c: char| if c == '.' { " ".to_string() } else { c.to_string() };
-    let mut entries = raw.split('\0');
-    while let Some(entry) = entries.next() {
-        if let Some(header) = entry.strip_prefix("# ") {
-            let (key, value) = header.split_once(' ').unwrap_or((header, ""));
-            match key {
-                "branch.oid" => out.head = (value != "(initial)").then(|| value.chars().take(7).collect()),
-                "branch.head" if value == "(detached)" => out.detached = true,
-                "branch.head" => out.branch = Some(value.to_string()),
-                "branch.upstream" => out.upstream = Some(value.to_string()),
-                "branch.ab" => {
-                    let mut n = value
-                        .split(' ')
-                        .map(|v| v.trim_start_matches(['+', '-']).parse().unwrap_or(0));
-                    (out.ahead, out.behind) = (n.next().unwrap_or(0), n.next().unwrap_or(0));
+    // Reading files and resolving links block: off the runtime's threads.
+    tokio::task::spawn_blocking(move || {
+        let mut out = GitStatus {
+            branch: None,
+            detached: false,
+            head: None,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+            files: Vec::new(),
+            truncated: false,
+        };
+        let side = |c: char| if c == '.' { " ".to_string() } else { c.to_string() };
+        let mut entries = raw.split('\0');
+        while let Some(entry) = entries.next() {
+            if let Some(header) = entry.strip_prefix("# ") {
+                let (key, value) = header.split_once(' ').unwrap_or((header, ""));
+                match key {
+                    "branch.oid" => {
+                        out.head = (value != "(initial)").then(|| value.chars().take(7).collect())
+                    }
+                    "branch.head" if value == "(detached)" => out.detached = true,
+                    "branch.head" => out.branch = Some(value.to_string()),
+                    "branch.upstream" => out.upstream = Some(value.to_string()),
+                    "branch.ab" => {
+                        let mut n = value
+                            .split(' ')
+                            .map(|v| v.trim_start_matches(['+', '-']).parse().unwrap_or(0));
+                        (out.ahead, out.behind) = (n.next().unwrap_or(0), n.next().unwrap_or(0));
+                    }
+                    _ => {}
                 }
-                _ => {}
+                continue;
             }
-            continue;
-        }
-        let kind = entry.chars().next();
-        // `1`: ordinary, `2`: renamed or copied (the old name follows as its own entry), `u`:
-        // unmerged, `?`: untracked. Ignored entries are not asked for.
-        let (xy, path) = match kind {
-            Some('1') => (entry.get(2..4), entry.splitn(9, ' ').nth(8)),
-            Some('2') => {
-                entries.next();
-                (entry.get(2..4), entry.splitn(10, ' ').nth(9))
+            let kind = entry.chars().next();
+            // `1`: ordinary, `2`: renamed or copied (the old name follows as its own entry), `u`:
+            // unmerged, `?`: untracked. Ignored entries are not asked for.
+            let (xy, path) = match kind {
+                Some('1') => (entry.get(2..4), entry.splitn(9, ' ').nth(8)),
+                Some('2') => {
+                    entries.next();
+                    (entry.get(2..4), entry.splitn(10, ' ').nth(9))
+                }
+                Some('u') => (entry.get(2..4), entry.splitn(11, ' ').nth(10)),
+                Some('?') => (Some("??"), entry.get(2..)),
+                _ => continue,
+            };
+            let (Some(xy), Some(path)) = (xy, path) else {
+                continue;
+            };
+            let Some(inside) = path.strip_prefix(&prefix) else {
+                continue;
+            };
+            if !shown(&top, &root_real, path, &is_secret) {
+                continue;
             }
-            Some('u') => (entry.get(2..4), entry.splitn(11, ' ').nth(10)),
-            Some('?') => (Some("??"), entry.get(2..)),
-            _ => continue,
-        };
-        let (Some(xy), Some(path)) = (xy, path) else {
-            continue;
-        };
-        let Some(inside) = path.strip_prefix(&prefix) else {
-            continue;
-        };
-        if !shown(&top, &root_real, path, is_secret) {
-            continue;
+            if out.files.len() >= MAX_STATUS_FILES {
+                out.truncated = true;
+                break;
+            }
+            let mut chars = xy.chars();
+            let (x, y) = (chars.next().unwrap_or('.'), chars.next().unwrap_or('.'));
+            let (staged_n, unstaged_n) = (staged.get(path), unstaged.get(path));
+            let untracked = kind == Some('?');
+            let (added, removed) = if untracked {
+                (lines_of(&top.join(path)), 0)
+            } else {
+                unstaged_n.copied().unwrap_or_default()
+            };
+            out.files.push(GitFileStatus {
+                path: inside.to_string(),
+                index: if untracked { "?".into() } else { side(x) },
+                worktree: if untracked { "?".into() } else { side(y) },
+                conflicted: kind == Some('u'),
+                staged_added: staged_n.map_or(0, |n| n.0),
+                staged_removed: staged_n.map_or(0, |n| n.1),
+                added,
+                removed,
+            });
         }
-        if out.files.len() >= MAX_STATUS_FILES {
-            out.truncated = true;
-            break;
-        }
-        // The loop reads files without waiting: give the request's timeout a place to act.
-        tokio::task::yield_now().await;
-        let mut chars = xy.chars();
-        let (x, y) = (chars.next().unwrap_or('.'), chars.next().unwrap_or('.'));
-        let (staged_n, unstaged_n) = (staged.get(path), unstaged.get(path));
-        let untracked = kind == Some('?');
-        let (added, removed) = if untracked {
-            (lines_of(&top.join(path)), 0)
-        } else {
-            unstaged_n.copied().unwrap_or_default()
-        };
-        out.files.push(GitFileStatus {
-            path: inside.to_string(),
-            index: if untracked { "?".into() } else { side(x) },
-            worktree: if untracked { "?".into() } else { side(y) },
-            conflicted: kind == Some('u'),
-            staged_added: staged_n.map_or(0, |n| n.0),
-            staged_removed: staged_n.map_or(0, |n| n.1),
-            added,
-            removed,
-        });
-    }
-    Ok(out)
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 fn commit_of(record: &str) -> Option<GitCommit> {
@@ -399,4 +409,182 @@ pub(crate) async fn show(
         files,
         patch: None,
     })
+}
+
+/// The changed files that `paths` name (a file, or a folder and what is under it), with their
+/// pathspecs from the repository's top. Only what the status shows can be named, so a folder
+/// never reaches a secret file or a link that leaves the session's folder.
+async fn named<S>(
+    root: &Path,
+    paths: &[String],
+    is_secret: &S,
+) -> Result<(PathBuf, Vec<GitFileStatus>, String), String>
+where
+    S: Fn(&Path) -> bool + Send + Sync + Clone + 'static,
+{
+    if paths.is_empty() || paths.len() > 500 {
+        return Err("name between 1 and 500 paths".to_string());
+    }
+    let (top, prefix, _) = repo(root).await?;
+    let mut wanted = Vec::new();
+    for path in paths {
+        let path = path.replace('\\', "/");
+        let path = path.trim_end_matches('/').trim_start_matches("./");
+        if path.is_empty() || path.starts_with('-') {
+            return Err(format!("`{path}` is not a path of the session's folder"));
+        }
+        let written = written_path(root, path)?;
+        if is_secret(&written) {
+            return Err(format!("`{path}` is a secret file and is left alone"));
+        }
+        wanted.push(path.to_string());
+    }
+    let files: Vec<GitFileStatus> = status(root, is_secret.clone())
+        .await?
+        .files
+        .into_iter()
+        .filter(|f| {
+            wanted
+                .iter()
+                .any(|w| w == "." || f.path == *w || f.path.starts_with(&format!("{w}/")))
+        })
+        .collect();
+    if files.is_empty() {
+        return Err("none of those paths has changes".to_string());
+    }
+    Ok((top, files, prefix))
+}
+
+async fn with_specs(top: &Path, head: &[&str], prefix: &str, files: &[&GitFileStatus]) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let specs: Vec<String> = files
+        .iter()
+        .map(|f| format!(":(top,literal){prefix}{}", f.path))
+        .collect();
+    let mut args: Vec<&str> = head.to_vec();
+    args.push("--");
+    args.extend(specs.iter().map(String::as_str));
+    git::run(top, &args).await.map(drop)
+}
+
+async fn has_head(top: &Path) -> bool {
+    git::run(top, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+        .await
+        .is_ok()
+}
+
+pub(crate) async fn stage<S>(root: &Path, paths: &[String], is_secret: S) -> Result<GitDone, String>
+where
+    S: Fn(&Path) -> bool + Send + Sync + Clone + 'static,
+{
+    let (top, files, prefix) = named(root, paths, &is_secret).await?;
+    with_specs(&top, &["add"], &prefix, &files.iter().collect::<Vec<_>>()).await?;
+    Ok(GitDone {
+        paths: files.len() as u64,
+    })
+}
+
+pub(crate) async fn unstage<S>(root: &Path, paths: &[String], is_secret: S) -> Result<GitDone, String>
+where
+    S: Fn(&Path) -> bool + Send + Sync + Clone + 'static,
+{
+    let (top, files, prefix) = named(root, paths, &is_secret).await?;
+    let all: Vec<&GitFileStatus> = files.iter().collect();
+    // Before the first commit there is no `HEAD` to reset to.
+    if has_head(&top).await {
+        with_specs(&top, &["reset", "-q"], &prefix, &all).await?;
+    } else {
+        with_specs(
+            &top,
+            &["rm", "--cached", "-r", "-q", "--ignore-unmatch"],
+            &prefix,
+            &all,
+        )
+        .await?;
+    }
+    Ok(GitDone {
+        paths: files.len() as u64,
+    })
+}
+
+pub(crate) async fn discard<S>(
+    root: &Path,
+    paths: &[String],
+    untracked: bool,
+    is_secret: S,
+) -> Result<GitDone, String>
+where
+    S: Fn(&Path) -> bool + Send + Sync + Clone + 'static,
+{
+    let (top, files, prefix) = named(root, paths, &is_secret).await?;
+    if let Some(f) = files.iter().find(|f| f.conflicted) {
+        return Err(format!("`{}` is in conflict: resolve it in the terminal", f.path));
+    }
+    let (new, tracked): (Vec<_>, Vec<_>) = files.iter().partition(|f| f.index == "?");
+    if let Some(f) = new.first()
+        && !untracked
+    {
+        return Err(format!(
+            "`{}` is not tracked by git: discarding deletes it; pass `untracked: true` to do that",
+            f.path
+        ));
+    }
+    let tracked: Vec<&GitFileStatus> = tracked.into_iter().filter(|f| f.worktree != " ").collect();
+    with_specs(&top, &["restore", "--worktree"], &prefix, &tracked).await?;
+    with_specs(&top, &["clean", "-f", "-q"], &prefix, &new).await?;
+    Ok(GitDone {
+        paths: files.len() as u64,
+    })
+}
+
+pub(crate) async fn commit(
+    root: &Path,
+    message: &str,
+    amend: bool,
+    is_secret: impl Fn(&Path) -> bool + Send + Sync + 'static,
+) -> Result<GitCommitted, String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("the commit message is empty".to_string());
+    }
+    if message.len() > 100_000 || message.contains('\0') {
+        return Err("the commit message is not acceptable".to_string());
+    }
+    let (top, prefix, _) = repo(root).await?;
+    let gitdir = git::run(&top, &["rev-parse", "--absolute-git-dir"]).await?;
+    for (marker, what) in [
+        ("MERGE_HEAD", "a merge"),
+        ("rebase-merge", "a rebase"),
+        ("rebase-apply", "a rebase"),
+        ("CHERRY_PICK_HEAD", "a cherry-pick"),
+        ("REVERT_HEAD", "a revert"),
+    ] {
+        if Path::new(gitdir.trim()).join(marker).exists() {
+            return Err(format!("{what} is in progress: finish it in the terminal"));
+        }
+    }
+    if amend && !has_head(&top).await {
+        return Err("there is no commit to amend".to_string());
+    }
+    let staged = git::run(&top, &["diff", "--cached", "--name-only", "-z"]).await?;
+    let names: Vec<&str> = staged.split('\0').filter(|n| !n.is_empty()).collect();
+    if names.is_empty() && !amend {
+        return Err("nothing is staged".to_string());
+    }
+    for name in names {
+        if !name.starts_with(&prefix) || is_secret(&top.join(name)) {
+            return Err(format!(
+                "`{name}` is staged but is outside the session's folder or secret: unstage it first"
+            ));
+        }
+    }
+    let done = git::commit_with(&top, message, false, amend).await;
+    if done.status != "exit code: 0" {
+        return Err(format!("{}\n{}", done.status, done.output).trim().to_string());
+    }
+    let hash = git::run(&top, &["rev-parse", "HEAD"]).await?.trim().to_string();
+    let short = hash.chars().take(7).collect();
+    Ok(GitCommitted { hash, short })
 }

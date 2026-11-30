@@ -796,7 +796,11 @@ impl TerminalSessions {
             | Command::SessionDiff { .. }
             | Command::GitStatus
             | Command::GitLog { .. }
-            | Command::GitShow { .. } => Err("not available from this session".to_string()),
+            | Command::GitShow { .. }
+            | Command::GitStage { .. }
+            | Command::GitUnstage { .. }
+            | Command::GitDiscard { .. }
+            | Command::GitCommit { .. } => Err("not available from this session".to_string()),
             Command::ListModels { .. }
             | Command::ListProviders
             | Command::ListRoles
@@ -934,12 +938,16 @@ impl TerminalSessions {
                     | Command::SessionDiff { .. }
                     | Command::GitStatus
                     | Command::GitLog { .. }
-                    | Command::GitShow { .. }),
+                    | Command::GitShow { .. }
+                    | Command::GitStage { .. }
+                    | Command::GitUnstage { .. }
+                    | Command::GitDiscard { .. }
+                    | Command::GitCommit { .. }),
                 ) if self.source.app().is_some() => {
                     if let Some(app) = self.source.app() {
-                        let (this, out) = (self.clone(), out.clone());
+                        let (this, out, busy) = (self.clone(), out.clone(), self.feed.busy());
                         tokio::spawn(async move {
-                            let outcome = crate::rpc::files_command(&app, command).await;
+                            let outcome = crate::rpc::files_command(&app, command, busy).await;
                             let _ = out.send(this.respond(id, outcome)).await;
                         });
                     }

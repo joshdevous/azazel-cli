@@ -92,7 +92,7 @@ const FILE_QUEUE: u64 = 8;
 const FILE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The Code tab's commands: the files of the session's folder, with the secret-file rules of the tools.
-pub(crate) async fn files_command(app: &Arc<App>, command: Command) -> Result<Value, String> {
+pub(crate) async fn files_command(app: &Arc<App>, command: Command, busy: bool) -> Result<Value, String> {
     let slots = app
         .registry
         .services
@@ -105,16 +105,49 @@ pub(crate) async fn files_command(app: &Arc<App>, command: Command) -> Result<Va
     let slot = slots.slots.acquire().await;
     slots.waiting.fetch_sub(1, Ordering::Relaxed);
     let _slot = slot.map_err(|e| e.to_string())?;
-    tokio::time::timeout(FILE_TIMEOUT, run_files(app, command))
+    tokio::time::timeout(FILE_TIMEOUT, run_files(app, command, busy))
         .await
         .map_err(|_| "the files took longer than 60 seconds".to_string())?
 }
 
-async fn run_files(app: &Arc<App>, command: Command) -> Result<Value, String> {
+async fn run_files(app: &Arc<App>, command: Command, busy: bool) -> Result<Value, String> {
     let root = app.paths.cwd.clone();
+    let mode = app.permissions.mode();
     let app = app.clone();
     let secret = move |path: &Path| app.permissions.is_secret(path);
+    // A page that has not shown its own confirm dialog does not change the repository. The
+    // session's permission gate is the agent's: it cannot be asked from here.
+    if matches!(
+        command,
+        Command::GitStage { confirm: false, .. }
+            | Command::GitUnstage { confirm: false, .. }
+            | Command::GitDiscard { confirm: false, .. }
+            | Command::GitCommit { confirm: false, .. }
+    ) {
+        return Err("this changes the repository: send `confirm: true` after asking the user".to_string());
+    }
+    if matches!(
+        command,
+        Command::GitStage { .. }
+            | Command::GitUnstage { .. }
+            | Command::GitDiscard { .. }
+            | Command::GitCommit { .. }
+    ) && mode == PermissionMode::Plan
+    {
+        return Err("the session is in plan mode: it changes nothing".to_string());
+    }
     match command {
+        Command::GitStage { paths, .. } => data(gitview::stage(&root, &paths, secret).await?),
+        Command::GitUnstage { paths, .. } => data(gitview::unstage(&root, &paths, secret).await?),
+        Command::GitDiscard { paths, untracked, .. } => {
+            if busy {
+                return Err("the lead is working: discard when it is idle".to_string());
+            }
+            data(gitview::discard(&root, &paths, untracked, secret).await?)
+        }
+        Command::GitCommit { message, amend, .. } => {
+            data(gitview::commit(&root, &message, amend, secret).await?)
+        }
         Command::ListTree { path } => {
             let path = path.unwrap_or_default();
             data(
@@ -136,7 +169,7 @@ async fn run_files(app: &Arc<App>, command: Command) -> Result<Value, String> {
             .map_err(|e| e.to_string())??,
         ),
         Command::SessionDiff { path } => data(files::session_diff(&root, path.as_deref(), &secret).await?),
-        Command::GitStatus => data(gitview::status(&root, &secret).await?),
+        Command::GitStatus => data(gitview::status(&root, secret).await?),
         Command::GitLog { limit, from, skip } => {
             data(gitview::log(&root, limit, from.as_deref(), skip).await?)
         }
@@ -883,9 +916,13 @@ impl Session {
             | Command::SessionDiff { .. }
             | Command::GitStatus
             | Command::GitLog { .. }
-            | Command::GitShow { .. } => {
-                let (app, out, id) = (self.app.clone(), self.out.clone(), id.clone());
-                tokio::spawn(async move { out.respond(id, files_command(&app, command).await) });
+            | Command::GitShow { .. }
+            | Command::GitStage { .. }
+            | Command::GitUnstage { .. }
+            | Command::GitDiscard { .. }
+            | Command::GitCommit { .. } => {
+                let (app, out, id, busy) = (self.app.clone(), self.out.clone(), id.clone(), self.busy());
+                tokio::spawn(async move { out.respond(id, files_command(&app, command, busy).await) });
                 Ok(None)
             }
             Command::GetUsage => data(self.app.router.limits().snapshot()).map(Some),

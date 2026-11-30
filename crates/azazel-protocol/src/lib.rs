@@ -378,6 +378,40 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
     },
+    /// Stages whole files (`git add`). `paths` are relative to the session's folder; a folder
+    /// stages the changed files under it. Control links only, with `confirm: true`; refused for
+    /// secret files and paths outside the folder. Answers with [`GitDone`].
+    GitStage {
+        paths: Vec<String>,
+        #[serde(default)]
+        confirm: bool,
+    },
+    /// Unstages whole files; works before the first commit. Same rules as `git_stage`.
+    GitUnstage {
+        paths: Vec<String>,
+        #[serde(default)]
+        confirm: bool,
+    },
+    /// Throws away changes: tracked files go back to the index; untracked files are deleted only
+    /// with `untracked: true`. Only while the lead is idle; needs `confirm: true`. It cannot be
+    /// rewound. Answers with [`GitDone`].
+    GitDiscard {
+        paths: Vec<String>,
+        #[serde(default)]
+        confirm: bool,
+        #[serde(default)]
+        untracked: bool,
+    },
+    /// Commits what is staged with the user's git config and hooks; never pushes. Refused for an
+    /// empty message, nothing staged, or a merge or rebase in progress. Needs `confirm: true`.
+    /// Answers with [`GitCommitted`].
+    GitCommit {
+        message: String,
+        #[serde(default)]
+        confirm: bool,
+        #[serde(default)]
+        amend: bool,
+    },
     /// What is known of each provider account's usage windows. Answers with a list of
     /// [`AccountUsage`].
     GetUsage,
@@ -1829,6 +1863,21 @@ pub struct GitFileStatus {
     pub removed: u64,
 }
 
+/// The data of `git_stage`, `git_unstage` and `git_discard`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitDone {
+    /// How many files were acted on.
+    pub paths: u64,
+}
+
+/// The data of `git_commit`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitCommitted {
+    /// Full id of the new commit.
+    pub hash: String,
+    pub short: String,
+}
+
 /// The data of `git_status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GitStatus {
@@ -1998,6 +2047,8 @@ pub fn schema() -> Value {
     generator.subschema_for::<FileRange>();
     generator.subschema_for::<SessionChanges>();
     generator.subschema_for::<GitStatus>();
+    generator.subschema_for::<GitDone>();
+    generator.subschema_for::<GitCommitted>();
     generator.subschema_for::<GitLog>();
     generator.subschema_for::<GitCommitDetail>();
     generator.subschema_for::<BrowserState>();

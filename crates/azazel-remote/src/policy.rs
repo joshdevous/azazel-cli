@@ -34,6 +34,11 @@ const FULL_ACCESS_ONLY: &[&str] = &["trust_project", "add_dir", "forget_approval
 /// one of [`VIEW`], this list and [`RESTRICTED`], and a test holds it to that: a command the
 /// protocol gains is refused to a browser until someone decides which it is.
 const CONTROL: &[&str] = &[
+    // Changes to the repository of the session's folder; never opened to view links.
+    "git_stage",
+    "git_unstage",
+    "git_discard",
+    "git_commit",
     "prompt",
     "continue_run",
     "steer",

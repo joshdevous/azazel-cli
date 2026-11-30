@@ -1273,3 +1273,100 @@ base3
     let (_, st) = client.ask(5, json!({ "type": "git_status" }));
     assert_eq!(st["data"]["detached"], true, "{st}");
 }
+
+#[test]
+fn git_write_commands_stage_commit_discard_and_refuse_what_is_unsafe() {
+    let mut client = Client::start("write_read.json");
+    let repo = client.dir.path().to_path_buf();
+    let project = client.project();
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    git_in(&repo, &["config", "core.autocrlf", "false"]);
+    git_in(&repo, &["config", "user.name", "T"]);
+    git_in(&repo, &["config", "user.email", "t@example.invalid"]);
+    std::fs::write(project.join("a.txt"), "one\n").unwrap();
+    std::fs::write(project.join(".env"), "A=1\n").unwrap();
+    std::fs::write(repo.join("top.txt"), "x\n").unwrap();
+    let mut id = 0;
+    let mut ask = |client: &mut Client, command: Value| {
+        id += 1;
+        client.ask(id, command).1
+    };
+    // Unstaging works before the first commit.
+    let r = ask(
+        &mut client,
+        json!({ "type": "git_stage", "paths": ["a.txt"], "confirm": true }),
+    );
+    assert_eq!(r["success"], true, "{r}");
+    let r = ask(
+        &mut client,
+        json!({ "type": "git_unstage", "paths": ["a.txt"], "confirm": true }),
+    );
+    assert_eq!(r["success"], true, "{r}");
+    let st = ask(&mut client, json!({ "type": "git_status" }));
+    assert_eq!(st["data"]["files"][0]["index"], "?", "{st}");
+
+    for bad in [
+        json!({ "type": "git_stage", "paths": ["a.txt"] }),
+        json!({ "type": "git_stage", "paths": [".env"], "confirm": true }),
+        json!({ "type": "git_stage", "paths": ["../top.txt"], "confirm": true }),
+        json!({ "type": "git_stage", "paths": ["--all"], "confirm": true }),
+        json!({ "type": "git_stage", "paths": [], "confirm": true }),
+        json!({ "type": "git_commit", "message": "  ", "confirm": true }),
+        json!({ "type": "git_commit", "message": "m", "confirm": true }),
+    ] {
+        let r = ask(&mut client, bad.clone());
+        assert_eq!(r["success"], false, "{bad}: {r}");
+    }
+    assert!(
+        !repo.join(".git/index").exists() || {
+            let out = Command::new("git")
+                .args(["ls-files", "--stage"])
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            out.stdout.is_empty()
+        }
+    );
+
+    ask(
+        &mut client,
+        json!({ "type": "git_stage", "paths": ["."], "confirm": true }),
+    );
+    let r = ask(
+        &mut client,
+        json!({ "type": "git_commit", "message": "add a", "confirm": true }),
+    );
+    assert_eq!(r["success"], true, "{r}");
+    let hash = r["data"]["hash"].as_str().unwrap().to_string();
+    let log = ask(&mut client, json!({ "type": "git_log", "limit": 1 }));
+    assert_eq!(log["data"]["commits"][0]["hash"], hash.as_str(), "{log}");
+    assert_eq!(log["data"]["commits"][0]["subject"], "add a");
+    let shown = Command::new("git")
+        .args(["show", "--stat", "--format=", "HEAD"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&shown.stdout).contains(".env"));
+
+    // Discard: tracked files go back, untracked ones need the flag.
+    std::fs::write(project.join("a.txt"), "changed\n").unwrap();
+    std::fs::write(project.join("new.txt"), "new\n").unwrap();
+    let r = ask(
+        &mut client,
+        json!({ "type": "git_discard", "paths": ["new.txt"], "confirm": true }),
+    );
+    assert_eq!(r["success"], false, "{r}");
+    assert!(project.join("new.txt").exists());
+    let r = ask(
+        &mut client,
+        json!({ "type": "git_discard", "paths": ["a.txt", "new.txt"], "confirm": true, "untracked": true }),
+    );
+    assert_eq!(r["success"], true, "{r}");
+    assert_eq!(std::fs::read_to_string(project.join("a.txt")).unwrap(), "one\n");
+    assert!(!project.join("new.txt").exists());
+    let r = ask(
+        &mut client,
+        json!({ "type": "git_commit", "message": "again", "confirm": true }),
+    );
+    assert_eq!(r["success"], false, "nothing staged: {r}");
+}
