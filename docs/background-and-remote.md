@@ -68,26 +68,35 @@ does from then on appears as it happens. Quitting the UI (`/quit`, `Ctrl+C` twic
 Several clients can be attached to one session at the same time: two terminals, a terminal and an editor plugin,
 you and a colleague over SSH. Each sees everything the session does. Any of them may send a prompt, steer, stop the
 work or answer a request; what one types appears on the others, and a permission request or question that one
-answers closes on the others. Nobody has to leave for somebody else to come in, so `attach --take` is no longer how
-a session changes hands: it is what it always was besides, the way to end the background session and continue its
-session in an ordinary UI (for `/diff`, `/commit` and the rest of what works only there). It disconnects every
-client.
+answers closes on the others.
 
-Most of the UI works the same on a background session: prompts, steering, queued messages, approvals and questions,
-`/model`, `/thinking`, `/mode`, `/new`, `/resume`, `/fork`, `/tree`, `/retry`, `/rewind`, `/compact`,
-`/name <text>`, `/export`, `/share`, `/bug`, `/search`, `/btw`, `!commands`, the transcript viewer, `/copy`, the
-agent hub, the [fleet view](tui.md#the-fleet-view) and `@agent` mentions, the reports (`/cost`, `/context`,
-`/session`, `/tools`, `/todo`, `/dirs`, `/add-dir`, `/rules`, `/hooks`, `/doctor`, `/trust`, `/forget-approvals`)
-and every command an extension added (`/settings`, `/usage`, `/mcp ...`, `/goal`, skills).
+Nobody has to leave for somebody else to come in, so `attach --take` is no longer how a session changes hands. It
+remains the way to end the background session and continue its session in an ordinary UI (for `/diff`, `/commit`
+and the rest of what works only there). It disconnects every client.
+
+Most of the UI works the same on a background session:
+
+- Prompts, steering, queued messages, approvals and questions.
+- `/model`, `/thinking`, `/mode`, `/new`, `/resume`, `/fork`, `/tree`, `/retry`, `/rewind`, `/compact`,
+  `/name <text>`, `/export`, `/share`, `/bug`, `/search`, `/btw`, `!commands`, `/copy`.
+- The transcript viewer, the agent hub, the [fleet view](tui.md#the-fleet-view) and `@agent` mentions.
+- The reports: `/cost`, `/context`, `/session`, `/tools`, `/todo`, `/dirs`, `/add-dir`, `/rules`, `/hooks`,
+  `/doctor`, `/trust`, `/forget-approvals`.
+- Every command an extension added (`/settings`, `/usage`, `/mcp ...`, `/goal`, skills).
 
 What reads or changes files and state of the session's own process is not available while attached, and says so:
 `/diff`, `/commit`, `/consult`, `/handoff`, `/name` without a text, `/jobs`, `/reload`, `/permissions`,
 `/open <path>`, the `/mcp` picker, `Ctrl+B`, `# notes` for the memory, and renaming, deleting, pinning and
-previewing other sessions in `/resume`. `/rewind` lists the checkpoints without what changed in the files since
-each. The popup of an agent shows its work from the moment you attached, and `@` completes the session's agents but
-not its definitions (typing `@scout ...` starts one all the same). Your prompt history is this project's; prompts
-sent to a session elsewhere are not added to it. Themes, key bindings, the clipboard, the external editor and voice
-input are the UI's own and work as always.
+previewing other sessions in `/resume`.
+
+Some things differ:
+
+- `/rewind` lists the checkpoints without what changed in the files since each.
+- The popup of an agent shows its work from the moment you attached.
+- `@` completes the session's agents but not its definitions (typing `@scout ...` starts one all the same).
+- Your prompt history is this project's; prompts sent to a session elsewhere are not added to it.
+
+Themes, key bindings, the clipboard, the external editor and voice input are the UI's own and work as always.
 
 ### As lines
 
@@ -146,13 +155,17 @@ are not writers: they all speak to the one process that is.
 Plain `azazel` never ends there. When the session it would continue (the newest one started in this folder, with
 `[session] resume = "last"`, or the one `-c` names) runs in the background, as one started from the browser by
 `azazel remote` does, the UI attaches to it as `azazel attach <id>` would, and says so first. A prompt on the
-command line (`azazel -c "fix it"`) is sent to the session once attached. Options that only shape a new session
-cannot apply to one that is already running: `--model`, `--thinking`, `--mode`, `--name`, `--continue-run` and
-`azazel open` are refused with a message naming the option. Run `azazel attach <id>` and use the slash command
-(`/model`, `/thinking`, `/mode`, `/name`, `/continue`, `/open`) instead, or end the session first with
-`azazel kill <id>`. If the background session ended meanwhile, the session opens normally. Print mode, RPC and the
-other modes that cannot attach still fail with the message above. A background session belongs to the folder it was
-started in: plain `azazel` in `foo/web` does not attach to one started in `foo`, and starts its own session.
+command line (`azazel -c "fix it"`) is sent to the session once attached. If the background session ended
+meanwhile, the session opens normally.
+
+Options that only shape a new session cannot apply to one that is already running: `--model`, `--thinking`,
+`--mode`, `--name`, `--continue-run` and `azazel open` are refused with a message naming the option. Run
+`azazel attach <id>` and use the slash command (`/model`, `/thinking`, `/mode`, `/name`, `/continue`, `/open`)
+instead, or end the session first with `azazel kill <id>`.
+
+Print mode, RPC and the other modes that cannot attach still fail with the message above. A background session
+belongs to the folder it was started in: plain `azazel` in `foo/web` does not attach to one started in `foo`, and
+starts its own session.
 
 ### Sessions started from the browser
 
