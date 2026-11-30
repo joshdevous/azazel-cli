@@ -20,7 +20,8 @@ azazel roles set smol anthropic/claude-haiku-4-5 @default   # give a class of wo
 | `provider/model:level` | The same, at a fixed [thinking level](#thinking-levels) | `openai/gpt-5:high` |
 | `@role` | Whatever the role's chain resolves to | `@smol` |
 
-The provider is everything before the first `/`. Model ids may contain `/` and `:` themselves (`openrouter/anthropic/claude-haiku-4.5`); a trailing `:suffix` is read as a thinking level only when it names one.
+The provider is everything before the first `/`. Model ids may contain `/` and `:` themselves
+(`openrouter/anthropic/claude-haiku-4.5`); a trailing `:suffix` is read as a thinking level only when it names one.
 
 A list of specs is a fallback chain: the first model that answers is used.
 
@@ -141,7 +142,8 @@ A thinking level written on a role's model (`smol = ["openai/gpt-5-mini:low"]`) 
 | `azazel roles preset load <name> [--project]` | Writes every role of the [profile](#profiles) (built-in or saved) into the home config (or the project's) |
 
 Every form takes `--json`: the listing prints one JSON object per role (`role`, `chain`, `source`, `builtin`,
-`resolved`, `thinking`), a change prints the rows of the roles it changed, and `preset save` prints the profile's name,
+`resolved`, `thinking`), a change prints the rows of the roles it changed, and `preset save` prints the profile's
+name,
 roles and file. A mistake in how the command is called (an unknown level, a name that cannot be a role, a project
 that is not trusted, a profile that does not exist) exits with status 2; a config file that cannot be written exits
 with status 1.
@@ -211,7 +213,8 @@ its chain can take it, azazel moves the lead to the `on_limit` profile and sends
 It tells you: a notice in the terminal UI, a notification in the web page and other `azazel rpc` clients, a line on
 standard error in print mode.
 
-The notice names the provider, when the limit resets, and the cost. A model change starts a new prompt cache, so the
+The notice names the provider, when the limit resets, and the cost. A model change starts a new prompt cache, so
+the
 whole conversation is sent to the new model once and the next reply costs more.
 
 - **Only limits with a reset window count.** A refusal that says when the allowance returns, or a 429 that asks for
@@ -246,7 +249,8 @@ whole conversation is sent to the new model once and the next reply costs more.
 | `/profile <name>`, `--profile <name>` | Re-points every role a [profile](#profiles) names |
 | `model:` in an agent definition, `[agents.<name>] model` | Per-agent chain (see [team](team.md)) |
 
-When every `--model` is a concrete model, that chain also becomes this run's `default` role, so the roles and agents built on `@default` follow it.
+When every `--model` is a concrete model, that chain also becomes this run's `default` role, so the roles and
+agents built on `@default` follow it.
 
 On the command line, in `/model` and in the RPC `set_model` command a model may be named loosely. Each name is
 resolved in this order:
@@ -254,7 +258,8 @@ resolved in this order:
 1. `@role` names a role.
 2. `provider/id` with a provider azazel knows is taken as written, listed in the catalogue or not (local servers
    name their own models). `virtual/<name>` is a [virtual model](#virtual-models) an extension defines.
-3. A model id, among the providers you can use: those with a credential, the local servers you [set up](#which-providers-are-listed) and the cloud platforms (all providers when `--api-key` is given).
+3. A model id, among the providers you can use: those with a credential, the local servers you [set
+   up](#which-providers-are-listed) and the cloud platforms (all providers when `--api-key` is given).
 4. The single best fuzzy match of `provider/id` among the same models, so `fable` or `haiku:high` work.
 
 When several models match equally well, the run stops with status 2 and names up to five of them. Configuration
@@ -286,7 +291,9 @@ A provider that is left out still answers a model named in full (`ollama/qwen3:8
 azazel --model anthropic/claude-sonnet-4-5 --model ollama/<local-model> -p "summarise src/"
 ```
 
-Without a resolvable model, print mode and the subcommands stop with `no model configured: run "azazel init" or pass --model provider/id`. The interactive UI starts anyway so you can use `/settings`.
+Without a resolvable model, print mode and the subcommands stop with
+`no model configured: run "azazel init" or pass --model provider/id`. The interactive UI starts anyway so you can
+use `/settings`.
 
 ## Virtual models
 
@@ -508,7 +515,8 @@ request cannot renew.
 ### Keeping the cache warm
 
 A cache that nothing reads for 5 minutes (an hour on a Claude subscription login) is gone, and the next prompt
-pays full price for the whole conversation. `[cache] warming = "idle"` prevents that while you think: 30 seconds before the cache would
+pays full price for the whole conversation. `[cache] warming = "idle"` prevents that while you think: 30 seconds
+before the cache would
 expire, azazel sends the lead's last request again asking for a single token, which reads the cache and so
 renews it. Reading costs a tenth of the input price; writing the conversation anew costs more than the full
 price.
@@ -539,7 +547,10 @@ A provider speaks one wire API. `api` in a provider's settings is one of:
 | `azure-openai-chat` | `{resource}/openai/deployments/{deployment}/chat/completions?api-version=…` | Azure OpenAI, deployment-scoped |
 | `bedrock-converse` | the AWS SDK | The `bedrock` provider only |
 
-Wire APIs that other harnesses ship and azazel does not: Cursor, Factory Droid, GitLab Duo (agent and proxy), Devin and Google Antigravity are proprietary agent protocols tied to their own clients; Apple Foundation Models is an in-process macOS bridge, not an HTTP API; ChatGPT's Codex transport extras (WebSocket, server-side conversation state) are not needed by the `openai-codex` provider, which uses plain `openai-responses`.
+Wire APIs that other harnesses ship and azazel does not: Cursor, Factory Droid, GitLab Duo (agent and proxy), Devin
+and Google Antigravity are proprietary agent protocols tied to their own clients; Apple Foundation Models is an
+in-process macOS bridge, not an HTTP API; ChatGPT's Codex transport extras (WebSocket, server-side conversation
+state) are not needed by the `openai-codex` provider, which uses plain `openai-responses`.
 
 ## Built-in providers
 
@@ -630,21 +641,42 @@ Wire APIs that other harnesses ship and azazel does not: Cursor, Factory Droid, 
 
 Notes:
 
-- Key variables are tried in the order shown. "(optional)" marks a server that is called without a key when none is set (the local ones); "sign-in" marks a provider `azazel login <id>` can sign in to.
-- `${VAR}` in an address is filled from the environment, and `${VAR:-default}` falls back to the default. A provider whose address still needs a variable (`cloudflare-ai-gateway`, `cloudflare-workers-ai`, `snowflake`, `azure`) is listed, and answers a request with which variable to set.
-- `ollama` chats through Ollama's OpenAI-compatible endpoint and reads the model list from its native one. Set `api = "ollama-chat"` on it to chat through the native API too.
-- A provider with two surfaces has one preset here. To use the other, define a second provider, for example `api: anthropic-messages` with `base_url: https://api.z.ai/api/anthropic`, `https://zenmux.ai/api/anthropic`, `https://api.synthetic.new/anthropic` or `https://opencode.ai/inference/anthropic`.
+- Key variables are tried in the order shown. "(optional)" marks a server that is called without a key when none is
+  set (the local ones); "sign-in" marks a provider `azazel login <id>` can sign in to.
+- `${VAR}` in an address is filled from the environment, and `${VAR:-default}` falls back to the default. A
+  provider whose address still needs a variable (`cloudflare-ai-gateway`, `cloudflare-workers-ai`, `snowflake`,
+  `azure`) is listed, and answers a request with which variable to set.
+- `ollama` chats through Ollama's OpenAI-compatible endpoint and reads the model list from its native one. Set
+  `api = "ollama-chat"` on it to chat through the native API too.
+- A provider with two surfaces has one preset here. To use the other, define a second provider, for example
+  `api: anthropic-messages` with `base_url: https://api.z.ai/api/anthropic`, `https://zenmux.ai/api/anthropic`,
+  `https://api.synthetic.new/anthropic` or `https://opencode.ai/inference/anthropic`.
 - `kimi-code` may refuse clients it does not recognise; azazel sends its own identity.
-- `github-copilot` also accepts a GitHub token with Copilot access in `COPILOT_GITHUB_TOKEN`. It asks each model on the API Copilot serves it on: Claude models (`claude-*`) on `anthropic-messages` (`/v1/messages`), GPT-5 and later (but `gpt-5-mini`), Grok and MAI Code models on `openai-responses` (`/responses`), the rest on `openai-chat`. Every route is told whether you or the agent started the turn, which decides how Copilot bills it.
-- `cloudflare-ai-gateway` uses the gateway's `/compat` endpoint, which keeps the provider keys stored in the gateway and its dynamic routes. Cloudflare's newer REST endpoint, billed to the Cloudflare account, is the address of `cloudflare-workers-ai`, which serves third-party models too.
+- `github-copilot` also accepts a GitHub token with Copilot access in `COPILOT_GITHUB_TOKEN`. It asks each model on
+  the API Copilot serves it on: Claude models (`claude-*`) on `anthropic-messages` (`/v1/messages`), GPT-5 and
+  later (but `gpt-5-mini`), Grok and MAI Code models on `openai-responses` (`/responses`), the rest on
+  `openai-chat`. Every route is told whether you or the agent started the turn, which decides how Copilot bills it.
+- `cloudflare-ai-gateway` uses the gateway's `/compat` endpoint, which keeps the provider keys stored in the
+  gateway and its dynamic routes. Cloudflare's newer REST endpoint, billed to the Cloudflare account, is the
+  address of `cloudflare-workers-ai`, which serves third-party models too.
 
 ### Providers from models.dev
 
-Beside the providers above, azazel knows every provider [models.dev](https://models.dev) lists that speaks `anthropic-messages`, `openai-responses`, `openai-chat` or `google-generative` and that no row above covers. Their rows are written by `cargo xtask catalog` into `crates/azazel-ai/src/providers/generated.rs`, with the models each serves in the catalogue; a row above with the same id, or taking its models from the same models.dev provider, replaces the generated one. Set the key variable and the provider's models appear in `/model` and `azazel models`.
+Beside the providers above, azazel knows every provider [models.dev](https://models.dev) lists that speaks
+`anthropic-messages`, `openai-responses`, `openai-chat` or `google-generative` and that no row above covers. Their
+rows are written by `cargo xtask catalog` into `crates/azazel-ai/src/providers/generated.rs`, with the models each
+serves in the catalogue; a row above with the same id, or taking its models from the same models.dev provider,
+replaces the generated one. Set the key variable and the provider's models appear in `/model` and `azazel models`.
 
-models.dev names one route for each model: a wire API at an address. A provider whose models take several routes gets the one most of them take (on a tie: `anthropic-messages`, then `openai-responses`, then `openai-chat`), and the catalogue lists the models of that route; `/settings` and `azazel init` ask the provider itself for its whole list ([model discovery](#model-discovery)). To reach another route, define a second provider as above.
+models.dev names one route for each model: a wire API at an address. A provider whose models take several routes
+gets the one most of them take (on a tie: `anthropic-messages`, then `openai-responses`, then `openai-chat`), and
+the catalogue lists the models of that route; `/settings` and `azazel init` ask the provider itself for its whole
+list ([model discovery](#model-discovery)). To reach another route, define a second provider as above.
 
-Each generated provider reads a key variable of its own: a variable models.dev gives to several providers, or that a provider above reads, is left out, so one key never makes several providers usable at once, and a provider left without one reads `<ID>_API_KEY` (`MINIMAX_CN_API_KEY` for `minimax-cn`). A provider on this machine (`localhost`) is called without a key when none is set.
+Each generated provider reads a key variable of its own: a variable models.dev gives to several providers, or that
+a provider above reads, is left out, so one key never makes several providers usable at once, and a provider left
+without one reads `<ID>_API_KEY` (`MINIMAX_CN_API_KEY` for `minimax-cn`). A provider on this machine (`localhost`)
+is called without a key when none is set.
 
 <!-- generated by `cargo xtask catalog`: do not edit by hand -->
 
@@ -813,7 +845,9 @@ Each generated provider reads a key variable of its own: a variable models.dev g
 
 ## Custom providers
 
-Providers are configured in two places with the same keys: `[providers.<id>]` tables in `config.toml`, and `providers:` in [`models.yml`](#modelsyml). An entry overrides a built-in provider key by key, or defines a new one when `api` and `base_url` are both set (in any layer).
+Providers are configured in two places with the same keys: `[providers.<id>]` tables in `config.toml`, and
+`providers:` in [`models.yml`](#modelsyml). An entry overrides a built-in provider key by key, or defines a new one
+when `api` and `base_url` are both set (in any layer).
 
 ```toml
 [providers.ollama]
@@ -845,9 +879,11 @@ headers = { "X-Team" = "platform" }
 | `oauth`, `oauth_headers` | `[providers.<id>.oauth]`: an OAuth sign-in that `azazel login <id>` then uses, and headers sent only with that sign-in. `flow` is `pkce` (a browser and a code, with `authorize_url` and `token_url`), `device` (a code entered on another page, with `device_url`), `implicit` (the token comes back in the address the browser returns to; `authorize_url` only) or `device-auth-code` (OpenAI's device sign-in: `device_url`, `device_poll_url`, `verification_url`, then a code exchange at `token_url` with `redirect_uri`); then `client_id`, `scopes` and the rest. `inputs = [{ name, prompt, env, optional, suffix }]` are asked before the sign-in starts (from the environment variable `env` when it is set): `{name}` in the addresses, the scopes and `api_base_url` becomes the answer, which must be a host name or a name of letters, digits, `-`, `_` and `.`, and is kept with the login. `api_base_url` is kept with the login as the address its requests go to |
 | `account` | The label of the stored account to use when a session chooses none (see [several accounts](#several-accounts)); the default account when unset |
 
-A new provider needs a key only when it names a key source. Providers in a project's files are ignored until the project is trusted.
+A new provider needs a key only when it names a key source. Providers in a project's files are ignored until the
+project is trusted.
 
-Any string value may hold `{env:VAR}` and `{file:path}`, filled once when the file is read; see [references to the environment and to files](configuration.md#references-to-the-environment-and-to-files):
+Any string value may hold `{env:VAR}` and `{file:path}`, filled once when the file is read; see [references to the
+environment and to files](configuration.md#references-to-the-environment-and-to-files):
 
 ```toml
 [providers.gateway]
@@ -855,11 +891,14 @@ api_key = "{file:~/.secrets/gateway.key}"
 headers = { "X-Team" = "{env:TEAM}" }
 ```
 
-`opencode-go` and `opencode-zen` send `x-opencode-session: {session_id}` and `x-opencode-client: azazel`: OpenCode's gateways refuse a request that names no session (`400 MissingSessionID`).
+`opencode-go` and `opencode-zen` send `x-opencode-session: {session_id}` and `x-opencode-client: azazel`:
+OpenCode's gateways refuse a request that names no session (`400 MissingSessionID`).
 
 ### Client certificates
 
-A company gateway that requires mutual TLS gets the certificate in the provider's `tls` table. Each value is the path of a PEM file (relative to the file that names it, or under `~/`) or the PEM itself, which is what a `{file:}` reference fills in:
+A company gateway that requires mutual TLS gets the certificate in the provider's `tls` table. Each value is the
+path of a PEM file (relative to the file that names it, or under `~/`) or the PEM itself, which is what a `{file:}`
+reference fills in:
 
 ```toml
 [providers.gateway.tls]
@@ -870,12 +909,14 @@ ca = "{file:~/.certs/company-ca.pem}"  # the server's certificate must come from
 
 - The client is that provider's only: other providers keep the shared one.
 - `ca` replaces the system's certificate store for this provider; without it the system's is used.
-- A file that cannot be read, or text that is no certificate or key, stops azazel at start with the provider and the key named.
+- A file that cannot be read, or text that is no certificate or key, stops azazel at start with the provider and
+  the key named.
 - `bedrock` and `vertex` connect with their own clients and refuse `tls`.
 
 ## models.yml
 
-`~/.azazel/models.yml` defines providers together with their models. A trusted project may have its own at `<project>/.azazel/models.yml`.
+`~/.azazel/models.yml` defines providers together with their models. A trusted project may have its own at
+`<project>/.azazel/models.yml`.
 
 ```yaml
 providers:
@@ -931,9 +972,13 @@ Merge order, later wins, key by key:
 5. `<project>/.azazel/config.toml`, then `config.local.toml`
 6. `AZAZEL_*` environment variables, then command-line flags
 
-So within one directory `config.toml` overrides the `models.yml` beside it, and the project overrides the home. `headers` and `extra_body` merge by key; every other value replaces the one below.
+So within one directory `config.toml` overrides the `models.yml` beside it, and the project overrides the home.
+`headers` and `extra_body` merge by key; every other value replaces the one below.
 
-A mistake stops the load with the file and the key, for example `…/models.yml: providers.gateway.models[0].context_window: invalid type: string "many", expected u64`. `azazel doctor` lists each `models.yml` it read with its provider and model counts, and reports a project file skipped for lack of trust.
+A mistake stops the load with the file and the key, for example
+`…/models.yml: providers.gateway.models[0].context_window: invalid type: string "many", expected u64`.
+`azazel doctor` lists each `models.yml` it read with its provider and model counts, and reports a project file
+skipped for lack of trust.
 
 ## Credentials
 
@@ -945,13 +990,16 @@ For each request the provider's credential is the first of:
 4. `api_key_command`.
 5. `api_key`, a key written in the configuration.
 6. The entry in `~/.azazel/auth.json`: a stored API key or a sign-in.
-7. Nothing: keyless providers are called unauthenticated; any other fails with ``no credentials for <id>: set <ENV> or run `azazel login <id>` ``.
+7. Nothing: keyless providers are called unauthenticated; any other fails with ``no credentials for <id>: set <ENV>
+   or run `azazel login <id>` ``.
 
-An environment key therefore wins over a stored sign-in for the same provider. `azazel doctor` shows where each provider's credential comes from, never the secret.
+An environment key therefore wins over a stored sign-in for the same provider. `azazel doctor` shows where each
+provider's credential comes from, never the secret.
 
 ### Several accounts
 
-`auth.json` can hold more than one key or sign-in per provider. The entry under the provider's id is the default account; the others are kept as `<provider>#<label>`. A label is made of letters, digits, `-`, `_` and `.`.
+`auth.json` can hold more than one key or sign-in per provider. The entry under the provider's id is the default
+account; the others are kept as `<provider>#<label>`. A label is made of letters, digits, `-`, `_` and `.`.
 
 ```sh
 azazel login anthropic --as work        # a second Claude subscription, kept beside the first
@@ -959,45 +1007,79 @@ azazel login groq --as team             # a second key
 azazel logout anthropic --account work  # forget that one only
 ```
 
-A sign-in whose e-mail address and organisation match an account that is already stored renews that account, whatever label was asked for.
+A sign-in whose e-mail address and organisation match an account that is already stored renews that account,
+whatever label was asked for.
 
 Which account a request uses, first match:
 
-1. The account chosen for the session: `/account` → "Use for this session", or the one the router moved to (below). The choice is recorded in the session and made again when the session is resumed.
+1. The account chosen for the session: `/account` → "Use for this session", or the one the router moved to (below).
+   The choice is recorded in the session and made again when the session is resumed.
 2. `[providers.<id>] account = "<label>"`, which `/account` → "Make default" writes to `~/.azazel/config.toml`.
 3. The default account.
 
-`/account [provider]` lists the provider's accounts: which is in use, which is the default, until when one is out of allowance, and what each has left of its usage windows (`5h 42% (resets 14:05) · 7d 7% · 7d Fable 90%`). Pick one to use it for this session, make it the default, or sign it out; "Add another account" signs in or stores a key under a new label. An account picked there is asked even when it was marked as out of allowance. E-mail addresses are shown as `j***@example.com` unless `[usage] redact_email = false`.
+`/account [provider]` lists the provider's accounts: which is in use, which is the default, until when one is out
+of allowance, and what each has left of its usage windows (`5h 42% (resets 14:05) · 7d 7% · 7d Fable 90%`). Pick
+one to use it for this session, make it the default, or sign it out; "Add another account" signs in or stores a key
+under a new label. An account picked there is asked even when it was marked as out of allowance. E-mail addresses
+are shown as `j***@example.com` unless `[usage] redact_email = false`.
 
-Usage windows come from response headers and, for subscriptions, from the provider's usage endpoint (see [usage](#usage)). Anthropic subscriptions report a 5-hour and a 7-day window, a weekly window per model family where the plan has one (`7d Fable`), which of them a refusal is about, and whether extra usage is on. A window that counts one model family says nothing about requests to other models: an account whose Fable allowance is used up still answers for Opus and Sonnet.
+Usage windows come from response headers and, for subscriptions, from the provider's usage endpoint (see
+[usage](#usage)). Anthropic subscriptions report a 5-hour and a 7-day window, a weekly window per model family
+where the plan has one (`7d Fable`), which of them a refusal is about, and whether extra usage is on. A window that
+counts one model family says nothing about requests to other models: an account whose Fable allowance is used up
+still answers for Opus and Sonnet.
 
-**When an account runs out.** A response that says the account's allowance is used up (Anthropic: a 429 whose unified rate-limit status is `rejected`, or the 400 about extra usage; an API account whose prepaid credit is used up: `billing_error` or "credit balance is too low", which names no reset time; ChatGPT: `usage_limit_reached`), or a rate limit that asks to wait more than a minute, marks that account as out of allowance until the reset time the provider gave (15 minutes when it gave none); an account out of credit stays marked until you pick it again in `/account` or the model answers on it: for the models the window that ran out counts, or for all of them. If the provider has another stored account with room for the model, azazel selects it and asks the same model again. The line names the account and the window that ran out:
+**When an account runs out.** A response that says the account's allowance is used up (Anthropic: a 429 whose
+unified rate-limit status is `rejected`, or the 400 about extra usage; an API account whose prepaid credit is used
+up: `billing_error` or "credit balance is too low", which names no reset time; ChatGPT: `usage_limit_reached`), or
+a rate limit that asks to wait more than a minute, marks that account as out of allowance until the reset time the
+provider gave (15 minutes when it gave none); an account out of credit stays marked until you pick it again in
+`/account` or the model answers on it: for the models the window that ran out counts, or for all of them. If the
+provider has another stored account with room for the model, azazel selects it and asks the same model again. The
+line names the account and the window that ran out:
 
 ```text
 anthropic: account work reached its 5-hour limit (resets 14:05); now using personal
 anthropic: account default reached its 7-day Fable limit (resets Tue 09:00); now using work
 ```
 
-Otherwise the chain falls back as for any other failure, and when no model of the chain can answer either, azazel asks what to do (see [when every account is out](#when-every-account-is-out)). An account is never switched for any other reason, and work stays on the account it moved to. Accounts apply to credentials in `auth.json` only: a key from the environment, a command or the configuration is used whatever is selected.
+Otherwise the chain falls back as for any other failure, and when no model of the chain can answer either, azazel
+asks what to do (see [when every account is out](#when-every-account-is-out)). An account is never switched for any
+other reason, and work stays on the account it moved to. Accounts apply to credentials in `auth.json` only: a key
+from the environment, a command or the configuration is used whatever is selected.
 
-**Which account is next.** The first with room, in this order: the accounts `[accounts] order` lists for the provider, as listed; then the account a new session starts on (`[providers.<id>] account`, else the default account); then the rest by label.
+**Which account is next.** The first with room, in this order: the accounts `[accounts] order` lists for the
+provider, as listed; then the account a new session starts on (`[providers.<id>] account`, else the default
+account); then the rest by label.
 
 ```toml
 [accounts]
 order = { anthropic = ["work", "personal"] }
 ```
 
-An account has room for a model when it is not marked as out of allowance for that model and the last usage report shows no window that the provider refuses for and that counts the model.
+An account has room for a model when it is not marked as out of allowance for that model and the last usage report
+shows no window that the provider refuses for and that counts the model.
 
-**Before a request.** The same check is made before a request is sent: when the account in use is known to be out of allowance for the model and another stored account has room, the request goes there without asking the first one, and the same line is shown. When no account has room the request is sent on the account in use, and what the provider answers counts, not what azazel remembered.
+**Before a request.** The same check is made before a request is sent: when the account in use is known to be out
+of allowance for the model and another stored account has room, the request goes there without asking the first
+one, and the same line is shown. When no account has room the request is sent on the account in use, and what the
+provider answers counts, not what azazel remembered.
 
-**Across runs.** The marks are kept in `~/.azazel/cache/limits.json` with their reset times, so a new run does not start on an account that ran out an hour ago. A mark ends at its reset time, when the account answers a request for a model it held back, when you pick the account in `/account`, or when a usage report fetched at least a minute after the refusal shows room in the window that ran out.
+**Across runs.** The marks are kept in `~/.azazel/cache/limits.json` with their reset times, so a new run does not
+start on an account that ran out an hour ago. A mark ends at its reset time, when the account answers a request for
+a model it held back, when you pick the account in `/account`, or when a usage report fetched at least a minute
+after the refusal shows room in the window that ran out.
 
-**In the background.** While a session is open, azazel asks the usage endpoint of every stored subscription login every `[usage] poll_secs` seconds (300; never less than 60; `0` turns it off), so that the windows of the accounts that are not in use are known too. A login is never renewed for this: an account whose token has run out is asked again after a request has renewed it. Accounts with an API key have no usage endpoint; for them azazel knows only what their responses said.
+**In the background.** While a session is open, azazel asks the usage endpoint of every stored subscription login
+every `[usage] poll_secs` seconds (300; never less than 60; `0` turns it off), so that the windows of the accounts
+that are not in use are known too. A login is never renewed for this: an account whose token has run out is asked
+again after a request has renewed it. Accounts with an API key have no usage endpoint; for them azazel knows only
+what their responses said.
 
 ### When every account is out
 
-When a request fails because a subscription is out of allowance, no other stored account of that provider has room and no other model of the chain answers, the run stops and asks:
+When a request fails because a subscription is out of allowance, no other stored account of that provider has room
+and no other model of the chain answers, the run stops and asks:
 
 ```text
 ╭─ Usage limit reached ────────────────────────────────────────────────────────────────╮
@@ -1021,11 +1103,19 @@ When a request fails because a subscription is out of allowance, no other stored
 | Pick another model | A list of the roles and models that can be asked, without those the same limit holds back. The agent goes on with the one you pick, for this request and the ones after it; for the lead the choice is recorded in the session, as with `/model` |
 | `esc` | The run fails with the provider's refusal, as it would without the question |
 
-Before the question is put, azazel asks the provider for the account's usage and its resets, so the question says what holds now. When that report shows room (the window was reset elsewhere), the request is sent again without a question. The box names the account (its e-mail address shortened unless `[usage] redact_email = false`), the agent when it is not the lead, and what the reset gives back.
+Before the question is put, azazel asks the provider for the account's usage and its resets, so the question says
+what holds now. When that report shows room (the window was reset elsewhere), the request is sent again without a
+question. The box names the account (its e-mail address shortened unless `[usage] redact_email = false`), the agent
+when it is not the lead, and what the reset gives back.
 
-The question is asked through whatever is attached: the box in the UI, a `ui_request` of kind `select` (and a second one for the model) to an [RPC](rpc.md) client, a choice in an ACP client. It is asked for logins only: a provider used with an API key fails as before.
+The question is asked through whatever is attached: the box in the UI, a `ui_request` of kind `select` (and a
+second one for the model) to an [RPC](rpc.md) client, a choice in an ACP client. It is asked for logins only: a
+provider used with an API key fails as before.
 
-With nobody to ask (print mode, a background session, a schedule) the run fails as before and no reset is spent, unless `[usage] auto_reset = true`. Then a banked reset is spent without asking when all of this holds: the account holds one that gives back every window that is full; no earlier reset of the account is still open (see below); and no reset was tried for the account in the last five minutes.
+With nobody to ask (print mode, a background session, a schedule) the run fails as before and no reset is spent,
+unless `[usage] auto_reset = true`. Then a banked reset is spent without asking when all of this holds: the account
+holds one that gives back every window that is full; no earlier reset of the account is still open (see below); and
+no reset was tried for the account in the last five minutes.
 
 ### Banked resets
 
@@ -1037,27 +1127,48 @@ Some subscriptions hold resets: each gives a usage window back before its time, 
 | `anthropic` (a Claude login) | The session reset: one a week, for accounts Anthropic offers it to | The 5-hour window; the weekly windows stay | `1 session reset`, `session reset used; the next one comes Tue 09:00`, `session resets: not offered to this account` |
 | `anthropic` (a Claude login) | Weekly resets: grants an account earned | The windows the grant names, such as the weekly window of the Fable models; usable only while one of them is full | `2 weekly resets · first lapses Mon 08:59 · usable once the window it gives back is full` |
 
-`/usage` and `azazel usage` ask the provider which resets an account holds when somebody looks and the last answer is older than five minutes; an answer older than an hour is no longer shown, so that nothing is offered from what was true yesterday, and what was known is dropped the moment a reset of the account is sent. Asking spends nothing.
+`/usage` and `azazel usage` ask the provider which resets an account holds when somebody looks and the last answer
+is older than five minutes; an answer older than an hour is no longer shown, so that nothing is offered from what
+was true yesterday, and what was known is dropped the moment a reset of the account is sent. Asking spends nothing.
 
-`/reset-usage [provider]` spends one on purpose. It reads what the account holds, shows the reset (what it gives back, how many are left, when it lapses) and asks; the row a stray `enter` lands on is "Cancel". With several logins of the provider it asks which account; with several resets, which one.
+`/reset-usage [provider]` spends one on purpose. It reads what the account holds, shows the reset (what it gives
+back, how many are left, when it lapses) and asks; the row a stray `enter` lands on is "Cancel". With several
+logins of the provider it asks which account; with several resets, which one.
 
 A reset that is spent cannot be taken back, so every redemption goes the same way, whoever asked for it:
 
-1. What the account holds is read fresh, and the account, the reset and a request id are fixed before the question is put. Switching accounts while the question is open cannot spend another account's reset.
-2. The redemption is written to `~/.azazel/resets/<provider>.<account>.json` (the reset, the request id, the time; never a token) before it is sent. If that file cannot be written, nothing is sent.
+1. What the account holds is read fresh, and the account, the reset and a request id are fixed before the question
+   is put. Switching accounts while the question is open cannot spend another account's reset.
+2. The redemption is written to `~/.azazel/resets/<provider>.<account>.json` (the reset, the request id, the time;
+   never a token) before it is sent. If that file cannot be written, nothing is sent.
 3. It is sent once. azazel never sends it a second time by itself.
-4. An answer that does not come (a timeout after 30 seconds, a lost connection, a server error, an answer that cannot be read) means the outcome is not known. azazel says so and does not count the reset as unspent. Only a request that never reached the provider, or one it turned away outright (HTTP 400, 401, 403, 404 or 422), is taken as not spent.
-5. The usage report fetched afterwards settles it: when it shows room in the windows the reset was for, the redemption is closed. Until then it is open.
+4. An answer that does not come (a timeout after 30 seconds, a lost connection, a server error, an answer that
+   cannot be read) means the outcome is not known. azazel says so and does not count the reset as unspent. Only a
+   request that never reached the provider, or one it turned away outright (HTTP 400, 401, 403, 404 or 422), is
+   taken as not spent.
+5. The usage report fetched afterwards settles it: when it shows room in the windows the reset was for, the
+   redemption is closed. Until then it is open.
 
-While a redemption of an account is open, no reset of that account is spent automatically. When its outcome is not known, the question and `/reset-usage` offer "Send the same reset request again" in place of a new reset: the same reset with the same request id, which a provider that already honoured it answers without spending another. An open redemption closes by itself when the reset it was about would have lapsed anyway, and after a week at the latest.
+While a redemption of an account is open, no reset of that account is spent automatically. When its outcome is not
+known, the question and `/reset-usage` offer "Send the same reset request again" in place of a new reset: the same
+reset with the same request id, which a provider that already honoured it answers without spending another. An open
+redemption closes by itself when the reset it was about would have lapsed anyway, and after a week at the latest.
 
-What the provider answers decides what is said: the window was reset; the reset was already spent; no window is full (nothing is spent); the account holds none or cannot use it (nothing is spent). A waiting request goes on after "reset" and after "no window is full"; after "already spent" and after an outcome that is not known, only when the usage report shows room. Otherwise the question is put again with what is known now.
+What the provider answers decides what is said: the window was reset; the reset was already spent; no window is
+full (nothing is spent); the account holds none or cannot use it (nothing is spent). A waiting request goes on
+after "reset" and after "no window is full"; after "already spent" and after an outcome that is not known, only
+when the usage report shows room. Otherwise the question is put again with what is known now.
 
-Reading uses `GET /wham/rate-limit-reset-credits` on the ChatGPT backend, and Anthropic's usage endpoint with `?cedar_ember=1&skip_spend=1` (weekly resets) and `?at_wall=1&skip_spend=1` (the session reset). Spending uses `POST /wham/rate-limit-reset-credits/consume` and `POST /api/organizations/<organisation>/reset_rate_limits`. As with the usage endpoints, none of this is documented by the vendors; it is what their own clients do.
+Reading uses `GET /wham/rate-limit-reset-credits` on the ChatGPT backend, and Anthropic's usage endpoint with
+`?cedar_ember=1&skip_spend=1` (weekly resets) and `?at_wall=1&skip_spend=1` (the session reset). Spending uses
+`POST /wham/rate-limit-reset-credits/consume` and `POST /api/organizations/<organisation>/reset_rate_limits`. As
+with the usage endpoints, none of this is documented by the vendors; it is what their own clients do.
 
 ### Usage
 
-`/usage` in the UI and `azazel usage [--json]` in the shell show what each signed-in subscription has left. In the UI it is a box in the middle of the window; in a terminal the command prints the same box, into a pipe (or with `NO_COLOR` set) the same rows as plain text:
+`/usage` in the UI and `azazel usage [--json]` in the shell show what each signed-in subscription has left. In the
+UI it is a box in the middle of the window; in a terminal the command prints the same box, into a pipe (or with
+`NO_COLOR` set) the same rows as plain text:
 
 ```text
 ╭─ Usage ──────────────────────────────────────────────────────────────────────────────────────────╮
@@ -1085,24 +1196,51 @@ Reading uses `GET /wham/rate-limit-reset-credits` on the ChatGPT backend, and An
 
 Per provider, one block per stored login, labelled accounts included:
 
-- The account requests go to is marked (`●`, `in use`). The e-mail address is shown as `j***@example.com`; `[usage] redact_email = false` shows it whole.
+- The account requests go to is marked (`●`, `in use`). The e-mail address is shown as `j***@example.com`;
+  `[usage] redact_email = false` shows it whole.
 - The plan, when the provider names it.
-- Every window the provider reports, with a bar, the share used, the time to its reset and the time of day, and what it counts when that is not every request (`Fable only`). The bar turns to the warning colour from 80 % and to the error colour when the window is full; a window the provider refuses for says `no requests for 3 d 4 h` in place of `resets in`. A narrow box drops the note, then the time of day, then the bar; the share stays.
-- Extra usage: on or off, and what it has cost when the provider says. While it is on and has money left, a full window does not stop requests and is not marked as refusing them.
-- The [banked resets](#banked-resets) the account holds: how many, when the first lapses, and whether one can be spent now. `/reset-usage` spends one.
+- Every window the provider reports, with a bar, the share used, the time to its reset and the time of day, and
+  what it counts when that is not every request (`Fable only`). The bar turns to the warning colour from 80 % and
+  to the error colour when the window is full; a window the provider refuses for says `no requests for 3 d 4 h` in
+  place of `resets in`. A narrow box drops the note, then the time of day, then the bar; the share stays.
+- Extra usage: on or off, and what it has cost when the provider says. While it is on and has money left, a full
+  window does not stop requests and is not marked as refusing them.
+- The [banked resets](#banked-resets) the account holds: how many, when the first lapses, and whether one can be
+  spent now. `/reset-usage` spends one.
 - Until when the account is left alone, and for which models (see [several accounts](#several-accounts)).
 
-`r` asks the providers again; the arrows, `PgUp`/`PgDn`, `Home` and `End` scroll when the box is too short; `esc` or `enter` closes it. In a session that runs in another process (`azazel attach`, an RPC client) `/usage` answers with the same rows as text.
+`r` asks the providers again; the arrows, `PgUp`/`PgDn`, `Home` and `End` scroll when the box is too short; `esc`
+or `enter` closes it. In a session that runs in another process (`azazel attach`, an RPC client) `/usage` answers
+with the same rows as text.
 
-The numbers come from the provider: Anthropic is asked at `/api/oauth/usage` for a Claude login, the ChatGPT backend at `/wham/usage` for a ChatGPT login. Neither address is documented by its vendor; they are what the vendors' own clients ask. From Anthropic's answer azazel reads `five_hour`, `seven_day`, every row of `limits` (`weekly_scoped` rows are the weekly windows of single model families, named by `scope.model.display_name`), any other window member, and `spend` or `extra_usage`; from ChatGPT's, `plan_type`, `rate_limit`, `additional_rate_limits` (the windows of single models), `credits` and `rate_limit_reset_credits`.
+The numbers come from the provider: Anthropic is asked at `/api/oauth/usage` for a Claude login, the ChatGPT
+backend at `/wham/usage` for a ChatGPT login. Neither address is documented by its vendor; they are what the
+vendors' own clients ask. From Anthropic's answer azazel reads `five_hour`, `seven_day`, every row of `limits`
+(`weekly_scoped` rows are the weekly windows of single model families, named by `scope.model.display_name`), any
+other window member, and `spend` or `extra_usage`; from ChatGPT's, `plan_type`, `rate_limit`,
+`additional_rate_limits` (the windows of single models), `credits` and `rate_limit_reset_credits`.
 
-An answer is kept in `~/.azazel/cache/limits.json`, per provider and account. `/usage` and `azazel usage` ask again when the answer is older than five minutes; `r` asks at once. When a provider cannot be asked (no network, an expired login, a changed endpoint), the block shows its last answer with its age and the reason, or, when there has never been one, what the headers of this session's responses said about the account. Providers used with an API key have no usage windows to show.
+An answer is kept in `~/.azazel/cache/limits.json`, per provider and account. `/usage` and `azazel usage` ask again
+when the answer is older than five minutes; `r` asks at once. When a provider cannot be asked (no network, an
+expired login, a changed endpoint), the block shows its last answer with its age and the reason, or, when there has
+never been one, what the headers of this session's responses said about the account. Providers used with an API key
+have no usage windows to show.
 
-`azazel usage --json` prints one array with an object per account: `provider`, `account`, `email` (hidden the same way), `in_use`, `plan`, `windows` (`name`, `label`, `scope`, `used` from 0 to 1, `resets_at` in Unix seconds, `status`), `extra_usage`, `spend` (`used`, `limit`, `currency`), `resets` (`kind`: `credits`, `session` or `weekly`; `available`; `expires_at` and `next_available_at` in Unix seconds; `eligible`; `usable`), `blocks` (`until`, `since`, `window`, `scope`), `fetched_at` and `error`. The command exits with 1 when there are logins and nothing could be shown for any of them.
+`azazel usage --json` prints one array with an object per account: `provider`, `account`, `email` (hidden the same
+way), `in_use`, `plan`, `windows` (`name`, `label`, `scope`, `used` from 0 to 1, `resets_at` in Unix seconds,
+`status`), `extra_usage`, `spend` (`used`, `limit`, `currency`), `resets` (`kind`: `credits`, `session` or
+`weekly`; `available`; `expires_at` and `next_available_at` in Unix seconds; `eligible`; `usable`), `blocks`
+(`until`, `since`, `window`, `scope`), `fetched_at` and `error`. The command exits with 1 when there are logins and
+nothing could be shown for any of them.
 
-Between looks, the windows are kept up to date from response headers (Anthropic's unified rate-limit headers, its `7d_oi` headers for the weekly window of the Fable models included, and the `x-codex-primary-*` and `x-codex-secondary-*` headers of the ChatGPT backend) and by the background asking described above. While the lead answers on a subscription, the status line shows the fullest window that counts the lead's model in place of a cost (`◔ 61% 5h`), in the warning colour once it is at least 80 % full; see [the status line](tui.md#status-line).
+Between looks, the windows are kept up to date from response headers (Anthropic's unified rate-limit headers, its
+`7d_oi` headers for the weekly window of the Fable models included, and the `x-codex-primary-*` and
+`x-codex-secondary-*` headers of the ChatGPT backend) and by the background asking described above. While the lead
+answers on a subscription, the status line shows the fullest window that counts the lead's model in place of a cost
+(`◔ 61% 5h`), in the warning colour once it is at least 80 % full; see [the status line](tui.md#status-line).
 
-A subscription whose window is full is refused by Anthropic with "You're out of extra usage", which names neither the window nor the wait. azazel adds what it knows as a second line:
+A subscription whose window is full is refused by Anthropic with "You're out of extra usage", which names neither
+the window nor the wait. azazel adds what it knows as a second line:
 
 ```text
 usage limit reached: You're out of extra usage. Add more at claude.ai/settings/usage and keep going.
@@ -1120,19 +1258,28 @@ export OPENAI_API_KEY="sk-..."
 ```
 
 - Only the variables a provider names as its key are taken from the file. Everything else in it is ignored.
-- The values are used for requests to that provider and nothing else: they are not put into azazel's environment, so the commands agents run, hooks and MCP servers do not see them.
-- The project's `.env` is read only when the project is trusted (or with `--trust`): a file in a repository you just cloned must not decide which account your requests go to.
+- The values are used for requests to that provider and nothing else: they are not put into azazel's environment,
+  so the commands agents run, hooks and MCP servers do not see them.
+- The project's `.env` is read only when the project is trusted (or with `--trust`): a file in a repository you
+  just cloned must not decide which account your requests go to.
 - A variable set in the real environment wins over both files.
 
 `azazel doctor` and `azazel auth status` show the file as the source: `OPENAI_API_KEY in /work/app/.env`.
 
-`auth.json` is written with mode `0600` on Unix, by temp file and rename under a lock file (`auth.json.lock`), so several azazel processes can share it. Sign-in tokens are refreshed automatically when they have less than five minutes left.
+`auth.json` is written with mode `0600` on Unix, by temp file and rename under a lock file (`auth.json.lock`), so
+several azazel processes can share it. Sign-in tokens are refreshed automatically when they have less than five
+minutes left.
 
-`auth.json` holds the providers' keys and sign-ins and nothing else. The credentials `azazel secrets` stores for agents (the API keys the `http` tool adds to requests by host, and the site logins the `browser` tool types) live in a file of their own beside it, `~/.azazel/secrets.json`, written the same way: mode `0600` on Unix, temp file and rename under `secrets.json.lock`. See [credentials for services](web-and-browser.md#credentials-for-services) and [signing in](web-and-browser.md#signing-in).
+`auth.json` holds the providers' keys and sign-ins and nothing else. The credentials `azazel secrets` stores for
+agents (the API keys the `http` tool adds to requests by host, and the site logins the `browser` tool types) live
+in a file of their own beside it, `~/.azazel/secrets.json`, written the same way: mode `0600` on Unix, temp file
+and rename under `secrets.json.lock`. See [credentials for services](web-and-browser.md#credentials-for-services)
+and [signing in](web-and-browser.md#signing-in).
 
 `azazel auth status [--json]` lists each provider that has a credential and where it comes from (`--api-key`, an
 environment variable, a `.env` file, `api_key_command`, the configuration, or `auth.json`), and for logins the
-account and when the token expires. A provider with several stored accounts lists their labels, and its source names the one in
+account and when the token expires. A provider with several stored accounts lists their labels, and its source
+names the one in
 use (`auth.json (login, account work)`). Keys and tokens are never printed.
 
 ## Bedrock, Vertex and Azure
@@ -1152,11 +1299,38 @@ api = "azure-openai-chat"    # default: azure-openai-responses
 auth = "azure-cli"           # optional: a Microsoft Entra token from `az` instead of a key
 ```
 
-- **Bedrock** and **Vertex** are listed only when they are set up, which is judged without asking the network: Bedrock when `region` or `profile` is set, an AWS credential variable is (`AWS_ACCESS_KEY_ID`, `AWS_PROFILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` or `_FULL_URI`), or `~/.aws/credentials` or `~/.aws/config` exists (or the files `AWS_SHARED_CREDENTIALS_FILE` and `AWS_CONFIG_FILE` name); Vertex when `project` is set, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT` or `GCLOUD_PROJECT` is, or the file `gcloud auth application-default login` writes exists. A model named in full works either way.
-- **Bedrock** uses the AWS default credential chain and region unless `region` or `profile` is set. Models are `bedrock/<model id>`, for example `bedrock/anthropic.claude-haiku-4-5-20251001-v1:0`. Thinking is requested for Claude models only.
-- **Vertex** uses Google application default credentials (`gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS`). `project` falls back to `GOOGLE_CLOUD_PROJECT`, `GCLOUD_PROJECT`, then the project of the credentials; `location` defaults to `global`. Model ids containing `claude` are sent to the Anthropic publisher (`vertex/claude-sonnet-4-5@20250929`), all others to the Google publisher.
-- **Azure OpenAI** is the provider id `azure`. Its address is `AZURE_OPENAI_BASE_URL`, else `https://$AZURE_OPENAI_RESOURCE_NAME.openai.azure.com`, else `base_url`; a trailing `/openai` or `/openai/v1` is accepted. Its key comes from `AZURE_OPENAI_API_KEY` and is sent as an `api-key` header; for Microsoft Entra set `auth = "azure-cli"`: every request then carries a token from `az account get-access-token --resource https://cognitiveservices.azure.com` (run `az login` first), asked for again five minutes before it runs out and after the resource refuses one, and keys are not used. A model is a deployment: `azure/<deployment>`. When deployments are not named after their models, `AZURE_OPENAI_DEPLOYMENT_NAME_MAP="gpt-x=prod-x,gpt-y=prod-y"` maps them. `AZURE_OPENAI_API_VERSION` sets `api-version` (the chat API needs one and defaults to `2024-10-21`; the Responses API sends none unless it is set). The model list is the resource's deployments: with `azure-cli` and an address at `*.openai.azure.com`, `*.cognitiveservices.azure.com` or `*.services.ai.azure.com`, Azure Resource Manager (the resource found by name through Resource Graph in every subscription your account can read, then its deployments; a token for `https://management.azure.com` comes from `az` too); otherwise, or when that fails, the resource's own `GET /openai/deployments?api-version=2022-12-01` with the key or the token. A deployment is listed under its own name, with the model it serves as its display name when that differs. Deployments that are not finished are left out. The older form `api = "openai-responses"` with `base_url = "https://<resource>.openai.azure.com/openai/v1"` keeps working.
-- **Amazon Bedrock through its OpenAI-compatible endpoint** is the provider `bedrock-mantle`: a Bedrock API key in `AWS_BEARER_TOKEN_BEDROCK`, region from `AWS_REGION` (default `us-east-1`). It needs no Cargo feature.
+- **Bedrock** and **Vertex** are listed only when they are set up, which is judged without asking the network:
+  Bedrock when `region` or `profile` is set, an AWS credential variable is (`AWS_ACCESS_KEY_ID`, `AWS_PROFILE`,
+  `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` or `_FULL_URI`), or `~/.aws/credentials`
+  or `~/.aws/config` exists (or the files `AWS_SHARED_CREDENTIALS_FILE` and `AWS_CONFIG_FILE` name); Vertex when
+  `project` is set, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT` or `GCLOUD_PROJECT` is, or the file
+  `gcloud auth application-default login` writes exists. A model named in full works either way.
+- **Bedrock** uses the AWS default credential chain and region unless `region` or `profile` is set. Models are
+  `bedrock/<model id>`, for example `bedrock/anthropic.claude-haiku-4-5-20251001-v1:0`. Thinking is requested for
+  Claude models only.
+- **Vertex** uses Google application default credentials (`gcloud auth application-default login` or
+  `GOOGLE_APPLICATION_CREDENTIALS`). `project` falls back to `GOOGLE_CLOUD_PROJECT`, `GCLOUD_PROJECT`, then the
+  project of the credentials; `location` defaults to `global`. Model ids containing `claude` are sent to the
+  Anthropic publisher (`vertex/claude-sonnet-4-5@20250929`), all others to the Google publisher.
+- **Azure OpenAI** is the provider id `azure`. Its address is `AZURE_OPENAI_BASE_URL`, else
+  `https://$AZURE_OPENAI_RESOURCE_NAME.openai.azure.com`, else `base_url`; a trailing `/openai` or `/openai/v1` is
+  accepted. Its key comes from `AZURE_OPENAI_API_KEY` and is sent as an `api-key` header; for Microsoft Entra set
+  `auth = "azure-cli"`: every request then carries a token from
+  `az account get-access-token --resource https://cognitiveservices.azure.com` (run `az login` first), asked for
+  again five minutes before it runs out and after the resource refuses one, and keys are not used. A model is a
+  deployment: `azure/<deployment>`. When deployments are not named after their models,
+  `AZURE_OPENAI_DEPLOYMENT_NAME_MAP="gpt-x=prod-x,gpt-y=prod-y"` maps them. `AZURE_OPENAI_API_VERSION` sets
+  `api-version` (the chat API needs one and defaults to `2024-10-21`; the Responses API sends none unless it is
+  set). The model list is the resource's deployments: with `azure-cli` and an address at `*.openai.azure.com`,
+  `*.cognitiveservices.azure.com` or `*.services.ai.azure.com`, Azure Resource Manager (the resource found by name
+  through Resource Graph in every subscription your account can read, then its deployments; a token for
+  `https://management.azure.com` comes from `az` too); otherwise, or when that fails, the resource's own
+  `GET /openai/deployments?api-version=2022-12-01` with the key or the token. A deployment is listed under its own
+  name, with the model it serves as its display name when that differs. Deployments that are not finished are left
+  out. The older form `api = "openai-responses"` with `base_url = "https://<resource>.openai.azure.com/openai/v1"`
+  keeps working.
+- **Amazon Bedrock through its OpenAI-compatible endpoint** is the provider `bedrock-mantle`: a Bedrock API key in
+  `AWS_BEARER_TOKEN_BEDROCK`, region from `AWS_REGION` (default `us-east-1`). It needs no Cargo feature.
 
 Bedrock and Vertex are Cargo features (`bedrock`, `vertex`), on by default.
 
@@ -1190,15 +1364,19 @@ it does, and says so.
 | `xhigh` | 48000 | `high` | `xhigh` | `high` |
 | `max` | the model's `max_output` − 1024 | `high` | `xhigh` | `max` |
 
-Budgets are capped at `max_output` − 1024. No thinking parameter is sent when the catalogue says the model does not reason. A model that lists `thinking_levels` is asked at the nearest level it accepts. `Ctrl+T` shows or hides thinking text in the TUI.
+Budgets are capped at `max_output` − 1024. No thinking parameter is sent when the catalogue says the model does not
+reason. A model that lists `thinking_levels` is asked at the nearest level it accepts. `Ctrl+T` shows or hides
+thinking text in the TUI.
 
 ## Model catalogue
 
-The catalogue supplies each model's name, context window, output limit, capabilities and prices. It is merged from, later wins:
+The catalogue supplies each model's name, context window, output limit, capabilities and prices. It is merged from,
+later wins:
 
 1. The snapshot built into the binary (from models.dev; `cargo xtask catalog` regenerates it).
 2. `~/.azazel/cache/models.json`, where the model list of a signed-in subscription provider is recorded.
-3. The models of [`models.yml`](#modelsyml) and the `[models."<provider>/<id>"]` tables of `config.toml`, in the merge order given there.
+3. The models of [`models.yml`](#modelsyml) and the `[models."<provider>/<id>"]` tables of `config.toml`, in the
+   merge order given there.
 
 ```toml
 [models."gateway/my-model"]
@@ -1211,11 +1389,16 @@ thinking_levels = ["low", "medium", "high"]
 cost = { input = 3.0, output = 15.0, cache_read = 0.3, cache_write = 3.75 }  # USD per million tokens
 ```
 
-Every key is optional. A model the catalogue does not know is looked up once in its provider's own model list; failing that it is assumed to have a 128000-token context window, 8192 output tokens, no vision, no reasoning and no price (so no cost is shown). Set `reasoning = true` for such a model if you want thinking levels to apply, and `vision = true` if it accepts images. When a provider reports what a response cost (OpenRouter and gateways like it), that amount is shown instead of one computed from the catalogue's prices.
+Every key is optional. A model the catalogue does not know is looked up once in its provider's own model list;
+failing that it is assumed to have a 128000-token context window, 8192 output tokens, no vision, no reasoning and
+no price (so no cost is shown). Set `reasoning = true` for such a model if you want thinking levels to apply, and
+`vision = true` if it accepts images. When a provider reports what a response cost (OpenRouter and gateways like
+it), that amount is shown instead of one computed from the catalogue's prices.
 
 ### Model discovery
 
-`/settings` and `azazel init` ask the chosen provider for its models; `/settings` waits up to 20 seconds. If the provider does not answer, or lists nothing, the catalogue's models for it are offered instead.
+`/settings` and `azazel init` ask the chosen provider for its models; `/settings` waits up to 20 seconds. If the
+provider does not answer, or lists nothing, the catalogue's models for it are offered instead.
 
 | `discovery` | Request | What is read |
 |---|---|---|
