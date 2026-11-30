@@ -92,7 +92,15 @@ fn json_output_streams_events_from_agent_start_to_idle() {
     let sessions = sandbox.session_files();
     assert_eq!(sessions.len(), 1);
     let entries = json_lines(std::fs::read(&sessions[0]).unwrap().as_slice());
-    let kinds: Vec<&str> = entries.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    let mut kinds: Vec<&str> = entries.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    // The snapshot finishes in the background, so where its result lands in the file varies.
+    let results: Vec<usize> = (0..kinds.len())
+        .filter(|i| kinds[*i] == "checkpoint_result")
+        .collect();
+    assert_eq!(results.len(), 1);
+    assert_eq!(entries[results[0]]["of"], entries[1]["id"]);
+    assert_eq!(entries[results[0]]["commit"].as_str().unwrap().len(), 40);
+    kinds.remove(results[0]);
     // The tree is checkpointed before the prompt; then user, (assistant, tool) twice, assistant,
     // with the journal of the run between them: each request and each call as it starts.
     assert_eq!(
@@ -115,7 +123,7 @@ fn json_output_streams_events_from_agent_start_to_idle() {
             "run_ended"
         ]
     );
-    assert_eq!(entries[1]["commit"].as_str().unwrap().len(), 40);
+    assert_eq!(entries[1]["commit"], "");
 }
 
 #[test]
