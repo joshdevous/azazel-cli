@@ -113,25 +113,39 @@ the agents, tools and permissions are this process's, and what a browser sends r
 | `/remote share` | Reaches it the way `[remote] access` says |
 | `/remote stop` | Stops the server and the tunnel and signs every browser out |
 
-While the session is shared, a line above the input says so and how many browsers are attached. An approval or a
-question is shown at the terminal and in the browsers at once: the first answer wins and the other side's request
-closes. A secret that an agent asks for is asked at the terminal only. A browser can send prompts, steer, queue a
-follow-up, stop the run and change the mode, model and thinking level of the shared session, and start or continue
-[background sessions](#starting-a-session-from-the-browser) beside it; other commands for the shared session answer
-that they are not available from a shared terminal session. A browser that reconnects resumes from the last frame
-it saw. The page says "Reconnecting" first and shows the "Can't reach the computer." banner, with a **Reconnect**
-button that tries again at once, only after 3 failed attempts and 5 seconds, or after 15 seconds whatever the
-attempts did; coming back to the tab (focus, visible, online) starts that grace over. The banner goes when the
-connection is back. Until then the page retries on its own, with a growing delay of up to 15 seconds.
+While the session is shared, a line above the input says so and how many browsers are attached.
+
+- An approval or a question is shown at the terminal and in the browsers at once: the first answer wins and the
+  other side's request closes. A secret that an agent asks for is asked at the terminal only.
+- A browser can send prompts, steer, queue a follow-up, stop the run and change the mode, model and thinking level
+  of the shared session, and start or continue [background sessions](#starting-a-session-from-the-browser) beside
+  it. Other commands for the shared session answer that they are not available from a shared terminal session.
+
+### Reconnecting
+
+A browser that reconnects resumes from the last frame it saw. Until the connection is back the page retries on its
+own, with a growing delay of up to 15 seconds.
+
+- The page says "Reconnecting" first. It shows the "Can't reach the computer." banner, with a **Reconnect** button
+  that tries again at once, only after 3 failed attempts and 5 seconds, or after 15 seconds whatever the attempts
+  did.
+- Coming back to the tab (focus, visible, online) starts that grace over. The banner goes when the connection is
+  back.
+
+### After an upgrade or restart
 
 A tab left open across an upgrade or restart recovers by itself: a missing file of the page while the server serves
-a newer build, or a server that comes back as another version, reloads the page once. It does not reload while the
-browser is offline, while the message box has text or the focus, or while an approval or a question is open; it
-waits until they clear. A message you typed and did not send is kept per session in the tab (`sessionStorage`) and
-is back after a reload. If the reload does not help, or the file is missing on an unchanged build, a "Something
-went wrong" screen with a **Reload** button is shown instead. A device that was signed out and opens a link of this
-site again returns to the session it was on (only a path of this site is followed). On a phone, the page offers
-once how to add it to the home screen; installed, it opens in its own window.
+a newer build, or a server that comes back as another version, reloads the page once.
+
+- It does not reload while the browser is offline, while the message box has text or the focus, or while an
+  approval or a question is open; it waits until they clear.
+- A message you typed and did not send is kept per session in the tab (`sessionStorage`) and is back after a
+  reload.
+- If the reload does not help, or the file is missing on an unchanged build, a "Something went wrong" screen with a
+  **Reload** button is shown instead.
+- A device that was signed out and opens a link of this site again returns to the session it was on (only a path
+  of this site is followed).
+- On a phone, the page offers once how to add it to the home screen; installed, it opens in its own window.
 
 ## From a phone: Cloudflare
 
@@ -506,25 +520,31 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
   host how much room its picture has (`browser_watch` with `width` and `height`, in CSS pixels), and while it
   watches the agents' page is laid out for that shape: at that size when both sides are between 320 and 1920
   pixels, otherwise at the nearest size of the same shape. So in a tall, narrow pane the page is laid out tall and
-  narrow, as on a phone. The device that has taken the browser over decides; when nobody has, the control device
-  that said its size last. While a device watches, the agent's own screenshots and snapshots are of the page at
-  that size; when the last device stops watching, the page has its own size again. A tab the agent sized itself
-  with the browser tool's `resize` keeps that size, and is shown with bars beside it. A view link never sets the
-  size (a `browser_watch` with a size is refused from one): it sees the page at the size it has.
+  narrow, as on a phone.
+  - The device that has taken the browser over decides; when nobody has, the control device that said its size
+    last.
+  - While a device watches, the agent's own screenshots and snapshots are of the page at that size; when the last
+    device stops watching, the page has its own size again.
+  - A tab the agent sized itself with the browser tool's `resize` keeps that size, and is shown with bars beside
+    it.
+  - A view link never sets the size (a `browser_watch` with a size is refused from one): it sees the page at the
+    size it has.
 - **Bandwidth.** Frames are produced only while at least one device watches, and stop when the last one leaves or
   disconnects. They are JPEGs, scaled to fit `[browser] live_max_width` (and one and a half times that in height),
   at most `live_fps` a second and at `live_quality`; a typical frame is 40 to 150 KB. A device that reads slowly is
   sent fewer frames and is never closed for it. Frames are not logged or replayed.
 - **Take over and hand back.** While you hold the browser, the agents' next browser action waits (other tools keep
   running) and only your clicks, keys, scrolls and addresses reach the page; Back, Forward and Reload stand beside
-  the address field. Only one device holds it at a time; another control device may take it from the holder with a
-  forced take-over, and the old holder's next input is refused with `take the browser over first`. Taking over is
-  refused until the agent has opened a page (`no browser is running; the agent has not opened a page yet`). It is
-  released when you hand back, when you disconnect, when the session ends, or when you give no input for 10
-  minutes: the agent's next browser result then says so
-  (`gave no input for 10 minutes, so the browser came back to you`). When you hand back, the agent's next browser
-  result starts with a note of what you did (addresses visited, clicks, scrolls, fields typed into, never the text)
-  and its next snapshot is whole.
+  the address field.
+  - Only one device holds it at a time. Another control device may take it from the holder with a forced
+    take-over, and the old holder's next input is refused with `take the browser over first`.
+  - Taking over is refused until the agent has opened a page (`no browser is running; the agent has not opened a
+    page yet`).
+  - It is released when you hand back, when you disconnect, when the session ends, or when you give no input for
+    10 minutes: the agent's next browser result then says so (`gave no input for 10 minutes, so the browser came
+    back to you`).
+  - When you hand back, the agent's next browser result starts with a note of what you did (addresses visited,
+    clicks, scrolls, fields typed into, never the text) and its next snapshot is whole.
 - **Open.** While no browser runs, a control device has an **Open** button in the tab: it starts the agents'
   browser on a blank page (`browser_open`), with or without a window as `[browser] headless` says, and the tab
   shows it as **Blank page**. You can then take over and go to an address before the agent has opened anything. A
