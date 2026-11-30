@@ -142,9 +142,8 @@ and the status line stay on the last rows and everything azazel is still drawing
 width.
 
 - A drag reports dozens of sizes. azazel waits until the size has been still for 60 ms and then draws once, at
-  the size the window has by then. Nothing is drawn in between. It also asks for the size before every
-  frame, so that the spinner does not draw at the old size between the change and the terminal's report of
-  it.
+  the size the window has by then. Nothing is drawn in between. It also asks for the size before every frame, so
+  that the spinner does not draw at the old size between the change and the terminal's report of it.
 - Laid out again at the new width: the reply that is being written, tool cards that are still running (and in
   the [compact style](#compact-style) the group that is still growing), the agents at work, the todo list, the
   input and the status line. A [popup](#popups) is centred again, and the
@@ -169,11 +168,12 @@ width.
   blank until the transcript grows into them; what was said is in the scrollback.
 - A window that gets narrower: most terminals re-wrap what is on screen, which puts the rules and the status
   line on two rows each. azazel works out how many rows the old live region takes now and erases all of it.
-  Where it cannot be sure it counts too few rows rather than too many: a row of the old input box can then
-  stay behind in the transcript, and no transcript line is erased. When the re-wrapped rows no longer fit on
-  the screen, the terminal moves the first rows of the live region (what was being written) into its
-  scrollback, where azazel cannot reach them; the screen itself is drawn anew. xterm, rxvt, st, GNU screen
-  and the Linux console cut rows instead, and are treated that way.
+  - Where it cannot be sure it counts too few rows rather than too many: a row of the old input box can then
+    stay behind in the transcript, and no transcript line is erased.
+  - When the re-wrapped rows no longer fit on the screen, the terminal moves the first rows of the live region
+    (what was being written) into its scrollback, where azazel cannot reach them; the screen itself is drawn
+    anew.
+  - xterm, rxvt, st, GNU screen and the Linux console cut rows instead, and are treated that way.
 - A window that changes width while a popup or the viewer is open: the terminal re-wraps the transcript
   when the popup closes, and some terminals (Windows Terminal) then put the cursor back where it was, among
   the rows the re-wrap added. azazel works those rows out from what it wrote and starts the live region
@@ -223,15 +223,17 @@ manual · ⑂ main · ~/src/app                        ⬢ claude-opus-5-5
 - A question from the agent (`ask_user`) shows what the agent says you need to know, the code or the diff it
   is about (code numbered, a diff coloured), then the question, then the choices: a list to pick from, check
   boxes with a `Done` row where several may be chosen (`Enter` or `Space` ticks), `Yes` and `No`, or a line to
-  type on. The option the agent would take is marked `recommended` and is where the selection starts. A list
-  that ends with `Other…` lets you type your own answer under it; `Esc` there returns to the options. `Esc`
-  declines; the agent is told and goes on without an answer.
+  type on.
+  - The option the agent would take is marked `recommended` and is where the selection starts.
+  - A list that ends with `Other…` lets you type your own answer under it; `Esc` there returns to the options.
+  - `Esc` declines; the agent is told and goes on without an answer.
 - Several questions asked together are one box, a **form**, with a row of tabs on top: one per question, by
   number and name, and `Send`. `Tab` and `Shift+Tab` turn the tabs, and so do `Left` and `Right` where nothing
-  is being typed. Answering a question puts a tick on its tab and brings the next open one into view; when
-  none is open the `Send` tab shows every answer, and `Enter` there sends them. You can go to `Send` at any
-  time: questions left open are sent without an answer, and the tab says how many are. `Esc` declines the
-  whole form.
+  is being typed.
+  - Answering a question puts a tick on its tab and brings the next open one into view.
+  - When none is open the `Send` tab shows every answer, and `Enter` there sends them. You can go to `Send` at
+    any time: questions left open are sent without an answer, and the tab says how many are.
+  - `Esc` declines the whole form.
 - Text in a box (a question, its context and code, a plan, a long command) wraps at the box width. When it
   does not fit, the body scrolls while the options and buttons stay in view: `↑ N more lines` and
   `↓ N more lines` rows say what is hidden, `PageUp`/`PageDown` and the mouse wheel over the body scroll it,
