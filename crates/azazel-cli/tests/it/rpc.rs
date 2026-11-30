@@ -956,6 +956,13 @@ fn git_in(dir: &std::path::Path, args: &[&str]) {
         "{args:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    // The scratch home sits in the repository; the session writes its databases there while the
+    // test runs `git add -A`, so git must never look at it.
+    if args.first() == Some(&"init") {
+        let exclude = dir.join(".git").join("info");
+        std::fs::create_dir_all(&exclude).unwrap();
+        std::fs::write(exclude.join("exclude"), "/home/\n").unwrap();
+    }
 }
 
 #[test]
