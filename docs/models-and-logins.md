@@ -1062,13 +1062,18 @@ where the plan has one (`7d Fable`), which of them a refusal is about, and wheth
 counts one model family says nothing about requests to other models: an account whose Fable allowance is used up
 still answers for Opus and Sonnet.
 
-**When an account runs out.** A response that says the account's allowance is used up (Anthropic: a 429 whose
-unified rate-limit status is `rejected`, or the 400 about extra usage; an API account whose prepaid credit is used
-up: `billing_error` or "credit balance is too low", which names no reset time; ChatGPT: `usage_limit_reached`), or
-a rate limit that asks to wait more than a minute, marks that account as out of allowance until the reset time the
-provider gave (15 minutes when it gave none); an account out of credit stays marked until you pick it again in
-`/account` or the model answers on it: for the models the window that ran out counts, or for all of them. If the
-provider has another stored account with room for the model, azazel selects it and asks the same model again. The
+**When an account runs out.** These mark the account as out of allowance:
+
+- A response that says the allowance is used up. Anthropic: a 429 whose unified rate-limit status is `rejected`,
+  or the 400 about extra usage. An API account whose prepaid credit is used up: `billing_error` or "credit balance
+  is too low", which names no reset time. ChatGPT: `usage_limit_reached`.
+- A rate limit that asks to wait more than a minute.
+
+The mark lasts until the reset time the provider gave (15 minutes when it gave none; `UNKNOWN_RESET`,
+`crates/azazel-ai/src/providers/http.rs:154`). An account out of credit stays marked until you pick it again in
+`/account` or the model answers on it. The mark covers the models the window that ran out counts, or all of them.
+
+If the provider has another stored account with room for the model, azazel selects it and asks the same model again. The
 line names the account and the window that ran out:
 
 ```text
