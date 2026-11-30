@@ -126,10 +126,10 @@ While the session is shared, a line above the input says so and how many browser
 A browser that reconnects resumes from the last frame it saw. Until the connection is back the page retries on its
 own, with a growing delay of up to 15 seconds.
 
-- The page says "Reconnecting" first. It shows the "Can't reach the computer." banner, with a **Reconnect** button
-  that tries again at once, only after 3 failed attempts and 5 seconds, or after 15 seconds whatever the attempts
-  did.
-- Coming back to the tab (focus, visible, online) starts that grace over. The banner goes when the connection is
+- The page says "Reconnecting" first.
+- It shows the "Can't reach the computer." banner after 3 failed attempts and 5 seconds, or after 15 seconds
+  whatever the attempts did. The banner has a **Reconnect** button that tries again at once.
+- Coming back to the tab (focus, visible, online) starts that wait over. The banner goes when the connection is
   back.
 
 ### After an upgrade or restart
@@ -485,12 +485,25 @@ Without `remote.full_access` a control device may not send:
 | `set_role` with `save` other than `session` | It would change the config files. |
 | `save_preset`, `save_profile` | It would change the config files. |
 | `set_mode` to `bypass` | Refused unless `remote.allow_bypass` is set. |
-| `run_command` of a command outside the list a browser may run | The list is the reports (`cost`, `context`, `session`, `tools`, `todo`, `rules`, `doctor`, `usage`, `memory`, `agents`, ...), the commands of the built-in extensions that act on the session itself, `skill:<name>` and `mcp:<server>:<prompt>`. Commands that reach the machine are never run: `login`, `logout`, `settings`, `trust`, `add-dir`, `hooks`, `forget-approvals`, `reload`, `bg` and the like. A project's own custom commands and the commands of Luau scripts run only with `remote.allow_bypass`, whatever their name: the session knows where each command comes from (`source` in `list_commands`: `builtin`, `skill`, `mcp`, `custom` or `script`) and refuses to run a `custom` or `script` command for a browser that may not, so a project command named like `/memory` or `/mcp` does not pass for the built-in one. The prefixes `skill:` and `mcp:` belong to skills and MCP prompts; a custom command or a script cannot take them. |
+| `run_command` of a command outside the list a browser may run | See the list below the table. |
 | `run_command` of `/preset` with anything but a name | `/preset <name>` (letters, digits, `-`, `_`, `.`) is fine; `/preset save ...` would change the config files. |
 | `run_command` of `/mcp` with anything but no arguments, `list` or `reconnect <server>` | An allowlist, so `enable`, `disable`, `approve`, `reject`, `login` and `logout` are refused, and so is any argument with a quote or a character other than letters, digits, `-`, `_` and `.` (the command strips quotes, so `"approve" srv` is `approve srv`). |
 | `run_command` of `/memory` or `/media` with arguments | `/memory` and `/memory list` and a bare `/media` are fine; `/memory forget` and `/memory auto` change what is stored, and `/media` takes no arguments. |
 | `set_setting` with a `scope` other than `session`, or for a trust-gated key or the `remote` table | It would change the config files or what agents may do. `session` scope changes a live setting for this session only. A missing `scope` is `session`. |
 | `trust_project`, `add_dir`, `forget_approvals` | They change what the machine trusts and what agents may reach. |
+
+What a browser may run with `run_command`:
+
+- The reports (`cost`, `context`, `session`, `tools`, `todo`, `rules`, `doctor`, `usage`, `memory`, `agents`, ...),
+  the commands of the built-in extensions that act on the session itself, `skill:<name>` and
+  `mcp:<server>:<prompt>`.
+- Never the commands that reach the machine: `login`, `logout`, `settings`, `trust`, `add-dir`, `hooks`,
+  `forget-approvals`, `reload`, `bg` and the like.
+- A project's own custom commands and the commands of Luau scripts only with `remote.allow_bypass`, whatever their
+  name. The session knows where each command comes from (`source` in `list_commands`: `builtin`, `skill`, `mcp`,
+  `custom` or `script`) and refuses a `custom` or `script` command for a browser that may not run it. So a project
+  command named like `/memory` or `/mcp` does not pass for the built-in one.
+- The prefixes `skill:` and `mcp:` belong to skills and MCP prompts; a custom command or a script cannot take them.
 
 With `remote.full_access` none of the refusals above applies to a control link (a command with no name is still no
 command), and the menu of `list_commands` is not filtered. A view link stays view-only. See
@@ -509,13 +522,15 @@ When several clients are attached, the first answer to an approval or a question
 The Browser tab of the page shows the tab the agents' browser is on, live, and lets you take over.
 
 - **Who may.** Watching needs a control link by default: the picture is pixels, and `remote.redact` only hides
-  secrets in text. With `[remote] view_browser = true` a view link may watch too. Taking over, clicking, typing,
-  navigating, **Open** and **Sign in** always need a control link, and none of them needs `remote.full_access`.
+  secrets in text. With `[remote] view_browser = true` a view link may watch too.
+  Taking over, clicking, typing, navigating, **Open** and **Sign in** always need a control link, and none of them
+  needs `remote.full_access`.
 - **What a device is told.** A view link is sent nothing of the browser, neither pictures nor the address and title
-  of the page, unless `remote.view_browser` is on; the server drops those frames even if the session sends them. A
-  device is told of the browser only after its first browser command (`browser_watch`, `browser_take`, ...): until
-  then it gets no `browser_state`. With `remote.redact` on, secrets such as tokens are hidden in the address and
-  the title; the pictures are pixels and are not redacted.
+  of the page, unless `remote.view_browser` is on; the server drops those frames even if the session sends them.
+  - A device is told of the browser only after its first browser command (`browser_watch`, `browser_take`, ...).
+    Until then it gets no `browser_state`.
+  - With `remote.redact` on, secrets such as tokens are hidden in the address and the title. The pictures are
+    pixels and are not redacted.
 - **The size of the page.** The picture fills the Browser tab, in width and in height. A control device tells the
   host how much room its picture has (`browser_watch` with `width` and `height`, in CSS pixels), and while it
   watches the agents' page is laid out for that shape: at that size when both sides are between 320 and 1920
@@ -531,8 +546,8 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
     size it has.
 - **Bandwidth.** Frames are produced only while at least one device watches, and stop when the last one leaves or
   disconnects. They are JPEGs, scaled to fit `[browser] live_max_width` (and one and a half times that in height),
-  at most `live_fps` a second and at `live_quality`; a typical frame is 40 to 150 KB. A device that reads slowly is
-  sent fewer frames and is never closed for it. Frames are not logged or replayed.
+  at most `live_fps` a second and at `live_quality`; a typical frame is 40 to 150 KB.
+  A device that reads slowly is sent fewer frames and is never closed for it. Frames are not logged or replayed.
 - **Take over and hand back.** While you hold the browser, the agents' next browser action waits (other tools keep
   running) and only your clicks, keys, scrolls and addresses reach the page; Back, Forward and Reload stand beside
   the address field.
@@ -545,14 +560,14 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
     back to you`).
   - When you hand back, the agent's next browser result starts with a note of what you did (addresses visited,
     clicks, scrolls, fields typed into, never the text) and its next snapshot is whole.
-- **Open.** While no browser runs, a control device has an **Open** button in the tab: it starts the agents'
+- **Open.** While no browser runs, a control device has an **Open** button in the tab. It starts the agents'
   browser on a blank page (`browser_open`), with or without a window as `[browser] headless` says, and the tab
-  shows it as **Blank page**. You can then take over and go to an address before the agent has opened anything. A
-  view link has no such button, and the command is refused from one.
+  shows it as **Blank page**.
+  You can then take over and go to an address before the agent has opened anything. A view link has no such
+  button, and the command is refused from one.
 - **Sign in.** Shows the agents' own browser profile in a visible window on the computer that runs azazel, so you
   can sign in to sites; see [signing in](web-and-browser.md#signing-in). The window stays until the session ends.
-  When the agent had opened no page yet, the browser starts on a blank page: the tab shows it as **Blank page**,
-  and you can take over and go to an address from there.
+  When the agent had opened no page yet, the browser starts on a blank page, as with **Open**.
 
 ## The Code tab
 
