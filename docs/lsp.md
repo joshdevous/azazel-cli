@@ -1,6 +1,19 @@
 # Language servers
 
-Azazel talks to language servers (LSP) so that agents get what a compiler knows: errors right after an edit, where a symbol is defined, who uses it, and safe renames. Servers are started on demand for the files agents touch, stopped when none of their files has been touched for a while, and stopped when the session ends. This is part of the default build (cargo feature `lsp`).
+Azazel talks to language servers (LSP) so that agents get what a compiler knows: errors right after an edit, where
+a symbol is defined, who uses it, and safe renames. Servers start on demand for the files agents touch, stop when
+none of their files has been touched for a while, and stop when the session ends. This is part of the default
+build (cargo feature `lsp`).
+
+Nothing needs configuring when the server for your language is installed or can be installed by azazel:
+
+```sh
+azazel lsp list            # every known server and whether it is installed
+azazel lsp install rust    # install one now, whatever lsp.install says
+azazel doctor              # warns about missing servers the project needs
+```
+
+Inside a session, `/lsp` shows what is running.
 
 ## Default servers
 

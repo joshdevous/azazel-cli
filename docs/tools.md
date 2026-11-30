@@ -1,8 +1,27 @@
 # Tools
 
-Tools are what an agent can do besides writing text: read and change files, run commands, search the web, drive a browser, start other agents. This page lists every built-in tool with its input fields and what it does, and covers the rules they share: read limits, the read guard for edits, format on write, checks on write, calls that are mended, output truncation, the URL schemes `read` understands, and the `[tools]` settings.
+Tools are what an agent can do besides writing text: read and change files, run commands, search the web, drive a
+browser, start other agents. Every built-in tool is listed here with its input fields, along with the rules they
+share: the read guard, format and checks on write, guards, mended calls, output truncation, the URL schemes `read`
+understands and the `[tools]` settings.
 
-Every call goes through the permission engine first; see [permissions](permissions.md). Each tool declares what a call touches (`read`, `write`, `exec` or `net`), and the permission mode decides from that whether you are asked. When all the calls in one assistant message are read-only they run at the same time; otherwise they run one after another in order.
+Most of this works without setup. The settings you are likely to change are these:
+
+```toml
+[tools]
+disabled = ["web_search"]    # tools no agent is offered
+format_on_write = true       # format a file after each edit
+check_on_write = true        # lint it too, when the checker is installed
+read_guard = "range"         # what must have been read before an edit: range, file or off
+```
+
+`azazel doctor` shows the shell, formatters and checkers azazel found. The full list of keys is in
+[`[tools]` configuration](#tools-configuration).
+
+Every call goes through the permission engine first; see [permissions](permissions.md). Each tool declares what a
+call touches (`read`, `write`, `exec` or `net`), and the permission mode decides from that whether you are asked.
+When all the calls in one assistant message are read-only they run at the same time; otherwise they run one after
+another in order.
 
 Fields marked `?` are optional.
 

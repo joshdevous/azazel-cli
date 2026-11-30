@@ -1,6 +1,15 @@
 # GitHub
 
-Azazel reads and writes GitHub through the [`gh`](https://cli.github.com) program, signed in with `gh auth login`. Every feature on this page exists only when `gh` is on `PATH`; without it the commands say so and point to <https://cli.github.com>. `azazel doctor` reports whether `gh` was found.
+Azazel reads and writes GitHub through the [`gh`](https://cli.github.com) program: issues and pull requests in a
+prompt, pull requests opened from the current branch, and reviews of other people's.
+
+```sh
+gh auth login    # once; azazel uses whatever account gh is signed in to
+azazel doctor    # reports whether gh was found
+```
+
+Every feature on this page exists only when `gh` is on `PATH`; without it the commands say so and point to
+<https://cli.github.com>. In a session, type `#12` in a prompt, or use `/issues`, `/prs`, `/pr` and `/review`.
 
 Reading counts as network access to `github.com`, like `pr://` and `issue://` always did (see [permissions](permissions.md)). Anything that **posts** to GitHub (opening a pull request, posting a review) asks first in every [mode](permissions.md) except `bypass`, and is refused in headless runs, which have no one to ask.
 
