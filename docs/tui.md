@@ -1474,8 +1474,9 @@ row under the list says so. The keys behind each row are described in [configura
 
 A row shows the name of a setting, the value in effect, `●` when that is not the default, and the layer the
 value comes from: `home` (`~/.azazel/config.toml`), `project`, `local` (`config.local.toml`), `env` (an
-`AZAZEL_<TABLE>__<KEY>` variable) or `flag` (`--set` and the other flags); a value no layer sets has none. The
-number beside a tab is how many settings of that page are not on their default. Under the list stand what the
+`AZAZEL_<TABLE>__<KEY>` variable) or `flag` (`--set` and the other flags). A value no layer sets has none.
+
+The number beside a tab is how many settings of that page are not on their default. Under the list stand what the
 selected setting does, then its key, its default and who sets it.
 
 | Key | What it does |
@@ -1500,12 +1501,13 @@ What `Enter` does depends on the setting:
 | A table (formatters, checkers, language servers, account order) | Its entries as `name = value`, edited like a list. A value is text, or TOML where the key takes more: `rust = { command = "rust-analyzer", extensions = ["rs"] }` |
 | A role on the Models page | [`/models`](#models) on the Roles view with that role selected; `Esc` there comes back to the settings. The row `Models for the lead and each agent` opens it too |
 
-Each change is saved at once (comments and everything else in the file are kept). A value that is the default
-is taken out of the file instead of written, unless a file below says something else. Where a layer above the
-file sets the same key (the project's config, an `AZAZEL_` variable, a flag), the row keeps showing what applies
-and the line that confirms the change says who sets it. The permission rules of all layers are joined, so their
-editors hold only the rules of the file changes go to. Making `bypass` the mode every session starts in is asked
-about, with `No` first.
+Each change is saved at once; comments and everything else in the file are kept. A value that is the default is
+taken out of the file instead of written, unless a file below says something else.
+
+Where a layer above the file sets the same key (the project's config, an `AZAZEL_` variable, a flag), the row keeps
+showing what applies and the line that confirms the change says who sets it. The permission rules of all layers
+are joined, so their editors hold only the rules of the file changes go to. Making `bypass` the mode every session
+starts in is asked about, with `No` first.
 
 Signing in, adding a key and signing out ask their questions in boxes of their own and come back to the screen
 where it was. After the first sign-in or key, with no default model yet, [`/models`](#models) opens on that
