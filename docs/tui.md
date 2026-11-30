@@ -1655,20 +1655,22 @@ A theme with a dark and a light palette, named without `-dark` or `-light`, foll
 palette on a light background, the dark one on a dark background. `auto` is that pair for `dark` and `light`.
 `catppuccin-dark` or `catppuccin-light` pins one palette whatever the background; a theme with one palette is
 that palette on any background. In every built-in theme, text on the background of a popup keeps a contrast of at
-least 4.5:1. When the UI starts
-it asks the terminal for its background colour (OSC 11) and waits up to 200 ms for the answer; a terminal
-that answers costs none of that time, and an answer that has begun to arrive by then is read to its end. A
-terminal that does not answer, and output that is not a terminal, get `dark`. An answer that comes later
-still is read as typed text and shows in the input; on a line that slow, name a theme instead. The terminal is asked once, at
-the start: after changing the terminal's own colours, `/restart` asks again. `/theme` says which palette a theme
-that follows the terminal shows in this one; switched to in a running session that did not start on such a
-theme, it is dark until azazel starts again. Commands that print in colour outside the UI (`azazel usage`) do
-not ask the terminal and draw such a theme dark.
+least 4.5:1.
 
-`/theme` opens a picker (type to filter it), in which each theme shows its accent, success, warning and error colours, and
-`/theme <name>` switches for the running session. `--theme <name>` on the command line sets the theme of one
-run, and `--theme <file>` takes a theme file from anywhere; a name or file that cannot be used ends the run
-with status 2.
+When the UI starts it asks the terminal for its background colour (OSC 11) and waits up to 200 ms for the answer.
+A terminal that answers costs none of that time, and an answer that has begun to arrive by then is read to its end.
+A terminal that does not answer, and output that is not a terminal, get `dark`. An answer that comes later still is
+read as typed text and shows in the input; on a line that slow, name a theme instead.
+
+The terminal is asked once, at the start: after changing the terminal's own colours, `/restart` asks again.
+`/theme` says which palette a theme that follows the terminal shows in this one. Switched to in a running session
+that did not start on such a theme, it is dark until azazel starts again. Commands that print in colour outside the
+UI (`azazel usage`) do not ask the terminal and draw such a theme dark.
+
+`/theme` opens a picker (type to filter it), in which each theme shows its accent, success, warning and error
+colours. `/theme <name>` switches for the running session. `--theme <name>` on the command line sets the theme of
+one run, and `--theme <file>` takes a theme file from anywhere; a name or file that cannot be used ends the run with
+status 2.
 
 A custom theme is a file `~/.azazel/themes/<name>.toml` that maps roles to colours. Every role is optional: a role
 left out keeps the colour of `dark`, or of `light` when the file sets a light `code_bg`.
