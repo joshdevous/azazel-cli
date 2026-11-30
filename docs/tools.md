@@ -489,37 +489,57 @@ The loop guard watches the calls of every tool, for the lead and for each agent 
 | The last calls go round the same two to four calls `cycle_after` times, each giving the same result as the round before | A `[loop]` warning on that call's result; at twice as many rounds the call is refused. A cycle whose results differ every round (a timestamp, a counter) warns at half of four times as many rounds and is refused at four times as many, with a message that says the results differed. A wait-and-poll pair (`shell sleep 30` and `job output` or `pty read` that prints something new) is never counted as a cycle |
 | More than `max_web_per_turn` web calls or `max_spawns_per_turn` sub-agents in one prompt (a `task` call counts as many as the agents it lists) | The call is refused, and the agent carries on with something else |
 
-A call that succeeds ends the run of failures of that call, and a failure that says something new (a poll such as
-`curl -sf …/health` that prints a different status each time) starts the count again. The only progress is a file
-changed by `write`, `edit` or another tool that reports it: it clears the failure counts, not the cycle history, of
-the agents that work in the same directory, so edits that undo each other are still a cycle, and an agent in a
-worktree of its own does not reset the others. A successful `shell` call such as `git status` does not clear the
-counts. Polling that returns something new each time (`job output` of a running job) is not a cycle. Only `shell`
-and `eval` count a non-zero exit code as a failure; `pty read` reports the code of a program it watches, and that
-is data. The caps count calls that ran, over the whole prompt. Calls that succeed again and again, such as reading
-one file twice, are never a failure. A new prompt starts every count again.
+What counts as a failure, and what resets the counts:
 
-A refused call can run again in two cases. After a file in the agent's directory changes, the counts are cleared:
-the call gets `stuck_after` fresh failures before it is refused again. After another `shell` or `eval` call
-succeeds (a fix made through the shell, such as `npm install`, `git checkout`, `sed -i` or a formatter, changes
-files azazel does not see), the refused call runs once more, and if it fails again it is refused again until the
-next fix. Azazel does not judge whether the command was a fix: any successful `shell` or `eval` call whose command
-differs from the refused one counts. That cannot loop forever: a call that fails 4 × `stuck_after` times (12 by
-default) without a success of its own is refused whatever else succeeded in between, and a loop of fail / other
-command / fail with the same results is caught by the cycle check.
+- A call that succeeds ends the run of failures of that call. A failure that says something new (a poll such as
+  `curl -sf …/health` that prints a different status each time) starts the count again.
+- Calls that succeed again and again, such as reading one file twice, are never a failure.
+- Only `shell` and `eval` count a non-zero exit code as a failure. `pty read` reports the code of a program it
+  watches, and that is data.
+- The only progress is a file changed by `write`, `edit` or another tool that reports it. It clears the failure
+  counts, not the cycle history, of the agents that work in the same directory, so edits that undo each other are
+  still a cycle. An agent in a worktree of its own does not reset the others.
+- A successful `shell` call such as `git status` does not clear the counts.
+- Polling that returns something new each time (`job output` of a running job) is not a cycle.
+- The caps count calls that ran, over the whole prompt. A new prompt starts every count again.
 
-In a run nobody watches, a refusal for a repeated failure or a cycle also ends the run as failed with `Stopped: …`:
-that is `-p` print mode (exit code 1), `azazel goal`, the prompts of `azazel mcp serve`, and the background
-sessions that schedules and triggers start. A refusal by a web or sub-agent cap does not stop the run.
-`stop_unattended = false` keeps those runs going. A refusal for a sub-agent ends that sub-agent with the reason,
-and the lead carries on. The first reply with a refusal in it is a warning that the next such reply ends the run,
-so the model gets one more turn, however many of its calls were refused. A client that attaches meanwhile keeps the
-run going. Interactive clients are never stopped: the TUI, ACP, `azazel rpc`, the `azazel remote` page and a
-session you attach to (`/bg`) show the model the refusal, and a person decides. That holds for a background session
-a schedule started, too: while a client is attached to it, a refusal does not end the run, and it is an unattended
-run again when the last client leaves. A schedule's own run has no client, so nobody is attending it. A run that a
-trigger starts, and a prompt that a schedule sends to a background session that is already running, attach as
-`automated`, which does not count as attended; a person who attaches counts.
+A refused call can run again in two cases:
+
+- A file in the agent's directory changes. The counts are cleared, and the call gets `stuck_after` fresh failures
+  before it is refused again.
+- Another `shell` or `eval` call succeeds. A fix made through the shell (`npm install`, `git checkout`, `sed -i`,
+  a formatter) changes files azazel does not see, so the refused call runs once more. If it fails again it is
+  refused again until the next fix. Azazel does not judge whether the command was a fix: any successful `shell` or
+  `eval` call whose command differs from the refused one counts.
+
+That cannot loop forever. A call that fails 4 × `stuck_after` times (12 by default) without a success of its own
+is refused whatever else succeeded in between, and a loop of fail / other command / fail with the same results is
+caught by the cycle check.
+
+#### Unattended runs
+
+In a run nobody watches, a refusal for a repeated failure or a cycle also ends the run as failed with `Stopped: …`.
+That covers:
+
+- `-p` print mode (exit code 1),
+- `azazel goal`,
+- the prompts of `azazel mcp serve`,
+- the background sessions that schedules and triggers start.
+
+A refusal by a web or sub-agent cap does not stop the run. `stop_unattended = false` keeps those runs going. A
+refusal for a sub-agent ends that sub-agent with the reason, and the lead carries on.
+
+The first reply with a refusal in it is a warning that the next such reply ends the run, so the model gets one more
+turn, however many of its calls were refused. A client that attaches meanwhile keeps the run going.
+
+Interactive clients are never stopped: the TUI, ACP, `azazel rpc`, the `azazel remote` page and a session you
+attach to (`/bg`) show the model the refusal, and a person decides. That holds for a background session a schedule
+started, too: while a client is attached to it, a refusal does not end the run, and it is an unattended run again
+when the last client leaves.
+
+A schedule's own run has no client, so nobody is attending it. A run that a trigger starts, and a prompt that a
+schedule sends to a background session that is already running, attach as `automated`, which does not count as
+attended; a person who attaches counts.
 
 ### Stuck
 
