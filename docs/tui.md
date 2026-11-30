@@ -120,9 +120,10 @@ as ghost text in the empty input in place of the hint. `Tab` or `Right` puts it 
 you.
 
 The guess is dropped when you type or when a new turn starts. There is none when the model has no guess, when the
-reply is over 500 characters, or when the model takes more than 15 seconds to answer. The requests are counted in `/cost` under `prediction`. Only a session that runs
-in this process predicts; an attached session does not. Both settings are on the Input page of `/settings` and
-apply at once.
+reply is over 500 characters, or when the model takes more than 15 seconds to answer.
+
+The requests are counted in `/cost` under `prediction`. Only a session that runs in this process predicts; an
+attached session does not. Both settings are on the Input page of `/settings` and apply at once.
 
 The colour of the rules tells you what `Enter` will do:
 
@@ -839,7 +840,8 @@ to the keys: the cursor steps over it, and `Backspace` or `Delete` removes it an
 numbers always run from 1 without gaps in the order the chips stand in the draft, so deleting `[Image #1]`
 turns `[Image #2]` into `[Image #1]`, and `Ctrl+Z` brings a deleted image back.
 
-Text can go before, between and after the chips ("compare [Image #1] with [Image #2]"). When the prompt is sent, the agent gets the text with
+Text can go before, between and after the chips ("compare [Image #1] with [Image #2]"). When the prompt is
+sent, the agent gets the text with
 the labels in it and the images in the same order; the transcript shows the labels. A chip that is in the draft
 when you run a slash command goes along if the command turns into a prompt, and is dropped otherwise.
 
@@ -958,8 +960,7 @@ default key bindings, so keys you have changed in the terminal are not known.
 When the terminal supports the kitty keyboard protocol, azazel enables it so chords such as `Shift+Enter` are
 reported reliably; Windows Terminal and WezTerm report them to a Windows program without it.
 
-Where `Shift+Enter` arrives
-as plain `Enter`, `Ctrl+J` adds a line, and `/terminal-setup` makes `Shift+Enter` do it: it adds a key binding
+Where `Shift+Enter` arrives as plain `Enter`, `Ctrl+J` adds a line, and `/terminal-setup` makes `Shift+Enter` do it: it adds a key binding
 to the terminal that types a line feed for `Shift+Enter`. A line feed is `Ctrl+J`; a Windows console hands it
 to azazel as `Ctrl+Enter`. `/terminal-setup` therefore needs `ctrl+j` (on Windows `ctrl+enter`) to be a key of
 `newline`, as both are unless you changed them.
