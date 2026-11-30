@@ -192,11 +192,12 @@ class App {
 			this.auth = 'ok';
 		} catch (e) {
 			this.me = null;
+			let setupFailed = false;
 			if (
 				e instanceof ApiError &&
 				e.status === 401 &&
 				!secret &&
-				(await this.hasAccounts().catch(() => false))
+				(await this.hasAccounts().catch(() => ((setupFailed = true), false)))
 			) {
 				this.auth = 'login';
 				this.error = null;
@@ -206,14 +207,18 @@ class App {
 					);
 				return;
 			}
-			if (e instanceof ApiError && (e.status === 401 || e.status === 429)) {
+			if (!setupFailed && e instanceof ApiError && (e.status === 401 || e.status === 429)) {
 				// Signing in again lands here, not on the list.
 				if (!secret) rememberReturn(location.pathname + location.search);
 				this.auth = 'needs-link';
 				this.error = secret ? e.message : null;
 			} else {
 				this.auth = 'error';
-				this.error = e instanceof Error ? e.message : String(e);
+				this.error = setupFailed
+					? 'Cannot reach the server to check how to sign in.'
+					: e instanceof Error
+						? e.message
+						: String(e);
 			}
 			return;
 		}

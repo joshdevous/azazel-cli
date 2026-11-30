@@ -55,8 +55,10 @@
 			<Alert.Title>On: this browser can do anything on this computer</Alert.Title>
 			<Alert.Description>
 				It may change the configuration and the permission rules, save for every session and run
-				every command. Anyone holding this device holds the computer. Turn it off in the terminal
-				{app.accounts ? '(azazel serve always runs with full access).' : '([remote] full_access).'}
+				every command. Anyone holding this device holds the computer.
+				{app.accounts
+					? 'azazel serve always runs with full access.'
+					: 'Turn it off in the terminal ([remote] full_access).'}
 			</Alert.Description>
 		</Alert.Root>
 	{:else}
@@ -71,7 +73,14 @@
 {#if !app.accounts}
 	<Section title="This device">
 		<Row label={access} hint={until ? `Signed in until ${until}.` : undefined}>
-			<Button variant="outline" class="shrink-0" onclick={() => app.logout()}>Sign out</Button>
+			<Button
+				variant="outline"
+				class="shrink-0"
+				onclick={() => {
+					ui.settings = null;
+					void app.logout();
+				}}>Sign out</Button
+			>
 		</Row>
 		<Row
 			label="Open on another device"
@@ -97,7 +106,14 @@
 			>
 		</Row>
 		<Row label="This session">
-			<Button variant="outline" class="shrink-0" onclick={() => app.logout()}>Sign out</Button>
+			<Button
+				variant="outline"
+				class="shrink-0"
+				onclick={() => {
+					ui.settings = null;
+					void app.logout();
+				}}>Sign out</Button
+			>
 		</Row>
 	</Section>
 {:else}

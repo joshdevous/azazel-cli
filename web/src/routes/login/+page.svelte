@@ -3,7 +3,7 @@
 	// authenticator app when the account has one. One Card in the middle, as the pairing screen.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { api } from '$lib/api';
+	import { ApiError, api } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { landing, signIn, type SignIn } from '$lib/login';
 	import Brand from '$lib/components/Brand.svelte';
@@ -25,7 +25,11 @@
 	let until = $state(0);
 	let now = $state(Date.now());
 	const wait = $derived(Math.max(0, Math.ceil((until - now) / 1000)));
-	const waitText = $derived(wait >= 60 ? `${Math.ceil(wait / 60)} minutes` : `${wait} seconds`);
+	const waitText = $derived(
+		wait >= 60
+			? `${Math.ceil(wait / 60)} ${Math.ceil(wait / 60) === 1 ? 'minute' : 'minutes'}`
+			: `${wait} ${wait === 1 ? 'second' : 'seconds'}`
+	);
 
 	onMount(() => {
 		// Already signed in: go where the address says. A server without accounts has no sign-in page.
@@ -35,7 +39,10 @@
 		);
 		api.setup().then(
 			(s) => (noAccount = !s.exists),
-			() => void goto('/', { replaceState: true })
+			(e) => {
+				// Only a 404 means "no accounts here"; a server that is down must not bounce this page.
+				if (e instanceof ApiError && e.status === 404) void goto('/', { replaceState: true });
+			}
 		);
 		const tick = setInterval(() => (now = Date.now()), 1000);
 		return () => clearInterval(tick);
@@ -48,7 +55,9 @@
 			result = {
 				kind: 'error',
 				message:
-					'Signed in, but this browser did not keep the session. Allow cookies and try again.'
+					app.auth === 'error' && app.error
+						? app.error
+						: 'Signed in, but this browser did not keep the session. Allow cookies and try again.'
 			};
 	}
 
