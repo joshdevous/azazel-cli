@@ -557,8 +557,15 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
 ## The Code tab
 
 The Code tab of the page shows what the session changed (**Changes**, each file with its diff) and the files of the
-session's folder, one level at a time, in a read-only viewer. It reads through `list_tree`, `read_file` and
-`session_diff` (see [rpc.md](rpc.md)).
+session's folder, one level at a time, in a read-only viewer.
+
+- **Changes** shows the branch with its ahead and behind counts, and the changed files as a tree. Each file is
+  staged, partly staged, unstaged, new or in conflict, with its +/- lines, and a folder shows the strongest state
+  of the files below it. A file's patch loads when you expand it; the list shows 200 rows and then 300 more.
+- **History** lists the commits with a lane graph, and a commit opens its files and their diffs.
+
+All of it is read-only. It reads through `list_tree`, `read_file`, `session_diff`, `git_status`, `git_log` and
+`git_show` (see [rpc.md](rpc.md)).
 
 - **Who may.** A control link. A view link may too with `[remote] view_files = true`; it is off by default because
   the files are source code. Under `azazel serve` the signed-in account is the owner.
