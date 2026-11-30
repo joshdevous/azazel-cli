@@ -77,9 +77,9 @@
 <svelte:head><title>Sign in · azazel</title></svelte:head>
 
 <div
-	class="grid min-h-(--shell-h) place-items-center bg-background p-4 pt-[max(1rem,env(safe-area-inset-top))]"
+	class="flex h-(--shell-h) overflow-y-auto bg-background p-4 pt-[max(1rem,env(safe-area-inset-top))]"
 >
-	<Card.Root class="w-full max-w-md" data-login>
+	<Card.Root class="m-auto w-full max-w-md" data-login>
 		<form onsubmit={submit}>
 			<Card.Header>
 				<div class="mb-4"><Brand /></div>
