@@ -40,6 +40,7 @@
 	onMount(() => {
 		mac = isMac(navigator.platform);
 		app.applyTheme();
+		app.guard();
 		ui.init();
 		viewport.init();
 		const stopKeyboard = watchKeyboard();
@@ -134,7 +135,9 @@
 			<div class="load-bar h-full w-full bg-brand"></div>
 		</div>
 	{/if}
-	{#if app.auth === 'ok'}
+	{#if page.url.pathname === '/login'}
+		{@render children()}
+	{:else if app.auth === 'ok'}
 		<Sidebar.Provider
 			open={!ui.collapsed}
 			onOpenChange={(open) => ui.setCollapsed(!open)}
@@ -168,7 +171,7 @@
 		{#if newChat.available}<NewChat />{/if}
 		{#if resume.available}<ResumePicker />{/if}
 		<InstallSheet />
-	{:else if app.auth === 'checking' || app.auth === 'pairing'}
+	{:else if app.auth === 'checking' || app.auth === 'pairing' || app.auth === 'login'}
 		<div class="grid h-(--shell-h) place-items-center bg-background p-6">
 			<div class="flex flex-col items-center gap-4 text-sm text-muted-foreground" role="status">
 				<Brand size={32} word={false} />

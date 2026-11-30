@@ -94,9 +94,11 @@
 				{#if newChat.available}
 					<Button onclick={() => newChat.show()}><SquarePen /> New chat</Button>
 				{/if}
-				<Button variant="outline" onclick={() => (ui.pairing = true)}
-					><QrCode /> Open on your phone</Button
-				>
+				{#if !app.accounts}
+					<Button variant="outline" onclick={() => (ui.pairing = true)}
+						><QrCode /> Open on your phone</Button
+					>
+				{/if}
 			</Empty.Content>
 		</Empty.Root>
 	</div>

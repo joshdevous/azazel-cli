@@ -1,6 +1,7 @@
 // Page-wide state: who this device is, the theme and the other choices of Settings > General.
 import { goto } from '$app/navigation';
-import { api, ApiError, pairSecret } from '$lib/api';
+import { api, ApiError, pairSecret, setUnauthorizedHandler } from '$lib/api';
+import { loginUrl } from '$lib/login';
 import { forgetReturn, rememberReturn, safeNext, takeReturn } from '$lib/return-path';
 import type { Me, TerminalTheme } from '$lib/protocol';
 import {
@@ -14,7 +15,7 @@ import {
 	type Mapped
 } from '$lib/theme';
 
-export type Auth = 'checking' | 'pairing' | 'ok' | 'needs-link' | 'error';
+export type Auth = 'checking' | 'pairing' | 'ok' | 'needs-link' | 'login' | 'error';
 export type ThemeChoice = 'terminal' | 'dark' | 'light';
 export type TextSize = 'small' | 'default' | 'large';
 /** What Enter does in the message box; `auto` sends with a keyboard and makes a line on touch. */
@@ -58,6 +59,8 @@ const oneOf = <T extends string>(v: string | null, all: readonly T[], or: T): T 
 class App {
 	me = $state<Me | null>(null);
 	auth = $state<Auth>('checking');
+	/** The server has an account (`azazel serve`): sign-in by user and password, no pairing links. */
+	accounts = $state(false);
 	/** The server's version when this page first heard from it: the code in this tab is that version's. */
 	private loadedVersion: string | undefined;
 	error = $state<string | null>(null);
@@ -187,6 +190,15 @@ class App {
 			this.auth = 'ok';
 		} catch (e) {
 			this.me = null;
+			if (e instanceof ApiError && e.status === 401 && !secret && (await this.hasAccounts())) {
+				this.auth = 'login';
+				this.error = null;
+				if (location.pathname !== '/login')
+					await goto(loginUrl(location.pathname + location.search), { replaceState: true }).catch(
+						() => {}
+					);
+				return;
+			}
 			if (e instanceof ApiError && (e.status === 401 || e.status === 429)) {
 				// Signing in again lands here, not on the list.
 				if (!secret) rememberReturn(location.pathname + location.search);
@@ -200,6 +212,27 @@ class App {
 		}
 		// Outside the try: a failed navigation is not "Cannot reach azazel".
 		await this.land(secret, asked);
+	}
+
+	/** Asks `/api/setup`, which only a server with an account answers; remembers the answer. */
+	private async hasAccounts() {
+		this.accounts = await api.setup().then(
+			() => true,
+			() => false
+		);
+		return this.accounts;
+	}
+
+	/** Installs the guard: a 401 of any call while signed in sends to the sign-in page. */
+	guard() {
+		setUnauthorizedHandler(() => {
+			if (!this.accounts || location.pathname === '/login') return;
+			this.me = null;
+			this.auth = 'login';
+			void goto(loginUrl(location.pathname + location.search), { replaceState: true }).catch(
+				() => {}
+			);
+		});
 	}
 
 	/** After pairing: where the link said to go, or where this device was when it was signed out. */
@@ -230,6 +263,11 @@ class App {
 	async logout() {
 		await api.logout().catch(() => {});
 		this.me = null;
+		if (this.accounts) {
+			this.auth = 'login';
+			await goto('/login', { replaceState: true }).catch(() => {});
+			return;
+		}
 		this.auth = 'needs-link';
 	}
 }

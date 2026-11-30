@@ -1,6 +1,7 @@
 <script lang="ts">
 	// This device, the others that are paired, a new link, and whether full access is on.
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { api, type DeviceRow } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { Refused } from '$lib/host';
@@ -78,37 +79,55 @@
 	</Row>
 </Section>
 
-<Section title="Paired devices">
-	{#if devices.state !== 'ready'}
-		<Unavailable of={devices} what="the list of paired devices" />
-	{:else}
-		<ul aria-label="Paired devices">
-			{#each devices.data ?? [] as d (d.id)}
-				<li class="border-b last:border-b-0">
-					<Row
-						label="Device {d.id}"
-						hint="{d.access === 'control' ? 'Full control' : 'Watch only'} · paired {ago(
-							d.paired
-						)} · signed in until {new Date(d.expires).toLocaleString([], {
-							dateStyle: 'medium',
-							timeStyle: 'short'
-						})}"
-						class="border-b-0"
-					>
-						{#snippet badges()}
-							{#if d.current}<Badge variant="secondary">this one</Badge>{/if}
-						{/snippet}
-					</Row>
-				</li>
-			{/each}
-		</ul>
-		{#if app.canControl}
-			<Button variant="outline" class="mt-3" onclick={() => (confirmAll = true)}
-				>Sign everyone out…</Button
+{#if app.accounts}
+	<Section title="Account">
+		<Row label="Security" hint="Change the password, see the signed-in sessions.">
+			<Button
+				variant="outline"
+				class="shrink-0"
+				onclick={() => {
+					ui.settings = null;
+					void goto('/settings/security');
+				}}>Open</Button
 			>
+		</Row>
+		<Row label="This session">
+			<Button variant="outline" class="shrink-0" onclick={() => app.logout()}>Sign out</Button>
+		</Row>
+	</Section>
+{:else}
+	<Section title="Paired devices">
+		{#if devices.state !== 'ready'}
+			<Unavailable of={devices} what="the list of paired devices" />
+		{:else}
+			<ul aria-label="Paired devices">
+				{#each devices.data ?? [] as d (d.id)}
+					<li class="border-b last:border-b-0">
+						<Row
+							label="Device {d.id}"
+							hint="{d.access === 'control' ? 'Full control' : 'Watch only'} · paired {ago(
+								d.paired
+							)} · signed in until {new Date(d.expires).toLocaleString([], {
+								dateStyle: 'medium',
+								timeStyle: 'short'
+							})}"
+							class="border-b-0"
+						>
+							{#snippet badges()}
+								{#if d.current}<Badge variant="secondary">this one</Badge>{/if}
+							{/snippet}
+						</Row>
+					</li>
+				{/each}
+			</ul>
+			{#if app.canControl}
+				<Button variant="outline" class="mt-3" onclick={() => (confirmAll = true)}
+					>Sign everyone out…</Button
+				>
+			{/if}
 		{/if}
-	{/if}
-</Section>
+	</Section>
+{/if}
 
 <AlertDialog.Root open={confirmAll} onOpenChange={(v) => !v && (confirmAll = false)}>
 	<AlertDialog.Content>

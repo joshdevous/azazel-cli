@@ -11,13 +11,48 @@ export interface DeviceRow {
 	current: boolean;
 }
 
+/** `GET /api/setup`: only a server with an account (`azazel serve`) answers it. */
+export interface Setup {
+	accounts: true;
+	exists: boolean;
+	version: string;
+}
+
+/** A row of `GET /api/account/sessions`. */
+export interface AccountSession {
+	id: string;
+	created: string;
+	last_used: string;
+	expires: string;
+	agent: string;
+	address: string;
+	current: boolean;
+}
+
+/** A row of the sign-in history in the same answer. */
+export interface SignInRecord {
+	at: string;
+	ok: boolean;
+	address: string;
+	agent: string;
+	why: string;
+}
+
 export class ApiError extends Error {
 	constructor(
 		readonly status: number,
-		message: string
+		message: string,
+		/** The server's reason codes: `needs_totp`, `no_account`; `retryAfter` is seconds (429). */
+		readonly extra: { needsTotp?: boolean; noAccount?: boolean; retryAfter?: number } = {}
 	) {
 		super(message);
 	}
+}
+
+/** Called on a 401 of any call but the sign-in itself; set by the app in accounts mode. */
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: (() => void) | null) {
+	onUnauthorized = fn;
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -34,13 +69,23 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 	}
 	if (!res.ok) {
 		let message = `${res.status} ${res.statusText}`;
+		const extra: ApiError['extra'] = {};
 		try {
-			const body = (await res.json()) as { error?: string };
+			const body = (await res.json()) as {
+				error?: string;
+				needs_totp?: boolean;
+				no_account?: boolean;
+			};
 			if (body.error) message = body.error;
+			if (body.needs_totp) extra.needsTotp = true;
+			if (body.no_account) extra.noAccount = true;
 		} catch {
 			/* no body */
 		}
-		throw new ApiError(res.status, message);
+		const wait = Number(res.headers.get('Retry-After'));
+		if (res.status === 429 && wait > 0) extra.retryAfter = wait;
+		if (res.status === 401 && path !== '/api/login') onUnauthorized?.();
+		throw new ApiError(res.status, message, extra);
 	}
 	if (res.status === 204) return undefined as T;
 	return (await res.json()) as T;
@@ -48,6 +93,24 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
 	me: () => call<Me>('/api/me'),
+	/** Accounts mode (`azazel serve`): whether an account exists. A pairing server answers 404. */
+	setup: () => call<Setup>('/api/setup'),
+	login: (user: string, password: string, totp?: string) =>
+		call<{ user: string; expires: string }>('/api/login', {
+			method: 'POST',
+			body: JSON.stringify(totp ? { user, password, totp } : { user, password })
+		}),
+	account: () => call<{ user: string; session: string; totp: boolean }>('/api/account'),
+	changePassword: (old: string, next: string) =>
+		call<{ expires: string }>('/api/account/password', {
+			method: 'POST',
+			body: JSON.stringify({ old, new: next })
+		}),
+	accountSessions: () =>
+		call<{ sessions: AccountSession[]; history: SignInRecord[] }>('/api/account/sessions'),
+	revokeSession: (id: string) =>
+		call<void>(`/api/account/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+	revokeAllSessions: () => call<void>('/api/account/sessions', { method: 'DELETE' }),
 	/** The paired devices (a control device only; an older server answers 404). */
 	devices: async () => (await call<{ devices: DeviceRow[] }>('/api/devices')).devices,
 	/** Signs every device out, this one included. */
