@@ -48,6 +48,8 @@ impl Sandbox {
         command
             .env("AZAZEL_HOME", self.dir.path().join("home"))
             .env("AZAZEL_MOCK_SCRIPT", script)
+            // Copies of one fixture crate built into a shared target reuse each other's builds.
+            .env("CARGO_TARGET_DIR", self.dir.path().join("target"))
             .args(["--mode", "auto", "--output", "json", "--trust", "--cwd"])
             .arg(self.project())
             .timeout(std::time::Duration::from_secs(600));
