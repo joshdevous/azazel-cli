@@ -206,8 +206,15 @@ secret_paths = ["config/prod.yaml", "vault/", "*.kdbx", "~/.config/op/**"]
 
 What counts as using one:
 
-- `read`, `write`, `edit`, `lsp` and `ast_grep` on the file, and `grep` or `glob` whose `path` is the file or a directory of secrets (`~/.ssh`).
-- A `shell` command with a word that names one: `cat .env`, `type .env`, `less ~/.ssh/id_ed25519`, `cp server.pem /tmp`, `scp deploy.key host:`, `base64 $HOME/.aws/credentials`, `curl -d @.env …`, `--data=@tls.key`, and redirections such as `grep KEY < .env`. Scripts given to `sh -c` are read too. `$HOME`, `${HOME}`, `%USERPROFILE%` and `$env:USERPROFILE` count as `~`; a web address names no file. A command line that cannot be parsed is split at white space and checked word by word.
+- `read`, `write`, `edit`, `lsp` and `ast_grep` on the file, and `grep` or `glob` whose `path` is the file or a
+  directory of secrets (`~/.ssh`).
+- A `shell` command with a word that names one:
+  - `cat .env`, `type .env`, `less ~/.ssh/id_ed25519`, `cp server.pem /tmp`, `scp deploy.key host:`,
+    `base64 $HOME/.aws/credentials`, `curl -d @.env …`, `--data=@tls.key`, and redirections such as
+    `grep KEY < .env`.
+  - Scripts given to `sh -c` are read too.
+  - `$HOME`, `${HOME}`, `%USERPROFILE%` and `$env:USERPROFILE` count as `~`; a web address names no file.
+  - A command line that cannot be parsed is split at white space and checked word by word.
 - Each call a Luau `eval` script makes, like any other call.
 
 A `grep` over a directory does not ask: it passes the secret files by and ends with `[2 secret files were not searched; name one as `path` to search it]`. Once you allow a file for the session, searches include it.
