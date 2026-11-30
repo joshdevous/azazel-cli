@@ -1719,6 +1719,45 @@ mod tests {
         message
     }
 
+    #[test]
+    fn an_old_checkpoint_keeps_its_commit_and_a_new_one_takes_it_from_its_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::create(dir.path(), Path::new("/work"), None).unwrap();
+        let old = store.append(EntryKind::Checkpoint {
+            turn_entry_id: "t1".into(),
+            commit: "aaa".into(),
+        });
+        let new = store.append(EntryKind::Checkpoint {
+            turn_entry_id: "t2".into(),
+            commit: String::new(),
+        });
+        let aborted = store.append(EntryKind::Checkpoint {
+            turn_entry_id: "t3".into(),
+            commit: String::new(),
+        });
+        store.append(EntryKind::CheckpointResult {
+            of: new.clone(),
+            commit: "bbb".into(),
+        });
+        let reopened = SessionStore::open(&store.path()).unwrap();
+        let commits: Vec<(String, String)> = reopened
+            .resolve_checkpoints(reopened.branch(None))
+            .into_iter()
+            .filter_map(|e| match e.kind {
+                EntryKind::Checkpoint { commit, .. } => Some((e.id, commit)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            commits,
+            [
+                (old, "aaa".to_string()),
+                (new, "bbb".to_string()),
+                (aborted, String::new())
+            ]
+        );
+    }
+
     fn texts(context: &[ContextEntry]) -> Vec<String> {
         context.iter().map(|c| c.message.text()).collect()
     }
