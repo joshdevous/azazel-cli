@@ -341,10 +341,14 @@ long the call took and, for `shell`, the exit code. The frame and the icon show 
 A finished card shows 3 lines of output, or 16 lines of a diff; `… N more lines (ctrl+o to expand)` counts the
 rest, and the bottom border says how long the whole output is (`4.1k chars`). `Ctrl+O` expands every tool call
 of the conversation on screen (up to 40 lines of output, all of a diff), and pressing it again cuts them short
-again: azazel erases the screen and the terminal's scrollback and draws the last 300 things it wrote again at the
-new setting, the recap of a resumed session included. What the terminal showed before azazel started is erased
-too. Inside tmux, screen or zellij, whose scrollback azazel cannot erase, only calls that finish from then on
-change. Diffs have a line-number gutter, and added and removed lines are filled with a background colour.
+again.
+
+To do that azazel erases the screen and the terminal's scrollback and draws the last 300 things it wrote again at
+the new setting, the recap of a resumed session included. What the terminal showed before azazel started is
+erased too. Inside tmux, screen or zellij, whose scrollback azazel cannot erase, only calls that finish from then
+on change.
+
+Diffs have a line-number gutter, and added and removed lines are filled with a background colour.
 
 Every card stands apart from what precedes it with a blank row, another card included.
 
@@ -516,9 +520,10 @@ at its default.
 **A narrow terminal.** When the line does not fit, whole segments leave it, the one with the lowest priority
 first: `bar` (5), `profile` (10), `time` (15), `account` (20), `session` (25), `cache` (30), `extensions` (32), `todo` (35),
 `checked` (36), `queue` (38), `tier` (40), `goal` (45), `agents` (50), `cost` and `usage` (55), `rate` (60), `thinking` (70),
-`context` (75), `path` (80), `git_dirty` (84), `branch` (85), `agent` (90), `model` (95), `mode` (100). The segment with the
-highest priority of each side stays; only then is the right side shortened, and after that left out. The texts
-of `extensions` leave one by one, the last first.
+`context` (75), `path` (80), `git_dirty` (84), `branch` (85), `agent` (90), `model` (95), `mode` (100).
+
+The segment with the highest priority of each side stays; only then is the right side shortened, and after that
+left out. The texts of `extensions` leave one by one, the last first.
 
 #### Setting it up
 
@@ -609,8 +614,9 @@ measured.
 provider is used through a sign-in (`azazel login`, a Claude or ChatGPT subscription), the cost is hidden and
 the usage window is shown instead, as soon as the provider has reported one. With an API key (from
 `--api-key`, the environment, `api_key_command`, the configuration or `auth.json`) the cost is shown. A key in
-the environment wins over a stored sign-in, as it does for the requests themselves. A session that runs in
-another process (`azazel attach`, `--ssh`) shows the cost that process reports, and nothing when it reports
+the environment wins over a stored sign-in, as it does for the requests themselves.
+
+A session that runs in another process (`azazel attach`, `--ssh`) shows the cost that process reports, and nothing when it reports
 none; `git_dirty`, `account` and `extensions` are not shown for it.
 
 ## Keys
@@ -709,9 +715,10 @@ now in brackets:
   `Alt+M` and `Alt+Shift+M` do the same there. `/keys` says which keys your terminal keeps.
 
 `Alt+P` or `Ctrl+L` open the model picker, the quick way to put this session on another model, with the row of
-what the lead is on selected (`/model` alone opens [`/models`](#models) instead). Typing
-filters it. The rows come in this order: the roles, each with the model it answers with first; your favourites
-(marked `★`), in the order of the list; the models chosen lately (marked `recent`), the latest first; then
+what the lead is on selected (`/model` alone opens [`/models`](#models) instead). Typing filters it.
+
+The rows come in this order: the roles, each with the model it answers with first; your favourites (marked `★`),
+in the order of the list; the models chosen lately (marked `recent`), the latest first; then
 [virtual models](models-and-logins.md#virtual-models) and every other model of the providers you have a
 credential for. The last eight models you chose, with the picker, `/model <name>` or the cycling keys, are kept
 in `~/.azazel/cache/recent-models`.
@@ -735,8 +742,10 @@ The popup shows the agent at work: the task it was given and every message sent 
 it is written, its reasoning when thinking is shown, and its tool calls as the cards the transcript shows,
 running ones with their time and last output. The title says how the agent stands (`scout-1 · scout ·
 running: grep TODO · 42s · 3.4k tokens`). It follows the newest rows; `PgUp` and `PgDn` scroll, and with
-nothing typed so do `Up`, `Down`, `Home` and `End`. What the popup shows is kept from the moment the UI
-opened on the session, the newest 400 items per agent; the agent's transcript file has everything.
+nothing typed so do `Up`, `Down`, `Home` and `End`.
+
+What the popup shows is kept from the moment the UI opened on the session, the newest 400 items per agent; the
+agent's transcript file has everything.
 
 The line at the bottom is for the agent: what you type and send with `Enter` reaches it as a steer message
 before its next request, or starts it again when it has finished (`Shift+Enter` adds a line, the
@@ -799,11 +808,14 @@ and the prompt goes to the lead.
 `Alt+Enter` while the agent works does not hand the message to the agent. The UI keeps it, shows it as a muted
 `⏵ queued:` line above the input, and sends it when the agent finishes, exactly like a prompt you type then:
 `@` files are attached, a checkpoint is taken and prompt hooks run. Several queued messages go one per run, in
-order. With `[tui] queue_mode = "all"` they go together instead: when the agent finishes, everything that is
-queued is sent as one prompt, the messages in order with a blank line between them, and the images of the later
-ones numbered on from those of the earlier ones. `Alt+Up` (or `Shift+Up`) takes the last one back into the input
-with its images. Interrupting with `Esc` keeps the queue; the next message goes after the next run that
-finishes on its own.
+order.
+
+With `[tui] queue_mode = "all"` they go together instead: when the agent finishes, everything that is queued is
+sent as one prompt, the messages in order with a blank line between them, and the images of the later ones
+numbered on from those of the earlier ones.
+
+`Alt+Up` (or `Shift+Up`) takes the last one back into the input with its images. Interrupting with `Esc` keeps the
+queue; the next message goes after the next run that finishes on its own.
 
 `Ctrl+S` parks a draft (with its attached images) and clears the input; a line above the input counts what is
 parked. `Ctrl+S` on an empty input brings the last parked draft back.
@@ -874,6 +886,7 @@ nothing but absolute paths of existing files, images are attached as chips and o
 `@path` mentions; a path with spaces is written `@"my notes/a file.md"`. The paths may be one on a line or
 separated by spaces, bare, in single or double quotes, backslash-escaped (outside Windows), `~/...`,
 `file://` addresses, or Windows paths (`C:\Users\me\shot.png`; under WSL they are read as `/mnt/c/...`).
+
 At most 32 files are taken from one paste and an image file may be 20 MB; a paste with anything else in it is
 text.
 
@@ -1313,8 +1326,9 @@ while the viewer is open; if it needs you, the last row says so and the request 
 
 `F2` or `/transcript` opens the conversation of the current branch full screen: your prompts, the replies, tool
 calls with their results as full cards, and thinking when it is shown in the transcript. What looks like a
-secret is [hidden](#hiding-secrets) here as in the cards. It uses the terminal's alternate
-screen, so the scrollback is as you left it when you return. Like a [popup](#the-mouse-in-popups) it takes
+secret is [hidden](#hiding-secrets) here as in the cards.
+
+It uses the terminal's alternate screen, so the scrollback is as you left it when you return. Like a [popup](#the-mouse-in-popups) it takes
 the mouse while it is open (unless `tui.mouse` is off): the wheel scrolls here, and text selection with the
 mouse works everywhere outside the two as usual. The same viewer shows the text of a [popup](#popups) that is too long for its box (`Ctrl+O`).
 
