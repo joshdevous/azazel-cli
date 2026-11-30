@@ -38,6 +38,8 @@
 		}
 	}
 	onMount(() => {
+		// A server without accounts has no security page.
+		if (!app.accounts) return void goto('/', { replaceState: true });
 		api.account().then(
 			(a) => (user = a.user),
 			() => {}

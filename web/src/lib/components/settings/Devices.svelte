@@ -23,7 +23,10 @@
 		// Only a control device may list the others: a view device does not ask.
 		app.canControl ? api.devices() : Promise.reject(new Refused())
 	);
-	onMount(() => void devices.load());
+	onMount(() => {
+		// The account server has no paired devices to list.
+		if (!app.accounts) void devices.load();
+	});
 
 	let confirmAll = $state(false);
 	const access = $derived(app.canControl ? 'Full control' : 'Watch only');
@@ -53,7 +56,7 @@
 			<Alert.Description>
 				It may change the configuration and the permission rules, save for every session and run
 				every command. Anyone holding this device holds the computer. Turn it off in the terminal
-				([remote] full_access).
+				{app.accounts ? '(azazel serve always runs with full access).' : '([remote] full_access).'}
 			</Alert.Description>
 		</Alert.Root>
 	{:else}
@@ -65,19 +68,21 @@
 	{/if}
 </Section>
 
-<Section title="This device">
-	<Row label={access} hint={until ? `Signed in until ${until}.` : undefined}>
-		<Button variant="outline" class="shrink-0" onclick={() => app.logout()}>Sign out</Button>
-	</Row>
-	<Row
-		label="Open on another device"
-		hint="A link or a QR code that works once, for a few minutes."
-	>
-		<Button variant="outline" class="shrink-0" onclick={() => (ui.pairing = true)}
-			><QrCode /> New link</Button
+{#if !app.accounts}
+	<Section title="This device">
+		<Row label={access} hint={until ? `Signed in until ${until}.` : undefined}>
+			<Button variant="outline" class="shrink-0" onclick={() => app.logout()}>Sign out</Button>
+		</Row>
+		<Row
+			label="Open on another device"
+			hint="A link or a QR code that works once, for a few minutes."
 		>
-	</Row>
-</Section>
+			<Button variant="outline" class="shrink-0" onclick={() => (ui.pairing = true)}
+				><QrCode /> New link</Button
+			>
+		</Row>
+	</Section>
+{/if}
 
 {#if app.accounts}
 	<Section title="Account">
