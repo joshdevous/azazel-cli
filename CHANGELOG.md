@@ -11,6 +11,7 @@ GitHub are its section here.
 
 ### Added
 
+- The Git view of the remote page can stage, unstage, discard and commit (`git_stage`, `git_unstage`, `git_discard`, `git_commit`): buttons per file or folder, a confirm dialog for discard and a commit box with amend. Control links only; nothing is pushed.
 - A sign-in page for `azazel serve` (`/login`, with a code step for authenticator apps and a `next` link back to where you were) and a security page (`/settings/security`): change the password, see and revoke signed-in sessions, read recent sign-in attempts. See docs/hosted.md.
 - The Code tab of the remote page has a read-only Git view: the branch with ahead and behind, the changed files as a tree with staged, partly staged, unstaged, new and conflicted state and +/- (a folder shows the strongest state below it), and a History view with a commit graph where a commit opens its files and diffs. View links need `[remote] view_files = true`.
 - The remote page has a read-only Code tab: the files the session changed with their diffs, and the session's folder with a viewer that opens files up to 100 MB. Secret files and paths outside the folder are never shown. View links need `[remote] view_files = true`. An untracked symlink in a diff shows its target.

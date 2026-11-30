@@ -579,7 +579,12 @@ session's folder, one level at a time, in a read-only viewer.
   of the files below it. A file's patch loads when you expand it; the list shows 200 rows and then 300 more.
 - **History** lists the commits with a lane graph, and a commit opens its files and their diffs.
 
-All of it is read-only. It reads through `list_tree`, `read_file`, `session_diff`, `git_status`, `git_log` and
+On a control link Changes also writes: Stage and Unstage per file or folder, Discard (a dialog names the files; it
+cannot be undone and is off while the agent works), and a commit box that commits what is staged, with an amend
+option. These send `git_stage`, `git_unstage`, `git_discard` and `git_commit` with `confirm: true` after the
+dialog or button press; they never push, and view links never see them, even with `view_files`.
+
+The rest is read-only. It reads through `list_tree`, `read_file`, `session_diff`, `git_status`, `git_log` and
 `git_show` (see [rpc.md](rpc.md)).
 
 - **Who may.** A control link. A view link may too with `[remote] view_files = true`; it is off by default because
