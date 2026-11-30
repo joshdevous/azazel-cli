@@ -441,9 +441,11 @@ azazel secrets add-site "https://github.com/login*" --username octocat
 `azazel secrets add-site <url-pattern> --username <name> [--password <password>] [--name <name>]` stores a login.
 The password is asked for at the terminal when `--password` is left out. The pattern is the address of the sign-in
 page: scheme, host (or `*.host`), and a path in which `*` stands for any run of characters; without a path it
-covers every page of the site. The query and fragment of the page's address play no part. Only `https` pages, and
-pages served by this machine, can have a login. The login is named after the host unless `--name` says otherwise;
-`azazel secrets list` and `azazel secrets rm <name>` show and forget it.
+covers every page of the site.
+
+The query and fragment of the page's address play no part. Only `https` pages, and pages served by this machine,
+can have a login. The login is named after the host unless `--name` says otherwise; `azazel secrets list` and
+`azazel secrets rm <name>` show and forget it.
 
 `fill_login` types that login into the page:
 
@@ -478,10 +480,11 @@ consent screen.
 
 **Sign in from the web page.** In the Browser tab of `azazel remote`, **Sign in** shows the agents' own browser
 profile in a window on the computer that runs azazel, optionally opened on an address, without pausing the agents
-and without asking anyone. It needs a control link. The window stays until the session ends. To sign in without a
-session, `azazel browser open [URL]` opens the same profile in a window; it prints a line saying so and then waits
-until you close the window, because the browser is the command and ends with it; it fails with a message when the
-agents' browser is already running on the profile.
+and without asking anyone. It needs a control link. The window stays until the session ends.
+
+To sign in without a session, `azazel browser open [URL]` opens the same profile in a window; it prints a line
+saying so and then waits until you close the window, because the browser is the command and ends with it; it fails
+with a message when the agents' browser is already running on the profile.
 
 ### Watching and taking over from the web page
 
@@ -500,9 +503,11 @@ picture is at most `live_max_width` wide and one and a half times that tall. Who
 - **Take over.** While you hold the browser, the agents' next `browser` action (or `handoff`) waits; other tools
   keep running. Clicks and scrolls are sent as fractions of the picture, so the size of your screen does not
   matter. Only one device holds the browser; another control device can take it with a forced take-over, after
-  which the old holder's next input is refused with `take the browser over first`. You cannot take over before the
-  agent has opened a page: there is no browser to take yet. It is released when you hand it back, disconnect, the
-  session ends, or you give no input for 10 minutes.
+  which the old holder's next input is refused with `take the browser over first`.
+
+  You cannot take over before the agent has opened a page: there is no browser to take yet. It is released when you
+  hand it back, disconnect, the session ends, or you give no input for 10 minutes.
+
 - **Hand back.** The agent's next browser result starts with a line such as
   `the user used the browser while you waited: went to https://example.com/in, clicked 3 times, typed in 1 field. Refs from earlier snapshots may be stale.`
   When a hold ran out without input, the line says so instead, for example
@@ -566,17 +571,20 @@ snapshot_diff = true     # a snapshot of an unchanged page sends only what chang
 `screenshot_scale` (0.1 to 1, default `1.0`, which sends screenshots as they are) shrinks a screenshot of the
 viewport, the full page or one element before the model gets it, but never below 512 pixels on its long side. `0.5`
 is recommended: a 1280×800 window costs about 1334 image tokens at `1.0` and about 345 at `0.5`. The saved file
-stays full size. When the image is scaled, the result says so
-(`the image is 640x400, the window 1280x800 page pixels`) and `x` and `y` of `click`, `hover` and `scroll` are then
-read in pixels of that image and mapped to the page, until the next screenshot of the tab; `ref` and `selector` are
-not affected. `resize` ends that rule.
+stays full size.
+
+When the image is scaled, the result says so (`the image is 640x400, the window 1280x800 page pixels`) and `x` and
+`y` of `click`, `hover` and `scroll` are then read in pixels of that image and mapped to the page, until the next
+screenshot of the tab; `ref` and `selector` are not affected. `resize` ends that rule.
 
 `snapshot_diff` (default `true`) makes refs keep their numbers within a tab (a new element gets a number never
 given before) and sends a snapshot of the page the agent's last snapshot of that tab showed as `(unchanged …)` or
-as lines marked `+` (new), `-` (gone) and `~` (changed), with the same refs. Taken from a page of 40 products after
-one click, the second snapshot is about 760 tokens in full and about 60 as a diff. The whole snapshot is sent when
-the page is another one (URL or tab), when more than half of it changed, after eight changes in a row, and whenever
-an earlier snapshot the changes build on is no longer in the context (elided, compacted or a new session).
+as lines marked `+` (new), `-` (gone) and `~` (changed), with the same refs.
+
+Taken from a page of 40 products after one click, the second snapshot is about 760 tokens in full and about 60 as a
+diff. The whole snapshot is sent when the page is another one (URL or tab), when more than half of it changed,
+after eight changes in a row, and whenever an earlier snapshot the changes build on is no longer in the context
+(elided, compacted or a new session).
 
 The browser runs on its own profile directory, `~/.azazel/browser-profile`, so logins made there persist between
 sessions and your everyday profile is not touched. Only one process can use that profile at a time; a second
