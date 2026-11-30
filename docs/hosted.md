@@ -46,11 +46,13 @@ page started keep running; `azazel ps` lists them.
 
 ### Plain HTTP is refused off the loopback
 
-A password must not cross a network in clear text. `azazel serve` refuses to listen on an address other than
-127.0.0.1 or ::1 unless one of these is true, and its message names them:
+A password must not cross a network in clear text. `azazel serve` refuses to listen on an address other than 127.0.0.1
+or ::1 unless one of these is true, and its message names them:
 
 - `[serve] tls_cert` and `tls_key` are set (PEM files): the server speaks HTTPS itself.
-- `[serve] public_url` starts with `https://`: a reverse proxy with HTTPS is in front of it. With no certificate of its own the server then also needs `[serve] trusted_proxies` (below) and refuses to start without it: otherwise every client looks like the proxy, and somebody guessing the password would lock the owner out.
+- `[serve] public_url` starts with `https://`: a reverse proxy with HTTPS is in front of it. With no certificate of
+  its own the server then also needs `[serve] trusted_proxies` (below) and refuses to start without it: otherwise
+  every client looks like the proxy, and somebody guessing the password would lock the owner out.
 - `--insecure-http` is given, for a network you trust.
 
 Whatever the way, a bind beyond the loopback also needs `[serve] public_url`: the server checks the `Host` and
@@ -97,21 +99,23 @@ itself, so leave it off in the proxy.
 ## The account
 
 There is one account. It is created at start from `AZAZEL_ADMIN_USER` and `AZAZEL_ADMIN_PASSWORD`, or the first
-line of the file named by `AZAZEL_ADMIN_PASSWORD_FILE` (for Docker secrets), only when none exists. Once it
-does, changing the variables changes nothing. The password has 12 to 256 characters. Without an account
-the server does not start and says which variables to set. Prefer `AZAZEL_ADMIN_PASSWORD_FILE`: an environment
-variable shows in `docker inspect` and to anything that can read the process's environment. Setting both the
-password and the file is refused. The three variables are not passed on to the sessions the server starts, so
-the commands an agent runs do not inherit them. That is not a wall: a session runs as the server's user, so
-it can read the files that user can read (and `/proc/<pid>/environ` of the server on Linux). Do not reuse
-this password anywhere else, and prefer `AZAZEL_ADMIN_PASSWORD_FILE` with a file that the server deletes
-after it starts or that is mounted read-only where only the server needs it.
+line of the file named by `AZAZEL_ADMIN_PASSWORD_FILE` (for Docker secrets), only when none exists. Once it does,
+changing the variables changes nothing. The password has 12 to 256 characters. Without an account the server does
+not start and says which variables to set. Setting both the password and the file is refused.
+
+Prefer `AZAZEL_ADMIN_PASSWORD_FILE`, with a file that the server deletes after it starts or that is mounted
+read-only where only the server needs it: an environment variable shows in `docker inspect` and to anything that
+can read the process's environment. Do not reuse this password anywhere else.
+
+The three variables are not passed on to the sessions the server starts, so the commands an agent runs do not
+inherit them. That is not a wall: a session runs as the server's user, so it can read the files that user can read
+(and `/proc/<pid>/environ` of the server on Linux).
 
 The account and its sessions are two files, `account.json` and `sessions.json`, under `<home>/serve/`, readable
 by their owner only (on Unix; Windows has no owner-only file mode, so protect the directory with its folder
 permissions). The password is stored as argon2id; a session token is stored only as its SHA-256. Every change of
-the two files is made under a lock file (`lock`, beside them), so `azazel serve password` or a second server
-never loses another process's write.
+the two files is made under a lock file (`lock`, beside them), so `azazel serve password` or a second server never
+loses another process's write.
 
 | Command | Does |
 |---|---|
@@ -119,8 +123,14 @@ never loses another process's write.
 | `azazel serve sessions` | Lists the signed-in sessions |
 | `azazel serve sessions --revoke-all` | Signs every session out; a running server notices within a few seconds and closes their sockets |
 
-A session lasts `[serve] session_days` (30, at most 365) after its last use. Use moves the end forward at most once a day and at least twice in a lifetime, and the server sends the cookie again with the new lifetime; an open socket follows the new end, but traffic on a socket is not a use: a session that only keeps a socket open ends on schedule, and the page's requests are what extend it. Changing the password from the page signs every session out and gives the page that asked a new one; `azazel serve password` signs all out. The page's password change and session list use
-the account routes in [remote](remote.md#routes).
+A session lasts `[serve] session_days` (30, at most 365) after its last use. Use moves the end forward at most once
+a day and at least twice in a lifetime, and the server sends the cookie again with the new lifetime. An open socket
+follows the new end, but traffic on a socket is not a use: a session that only keeps a socket open ends on
+schedule, and the page's requests are what extend it.
+
+Changing the password from the page signs every session out and gives the page that asked a new one;
+`azazel serve password` signs all out. The page's password change and session list use the account routes in
+[remote](remote.md#routes).
 
 ## Limits on guessing
 
@@ -128,8 +138,10 @@ the account routes in [remote](remote.md#routes).
   password when you change it counts against the same limits as a sign-in.
 - After 10 failures in a row from one address, that address is turned away for 15 minutes. The account itself
   is never locked, so somebody guessing cannot keep you out.
-- At most 64 connections at once from one client address (an IPv6 client counts as its /64, a proxy of yours is not counted), and 1024 in all; an open WebSocket counts as a connection.
-- A connection whose client does not read what the server wrote is dropped after 30 seconds, so a client that asks and never reads cannot hold a place.
+- At most 64 connections at once from one client address (an IPv6 client counts as its /64, a proxy of yours is not
+  counted), and 1024 in all. An open WebSocket counts as a connection.
+- A connection whose client does not read what the server wrote is dropped after 30 seconds, so a client that asks
+  and never reads cannot hold a place.
 - At most 4 passwords are checked at once, whoever asks, so a flood of guesses cannot use up the machine's memory.
 - A wrong user name and a wrong password get the same answer, and the password is checked either way.
 
@@ -165,26 +177,33 @@ and `AZAZEL_IN_CONTAINER=1`; any `[serve]` key can be set the same way as `AZAZE
 
 The same without compose:
 
-Set `AZAZEL_ADMIN_PASSWORD` in your shell first (`read -rs AZAZEL_ADMIN_PASSWORD; export AZAZEL_ADMIN_PASSWORD`); `-e`
-without a value passes it on without putting it in the command line.
+Set `AZAZEL_ADMIN_PASSWORD` in your shell first (`read -rs AZAZEL_ADMIN_PASSWORD; export AZAZEL_ADMIN_PASSWORD`);
+`-e` without a value passes it on without putting it in the command line.
 
 ```sh
 docker build -t azazel .
-docker run -d --name azazel -p 127.0.0.1:7420:7420   -v azazel-data:/data   -e AZAZEL_ADMIN_USER=owner -e AZAZEL_ADMIN_PASSWORD   -e AZAZEL_SERVE__PUBLIC_URL=http://localhost:7420   azazel azazel serve --insecure-http
+docker run -d --name azazel -p 127.0.0.1:7420:7420 \
+  -v azazel-data:/data \
+  -e AZAZEL_ADMIN_USER=owner -e AZAZEL_ADMIN_PASSWORD \
+  -e AZAZEL_SERVE__PUBLIC_URL=http://localhost:7420 \
+  azazel azazel serve --insecure-http
 ```
 
-Every compose file here is the project `azazel`, so the data volume is `azazel_azazel-data` in all of them (`docker volume ls`). Back it up to keep the account, the sign-ins and the work. To change the password, run
-`docker exec -i azazel azazel serve password`. The agents run inside the container as the same user as the
-server, so they can read everything under `/data`, `gh`'s token and your provider credentials included; give
-`gh` a fine-grained token limited to the repositories they need. The Docker socket is never mounted.
+Every compose file here is the project `azazel`, so the data volume is `azazel_azazel-data` in all of them
+(`docker volume ls`). Back it up to keep the account, the sign-ins and the work. To change the password, run
+`docker exec -i azazel azazel serve password`.
+
+The agents run inside the container as the same user as the server, so they can read everything under `/data`,
+`gh`'s token and your provider credentials included; give `gh` a fine-grained token limited to the repositories they
+need. The Docker socket is never mounted.
 
 `bash tests/docker/smoke.sh <image>` is what CI runs against every build of the image: it starts a container with a
 throwaway account, waits for it to be healthy, signs in over HTTP and checks `/api/me`.
 
 ## Updating
 
-`azazel update` is refused when `AZAZEL_IN_CONTAINER` is set: rebuild the image (no image is published) and start it again
-(`docker compose up -d --build`); `/data` keeps everything.
+`azazel update` is refused when `AZAZEL_IN_CONTAINER` is set. Rebuild the image (no image is published) and start it
+again with `docker compose up -d --build`; `/data` keeps everything.
 
 ## Settings
 
