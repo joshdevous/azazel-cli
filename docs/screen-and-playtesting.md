@@ -130,9 +130,10 @@ and `record` are not.
 - **Esc stops it.** While the agent drives the desktop, and for the rest of the turn after it started, a press of
   Esc anywhere on the desktop cancels the turn. The key still reaches the application you pressed it in. Later
   `screen` input calls in that turn fail with a message that says so; your next request lifts it. An Esc the tool
-  sends itself with `key` does not count. Held keys and buttons are released when an action stops. Windows only so
-  far: on macOS and Linux there is no Esc watch yet, and input is not refused for lack of one. If the watch cannot
-  start on Windows, input is refused.
+  sends itself with `key` does not count.
+
+  Held keys and buttons are released when an action stops. Windows only so far: on macOS and Linux there is no Esc
+  watch yet, and input is not refused for lack of one. If the watch cannot start on Windows, input is refused.
 - **One session at a time.** The first input action takes `~/.azazel/screen.lock`, which names the process and the
   session. Another azazel session that tries input meanwhile gets an error naming the holder. The lock is released
   when the agent stops, at the end of the session, and on Esc; a lock whose process is gone is taken over.
