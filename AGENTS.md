@@ -115,8 +115,9 @@ building and testing, and before you hand a change over, run `cargo xtask prune`
 newer build replaced, so the next build stays incremental. A worktree made for one change has its own
 `target/`: remove the worktree (`git worktree remove --force <dir>`) once the change is merged, and delete
 the directory by hand if a running program kept a file open. `cargo clean` frees everything, at the cost
-of a full build. Agent worktrees share the main checkout's `target/` by default (`[team] worktree_target`), so
-`cargo xtask prune` and `cargo clean` there act on the directory they all use; with `own`, each has its own.
+of a full build. Agent worktrees build into a `target/` of their own by default (`[team] worktree_target = "own"`):
+cargo reuses artifacts across copies of one workspace by file times, so a shared `target/` can link one
+worktree's crates into another's build. Removing the worktree deletes its `target/`.
 
 ## Trying a change by hand
 
