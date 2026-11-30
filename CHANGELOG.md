@@ -26,6 +26,7 @@ GitHub are its section here.
 ### Changed
 
 - Agents can no longer end azazel through kills hidden in `powershell -EncodedCommand` scripts, bash brace expansion, `killall` globs, script files they run (the refusal names the file) or process names held in variables. A PID in a variable is still allowed.
+- The kill guard also refuses a variable before a command or wrapper (`timeout $T killall azaz?l`, `$SHELL -l -c 'pkill azazel'`), and a command with more wrapper readings than it can follow is refused with its own message.
 - The remote page has a quieter, tighter look. Finished turns recede, live steps shimmer instead of spinning, and text is larger on phones.
 - Long sessions scroll faster on the remote page.
 - Large tool output on the remote page shows its start and end, with *Show N more lines* for the rest.
