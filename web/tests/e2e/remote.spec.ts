@@ -1178,6 +1178,9 @@ function repoWithSeed(auto: Stack) {
 	const git = (args: string) =>
 		execSync(`git -c user.name=T -c user.email=t@e.invalid ${args}`, { cwd: auto.project });
 	git('init -q');
+	// The page commits with the repository's own config; CI has no global identity.
+	git('config user.name T');
+	git('config user.email t@e.invalid');
 	writeFileSync(join(auto.project, 'seed.txt'), 'seed' + String.fromCharCode(10));
 	git('add seed.txt');
 	git('commit -qm "seed the repository"');
