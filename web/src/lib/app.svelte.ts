@@ -273,13 +273,15 @@ class App {
 	}
 	async logout() {
 		await api.logout().catch(() => {});
+		if (this.accounts) return this.signedOut();
 		this.me = null;
-		if (this.accounts) {
-			this.auth = 'login';
-			await goto('/login', { replaceState: true }).catch(() => {});
-			return;
-		}
 		this.auth = 'needs-link';
+	}
+	/** The session is already gone on the server (revoked): show the sign-in page, with one navigation. */
+	async signedOut() {
+		this.me = null;
+		this.auth = 'login';
+		await goto('/login', { replaceState: true }).catch(() => {});
 	}
 }
 

@@ -74,7 +74,7 @@
 			if (!(e instanceof ApiError && e.status === 404))
 				return void toasts.push(e instanceof Error ? e.message : String(e), 'error');
 		}
-		if (s.current) await app.logout();
+		if (s.current) await app.signedOut();
 		else await load();
 	}
 
@@ -85,7 +85,7 @@
 		} catch (e) {
 			return void toasts.push(e instanceof Error ? e.message : String(e), 'error');
 		}
-		await app.logout();
+		await app.signedOut();
 	}
 
 	const when = (t: string) =>
@@ -193,7 +193,7 @@
 				<Card.Header><Card.Title>Recent sign-ins</Card.Title></Card.Header>
 				<Card.Content class="py-4">
 					<ul aria-label="Recent sign-ins" class="grid gap-2 text-sm">
-						{#each history as h (h.at + h.address + h.why)}
+						{#each history as h, i (i)}
 							<li class="flex flex-wrap items-center gap-2">
 								<Badge variant={h.ok ? 'secondary' : 'destructive'}>{h.ok ? 'ok' : 'failed'}</Badge>
 								<span class="text-xs text-muted-foreground"
