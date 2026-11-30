@@ -90,9 +90,25 @@ impl Default for FileSlots {
 const FILE_QUEUE: u64 = 8;
 /// The longest a file command may take; its git child is killed when the wait is dropped.
 const FILE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// The longest a command that changes the repository may take: a pre-commit hook can be slow, and
+/// killing git mid-write leaves `index.lock` behind.
+const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Whether the session is working now; asked again just before a discard.
+pub(crate) type Busy = Arc<dyn Fn() -> bool + Send + Sync>;
+
+fn writes_repository(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::GitStage { .. }
+            | Command::GitUnstage { .. }
+            | Command::GitDiscard { .. }
+            | Command::GitCommit { .. }
+    )
+}
 
 /// The Code tab's commands: the files of the session's folder, with the secret-file rules of the tools.
-pub(crate) async fn files_command(app: &Arc<App>, command: Command, busy: bool) -> Result<Value, String> {
+pub(crate) async fn files_command(app: &Arc<App>, command: Command, busy: Busy) -> Result<Value, String> {
     let slots = app
         .registry
         .services
@@ -105,14 +121,23 @@ pub(crate) async fn files_command(app: &Arc<App>, command: Command, busy: bool) 
     let slot = slots.slots.acquire().await;
     slots.waiting.fetch_sub(1, Ordering::Relaxed);
     let _slot = slot.map_err(|e| e.to_string())?;
-    tokio::time::timeout(FILE_TIMEOUT, run_files(app, command, busy))
+    let (limit, said) = if writes_repository(&command) {
+        (
+            WRITE_TIMEOUT,
+            "the change to the repository took longer than 10 minutes; check it in the terminal",
+        )
+    } else {
+        (FILE_TIMEOUT, "the files took longer than 60 seconds")
+    };
+    tokio::time::timeout(limit, run_files(app, command, busy))
         .await
-        .map_err(|_| "the files took longer than 60 seconds".to_string())?
+        .map_err(|_| said.to_string())?
 }
 
-async fn run_files(app: &Arc<App>, command: Command, busy: bool) -> Result<Value, String> {
+async fn run_files(app: &Arc<App>, command: Command, busy: Busy) -> Result<Value, String> {
     let root = app.paths.cwd.clone();
     let mode = app.permissions.mode();
+    let team = app.registry.services.get::<Team>();
     let app = app.clone();
     let secret = move |path: &Path| app.permissions.is_secret(path);
     // A page that has not shown its own confirm dialog does not change the repository. The
@@ -140,10 +165,19 @@ async fn run_files(app: &Arc<App>, command: Command, busy: bool) -> Result<Value
         Command::GitStage { paths, .. } => data(gitview::stage(&root, &paths, secret).await?),
         Command::GitUnstage { paths, .. } => data(gitview::unstage(&root, &paths, secret).await?),
         Command::GitDiscard { paths, untracked, .. } => {
-            if busy {
-                return Err("the lead is working: discard when it is idle".to_string());
-            }
-            data(gitview::discard(&root, &paths, untracked, secret).await?)
+            // Asked again by `discard` just before it changes a file; sub-agents write too.
+            let busy = move || {
+                busy()
+                    || team.as_ref().is_some_and(|team| {
+                        team.list().iter().any(|m| {
+                            !matches!(
+                                m.state,
+                                azazel_team::MemberState::Idle | azazel_team::MemberState::Queued
+                            ) && m.id != "lead"
+                        })
+                    })
+            };
+            data(gitview::discard(&root, &paths, untracked, &busy, secret).await?)
         }
         Command::GitCommit { message, amend, .. } => {
             data(gitview::commit(&root, &message, amend, secret).await?)
@@ -921,7 +955,9 @@ impl Session {
             | Command::GitUnstage { .. }
             | Command::GitDiscard { .. }
             | Command::GitCommit { .. } => {
-                let (app, out, id, busy) = (self.app.clone(), self.out.clone(), id.clone(), self.busy());
+                let lead = self.active.lead.clone();
+                let (app, out, id) = (self.app.clone(), self.out.clone(), id.clone());
+                let busy: Busy = Arc::new(move || lead.status().busy);
                 tokio::spawn(async move { out.respond(id, files_command(&app, command, busy).await) });
                 Ok(None)
             }

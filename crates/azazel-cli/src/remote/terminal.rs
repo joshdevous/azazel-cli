@@ -945,7 +945,9 @@ impl TerminalSessions {
                     | Command::GitCommit { .. }),
                 ) if self.source.app().is_some() => {
                     if let Some(app) = self.source.app() {
-                        let (this, out, busy) = (self.clone(), out.clone(), self.feed.busy());
+                        let (this, out) = (self.clone(), out.clone());
+                        let feed = self.feed.clone();
+                        let busy: crate::rpc::Busy = Arc::new(move || feed.busy());
                         tokio::spawn(async move {
                             let outcome = crate::rpc::files_command(&app, command, busy).await;
                             let _ = out.send(this.respond(id, outcome)).await;

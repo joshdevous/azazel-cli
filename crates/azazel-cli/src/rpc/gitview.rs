@@ -452,21 +452,43 @@ where
     if files.is_empty() {
         return Err("none of those paths has changes".to_string());
     }
+    // A folder git lists with a trailing `/` is another repository: its files are not ours.
+    if let Some(f) = files.iter().find(|f| f.path.ends_with('/')) {
+        return Err(format!(
+            "`{}` is a repository of its own and is left alone",
+            f.path
+        ));
+    }
     Ok((top, files, prefix))
 }
 
+/// Runs `head -- <pathspecs>`, in several runs when the command line would pass what Windows
+/// allows (about 32k characters).
 async fn with_specs(top: &Path, head: &[&str], prefix: &str, files: &[&GitFileStatus]) -> Result<(), String> {
-    if files.is_empty() {
-        return Ok(());
-    }
+    const MAX_LINE: usize = 20_000;
     let specs: Vec<String> = files
         .iter()
         .map(|f| format!(":(top,literal){prefix}{}", f.path))
         .collect();
-    let mut args: Vec<&str> = head.to_vec();
-    args.push("--");
-    args.extend(specs.iter().map(String::as_str));
-    git::run(top, &args).await.map(drop)
+    with_pathspecs(top, head, &specs, MAX_LINE).await
+}
+
+async fn with_pathspecs(top: &Path, head: &[&str], specs: &[String], max_line: usize) -> Result<(), String> {
+    let mut at = 0;
+    while at < specs.len() {
+        let mut end = at;
+        let mut size = 0;
+        while end < specs.len() && (end == at || size + specs[end].len() < max_line) {
+            size += specs[end].len() + 1;
+            end += 1;
+        }
+        let mut args: Vec<&str> = head.to_vec();
+        args.push("--");
+        args.extend(specs[at..end].iter().map(String::as_str));
+        git::run(top, &args).await?;
+        at = end;
+    }
+    Ok(())
 }
 
 async fn has_head(top: &Path) -> bool {
@@ -491,16 +513,40 @@ where
     S: Fn(&Path) -> bool + Send + Sync + Clone + 'static,
 {
     let (top, files, prefix) = named(root, paths, &is_secret).await?;
-    let all: Vec<&GitFileStatus> = files.iter().collect();
+    // Unstaging a conflicted file would drop the conflict.
+    if let Some(f) = files.iter().find(|f| f.conflicted) {
+        return Err(format!("`{}` is in conflict: resolve it in the terminal", f.path));
+    }
+    let mut specs: Vec<String> = files
+        .iter()
+        .map(|f| format!(":(top,literal){prefix}{}", f.path))
+        .collect();
     // Before the first commit there is no `HEAD` to reset to.
     if has_head(&top).await {
-        with_specs(&top, &["reset", "-q"], &prefix, &all).await?;
+        // A staged rename is two paths in the index: reset both, or it stays half staged.
+        let names = git::run(&top, &["diff", "--cached", "--name-status", "-z", "-M", "-C"]).await?;
+        let mut it = names.split(' ');
+        while let Some(code) = it.next() {
+            if code.starts_with(['R', 'C']) {
+                let (Some(old), Some(new)) = (it.next(), it.next()) else {
+                    break;
+                };
+                if let Some(inside) = new.strip_prefix(&prefix)
+                    && files.iter().any(|f| f.path == inside)
+                {
+                    specs.push(format!(":(top,literal){old}"));
+                }
+            } else {
+                it.next();
+            }
+        }
+        with_pathspecs(&top, &["reset", "-q"], &specs, 20_000).await?;
     } else {
-        with_specs(
+        with_pathspecs(
             &top,
             &["rm", "--cached", "-r", "-q", "--ignore-unmatch"],
-            &prefix,
-            &all,
+            &specs,
+            20_000,
         )
         .await?;
     }
@@ -513,6 +559,7 @@ pub(crate) async fn discard<S>(
     root: &Path,
     paths: &[String],
     untracked: bool,
+    busy: &(dyn Fn() -> bool + Send + Sync),
     is_secret: S,
 ) -> Result<GitDone, String>
 where
@@ -532,6 +579,10 @@ where
         ));
     }
     let tracked: Vec<&GitFileStatus> = tracked.into_iter().filter(|f| f.worktree != " ").collect();
+    // The check of the caller came before the queue and the status: look again before changing files.
+    if busy() {
+        return Err("the agents are working: discard when they are idle".to_string());
+    }
     with_specs(&top, &["restore", "--worktree"], &prefix, &tracked).await?;
     with_specs(&top, &["clean", "-f", "-q"], &prefix, &new).await?;
     Ok(GitDone {
@@ -568,16 +619,17 @@ pub(crate) async fn commit(
     if amend && !has_head(&top).await {
         return Err("there is no commit to amend".to_string());
     }
-    let staged = git::run(&top, &["diff", "--cached", "--name-only", "-z"]).await?;
+    let staged = git::run(&top, &["diff", "--cached", "--name-only", "--no-renames", "-z"]).await?;
     let names: Vec<&str> = staged.split('\0').filter(|n| !n.is_empty()).collect();
     if names.is_empty() && !amend {
         return Err("nothing is staged".to_string());
     }
     for name in names {
         if !name.starts_with(&prefix) || is_secret(&top.join(name)) {
-            return Err(format!(
-                "`{name}` is staged but is outside the session's folder or secret: unstage it first"
-            ));
+            return Err(
+                "a staged file is outside the session's folder or is a secret file: unstage it in the terminal first"
+                    .to_string(),
+            );
         }
     }
     let done = git::commit_with(&top, message, false, amend).await;
