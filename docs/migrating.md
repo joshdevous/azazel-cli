@@ -1,9 +1,11 @@
 # Migrating from another harness
 
-`azazel migrate` brings over what pi, omp (oh-my-pi), jcode, Claude Code and Codex CLI hold on this machine:
-providers, models and roles, API keys, skills, custom commands, agent definitions, MCP servers, rule files,
-settings, conversations and memories. The other program's files are only read. Nothing azazel already has is
-replaced unless you ask for it, and a report says what became of every single thing.
+`azazel migrate` moves your setup from pi, omp (oh-my-pi), jcode, Claude Code or Codex CLI into azazel: providers,
+models and roles, API keys, skills, custom commands, agent definitions, MCP servers, rule files, settings,
+conversations and memories.
+
+The other program's files are only read. Nothing azazel already has is replaced unless you ask for it, and a
+report says what became of every single thing. Start with `--dry-run`.
 
 ```sh
 azazel migrate --dry-run             # what would be brought over; writes nothing
@@ -13,11 +15,10 @@ azazel migrate --from claude --project ~/code/site
 azazel migrate --overwrite           # replace what is already there
 ```
 
-In the terminal UI, `/migrate` does the same in a popup: it lists the harnesses it found with what each
-holds (`omp: 21 models and roles, 13 keys and sign-ins, 239 chats, ...`), lets you untick sources and kinds,
-shows the plan of a dry run (`ctrl+o` reads all of it), and brings it over when you confirm. The report opens
-full screen when it is done. `/migrate` never replaces what is there; for that, run `azazel migrate
---overwrite`.
+In the terminal UI, `/migrate` does the same in a popup. It lists the harnesses it found with what each holds
+(`omp: 21 models and roles, 13 keys and sign-ins, 239 chats, ...`), lets you untick sources and kinds, and shows
+the plan of a dry run (`ctrl+o` reads all of it). When you confirm, it brings the data over and opens the report
+full screen. `/migrate` never replaces what is there; for that, run `azazel migrate --overwrite`.
 
 | Flag | Meaning |
 |---|---|
@@ -25,6 +26,7 @@ full screen when it is done. `/migrate` never replaces what is there; for that, 
 | `--only <KINDS>` | Only these kinds, separated by commas: `models`, `keys`, `skills`, `commands`, `agents`, `mcp`, `rules`, `settings`, `chats`, `memory`. Default: all of them |
 | `--dry-run` | Print the report of what would be done and write nothing. Configuration changes are checked against a copy of your files, so the report is what a real run would say. Conversations are listed, not read |
 | `--overwrite` | Replace what is already there (a role, a setting, a provider, a key, a file, an MCP server) instead of leaving it. A stored sign-in is never replaced by a key, and an imported conversation is never imported twice |
+| `--fix-chats` | Repair conversations imported by an earlier version; takes no other flag (see [Conversations](#conversations)) |
 | `--project <DIR>` | The project whose own files (`.pi/`, `.omp/`, `.jcode/`, `.claude/`, `.codex/`) are read and whose `.azazel/` they go to. Default: the project you are in |
 
 The exit code is 1 when something failed, and when a source named with `--from` is not installed.
