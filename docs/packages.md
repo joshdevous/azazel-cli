@@ -167,6 +167,8 @@ The registry is a short list of names built into the binary. It holds names and 
 
 Anything not in the registry installs by URL or `github:` form.
 
+See [skills and commands](skills-and-commands.md) for what skills in a package do once installed.
+
 ## `azazel skills`
 
 ```bash

@@ -61,7 +61,7 @@ Releases follow @docs/release.md, and nothing else.
 - Included text counts towards the limit of the file that includes it: 64 KB for the context files together,
   16 KB for a rule.
 
-`--no-context-files` (and `--bare`) leaves all of this out.
+`--no-context-files` (and `--bare`) leaves all of this out. See [configuration](configuration.md).
 
 ## Where rules live
 
