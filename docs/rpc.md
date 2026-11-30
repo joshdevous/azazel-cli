@@ -317,13 +317,16 @@ Sent when an agent or extension asks the user something. Answer with `ui_respons
 | `plan` | `path`, `plan` | `true` to approve the plan, or a string of feedback to revise it |
 | `notify` | `level` (`info`, `warn`, `error`), `text` | None; no answer is expected |
 
-An `ask` request is a question of the `ask_user` tool (or of an extension). `context`, when present, is what the
-user needs to know and belongs above the question. `options` is empty for `text` and `confirm`; `multi` is `true`
-exactly when `expects` is `multiselect`. With `allow_freeform` the user may type an answer instead of choosing:
-send it as a string, or as a list with that one string. A single chosen option may be sent as a string too, and
-`yes` and `no` are accepted for a `confirm`. `code` or `diff` (never both) is source text the question is about, to
-be shown with it: code as it is written, a unified diff as a diff. `recommended` is the answer the agent would
-give, one of the `options` or `yes` or `no`: mark it, and start the selection on it.
+An `ask` request is a question of the `ask_user` tool (or of an extension).
+
+- `context`, when present, is what the user needs to know and belongs above the question.
+- `options` is empty for `text` and `confirm`; `multi` is `true` exactly when `expects` is `multiselect`.
+- With `allow_freeform` the user may type an answer instead of choosing: send it as a string, or as a list with that
+  one string. A single chosen option may be sent as a string too, and `yes` and `no` are accepted for a `confirm`.
+- `code` or `diff` (never both) is source text the question is about, to be shown with it: code as it is written,
+  a unified diff as a diff.
+- `recommended` is the answer the agent would give, one of the `options` or `yes` or `no`: mark it, and start the
+  selection on it.
 
 A `select` request is also how azazel asks what to do when a subscription has run out in the middle of a run: its
 `prompt` starts with the line `Usage limit reached`, and its options are `Use the reset` (when the account holds
@@ -377,8 +380,11 @@ client that reads slowly is sent fewer of them, never closed for it. The size an
 
 ### `browser_state`
 
-`{"type": "browser_state", "running": true, "visible": false, "tab": "t1", "url": "https://example.com/", "title": "Example", "held": false, "held_by_you": false, "watchers": 1}`:
-what the agents' browser is doing, sent to every attached client when a browser starts or ends, the tab or its
+```json
+{"type": "browser_state", "running": true, "visible": false, "tab": "t1", "url": "https://example.com/", "title": "Example", "held": false, "held_by_you": false, "watchers": 1}
+```
+
+This is what the agents' browser is doing, sent to every attached client when a browser starts or ends, the tab or its
 address changes, or a client takes it over or hands it back. `held` is true while a client has taken it over and
 the agents wait; `held_by_you` is whether that client is the one the frame is sent to. `tab`, `url` and `title` are
 left out when no browser runs. Ephemeral like `browser_frame`; the responses of the four `browser_*` commands carry
@@ -429,10 +435,11 @@ Every frame a background session logs carries `"at"`: the byte offset of its lin
 frame. A client keeps the `at` of the last frame it read. When its connection drops, it connects again and sends
 `attach` with `since` set to that value; it is replayed the frames logged after that one, exactly once each, and
 the requests that still wait for an answer (those it saw before are not sent again). The response's `cursor` is the
-`at` the next frame will have, where live frames begin. When the log has no frame with that `at` (a different
-session, or an `at` that was never one), `gap` is `true`: the client cannot trust what it shows, so it
-resynchronises with `get_messages`, and the frames of the run in progress are replayed as with `missed`. Frames
-that are not logged (responses, `btw_delta`, `request_closed`) have no `at`.
+`at` the next frame will have, where live frames begin.
+
+When the log has no frame with that `at` (a different session, or an `at` that was never one), `gap` is `true`: the
+client cannot trust what it shows, so it resynchronises with `get_messages`, and the frames of the run in progress
+are replayed as with `missed`. Frames that are not logged (responses, `btw_delta`, `request_closed`) have no `at`.
 
 `snapshot` in the response to `attach` says where the session stands at that moment, for a client that draws the
 session's state rather than replaying frames:
@@ -458,9 +465,11 @@ session's state rather than replaying frames:
 
 A client that resumes with `since` can send a `steer`, `follow_up` or `prompt` again after a dropped connection
 with the same `request_id`: the session takes it once, answers the repeat as the first, and the `user_input` frame
-says the `request_id` it came with. A session remembers the last 256 names, and `prompt`, `steer` and `follow_up`
-share them: use a new `request_id` for every input, whatever its kind. Input refused (for instance while a hand-off
-brief is written) does not use up its name.
+says the `request_id` it came with.
+
+A session remembers the last 256 names, and `prompt`, `steer` and `follow_up` share them: use a new `request_id`
+for every input, whatever its kind. Input refused (for instance while a hand-off brief is written) does not use up
+its name.
 
 ## Example
 
