@@ -4,6 +4,7 @@
 	// lane graph; a commit opens its files and their diffs). A patch is fetched only when its file
 	// is expanded; the file list shows 200 rows, then 300 more.
 	import { untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { Session } from '$lib/session/session.svelte';
 	import type { GitCommit, GitCommitDetail, GitStatus } from '$lib/protocol';
 	import {
@@ -50,7 +51,7 @@
 
 	// Changes
 	let status = $state.raw<GitStatus | null>(null);
-	let closed = $state.raw(new Set<string>());
+	const closed = new SvelteSet<string>();
 	let limit = $state(FIRST_PAGE);
 	let openFile = $state<string | null>(null);
 	let patch = $state<string | null>(null);
@@ -90,9 +91,7 @@
 	const all = $derived(treeRows(tree, closed));
 	const shown = $derived(all.slice(0, limit));
 	function fold(path: string) {
-		const next = new Set(closed);
-		if (!next.delete(path)) next.add(path);
-		closed = next;
+		if (!closed.delete(path)) closed.add(path);
 	}
 
 	// History
