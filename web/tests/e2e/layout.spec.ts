@@ -3313,6 +3313,99 @@ for (const view of VIEWS)
 			}
 		});
 
+// Changes with the write buttons and the commit box, and a History with merged lanes and refs.
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(view, `the git write controls hold at ${view.name}, ${theme}`, async ({ page, auto }) => {
+			const dir = join(SHOTS, `${view.name}-${theme}-gitwrite`);
+			mkdirSync(dir, { recursive: true });
+			const git = (a: string) =>
+				execSync(`git -c user.name=T -c user.email=t@e.invalid ${a}`, { cwd: auto.project });
+			const nl = String.fromCharCode(10);
+			git('init -q -b main');
+			writeFileSync(join(auto.project, 'seed.txt'), 'seed' + nl);
+			writeFileSync(join(auto.project, 'long-file-name-for-the-narrow-screen.txt'), 'x' + nl);
+			git('add -A');
+			git('commit -qm "seed the repository"');
+			git('checkout -q -b side');
+			writeFileSync(join(auto.project, 'side.txt'), 's' + nl);
+			git('add side.txt');
+			git('commit -qm "work on the side branch"');
+			git('checkout -q main');
+			git('tag v1');
+			git('merge -q --no-ff side -m "merge the side branch"');
+			writeFileSync(join(auto.project, 'seed.txt'), 'seed two' + nl);
+			git('add seed.txt');
+			writeFileSync(join(auto.project, 'seed.txt'), 'seed three' + nl);
+			writeFileSync(join(auto.project, 'long-file-name-for-the-narrow-screen.txt'), 'y' + nl);
+			await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+			await page.goto(auto.pair);
+			await page.locator('[data-session-list]:visible a').first().click();
+			await expect(
+				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
+			).toBeVisible();
+			const tab = page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' });
+			if (await tab.isVisible()) {
+				await tab.click();
+			} else {
+				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
+				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
+			}
+			const code = page.locator('[data-code]');
+			const states: [string, () => Promise<void>][] = [
+				[
+					'changes',
+					async () => {
+						await expect(
+							code.getByRole('button', { name: 'Stage seed.txt', exact: true })
+						).toBeVisible();
+						await code.getByLabel('Commit message').fill('a message for the staged file');
+						// Each row's buttons sit on the row's line, inside the pane.
+						const rows = await code.locator('li[aria-level]').evaluateAll((els) =>
+							els.map((el) => {
+								const r = el.getBoundingClientRect();
+								const name = el.querySelector('button')!.getBoundingClientRect();
+								const last = [...el.querySelectorAll('button')].at(-1)!.getBoundingClientRect();
+								return { h: r.height, top: name.top, lastTop: last.top, right: last.right };
+							})
+						);
+						const pane = await code.boundingBox();
+						for (const r of rows) {
+							expect(r.lastTop, 'buttons stay on the name line').toBeLessThan(r.top + r.h);
+							expect(r.h, 'row is one line').toBeLessThan(60);
+							if (pane) expect(r.right).toBeLessThanOrEqual(pane.x + pane.width + 1);
+						}
+					}
+				],
+				[
+					'discard',
+					async () => {
+						await code.getByRole('button', { name: 'Discard seed.txt', exact: true }).click();
+						await expect(page.getByRole('alertdialog')).toBeVisible();
+					}
+				]
+			];
+			for (const [name, go] of states) {
+				await go();
+				await settle(page);
+				const target = name === 'discard' ? '[role=alertdialog]' : '[data-code]';
+				await page.locator(target).evaluate((el) => el.setAttribute('data-audit', ''));
+				const m = await page.evaluate(audit, '[data-audit]');
+				await page.screenshot({ path: join(dir, `${name}.png`) });
+				expect(m.rows, `${name}: rows measured`).toBeGreaterThan(0);
+				expect(m.findings.join(String.fromCharCode(10)), `${name}: findings`).toBe('');
+				if (name === 'discard') await page.keyboard.press('Escape');
+			}
+			// History with a merge: lanes and refs fit at every width.
+			await code.getByRole('radio', { name: 'History' }).click();
+			await expect(code.locator('[data-git-log]')).toContainText('merge the side branch');
+			await settle(page);
+			await code.evaluate((el) => el.setAttribute('data-audit2', ''));
+			const h = await page.evaluate(audit, '[data-audit2]');
+			await page.screenshot({ path: join(dir, 'lanes.png') });
+			expect(h.findings.join(String.fromCharCode(10)), 'lanes: findings').toBe('');
+		});
+
 // The install sheet, on the phone it is for: measured like the other screens.
 for (const theme of THEMES)
 	at(VIEWS[0], `the install sheet holds at 390x844, ${theme}`, async ({ page, auto }) => {
