@@ -125,7 +125,7 @@ Console account the key came from, not a sign-in.
   reported as `skipped`, `built-in, azazel has its own`. A skill or agent is known by the `name` its
   frontmatter gives, else by its file.
 - What azazel reads where it is stays there and is reported as `in place`: `~/.claude/skills`,
-  `~/.agents/skills`, and a project's `.claude/skills`, `.claude/commands`, `.claude/agents`,
+  `~/.agents/skills`, a project's `.agents/skills`, and a project's `.claude/skills`, `.claude/commands`, `.claude/agents`,
   `.claude/rules` and `.mcp.json` (see [skills and commands](skills-and-commands.md), [team](team.md),
   [rules](rules.md) and [MCP](mcp.md)).
 
@@ -169,7 +169,7 @@ be followed are counted in the report. A project's `AGENTS.md`, and its `CLAUDE.
 | omp | `symbolPreset` | `tui.glyphs` |
 | omp | `theme.dark` | `tui.theme`, when azazel has a theme of that name |
 | omp | `statusLine.preset` (`default`, `minimal`, `full`), `statusLine.separator`, `statusLine.sessionAccent` | `statusline.preset`, `statusline.separator` (`powerline`, `bar`, `space`), `tui.session_accent` |
-| omp | `tools.approvalMode` | `permissions.mode`: `yolo` is `auto`, the others are `manual` |
+| omp | `tools.approvalMode` | `permissions.mode`: `yolo` is `auto`; `always-ask`, `always-ask-cached` and `write` are `manual`; other values are reported and not written |
 | omp | `task.maxConcurrency` | `team.max_parallel` |
 | jcode | `[display] theme`, `[features] memory` | `tui.theme`, `memory.enabled` |
 | Claude Code | `permissions.allow`, `ask`, `deny` | `[permissions] allow`, `ask`, `deny`, added to the rules that are there |
