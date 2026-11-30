@@ -23,9 +23,10 @@ There are five modes. One mode governs the whole session: the lead, every sub-ag
 | `auto` | No approvals, every guard on | Everything | Only what a guard forces: an `ask` rule, a protected path, a secret file, a destructive command | |
 | `bypass` | No approvals, no guards | Everything, including protected paths, secret files, destructive commands and what `ask` rules name | Nothing | Only what a `deny` rule, the push guard or the kill guard refuses |
 
-"Inside the project" means under the folder azazel was started in (the working directory, `--cwd`) or one of `permissions.additional_dirs`, plus directories added
-with `--add-dir <DIR>` or, for the rest of the run, `/add-dir <path>` (`/dirs` lists them all; Luau extensions
-see only the configured ones). A read outside those roots asks in `manual` and `accept-edits`.
+"Inside the project" means under the folder azazel was started in (the working directory, `--cwd`) or one of
+`permissions.additional_dirs`, plus directories added with `--add-dir <DIR>` or, for the rest of the run,
+`/add-dir <path>`. `/dirs` lists them all; Luau extensions see only the configured ones. A read outside those roots
+asks in `manual` and `accept-edits`.
 
 When azazel is started in a folder of the project (`foo/web` of a project in `foo`), that folder is the root: a write to `foo` or to a sibling folder is outside it and is asked about, as in Claude Code, until `--add-dir ..` or `/add-dir ..` adds it. Relative `additional_dirs` are still taken from the project root, where the configuration lives, and the project's `.azazel/config.toml` and the other [protected paths](#protected-paths) stay protected wherever you started. Started at the project root, nothing changes.
 
@@ -118,7 +119,14 @@ A [program in a terminal](tools.md#programs-in-a-terminal) is started by a `shel
 The `pty` tool then types into the program and stops it. There are no rules for `pty` to write: those for `shell` decide.
 
 - `pty` `send` and `stop` are allowed where running the program is. They are matched against the command that runs in the terminal, as the `shell` call that started it was. With `allow = ["shell(npm init:*)"]` an agent starts `npm init` and answers its questions without a prompt; in `manual` mode without such a rule you are asked for each `send`, the prompt shows what would be typed, and `Allow this session` and `Always allow` add the rule for the program.
-- What is typed is held to the limits no mode lifts, as if it were a command of its own, because the program may be a shell: a `deny` rule for `shell` that matches the text refuses the call, the push guard refuses `git push`, the kill guard refuses a command that [kills azazel by name](#no-killing-azazel-by-name), a [destructive command](#destructive-commands) and a command that names a [secret file](#secret-files) are asked about in every mode but `bypass`, and `destructive = "deny"` refuses the first. Keys (`enter`, `ctrl+c`, arrows) are not text and are not checked.
+- What is typed is held to the limits no mode lifts, as if it were a command of its own, because the program may be
+  a shell:
+  - a `deny` rule for `shell` that matches the text refuses the call;
+  - the push guard refuses `git push`;
+  - the kill guard refuses a command that [kills azazel by name](#no-killing-azazel-by-name);
+  - a [destructive command](#destructive-commands) and a command that names a [secret file](#secret-files) are asked
+    about in every mode but `bypass`, and `destructive = "deny"` refuses the first.
+- Keys (`enter`, `ctrl+c`, arrows) are not text and are not checked.
 - `pty` `read` and `list` only look: they are reads.
 - Text you type into a terminal yourself is yours and is never checked.
 
@@ -151,12 +159,25 @@ File-writing tools ask before touching:
 
 - anything inside a `.git` directory;
 - `<project>/.azazel/config*.toml`;
-- every folder skills are loaded from: the project's `<project>/.azazel/skills/`, `<project>/.claude/skills/` and `<project>/.agents/skills/`, `~/.claude/skills/` and `~/.agents/skills/`, the skill folders of installed packages, of `--skill` and of `-e` (as the session holds them), the state file `<project>/.azazel/skills-state*` that says who made each skill, and copies of these folders inside `<project>/.azazel/` (an agent's worktree, `.azazel/worktrees/<id>/.azazel/skills/`).
-- the project's Luau extensions `<project>/.azazel/extensions/` and custom commands `<project>/.azazel/commands/` and `<project>/.claude/commands/`, the command folders of packages and `-e`, and copies of these inside `<project>/.azazel/`: an extension runs code with file and process access, and a `` !`cmd` `` line of a command runs in the shell unchecked, so a file tool that could write one would add code that runs without a prompt in a later session. The same applies to `lsp` `rename` and `rename_file`, which write files. A skill's `allowed-tools` is honoured once the project is trusted, so a tool that could write one could write itself permissions. Only the `skill_write` tool may write in `.azazel/skills/`, without asking, because an agent's skill gains no permissions; it never writes the state file or the other folders. In `plan` mode these writes are refused, not asked about;
+- every folder skills are loaded from: the project's `<project>/.azazel/skills/`, `<project>/.claude/skills/` and `<project>/.agents/skills/`, `~/.claude/skills/` and `~/.agents/skills/`, the skill folders of installed packages, of `--skill` and of `-e` (as the session holds them), the state file `<project>/.azazel/skills-state*` that says who made each skill, and copies of these folders inside `<project>/.azazel/` (an agent's worktree, `.azazel/worktrees/<id>/.azazel/skills/`);
+- the project's Luau extensions `<project>/.azazel/extensions/` and custom commands `<project>/.azazel/commands/` and
+  `<project>/.claude/commands/`, the command folders of packages and `-e`, and copies of these inside
+  `<project>/.azazel/`;
 - anything under `~/.azazel/`;
 - shell profiles: `.bashrc`, `.bash_profile`, `.zshrc`, `.zprofile`, `.profile`, `profile.ps1`, `Microsoft.PowerShell_profile.ps1`.
 
 These prompts have no "always allow" choice, and no allow rule or `auto` mode removes them. Only `bypass` does.
+
+Why the skill and extension folders are protected:
+
+- An extension runs code with file and process access, and a `` !`cmd` `` line of a command runs in the shell
+  unchecked. A file tool that could write one would add code that runs without a prompt in a later session. The same
+  applies to `lsp` `rename` and `rename_file`, which write files.
+- A skill's `allowed-tools` is honoured once the project is trusted, so a tool that could write one could write
+  itself permissions.
+- Only the `skill_write` tool may write in `.azazel/skills/`, without asking, because an agent's skill gains no
+  permissions. It never writes the state file or the other folders.
+- In `plan` mode these writes are refused, not asked about.
 
 ## Secret files
 
@@ -214,7 +235,9 @@ Some commands destroy work that no checkpoint or `git` history brings back, or r
 | `drop database` in a `psql` or `mysql` `-c`/`-e` argument | Drops a database |
 | `curl`, `wget`, `iwr` or `irm` piped into `sh`, `bash`, `zsh`, `iex`, `pwsh`, `python` or another interpreter; `bash <(curl …)`, `sh -c "$(curl …)"`, `eval "$(curl …)"`, `iex (irm …)` | Runs what it downloads without anyone having read it |
 
-The check looks at the parsed command words, so it finds these inside pipelines, `&&` lists, subshells and `sh -c` scripts, and it is not fooled by a command that merely mentions one (`echo git reset --hard`). `rm -r` inside the project, for example `rm -r target/tmp`, is ordinary work. A download that is saved (`curl -o install.sh …`) or read as data (`curl … | jq .`, `curl … | python -m json.tool`, `curl … | bash process.sh`) is ordinary too: only an interpreter that takes its program from the pipe counts. A command line that cannot be parsed is split roughly and checked the same way.
+The check looks at the parsed command words, so it finds these inside pipelines, `&&` lists, subshells and `sh -c` scripts, and it is not fooled by a command that merely mentions one (`echo git reset --hard`).
+
+`rm -r` inside the project, for example `rm -r target/tmp`, is ordinary work. A download that is saved (`curl -o install.sh …`) or read as data (`curl … | jq .`, `curl … | python -m json.tool`, `curl … | bash process.sh`) is ordinary too: only an interpreter that takes its program from the pipe counts. A command line that cannot be parsed is split roughly and checked the same way.
 
 ```toml
 [permissions]
@@ -247,8 +270,14 @@ The prompt is titled `<agent> wants to use <tool>` and shows the commands, path 
 | `Deny` | The model is told the user denied the call |
 | `Deny and say why` | As `Deny`, with your text passed to the model |
 
-`Esc` denies. The selection starts on `Allow once`, except for a destructive command, where it starts on
-`Deny` and neither `Allow this session` nor `Always allow` is offered. For a [secret file](#secret-files) `Allow this session` allows that file until azazel exits, and `Always allow` is not offered. The suggested rule is narrow: `shell(cargo test:*)` for a single command with a subcommand, `edit(src/**)` for a file's directory, `web_fetch(domain:<host>)` for a host, the bare tool name for other tools. When no single rule covers the call (a pipeline of several commands, for example) neither of the two choices that need a rule is offered.
+`Esc` denies. The selection starts on `Allow once`, except for a destructive command, where it starts on `Deny` and
+neither `Allow this session` nor `Always allow` is offered. For a [secret file](#secret-files) `Allow this session`
+allows that file until azazel exits, and `Always allow` is not offered.
+
+The suggested rule is narrow: `shell(cargo test:*)` for a single command with a subcommand, `edit(src/**)` for a
+file's directory, `web_fetch(domain:<host>)` for a host, the bare tool name for other tools. When no single rule
+covers the call (a pipeline of several commands, for example) neither of the two choices that need a rule is
+offered.
 
 Sub-agents use the same prompt; the roster shows `waiting for your approval` beside the agent until you answer.
 
@@ -279,7 +308,13 @@ A command line that could not be parsed is refused when it contains `git … pus
 sub-agents never push. Report that the work is ready; the lead or the user pushes it.
 ```
 
-**Environment.** Every process started on a sub-agent's behalf, and every process no single agent starts (command hooks, verify commands, `azazel.exec` in Luau extensions), runs with `GIT_TERMINAL_PROMPT=0` and extra git configuration, passed through `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>`, that rewrites the push URL of `https://`, `http://`, `ssh://`, `git://`, `git@` and `file://` remotes to `azazel-push-blocked://denied/`. A push started indirectly, by a script or a package manager, therefore fails at the transport with `azazel-push-blocked` in git's error. Fetching and pulling are not affected.
+**Environment.** Every process started on a sub-agent's behalf, and every process no single agent starts (command
+hooks, verify commands, `azazel.exec` in Luau extensions), runs with `GIT_TERMINAL_PROMPT=0` and extra git
+configuration. It is passed through `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>` and rewrites
+the push URL of `https://`, `http://`, `ssh://`, `git://`, `git@` and `file://` remotes to
+`azazel-push-blocked://denied/`.
+
+A push started indirectly, by a script or a package manager, therefore fails at the transport with `azazel-push-blocked` in git's error. Fetching and pulling are not affected.
 
 Commands you type yourself with the `!` prefix in the TUI (`!git push`) run in your shell outside the gate and without this environment.
 
@@ -287,11 +322,27 @@ Commands you type yourself with the `!` prefix in the TUI (`!git push`) run in y
 
 Your own azazel sessions are processes named `azazel`, so a command that ends processes by a name that can match it, or that ends every process, would end them and every agent in them. The kill guard refuses such a command for every agent, the lead included, in every mode, `bypass` included; no allow rule or hook lifts it. It has its own reader, which works the same for bash, PowerShell and `cmd`.
 
-The reader takes in statements (cut at `;`, `&`, `&&`, `||` and line ends), pipelines (`|`, `|&`), `$( )` and backtick substitutions, `( )` and `{ }` groups (a `{` glued to a word opens a block, as in `%{ }` and `try{ }`, except `{}` and `-I{}`, which are words), and the script of `bash -c`, `sh -c`, `eval`, `cmd /c`, `pwsh -Command` and `powershell -Command`. A line that ends in `\` or a PowerShell backtick, or that ends in `|`, `&&` or `||`, goes on in the next line. A heredoc body is text, unless a shell is named on the same line as the `<<` (`bash <<EOF`, `sh`, `pwsh`, `powershell`, `cmd`); `<<<` is a here-string, whose word is read as a command's argument. Text in single quotes is text; text in double quotes is read for `$( )`. After a `#` that starts a word, quotes are plain characters to the end of the line, and the line is still read, as `cmd` has no comments.
+The reader takes in:
 
-It sees through `sudo`, `env`, `xargs`, `timeout`, `nice`, `exec`, `winpty` and `start`. A variable in front of a command or between a wrapper and its command is skipped (`$SUDO pkill azazel`, `sudo $OPTS pkill azazel`), and a variable (`$SHELL`, `${SHELL:-sh}`) or a leading `$(...)` or backtick substitution followed by options including `-c` may be a shell (`$SHELL -l -c 'pkill azazel'`, `sudo $SHELL -c ...`). A variable or substitution after `timeout` is read both ways, as its duration and as the command, unless the next word starts like a program name (a letter other than `inf`, `/`, `~` or `_`); each `timeout` of a chain is read on its own.
+- statements (cut at `;`, `&`, `&&`, `||` and line ends) and pipelines (`|`, `|&`);
+- `$( )` and backtick substitutions;
+- `( )` and `{ }` groups: a `{` glued to a word opens a block, as in `%{ }` and `try{ }`, except `{}` and `-I{}`,
+  which are words;
+- the script of `bash -c`, `sh -c`, `eval`, `cmd /c`, `pwsh -Command` and `powershell -Command`.
 
-Limits: a chain that needs more than 32 wrapper readings, or one statement needing more than 200 extra readings (a second reading of one command, or a variable read as a shell), is refused with its own message; a variable that holds a shell is only recognised before a `-c` option, so `$SHELL script.sh` is not read; a variable that holds the kill command itself and is not followed by a name azazel can match is not read.
+A line that ends in `\` or a PowerShell backtick, or that ends in `|`, `&&` or `||`, goes on in the next line. A heredoc body is text, unless a shell is named on the same line as the `<<` (`bash <<EOF`, `sh`, `pwsh`, `powershell`, `cmd`); `<<<` is a here-string, whose word is read as a command's argument. Text in single quotes is text; text in double quotes is read for `$( )`. After a `#` that starts a word, quotes are plain characters to the end of the line, and the line is still read, as `cmd` has no comments.
+
+The reader sees through `sudo`, `env`, `xargs`, `timeout`, `nice`, `exec`, `winpty` and `start`. A variable in front of a command or between a wrapper and its command is skipped (`$SUDO pkill azazel`, `sudo $OPTS pkill azazel`).
+
+A variable (`$SHELL`, `${SHELL:-sh}`) or a leading `$(...)` or backtick substitution followed by options including
+`-c` may be a shell (`$SHELL -l -c 'pkill azazel'`, `sudo $SHELL -c ...`). A variable or substitution after `timeout` is read both ways, as its duration and as the command, unless the next word starts like a program name (a letter other than `inf`, `/`, `~` or `_`); each `timeout` of a chain is read on its own.
+
+Limits:
+
+- A chain that needs more than 32 wrapper readings, or one statement needing more than 200 extra readings (a second
+  reading of one command, or a variable read as a shell), is refused with its own message.
+- A variable that holds a shell is only recognised before a `-c` option, so `$SHELL script.sh` is not read.
+- A variable that holds the kill command itself and is not followed by a name azazel can match is not read.
 
 A command is refused for its name when it is, or feeds a command that ends processes with a list made in the same statement or kept in a variable (`$p = Get-Process azazel; $p | Stop-Process`):
 
@@ -300,7 +351,18 @@ A command is refused for its name when it is, or feeds a command that ends proce
 - `Stop-Process -Name` or `-ProcessName` (or `spps`, `kill -Name`) with such a name, `Get-Process azazel* | Stop-Process`, the same with `Get-CimInstance` or `Where-Object` filters, and `.Kill()`;
 - `kill $(pgrep azazel)`, `pgrep azazel | xargs kill`, `ps aux | awk '/azazel/ {print $2}' | xargs kill`, `wmic process where name='azazel.exe' delete`, and `Invoke-CimMethod -MethodName Terminate` on a process query for that name.
 
-A command that ends every process is refused with its own message: `Get-Process | Stop-Process`, `Get-Process | % { $_.Kill() }`, `Get-CimInstance Win32_Process | Invoke-CimMethod -MethodName Terminate`, `taskkill /F /FI "STATUS eq running"` (a filter with no `/PID`, `/IM` or `IMAGENAME eq`), `wmic process delete`, `kill -9 -1`, `kill -- -1`, `pkill -u $USER` and `killall -u x` (a name narrows both; `-P`, `-g`, `-t` or `-s` narrow `pkill` only, as `killall -s` is a signal), `ps | Stop-Process`, `(Get-Process) | Stop-Process`, `foreach ($p in Get-Process) { $p.Kill() }`, `kill -9 $(ps -eo pid=)` and an unfiltered `ps` piped to a killer through `awk '{print $2}'`, `cut`, `tr`, `sed 's/…//'` or `xargs` (`ps -eo pid= | xargs kill -9`). `taskkill /FI "PID eq 1234"` (or `PID eq $pid`) and `/FI "WINDOWTITLE eq <title>"` pick one process and are not refused, unless the title names azazel.
+A command that ends every process is refused with its own message:
+
+- `Get-Process | Stop-Process`, `Get-Process | % { $_.Kill() }`, `ps | Stop-Process`, `(Get-Process) | Stop-Process`
+  and `foreach ($p in Get-Process) { $p.Kill() }`;
+- `Get-CimInstance Win32_Process | Invoke-CimMethod -MethodName Terminate` and `wmic process delete`;
+- `taskkill /F /FI "STATUS eq running"` (a filter with no `/PID`, `/IM` or `IMAGENAME eq`);
+- `kill -9 -1`, `kill -- -1`, `pkill -u $USER` and `killall -u x` (a name narrows both; `-P`, `-g`, `-t` or `-s`
+  narrow `pkill` only, as `killall -s` is a signal);
+- `kill -9 $(ps -eo pid=)` and an unfiltered `ps` piped to a killer through `awk '{print $2}'`, `cut`, `tr`,
+  `sed 's/…//'` or `xargs` (`ps -eo pid= | xargs kill -9`).
+
+`taskkill /FI "PID eq 1234"` (or `PID eq $pid`) and `/FI "WINDOWTITLE eq <title>"` pick one process and are not refused, unless the title names azazel.
 
 Not refused: killing by id written out (`taskkill /PID 1234`, `kill 1234`, `Stop-Process -Id 42`), `kill $SERVER_PID` (a variable is not provably azazel), other names (`pkill node`, `Get-Process node | Stop-Process`, `taskkill /IM cargo.exe`), a listing in another statement than the kill (`pgrep azazel; kill $SERVER_PID`), and text that only mentions a kill (`echo taskkill /IM azazel.exe`).
 
@@ -308,10 +370,44 @@ It also reads:
 
 - `powershell -EncodedCommand`, `-enc`, `-ec` and `-e` (also `/enc`, `--enc`): the base64 is decoded (UTF-16LE) and the script analysed like any other, together with the rest of the command line. What follows `-Command` or `-File` belongs to that script or file, so `pwsh -File build.ps1 -e prod` is not an encoded command. A value that cannot be decoded, and an encoded command nested deeper than the guard reads (three levels), is refused with its own message (the third one below): pass the script with `-Command` or a script file. `pwsh build.ps1 -e prod` and `pwsh -wd /e build.ps1` are not encoded commands either: the scan stops at the first argument that is neither a switch nor a switch's value.
 - Bash brace expansion (`pkill {azazel,x}`, `killall azazel{,.exe}`; up to 16 groups and 256 words, and a longer expansion counts as a computed name) and globs in a `killall` or `pkill` pattern (`killall azaz?l`).
-- A script file a command runs (`bash x.sh`, `bash < x.sh`, `bash -o pipefail x.sh`, `powershell -File x.ps1`, `cmd /c x.bat`, `call x.bat`, `. ./x.ps1`, `./x.sh`, `./kill`) when it is a regular file under the working directory of the agent that runs the command. Absolute paths, `..`, `~`, UNC paths, devices and pipes are never opened, and with `bash -c` the text is the script, not a file. Each file is read once, up to 256 KiB of it, and again when it is reached at a shallower nesting level; script text is read up to 1 MiB per command (programs with NUL bytes cost nothing), and a command that passes that, or a file cut short by it, is refused with its own message (the last one below); UTF-8 and UTF-16 (with a byte order mark) are decoded, and lines that are only a `#` comment are blanked in `.sh`, `.ps1` and extensionless files (not in `.bat` and `.cmd`, not a line that starts with `#>`, not inside an open quote), and a backslash or backtick at the end of a comment does not join the next line. Options stop at the first positional word (`bash build.sh -c release` runs `build.sh`). Files with NUL bytes (programs) are not read, and a file reached through any link under the directory is not opened. The check that the file is a regular file is made on the path and again on the opened handle; a swap for a pipe in between could block the open. A file that is missing, outside the directory or unreadable is not refused, since the guard cannot tell what it holds. When a script file causes a refusal, the message ends with ` (found in the script file <file>)`, so you can see which file to change.
-- Process names that are variables (`$n = 'azazel'; Stop-Process -Name $n`, `n=azazel; pkill $n`, `taskkill /IM %n%`, `!n!`), also in listings (`Get-Process -Name $n | Stop-Process`, `pgrep $n | xargs kill`) and `IMAGENAME` filters, and an unquoted substitution as a name (`pkill $(cat name)`) are refused, as the name may be azazel. A PID in a variable or a substitution is allowed (`kill $x`, `kill $(cat pidfile)`, `pkill -P $(cat ppid)`, `Stop-Process -Id $x`, `taskkill /PID $x`), because an agent legitimately kills the PID it captured. A `$` that ends a regex (`pkill -x '^vite$'`) is not a variable.
+- A script file a command runs (`bash x.sh`, `bash < x.sh`, `bash -o pipefail x.sh`, `powershell -File x.ps1`,
+  `cmd /c x.bat`, `call x.bat`, `. ./x.ps1`, `./x.sh`, `./kill`) when it is a regular file under the working
+  directory of the agent that runs the command:
+  - Absolute paths, `..`, `~`, UNC paths, devices and pipes are never opened, and with `bash -c` the text is the
+    script, not a file.
+  - Each file is read once, up to 256 KiB of it, and again when it is reached at a shallower nesting level. Script
+    text is read up to 1 MiB per command (programs with NUL bytes cost nothing), and a command that passes that, or a
+    file cut short by it, is refused with its own message (the last one below).
+  - UTF-8 and UTF-16 (with a byte order mark) are decoded. Lines that are only a `#` comment are blanked in `.sh`,
+    `.ps1` and extensionless files (not in `.bat` and `.cmd`, not a line that starts with `#>`, not inside an open
+    quote), and a backslash or backtick at the end of a comment does not join the next line.
+  - Options stop at the first positional word (`bash build.sh -c release` runs `build.sh`).
+  - Files with NUL bytes (programs) are not read, and a file reached through any link under the directory is not
+    opened. The check that the file is a regular file is made on the path and again on the opened handle; a swap for
+    a pipe in between could block the open.
+  - A file that is missing, outside the directory or unreadable is not refused, since the guard cannot tell what it
+    holds.
+  - When a script file causes a refusal, the message ends with ` (found in the script file <file>)`, so you can see
+    which file to change.
+- Process names that are variables (`$n = 'azazel'; Stop-Process -Name $n`, `n=azazel; pkill $n`,
+  `taskkill /IM %n%`, `!n!`), also in listings (`Get-Process -Name $n | Stop-Process`, `pgrep $n | xargs kill`) and
+  `IMAGENAME` filters, and an unquoted substitution as a name (`pkill $(cat name)`) are refused, as the name may be
+  azazel.
+- A PID in a variable or a substitution is allowed (`kill $x`, `kill $(cat pidfile)`, `pkill -P $(cat ppid)`,
+  `Stop-Process -Id $x`, `taskkill /PID $x`), because an agent legitimately kills the PID it captured. A `$` that
+  ends a regex (`pkill -x '^vite$'`) is not a variable.
 
-Like the push guard, it does not read what it cannot see: the Python or JavaScript run by the `eval` tool (the shell's own `eval` is read), script files outside the working directory or built at run time, the directory a command changes to first (`cd x && bash k.sh`), the `cwd` input of the `shell` tool (script files are looked for in the agent's working directory, not there), the directory a terminal or a schedule runs in (text typed into a terminal and what a schedule runs later are scanned as command lines, but their script files are looked for under the agent's working directory), PIDs passed through files or arrays, and names assembled in a way a variable does not show. It catches mistakes and is no sandbox.
+Like the push guard, it does not read what it cannot see:
+
+- the Python or JavaScript run by the `eval` tool (the shell's own `eval` is read);
+- script files outside the working directory or built at run time, and the directory a command changes to first
+  (`cd x && bash k.sh`);
+- the `cwd` input of the `shell` tool: script files are looked for in the agent's working directory, not there;
+- the directory a terminal or a schedule runs in: text typed into a terminal and what a schedule runs later are
+  scanned as command lines, but their script files are looked for under the agent's working directory;
+- PIDs passed through files or arrays, and names assembled in a way a variable does not show.
+
+It catches mistakes and is no sandbox.
 
 The model receives, for a name:
 
@@ -331,7 +427,7 @@ for an encoded PowerShell command that cannot be read:
 this command carries an encoded PowerShell script that cannot be read, and it could end azazel itself. Pass the script with -Command or in a script file instead.
 ```
 
-and for a command with more wrapper readings than the guard follows:
+for a command with more wrapper readings than the guard follows:
 
 ```text
 this command has too many wrapper readings (stacked `timeout`, `sudo`, `env` or nested shells with variables) for the kill guard to follow, and it could end azazel itself. Simplify the command.
