@@ -54,11 +54,12 @@ I'll run the tests first.
 manual · ⑂ main · ~/src/app · ◫ 12% · ↯ 78 tok/s · $0.04    ⬢ provider/model · medium
 ```
 
-The input and the status line sit on the last rows of the terminal from the first frame on. When azazel starts,
-what the terminal showed before scrolls up into the scrollback, as after `clear`. The transcript then grows from
-the top of the screen down towards the input; once it reaches it, older lines scroll away as in any terminal.
-Leaving azazel puts the shell prompt right under the transcript. Once the session holds a conversation and is kept
-on disk (not with `--no-session`), azazel prints how to come back to it, in the theme's muted colour:
+The input and the status line sit on the last rows of the terminal from the first frame on. What the terminal
+showed before azazel started scrolls up into the scrollback, as after `clear`. The transcript grows from the top of
+the screen down towards the input; once it reaches it, older lines scroll away as in any terminal.
+
+Leaving azazel puts the shell prompt right under the transcript. When the session holds a conversation and is kept
+on disk (not with `--no-session`), azazel also prints how to come back to it, in the theme's muted colour:
 
 ```
 Resume this session with
@@ -71,7 +72,7 @@ The live region, top to bottom:
 |---|---|---|
 | Streaming reply | the agent is working | The unfinished tail of the current reply; finished blocks move to scrollback |
 | Thinking | thinking is shown (`Ctrl+T`) | The last lines of the model's reasoning, in italics |
-| Tool cards | a tool is running | One framed card per running tool: spinner, tool name, a one-line summary of its input, the last 12 output lines (live, a line still being written included), elapsed time. In the [compact style](#compact-style), the group of calls that is still growing instead |
+| Tool cards | a tool is running | One framed card per running tool: spinner, tool name, a one-line summary of its input, the last 12 output lines (a line still being written included) and the elapsed time. In the [compact style](#compact-style), the group of calls that is still growing instead |
 | Roster | sub-agents are active | One line per queued, working or approval-waiting agent; see [team](team.md) |
 | Todo list | the agent has unfinished todos | The lead agent's task list |
 | Widgets | an extension shows some | The lines [extensions](extensions.md#in-the-terminal-ui) set with `azazel.widget`: one row a line, at most 10 rows |
@@ -83,35 +84,44 @@ Your own messages appear in the transcript on a band that spans the terminal's w
 ### Input
 
 The input sits between two full-width rules, with `❯` in front of the first row. An empty input shows a hint
-(`Ask anything, / for commands, @ for files`). The input grows with what you type up to 30 % of the terminal's
-height (at least 5 rows) and scrolls beyond that; the rules then say how much is out of view (`↑ 3 more`).
+(`Ask anything, / for commands, @ for files`). It grows with what you type up to 30 % of the terminal's height (at
+least 5 rows) and scrolls beyond that; the rules then say how much is out of view (`↑ 3 more`).
 
 While the agent is working, the rule above the input carries the [working indicator](#working-indicator): a
-spinner, `working` / `thinking` / `running <tool>`, the elapsed time and `esc to interrupt`. A run that
-waits for a usage window to reset says what it waits for and how long is left (`waiting for the 5-hour
-limit of anthropic · 2 h 10 min left`); see
-[when every account is out](models-and-logins.md#when-every-account-is-out). With
-[Vim keys](#vim-keys) on, the same rule shows `-- NORMAL --` in normal mode. While you dictate it shows
-`● rec`, the time and a level meter, then `transcribing`; see [voice](voice.md).
+spinner, `working` / `thinking` / `running <tool>`, the elapsed time and `esc to interrupt`. The same rule also
+shows:
+
+- what a run waits for when every account is out of its usage window, and how long is left
+  (`waiting for the 5-hour limit of anthropic · 2 h 10 min left`); see
+  [when every account is out](models-and-logins.md#when-every-account-is-out);
+- `-- NORMAL --` in normal mode, with [Vim keys](#vim-keys) on;
+- `● rec`, the time and a level meter while you dictate, then `transcribing`; see [voice](voice.md).
 
 ### Ghost text
 
-While you type prose, the rest of the word under the cursor is shown dim after it, guessed from what you wrote
-before: your earlier prompts in every project, the prompts and replies of this run, and the words in the file
-names of the project. Words you used often, and words that often follow the one before, come first. `Tab`
-accepts the word and adds a space, `Right` accepts it without one, and any other key dismisses it. It appears
-after at least three letters, only when the cursor is at the end of its line, and never in a slash command, a
-`!` shell line, an `@` mention, a path, a token that looks like code (`_ = : { } [ ] < >`, camelCase, digits),
-fenced code or very long input. While the `/` or `@` list is open, `Tab` belongs to the list; in Vim normal
-mode nothing is shown. The text is cut to the row and never wraps. `[tui] autocomplete = "off"` turns it off.
+While you type prose, the rest of the word under the cursor is shown dim after it. It is guessed from your earlier
+prompts in every project, the prompts and replies of this run, and the words in the file names of the project;
+words you used often, and words that often follow the one before, come first. `Tab` accepts the word and adds a
+space, `Right` accepts it without one, and any other key dismisses it. `[tui] autocomplete = "off"` turns it off.
+
+The guess appears after at least three letters, only when the cursor is at the end of its line, and never in:
+
+- a slash command, a `!` shell line, an `@` mention or a path;
+- a token that looks like code (`_ = : { } [ ] < >`, camelCase, digits);
+- fenced code or very long input.
+
+While the `/` or `@` list is open, `Tab` belongs to the list; in Vim normal mode nothing is shown. The text is cut
+to the row and never wraps.
 
 With `[tui] predict_next = true`, a finished turn (not an interrupted one) also sends one more request to the
-session's own model, with the conversation as it stands so the provider's prompt cache is used, asking what you
-are likely to say next. The guess, a line of up to about 20 words in your voice and language, appears as ghost
-text in the empty input in place of the hint; `Tab` or `Right` puts it in the input and never sends it. It is
-dropped when you type, when a new turn starts, when the model has no guess, after 15 seconds, or when the reply
-is over 500 characters. The requests are counted in `/cost` under `prediction`. Only a session that runs in
-this process predicts; an attached session does not. Both settings are on the Input page of `/settings` and
+session's own model, asking what you are likely to say next. The request carries the conversation as it stands, so
+the provider's prompt cache is used. The guess, a line of up to about 20 words in your voice and language, appears
+as ghost text in the empty input in place of the hint. `Tab` or `Right` puts it in the input; it is never sent for
+you.
+
+The guess is dropped when you type, when a new turn starts, when the model has no guess, after 15 seconds, or when
+the reply is over 500 characters. The requests are counted in `/cost` under `prediction`. Only a session that runs
+in this process predicts; an attached session does not. Both settings are on the Input page of `/settings` and
 apply at once.
 
 The colour of the rules tells you what `Enter` will do:
