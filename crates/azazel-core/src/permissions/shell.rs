@@ -22,6 +22,9 @@ pub const KILL_DENIED: &str = "this command ends processes by name, and the name
 /// What an agent is told when a command has more wrapper or script readings than the guard follows.
 pub const TOO_DEEP_DENIED: &str = "this command has too many wrapper readings (stacked `timeout`, `sudo`, `env` or nested shells with variables) for the kill guard to follow, and it could end azazel itself. Simplify the command.";
 
+/// What an agent is told when a command runs more script text than the kill guard reads.
+pub const SCRIPT_BUDGET_DENIED: &str = "this command runs more than 1 MiB of script text (files it names, read once per nesting level), which is more than the kill guard reads per command, and it could end azazel itself. Run the scripts in separate commands.";
+
 /// What an agent is told when its command would end every process, azazel's included.
 pub const MASS_KILL_DENIED: &str = "this command ends every process, azazel's among them, which would end your session and every agent in it. Kill the one process you started by its id (`taskkill /PID <pid>`, `kill <pid>`, `Stop-Process -Id <pid>`).";
 
@@ -615,8 +618,10 @@ struct KillScan {
     cwd: Option<std::path::PathBuf>,
     /// The files already read, so a script that runs itself or is named twice is read once.
     visited: std::collections::HashMap<std::path::PathBuf, usize>,
-    /// Bytes of script files still to read for this statement.
+    /// Bytes of script text still to read for this command line (shared by all its statements).
     budget: u64,
+    /// The budget ran out before every file was read.
+    budget_out: bool,
     /// Extra readings made so far for this statement.
     scans: usize,
     /// A command with more readings than can be followed.
@@ -973,7 +978,15 @@ impl KillScan {
         }
         // `powershell -in` may or may not take a value, so both readings are scanned.
         let mut readings = vec![false];
-        if unexpanded.iter().any(|w| switch(w).as_deref() == Some("in")) {
+        let powershell = matches!(
+            program(
+                &unexpanded
+                    .first()
+                    .map_or(String::new(), |w| w.to_ascii_lowercase())
+            ),
+            "powershell" | "pwsh" | "powershell.exe" | "pwsh.exe"
+        );
+        if powershell && unexpanded.iter().any(|w| switch(w).as_deref() == Some("in")) {
             readings.push(true);
         }
         for in_valued in readings {
@@ -1092,11 +1105,13 @@ impl KillScan {
             }
             if self.budget == 0 {
                 // The rest of the files cannot be read: refuse rather than call them clean.
-                self.too_deep = true;
+                self.budget_out = true;
                 break;
             }
             self.visited.insert(path.clone(), depth);
-            if let Some(text) = read_script(&path, &mut self.budget) {
+            let mut cut = false;
+            if let Some(text) = read_script(&path, &mut self.budget, &mut cut) {
+                self.budget_out |= cut;
                 texts.push((file.clone(), blank_comments(&text, &file)));
             }
         }
@@ -1676,7 +1691,7 @@ fn blank_comments(text: &str, file: &str) -> String {
 /// The text of a script file: UTF-16 with a byte order mark or UTF-8 (a BOM is dropped), decoded
 /// lossily, so bytes that are no text do not switch the scan off.
 // shortcut: reads at most 256 KiB of a file, 1 MiB per command; upgrade when larger scripts are seen
-fn read_script(path: &std::path::Path, budget: &mut u64) -> Option<String> {
+fn read_script(path: &std::path::Path, budget: &mut u64, cut: &mut bool) -> Option<String> {
     use std::io::Read;
     let limit = SCRIPT_FILE.min(*budget);
     let mut bytes = Vec::new();
@@ -1686,13 +1701,20 @@ fn read_script(path: &std::path::Path, budget: &mut u64) -> Option<String> {
     if !file.metadata().ok()?.is_file() {
         return None;
     }
-    file.take(limit).read_to_end(&mut bytes).ok()?;
-    *budget -= bytes.len() as u64;
-    // A program or data with NUL bytes is no script, unless it is UTF-16 text.
+    let len = file.metadata().ok()?.len();
+    let mut file = file;
+    file.by_ref().take(limit.min(8192)).read_to_end(&mut bytes).ok()?;
+    // A program or data with NUL bytes is no script, unless it is UTF-16 text; it costs no budget.
     let utf16_bom = matches!(bytes.as_slice(), [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..]);
-    if !utf16_bom && bytes.iter().take(8192).any(|&b| b == 0) {
+    if !utf16_bom && bytes.contains(&0) {
         return None;
     }
+    file.take(limit - bytes.len() as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    *budget -= bytes.len() as u64;
+    // Cut short by what is left of the budget, not by the per-file limit: the rest is unread.
+    *cut = len > limit && limit < SCRIPT_FILE;
     let utf16 = |rest: &[u8], le: bool| {
         let units: Vec<u16> = rest
             .as_chunks::<2>()
@@ -2242,6 +2264,8 @@ fn kill_scan(command: &str, cwd: Option<&std::path::Path>) -> Option<(&'static s
     scan.block(&parse_statements(command), 0, None);
     let reason = if scan.kills {
         KILL_DENIED
+    } else if scan.budget_out {
+        SCRIPT_BUDGET_DENIED
     } else if scan.too_deep {
         TOO_DEEP_DENIED
     } else if scan.opaque {
@@ -4333,17 +4357,96 @@ pkill azazel",
         }
     }
 
+    fn five_big_files(dir: &std::path::Path, nul: bool) {
+        for n in 1..=5 {
+            let body = if nul {
+                vec![0u8; 300 * 1024]
+            } else {
+                "echo hi
+"
+                .repeat(300 * 1024 / 8)
+                .into_bytes()
+            };
+            std::fs::write(dir.join(format!("p{n}")), body).unwrap();
+        }
+    }
+
     #[test]
-    fn an_exhausted_script_budget_refuses() {
+    fn programs_run_as_scripts_do_not_spend_the_script_budget() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.sh"), "true").unwrap();
-        let mut scan = KillScan {
-            cwd: Some(dir.path().to_path_buf()),
-            budget: 0,
-            ..KillScan::default()
-        };
-        scan.script_files(&["bash".to_string(), "a.sh".to_string()], 0);
-        assert!(scan.too_deep);
+        five_big_files(dir.path(), true);
+        std::fs::write(
+            dir.path().join("run.sh"),
+            "./p1
+./p2
+./p3
+./p4
+./p5
+",
+        )
+        .unwrap();
+        assert_eq!(kill_guard_in("bash run.sh", Some(dir.path())), None);
+        assert_eq!(
+            kill_guard_in("./p1 && ./p2 && ./p3 && ./p4 && ./p5", Some(dir.path())),
+            None
+        );
+    }
+
+    #[test]
+    fn too_much_script_text_in_one_command_has_its_own_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        five_big_files(dir.path(), false);
+        let c = "./p1 && ./p2 && ./p3 && ./p4 && ./p5";
+        assert_eq!(kill_guard_in(c, Some(dir.path())), Some(SCRIPT_BUDGET_DENIED));
+        assert!(SCRIPT_BUDGET_DENIED.contains("1 MiB"));
+    }
+
+    #[test]
+    fn a_file_cut_short_by_the_budget_is_refused_not_called_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 1..=5 {
+            std::fs::write(
+                dir.path().join(format!("a{n}")),
+                "echo hi
+"
+                .repeat(200 * 1024 / 8),
+            )
+            .unwrap();
+        }
+        let tail = format!(
+            "{}pkill azazel
+",
+            "echo hi
+"
+            .repeat(100 * 1024 / 8)
+        );
+        std::fs::write(dir.path().join("b"), tail).unwrap();
+        let c = "./a1 && ./a2 && ./a3 && ./a4 && ./a5 && ./b";
+        assert_eq!(kill_guard_in(c, Some(dir.path())), Some(SCRIPT_BUDGET_DENIED));
+        // A file longer than the per-file limit is scanned up to that limit.
+        let long = format!(
+            "pkill azazel
+{}",
+            "echo hi
+"
+            .repeat(300 * 1024 / 8)
+        );
+        std::fs::write(dir.path().join("c"), long).unwrap();
+        assert_eq!(kill_guard_in("./c", Some(dir.path())), Some(KILL_DENIED));
+    }
+
+    #[test]
+    fn powershell_in_with_or_without_a_value_is_plain() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("clean.ps1"), "Get-Date").unwrap();
+        assert_eq!(
+            kill_guard_in("pwsh -in -Command \"Get-Date\"", Some(dir.path())),
+            None
+        );
+        assert_eq!(
+            kill_guard_in("powershell -in Text -File clean.ps1", Some(dir.path())),
+            None
+        );
     }
 
     #[test]
