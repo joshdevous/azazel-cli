@@ -101,6 +101,10 @@ fn a_queued_message_is_checkpointed_and_expanded_like_a_typed_prompt() {
         .iter()
         .filter_map(|entry| {
             let kind = entry["type"].as_str()?;
+            // A snapshot's result is written whenever it settles, so where it falls says nothing.
+            if kind == "checkpoint_result" {
+                return None;
+            }
             Some(match kind {
                 "message" => format!("message:{}", entry["message"]["role"].as_str().unwrap_or("?")),
                 other => other.to_string(),

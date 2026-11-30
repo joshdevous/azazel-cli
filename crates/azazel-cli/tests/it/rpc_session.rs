@@ -860,7 +860,13 @@ fn what_a_ui_elsewhere_needs_is_answered() {
     assert_eq!(messages.len(), 4, "{entries:?}");
     // The conversation continues from what was said last; what the run noted hangs beside it.
     assert_eq!(copy["leaf"], messages.last().unwrap()["id"]);
-    assert_eq!(entries.last().unwrap()["type"], "run_ended");
+    // A snapshot's result is written whenever it settles, so it may follow the run's end.
+    let last = entries
+        .iter()
+        .rev()
+        .find(|entry| entry["type"] != "checkpoint_result")
+        .unwrap();
+    assert_eq!(last["type"], "run_ended");
     assert!(std::path::Path::new(copy["path"].as_str().unwrap()).is_file());
 
     let cost = client.ok(json!({ "type": "run_command", "name": "cost" }));
