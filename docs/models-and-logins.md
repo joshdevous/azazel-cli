@@ -1312,23 +1312,28 @@ auth = "azure-cli"           # optional: a Microsoft Entra token from `az` inste
   `GOOGLE_APPLICATION_CREDENTIALS`). `project` falls back to `GOOGLE_CLOUD_PROJECT`, `GCLOUD_PROJECT`, then the
   project of the credentials; `location` defaults to `global`. Model ids containing `claude` are sent to the
   Anthropic publisher (`vertex/claude-sonnet-4-5@20250929`), all others to the Google publisher.
-- **Azure OpenAI** is the provider id `azure`. Its address is `AZURE_OPENAI_BASE_URL`, else
-  `https://$AZURE_OPENAI_RESOURCE_NAME.openai.azure.com`, else `base_url`; a trailing `/openai` or `/openai/v1` is
-  accepted. Its key comes from `AZURE_OPENAI_API_KEY` and is sent as an `api-key` header; for Microsoft Entra set
-  `auth = "azure-cli"`: every request then carries a token from
-  `az account get-access-token --resource https://cognitiveservices.azure.com` (run `az login` first), asked for
-  again five minutes before it runs out and after the resource refuses one, and keys are not used. A model is a
-  deployment: `azure/<deployment>`. When deployments are not named after their models,
-  `AZURE_OPENAI_DEPLOYMENT_NAME_MAP="gpt-x=prod-x,gpt-y=prod-y"` maps them. `AZURE_OPENAI_API_VERSION` sets
-  `api-version` (the chat API needs one and defaults to `2024-10-21`; the Responses API sends none unless it is
-  set). The model list is the resource's deployments: with `azure-cli` and an address at `*.openai.azure.com`,
-  `*.cognitiveservices.azure.com` or `*.services.ai.azure.com`, Azure Resource Manager (the resource found by name
-  through Resource Graph in every subscription your account can read, then its deployments; a token for
-  `https://management.azure.com` comes from `az` too); otherwise, or when that fails, the resource's own
-  `GET /openai/deployments?api-version=2022-12-01` with the key or the token. A deployment is listed under its own
-  name, with the model it serves as its display name when that differs. Deployments that are not finished are left
-  out. The older form `api = "openai-responses"` with `base_url = "https://<resource>.openai.azure.com/openai/v1"`
-  keeps working.
+- **Azure OpenAI** is the provider id `azure`. A model is a deployment: `azure/<deployment>`.
+  - Address: `AZURE_OPENAI_BASE_URL`, else `https://$AZURE_OPENAI_RESOURCE_NAME.openai.azure.com`, else
+    `base_url`. A trailing `/openai` or `/openai/v1` is accepted.
+  - Key: `AZURE_OPENAI_API_KEY`, sent as an `api-key` header.
+  - Microsoft Entra: set `auth = "azure-cli"` and run `az login` first. Every request then carries a token from
+    `az account get-access-token --resource https://cognitiveservices.azure.com`, asked for again five minutes
+    before it runs out and after the resource refuses one. Keys are not used.
+  - Deployments not named after their models: `AZURE_OPENAI_DEPLOYMENT_NAME_MAP="gpt-x=prod-x,gpt-y=prod-y"` maps
+    them.
+  - `AZURE_OPENAI_API_VERSION` sets `api-version`. The chat API needs one and defaults to `2024-10-21`; the
+    Responses API sends none unless it is set.
+  - The older form `api = "openai-responses"` with `base_url = "https://<resource>.openai.azure.com/openai/v1"`
+    keeps working.
+- **The Azure model list** is the resource's deployments:
+  - With `azure-cli` and an address at `*.openai.azure.com`, `*.cognitiveservices.azure.com` or
+    `*.services.ai.azure.com`, it comes from Azure Resource Manager: the resource is found by name through
+    Resource Graph in every subscription your account can read, then its deployments are listed. A token for
+    `https://management.azure.com` comes from `az` too.
+  - Otherwise, or when that fails, it is the resource's own `GET /openai/deployments?api-version=2022-12-01`, with
+    the key or the token.
+  - A deployment is listed under its own name, with the model it serves as its display name when that differs.
+    Deployments that are not finished are left out.
 - **Amazon Bedrock through its OpenAI-compatible endpoint** is the provider `bedrock-mantle`: a Bedrock API key in
   `AWS_BEARER_TOKEN_BEDROCK`, region from `AWS_REGION` (default `us-east-1`). It needs no Cargo feature.
 
