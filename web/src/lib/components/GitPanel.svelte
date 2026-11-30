@@ -27,8 +27,14 @@
 	let {
 		session,
 		mode,
-		active = true
-	}: { session: Session; mode: 'changes' | 'history'; active?: boolean } = $props();
+		active = true,
+		onopen
+	}: {
+		session: Session;
+		mode: 'changes' | 'history';
+		active?: boolean;
+		onopen?: (path: string) => void;
+	} = $props();
 
 	let error = $state<string | null>(null);
 	const fail = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
@@ -218,6 +224,12 @@
 							{#if patch === null}{@render skeleton()}
 							{:else if patch}<DiffView diff={patch} file={node.path} />
 							{:else}<p class="p-2 text-xs text-muted-foreground">No patch to show.</p>{/if}
+							{#if onopen}<Button
+									variant="outline"
+									size="sm"
+									class="mt-1"
+									onclick={() => onopen(node.path)}>Open the file</Button
+								>{/if}
 						</div>
 					{/if}
 				</li>

@@ -239,7 +239,7 @@
 			{#if view === 'history'}
 				<GitPanel {session} mode="history" {active} />
 			{:else if view === 'changes' && git && loadedChanges}
-				<GitPanel {session} mode="changes" {active} />
+				<GitPanel {session} mode="changes" {active} onopen={show} />
 			{:else if view === 'changes'}
 				{#if !loadedChanges}
 					<p class="p-2 text-sm text-muted-foreground">Looking for changes…</p>

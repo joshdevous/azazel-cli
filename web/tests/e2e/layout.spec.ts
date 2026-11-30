@@ -3246,6 +3246,11 @@ for (const view of VIEWS)
 			const dir = join(SHOTS, `${view.name}-${theme}-code`);
 			mkdirSync(dir, { recursive: true });
 			execSync('git init -q', { cwd: auto.project });
+			writeFileSync(join(auto.project, 'seed.txt'), 'seed line' + String.fromCharCode(10));
+			execSync(
+				'git add seed.txt && git -c user.name=T -c user.email=t@e.invalid commit -qm "seed the repository"',
+				{ cwd: auto.project }
+			);
 			await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
 			await page.goto(auto.pair);
 			await page.locator('[data-session-list]:visible a').first().click();
@@ -3267,6 +3272,23 @@ for (const view of VIEWS)
 					async () => {
 						await code.getByRole('button', { name: /hello\.txt/ }).click();
 						await expect(code.locator('[data-code-diff]')).toContainText('hello from azazel');
+					}
+				],
+				[
+					'history',
+					async () => {
+						await code.getByRole('radio', { name: 'History' }).click();
+						await expect(code.locator('[data-git-log]')).toContainText('seed the repository');
+					}
+				],
+				[
+					'commit',
+					async () => {
+						await code.getByRole('button', { name: /seed the repository/ }).click();
+						await code.getByRole('button', { name: /seed\.txt/ }).click();
+						await expect(code.locator('[data-commit-diff]')).toContainText('seed line');
+						await code.getByRole('button', { name: 'Back to the history' }).click();
+						await code.getByRole('radio', { name: 'Changes' }).click();
 					}
 				],
 				[
