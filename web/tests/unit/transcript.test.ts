@@ -176,3 +176,13 @@ describe('a turn that is not over', () => {
 		expect(isQuiet(turnsOf([user('u'), tool('t', 'pending')])[0])).toBe(false);
 	});
 });
+
+describe('pinning to the bottom', () => {
+	it("lets go only for the reader's own scroll", async () => {
+		const { pinAfterScroll } = await import('$lib/transcript');
+		expect(pinAfterScroll(true, false, 5000)).toBe(true);
+		expect(pinAfterScroll(true, false, 100)).toBe(false);
+		expect(pinAfterScroll(false, true, 5000)).toBe(true);
+		expect(pinAfterScroll(false, false, 5000)).toBe(false);
+	});
+});

@@ -137,3 +137,16 @@ export function isQuiet(turn: Turn): boolean {
 				: true
 	);
 }
+
+/** How long after a wheel, touch or pointer a scroll still counts as the reader's own. */
+export const INTENT_MS = 350;
+
+/**
+ * Whether a scroll event leaves the view pinned to the bottom: at the bottom it does; away from it
+ * only the reader's own scroll (input within INTENT_MS) unpins, so content growing or a skipped turn
+ * changing height never lets go of a reader who is following.
+ */
+export function pinAfterScroll(pinned: boolean, nearBottom: boolean, sinceInput: number): boolean {
+	if (nearBottom) return true;
+	return sinceInput <= INTENT_MS ? false : pinned;
+}

@@ -1321,3 +1321,23 @@ test('the approval offers Deny first and Allow once last', async ({ page, manual
 	await page.getByRole('button', { name: 'Allow once', exact: true }).click();
 	await expect(sheet).toHaveCount(0);
 });
+
+test('scrolling up unpins the transcript and the Latest button brings it back', async ({
+	page,
+	auto
+}) => {
+	await page.setViewportSize({ width: 1024, height: 240 });
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await ranCleanly(page, auto);
+	const box = page.locator('[data-transcript]');
+	const overflow = await box.evaluate((el) => el.scrollHeight - el.clientHeight);
+	expect(overflow).toBeGreaterThan(100);
+	await expect(page.locator('[data-to-bottom]')).toHaveCount(0);
+	await box.hover();
+	await page.mouse.wheel(0, -2000);
+	const latest = page.getByRole('button', { name: 'Scroll to the latest message', exact: true });
+	await expect(latest).toBeVisible();
+	await latest.click();
+	await expect(latest).toHaveCount(0);
+});

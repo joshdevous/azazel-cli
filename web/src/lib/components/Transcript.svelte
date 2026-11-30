@@ -10,6 +10,7 @@
 		groupTurns,
 		isQuiet,
 		liveTailStart,
+		pinAfterScroll,
 		type Part,
 		type Turn
 	} from '$lib/transcript';
@@ -232,8 +233,19 @@
 	let announce = $state('');
 
 	const nearBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+	// Only the reader's own scroll unpins: a wheel, a touch or a pointer on the bar within 350 ms.
+	let inputAt = -Infinity;
+	const intent = () => (inputAt = performance.now());
+	function reading(node: HTMLElement) {
+		const events = ['wheel', 'touchmove', 'pointerdown'] as const;
+		for (const e of events) node.addEventListener(e, intent, { passive: true });
+		return { destroy: () => events.forEach((e) => node.removeEventListener(e, intent)) };
+	}
 	function onscroll() {
-		if (scroller) pinned = nearBottom(scroller);
+		if (!scroller) return;
+		pinned = pinAfterScroll(pinned, nearBottom(scroller), performance.now() - inputAt);
+		// Older rows load as the reader nears the top, with their place kept.
+		if (scroller.scrollTop < 240 && canLoadEarlier && !loadingEarlier && !pinned) void earlier();
 	}
 	async function toBottom(smooth = false) {
 		await tick();
@@ -296,6 +308,7 @@
 	<div
 		bind:this={scroller}
 		{onscroll}
+		use:reading
 		class="scroll-thin absolute inset-0 overflow-y-auto overscroll-contain"
 		style:overflow-anchor={anchors ? undefined : 'none'}
 		data-transcript
@@ -586,6 +599,8 @@
 			variant="secondary"
 			size="sm"
 			class="absolute bottom-3 left-1/2 z-10 -translate-x-1/2"
+			aria-label="Scroll to the latest message"
+			data-to-bottom
 			onclick={() => toBottom(true)}
 		>
 			<ArrowDown /> Latest
