@@ -247,6 +247,28 @@ export type Request1 =
 			path?: string | null;
 	  }
 	| {
+			type: 'git_stage';
+			paths: string[];
+			confirm?: boolean;
+	  }
+	| {
+			type: 'git_unstage';
+			paths: string[];
+			confirm?: boolean;
+	  }
+	| {
+			type: 'git_discard';
+			paths: string[];
+			confirm?: boolean;
+			untracked?: boolean;
+	  }
+	| {
+			type: 'git_commit';
+			message: string;
+			confirm?: boolean;
+			amend?: boolean;
+	  }
+	| {
 			type: 'get_usage';
 	  }
 	| {
@@ -812,6 +834,8 @@ export interface Rpc {
 	ChangedFile?: ChangedFile;
 	GitStatus?: GitStatus;
 	GitFileStatus?: GitFileStatus;
+	GitDone?: GitDone;
+	GitCommitted?: GitCommitted;
 	GitLog?: GitLog;
 	GitCommit?: GitCommit;
 	GitCommitDetail?: GitCommitDetail;
@@ -2092,6 +2116,25 @@ export interface GitFileStatus {
 	 */
 	added: number;
 	removed: number;
+}
+/**
+ * The data of `git_stage`, `git_unstage` and `git_discard`.
+ */
+export interface GitDone {
+	/**
+	 * How many files were acted on.
+	 */
+	paths: number;
+}
+/**
+ * The data of `git_commit`.
+ */
+export interface GitCommitted {
+	/**
+	 * Full id of the new commit.
+	 */
+	hash: string;
+	short: string;
 }
 /**
  * The data of `git_log`.
