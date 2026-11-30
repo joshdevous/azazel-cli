@@ -89,6 +89,7 @@ test('a failing /api/setup keeps the sign-in page where it is', async ({ page, h
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await expect(page).not.toHaveURL(/\/login/);
 	await page.goto(`${hosted.url}/settings/security`);
+	await expect(page.getByRole('list', { name: 'Signed-in sessions' })).toBeVisible();
 	await page.route('**/api/setup', (route) => route.abort());
 	let setups = 0;
 	page.on('request', (r) => r.url().endsWith('/api/setup') && (setups += 1));
@@ -150,7 +151,7 @@ test('the settings window of an account server has no paired-device controls', a
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await expect(page).not.toHaveURL(/\/login/);
 	const bad: string[] = [];
-	page.on('response', (r) => r.status() === 404 && bad.push(r.url()));
+	page.on('request', (r) => r.url().includes('/api/devices') && bad.push(r.url()));
 	await page.keyboard.press('Control+.');
 	const win = page.locator('[role=dialog][data-settings]');
 	await expect(win).toBeVisible();
