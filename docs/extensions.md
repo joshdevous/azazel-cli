@@ -29,7 +29,8 @@ Luau scripting is part of the default build (cargo feature `lua`).
 | `<project>/.azazel/extensions/<id>.luau` or `.../<id>/init.luau` | only when the project is trusted |
 | `-e <file.luau>` or `-e <directory>` on the command line | for that run, trusted or not; see [resources for one run](configuration.md#resources-for-one-run) |
 
-They load in that order, and a later script replaces an earlier one with the same id. Names starting with `.` are skipped. With `--no-extensions` only the scripts named with `-e` load.
+They load in that order, and a later script replaces an earlier one with the same id. Names starting with `.` are
+skipped. With `--no-extensions` only the scripts named with `-e` load.
 
 | Command | Does |
 |---|---|
@@ -39,11 +40,18 @@ They load in that order, and a later script replaces an earlier one with the sam
 
 ### How a script runs
 
-- Each script has its own sandboxed Luau VM. It has no file, process or network access except through the global table `azazel`, which is read-only.
-- The top level runs once when the script loads. **Registering** functions (`tool`, `wrap`, `on`, `command`, `prompt`, `shortcut`, `provider`, `mcp`) work only then. Functions that **wait** (`exec`, `http`, `fs.*`, `agent.spawn`, `memory.*`, `ctx.ui.*`) work only afterwards, inside a tool, handler, command or shortcut.
+- Each script has its own sandboxed Luau VM. It has no file, process or network access except through the global
+  table `azazel`, which is read-only.
+- The top level runs once when the script loads. **Registering** functions (`tool`, `wrap`, `on`, `command`,
+  `prompt`, `shortcut`, `provider`, `mcp`) work only then. Functions that **wait** (`exec`, `http`, `fs.*`,
+  `agent.spawn`, `memory.*`, `ctx.ui.*`) work only afterwards, inside a tool, handler, command or shortcut.
 - One piece of a script's code runs at a time.
-- The load, each event handler, each command and each shortcut get 5 seconds of the script's own running time; time spent waiting in an `azazel` function does not count. Tools have no time limit; they are cancelled when the tool call is aborted.
-- A script that fails to load, or whose handler raises an error or overruns, is **disabled**: its tools, commands, status segments and widgets go away, you are told once, and the session continues. An error raised inside a tool is returned to the model as an error result and does not disable the script.
+- The load, each event handler, each command and each shortcut get 5 seconds of the script's own running time; time
+  spent waiting in an `azazel` function does not count. Tools have no time limit; they are cancelled when the tool
+  call is aborted.
+- A script that fails to load, or whose handler raises an error or overruns, is **disabled**: its tools, commands,
+  status segments and widgets go away, you are told once, and the session continues. An error raised inside a tool
+  is returned to the model as an error result and does not disable the script.
 
 ### Two small examples
 
@@ -143,7 +151,8 @@ Only inside a tool, handler, command or shortcut (they wait, or need a running s
 
 The `azazel.session` functions error with `no session is open` while there is none, as when the script loads.
 
-The second argument of every tool, handler and command (the only argument of a shortcut and of a prompt part) is `ctx`, read-only:
+The second argument of every tool, handler and command (the only argument of a shortcut and of a prompt part) is
+`ctx`, read-only:
 
 | Field | Value |
 |---|---|
@@ -213,9 +222,12 @@ end)
 
 ### Replacing and wrapping tools
 
-A tool whose name is taken is normally not offered: the first tool registered under a name wins, and the built-in tools register first. Two things change that.
+A tool whose name is taken is normally not offered: the first tool registered under a name wins, and the built-in
+tools register first. Two things change that.
 
-**`replaces = true`** in `azazel.tool` puts your tool in the place of whatever has the name: a built-in tool, an MCP server's, another extension's. The model sees your description and parameters, and permission rules see your `access`.
+**`replaces = true`** in `azazel.tool` puts your tool in the place of whatever has the name: a built-in tool, an
+MCP server's, another extension's. The model sees your description and parameters, and permission rules see your
+`access`.
 
 ```lua
 -- Read files from a build cache instead of the working tree.
@@ -233,10 +245,13 @@ azazel.tool({
 ```
 
 - When several scripts replace one tool, the script loaded last wins (`-e` scripts load last).
-- A replacement is the whole tool: what the built-in did besides returning text (the read tracking that `edit` relies on, checks on write, the tool's card in the UI) is yours to do or to leave out. To keep the tool and change what goes in or comes out, wrap it instead.
+- A replacement is the whole tool: what the built-in did besides returning text (the read tracking that `edit`
+  relies on, checks on write, the tool's card in the UI) is yours to do or to leave out. To keep the tool and
+  change what goes in or comes out, wrap it instead.
 - A disabled script replaces nothing: the tool it stood in for is back.
 
-**`azazel.wrap(name, { before, after })`** leaves the tool as it is and runs your functions around every call of it, whoever provides the tool and whoever calls it (an agent, a Luau `eval` script, another script).
+**`azazel.wrap(name, { before, after })`** leaves the tool as it is and runs your functions around every call of
+it, whoever provides the tool and whoever calls it (an agent, a Luau `eval` script, another script).
 
 | Function | Gets | Returning |
 |---|---|---|
@@ -259,12 +274,17 @@ azazel.wrap("shell", {
 })
 ```
 
-- Several wraps of one tool nest in the order they were registered: the first one's `before` runs first and its `after` last. A `before` that answers the call keeps the tool and the wraps inside it from running.
-- The permission check happens before `before`, on the arguments the model gave. Arguments you put in their place are not checked again.
-- Each function gets 5 seconds of the script's own running time. One that raises an error or overruns disables the script, and the tool goes on unwrapped.
-- Compared with the `tool_call` and `tool_result` events: those see every tool and run before the permission check; a wrap belongs to one tool and sits directly around its code.
+- Several wraps of one tool nest in the order they were registered: the first one's `before` runs first and its
+  `after` last. A `before` that answers the call keeps the tool and the wraps inside it from running.
+- The permission check happens before `before`, on the arguments the model gave. Arguments you put in their place
+  are not checked again.
+- Each function gets 5 seconds of the script's own running time. One that raises an error or overruns disables the
+  script, and the tool goes on unwrapped.
+- Compared with the `tool_call` and `tool_result` events: those see every tool and run before the permission check;
+  a wrap belongs to one tool and sits directly around its code.
 
-`/tools` marks a tool that was replaced (`the script vault replaces the core tool`) or is wrapped (`wrapped by the script audit`), and `azazel doctor` lists both.
+`/tools` marks a tool that was replaced (`the script vault replaces the core tool`) or is wrapped (`wrapped by the
+script audit`), and `azazel doctor` lists both.
 
 ### Events
 
@@ -291,13 +311,19 @@ azazel.wrap("shell", {
 | `worktree_create`, `worktree_remove` | `agent_id`, `path` | | |
 | `setup` | `trigger`: `init` or `trust` | | |
 
-`notification` fires in the terminal UI when something wants your attention. `file_changed` fires after a `write` or `edit` succeeded, `config_change` after `/settings` or a reload changed the configuration, the worktree events when an isolated agent's worktree is made or removed, and `setup` the first time a project runs trusted (`azazel init` runs no scripts, so a script sees only `trust`). A handler for `before_agent_start` registers without an error and is never called.
+`notification` fires in the terminal UI when something wants your attention. `file_changed` fires after a `write`
+or `edit` succeeded, `config_change` after `/settings` or a reload changed the configuration, the worktree events
+when an isolated agent's worktree is made or removed, and `setup` the first time a project runs trusted (`azazel
+init` runs no scripts, so a script sees only `trust`). A handler for `before_agent_start` registers without an
+error and is never called.
 
-A `tool_call` handler cannot override deny rules, the git push guard, the kill guard or protected paths; they are checked before it runs and again on a rewritten input.
+A `tool_call` handler cannot override deny rules, the git push guard, the kill guard or protected paths; they are
+checked before it runs and again on a rewritten input.
 
 ## Rust extensions
 
-`azazel_cli::Builder` is the embedding point. The stock binary's `main` is `azazel_cli::Builder::default().run()`; yours adds extensions, which are registered after the built-in ones:
+`azazel_cli::Builder` is the embedding point. The stock binary's `main` is `azazel_cli::Builder::default().run()`;
+yours adds extensions, which are registered after the built-in ones:
 
 ```rust
 use std::{process::ExitCode, sync::Arc};
@@ -344,7 +370,8 @@ The complete example, which also adds a tool, is `examples/custom-distro`. Build
 cargo run -p custom-distro -- -p "how long is src/main.rs?"
 ```
 
-Its `Cargo.toml` depends on `azazel-cli`, `azazel-core`, `azazel-agent`, `async-trait`, `serde_json` and `tokio`. Outside the repository, depend on the crates by path or git:
+Its `Cargo.toml` depends on `azazel-cli`, `azazel-core`, `azazel-agent`, `async-trait`, `serde_json` and `tokio`.
+Outside the repository, depend on the crates by path or git:
 
 ```toml
 [dependencies]
@@ -357,7 +384,8 @@ serde_json = "1"
 
 ### The `Registrar`
 
-Everything an extension contributes goes through the `Registrar` passed to `register`. What it registers is attributed to the extension's `id`.
+Everything an extension contributes goes through the `Registrar` passed to `register`. What it registers is
+attributed to the extension's `id`.
 
 | Method | Adds |
 |---|---|
@@ -391,11 +419,14 @@ The traits involved:
 
 ### Events in Rust
 
-Handlers run in registration order, one at a time, and receive the event mutably. Returning `Outcome::Block { reason }` stops the chain. `EventKind` has every event of the Luau table above (`SessionStart`, `UserPrompt`, `ToolCall`, ...) plus two that Luau scripts do not get:
+Handlers run in registration order, one at a time, and receive the event mutably. Returning `Outcome::Block {
+reason }` stops the chain. `EventKind` has every event of the Luau table above (`SessionStart`, `UserPrompt`,
+`ToolCall`, ...) plus two that Luau scripts do not get:
 
 | Event | Fields | Use |
 |---|---|---|
 | `BeforeRequest` | `agent`, `request` | Inspect or change the complete model request |
 | `PermissionRequest` | `agent`, `tool`, `input`, `subjects`, `decision` | Set `decision` to `Some(true)` or `Some(false)` to settle an approval without asking the user |
 
-The built-in features (core tools, web, MCP, hooks, the Luau host, memory, media, ...) are extensions registered the same way; `/ext` lists their ids.
+The built-in features (core tools, web, MCP, hooks, the Luau host, memory, media, ...) are extensions registered
+the same way; `/ext` lists their ids.

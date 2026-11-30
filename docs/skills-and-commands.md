@@ -2,7 +2,8 @@
 
 A **skill** is a pack of instructions the model loads only when a task calls for it: how to review code, how to
 debug, how your team writes release notes. The model sees one line per skill and reads the full text on demand, so
-many skills cost little context. A **custom command** is a Markdown prompt template you start yourself with `/name`.
+many skills cost little context. A **custom command** is a Markdown prompt template you start yourself with
+`/name`.
 
 Both are plain files. Neither runs code, except the optional hooks and `` !`cmd` `` lines described below.
 
@@ -16,7 +17,8 @@ azazel skills list                            # check it loaded, or why it did n
 
 ## Skills
 
-A skill is a directory holding a `SKILL.md`: YAML frontmatter, then the instructions in Markdown. Supporting files sit beside it and are linked with relative links.
+A skill is a directory holding a `SKILL.md`: YAML frontmatter, then the instructions in Markdown. Supporting files
+sit beside it and are linked with relative links.
 
 ```text
 ~/.azazel/skills/release-notes/
@@ -37,12 +39,15 @@ Write the notes for $ARGUMENTS.
 
 ### Validation
 
-A skill that breaks one of these rules is skipped, never loaded half-way, and reported with the reason by `/skills`, `azazel skills list` and `azazel doctor`.
+A skill that breaks one of these rules is skipped, never loaded half-way, and reported with the reason by
+`/skills`, `azazel skills list` and `azazel doctor`.
 
 - The file starts with a `---` line and the frontmatter ends with another.
 - The frontmatter is strict YAML: `key: value` pairs with string keys, each key once.
-- `name` is lower-case words (letters and digits) joined by single hyphens, at most 64 characters. The frontmatter `name`, not the folder name, is the skill's identity.
-- `description` is not empty and at most 1024 characters. The model chooses skills by this line, so say when to use the skill.
+- `name` is lower-case words (letters and digits) joined by single hyphens, at most 64 characters. The frontmatter
+  `name`, not the folder name, is the skill's identity.
+- `description` is not empty and at most 1024 characters. The model chooses skills by this line, so say when to use
+  the skill.
 
 ### Frontmatter keys
 
@@ -58,20 +63,33 @@ A skill that breaks one of these rules is skipped, never loaded half-way, and re
 | `hooks` | none | Command hooks active from the skill's first use until the session ends; a hook may set `once: true` to run one time per session; see [hooks](hooks.md) |
 | `allowed-tools` | none | Permission rules, as in [permissions](permissions.md): `read, shell(git diff:*)`. What they do depends on `context`; see below |
 
-`when_to_use` and `argument-hint` are read without error but nothing acts on them in this version. Any other key is ignored.
+`when_to_use` and `argument-hint` are read without error but nothing acts on them in this version. Any other key is
+ignored.
 
-`allowed-tools` works as it does in Claude Code, and Claude Code's tool names (`Read`, `Edit`, `Bash(git diff:*)`, ...) are understood:
+`allowed-tools` works as it does in Claude Code, and Claude Code's tool names (`Read`, `Edit`, `Bash(git diff:*)`,
+...) are understood:
 
-- **`context: fork`:** the list is the sub-agent's tool grant. It gets only the tools the list names, and a rule with a pattern holds its tool to that pattern. The list narrows what the agent definition grants and never adds to it: `allowed-tools: read` on an agent that may read and write gives an agent that can only read.
-- **`context: inline`** (the default): each rule is an allow rule from the moment the skill is loaded until the run ends, so the agent is not asked about those calls. The rules end when the agent that loaded the skill stops, when a sub-agent finishes, and at your next prompt. `/permissions` shows them with the source `skill <name>, while <agent> works`. Deny rules, plan mode, protected paths, the push guard and the kill guard still apply.
+- **`context: fork`:** the list is the sub-agent's tool grant. It gets only the tools the list names, and a rule
+  with a pattern holds its tool to that pattern. The list narrows what the agent definition grants and never adds
+  to it: `allowed-tools: read` on an agent that may read and write gives an agent that can only read.
+- **`context: inline`** (the default): each rule is an allow rule from the moment the skill is loaded until the run
+  ends, so the agent is not asked about those calls. The rules end when the agent that loaded the skill stops, when
+  a sub-agent finishes, and at your next prompt. `/permissions` shows them with the source `skill <name>, while
+  <agent> works`. Deny rules, plan mode, protected paths, the push guard and the kill guard still apply.
 
-An entry that is not a rule (`tool` or `tool(pattern)`) is left out with a warning in the log. A list in which nothing is a rule allows nothing, so a mistyped limit on a `fork` skill gives its agent no tools rather than all of them.
+An entry that is not a rule (`tool` or `tool(pattern)`) is left out with a warning in the log. A list in which
+nothing is a rule allows nothing, so a mistyped limit on a `fork` skill gives its agent no tools rather than all of
+them.
 
-An inline skill's rules widen what runs without asking, so they count for built-in, user and package skills always, and for a project's own skills (also those under its `.claude/skills` and `.agents/skills`) only when the project is trusted.
+An inline skill's rules widen what runs without asking, so they count for built-in, user and package skills always,
+and for a project's own skills (also those under its `.claude/skills` and `.agents/skills`) only when the project
+is trusted.
 
-A skill is loaded when a task calls for it. For instructions that should apply by themselves, always or whenever an agent touches certain files, write a [rule file](rules.md) instead.
+A skill is loaded when a task calls for it. For instructions that should apply by themselves, always or whenever an
+agent touches certain files, write a [rule file](rules.md) instead.
 
-With `context: fork`, an agent that may not start the named agent (for example a sub-agent without `spawns`) follows the instructions itself instead.
+With `context: fork`, an agent that may not start the named agent (for example a sub-agent without `spawns`)
+follows the instructions itself instead.
 
 ### Where skills come from
 
@@ -87,13 +105,18 @@ Roots are read in this order. A skill in a later root replaces one with the same
 | 6 | `<project>/.azazel/skills` | `project` |
 | 7 | each path given as `--skill <PATH>`, and the skills of a directory given as `--extension` | `command line`, `package <directory>` |
 
-`--skill` takes one skill (its directory or its `SKILL.md`) or a directory of skills, for one run; with `--no-skills` these are the only skills. See [resources for one run](configuration.md#resources-for-one-run).
+`--skill` takes one skill (its directory or its `SKILL.md`) or a directory of skills, for one run; with
+`--no-skills` these are the only skills. See [resources for one run](configuration.md#resources-for-one-run).
 
-Each skill is `<root>/<directory>/SKILL.md`. The `compat` roots are read only while `[compat] claude = true` (the default; see [configuration](configuration.md)). A project's skills load whether or not the project is trusted; only the hooks they carry need trust.
+Each skill is `<root>/<directory>/SKILL.md`. The `compat` roots are read only while `[compat] claude = true` (the
+default; see [configuration](configuration.md)). A project's skills load whether or not the project is trusted;
+only the hooks they carry need trust.
 
 ### How skills are used
 
-- **By the model.** The system prompt lists every model-invocable skill as `- <name>: <description>`, sorted by name. If the list grows past 8000 characters, each description is cut to 200. The model loads a skill with the `skill` tool:
+- **By the model.** The system prompt lists every model-invocable skill as `- <name>: <description>`, sorted by
+  name. If the list grows past 8000 characters, each description is cut to 200. The model loads a skill with the
+  `skill` tool:
 
   | Input | Meaning |
   |---|---|
@@ -102,7 +125,8 @@ Each skill is `<root>/<directory>/SKILL.md`. The `compat` roots are read only wh
 
   The result is `Skill directory: <absolute path>` followed by the body, so relative references resolve.
 - **By you.** `/skill:<name> [args]` sends the same text to the lead as your prompt.
-- **Reference files.** `read skill://<name>` returns the body; `read skill://<name>/<relative path>` returns a file beside `SKILL.md` (at most 256 KB, never outside the skill's directory).
+- **Reference files.** `read skill://<name>` returns the body; `read skill://<name>/<relative path>` returns a file
+  beside `SKILL.md` (at most 256 KB, never outside the skill's directory).
 
 | Command | Does |
 |---|---|
@@ -112,14 +136,45 @@ Each skill is `<root>/<directory>/SKILL.md`. The `compat` roots are read only wh
 
 ### Skills agents write
 
-With `skills.agent_write = true` (the default) agents have the `skill_write` tool: it creates, patches and archives skills of this project (`.azazel/skills/<name>/SKILL.md`), and asks for approval like `write`. Permission rules name it as `skill_write`, with a path such as `skill_write(.azazel/skills/**)`. `skill_write` is off, and the agent does not see it, when `skills.agent_write = false`, when `write` or `edit` is disabled (`--disallowed-tools` or `[tools] disabled`), when an agent definition disallows `write` or `edit` (for that agent), and with `--no-skills`.
+With `skills.agent_write = true` (the default) agents have the `skill_write` tool: it creates, patches and archives
+skills of this project (`.azazel/skills/<name>/SKILL.md`), and asks for approval like `write`. Permission rules
+name it as `skill_write`, with a path such as `skill_write(.azazel/skills/**)`. `skill_write` is off, and the agent
+does not see it, when `skills.agent_write = false`, when `write` or `edit` is disabled (`--disallowed-tools` or
+`[tools] disabled`), when an agent definition disallows `write` or `edit` (for that agent), and with `--no-skills`.
 
-- A new skill can be loaded with `skill` at once. The skill list in the system prompt is fixed when a session starts, so that the provider's prompt cache stays valid; the new skill is listed from the next session.
-- A patch replaces one occurrence of `old`, and only after the agent loaded the skill with `skill` or read its file in this session, and when the file has not changed since.
-- Skills you wrote, skills you pinned, and built-in, package and other tools' skills are locked: `skill_write` refuses them. Only skills an agent made are open to it. Nothing is deleted: `archive` moves the skill to `.azazel/skills/.archive/<folder>-<yyyymmdd>/`, where `<folder>` is the skill's folder name. A skill you write later under the same name is yours, not the agent's; `restore` refuses while a skill of that name exists.
-- An agent may write only `name`, `description`, `when_to_use` and `argument-hint` in the frontmatter of a skill. A skill an agent made never gets its `allowed-tools` or `hooks` honoured, whatever its file says, so an agent cannot give itself permissions or run commands. Move such a skill's file under your own name to use them. The file tools (`write`, `edit`, `patch`, and `lsp` `rename` and `rename_file`) ask you every time before they write in any folder skills are loaded from (the project's `.azazel/skills/`, `.claude/skills/` and `.agents/skills/` and copies of them in an agent's worktree, `~/.claude/skills/` and `~/.agents/skills/`, and the folders of packages, `--skill` and `-e`), in the project's Luau extensions (`.azazel/extensions/`) and custom command folders (`.azazel/commands/`, `.claude/commands/`, and those of packages and `-e`), or to `.azazel/skills-state.json`, in every mode but `bypass`, and `plan` mode refuses instead of asking; `skill_write` writes in `.azazel/skills/` only. So only `skill_write` changes a skill without asking; a shell command is not checked this way, as it is not for `.azazel/config.toml`.
-- The skill list and the bodies of skills a primary agent preloads (`skills:`) are fixed when a session starts (`/new`, start-up and resume), so a patch changes them from the next session.
-- Who made a skill and whether it is pinned are kept in `.azazel/skills-state.json` (`~/.azazel/skills-state.json` for your own skills), never in the skill file. A skill missing from that file counts as written by you. How often a skill was used is kept in your azazel home (`projects/<project>/skill-usage.json`), so reading a skill never changes the repository; the lock file that guards the state file is in the azazel home too (`projects/<project>/skills-state.lock`). An entry that says an agent made a skill is dropped when the skill's folder is gone. When its file no longer matches what `skill_write` last wrote, someone changed it, perhaps an agent with another tool: the skill stays restricted like any skill an agent made (no `allowed-tools` or `hooks`) and `skill_write` refuses it, until you claim it with `azazel skills pin <name>`, which makes it yours with everything its file says. `azazel skills list` and `/skills` mark such a skill `changed by hand`. Line endings do not count as a change, and an agent's entry that an older version wrote without a seal is treated as changed until you pin it. If you edited an agent's skill by hand, pin it to keep your edit. `skills.agent_write` can be set only by your own configuration until a project is trusted.
+- A new skill can be loaded with `skill` at once. The skill list in the system prompt is fixed when a session
+  starts, so that the provider's prompt cache stays valid; the new skill is listed from the next session.
+- A patch replaces one occurrence of `old`, and only after the agent loaded the skill with `skill` or read its file
+  in this session, and when the file has not changed since.
+- Skills you wrote, skills you pinned, and built-in, package and other tools' skills are locked: `skill_write`
+  refuses them. Only skills an agent made are open to it. Nothing is deleted: `archive` moves the skill to
+  `.azazel/skills/.archive/<folder>-<yyyymmdd>/`, where `<folder>` is the skill's folder name. A skill you write
+  later under the same name is yours, not the agent's; `restore` refuses while a skill of that name exists.
+- An agent may write only `name`, `description`, `when_to_use` and `argument-hint` in the frontmatter of a skill. A
+  skill an agent made never gets its `allowed-tools` or `hooks` honoured, whatever its file says, so an agent
+  cannot give itself permissions or run commands. Move such a skill's file under your own name to use them. The
+  file tools (`write`, `edit`, `patch`, and `lsp` `rename` and `rename_file`) ask you every time before they write
+  in any folder skills are loaded from (the project's `.azazel/skills/`, `.claude/skills/` and `.agents/skills/`
+  and copies of them in an agent's worktree, `~/.claude/skills/` and `~/.agents/skills/`, and the folders of
+  packages, `--skill` and `-e`), in the project's Luau extensions (`.azazel/extensions/`) and custom command
+  folders (`.azazel/commands/`, `.claude/commands/`, and those of packages and `-e`), or to
+  `.azazel/skills-state.json`, in every mode but `bypass`, and `plan` mode refuses instead of asking; `skill_write`
+  writes in `.azazel/skills/` only. So only `skill_write` changes a skill without asking; a shell command is not
+  checked this way, as it is not for `.azazel/config.toml`.
+- The skill list and the bodies of skills a primary agent preloads (`skills:`) are fixed when a session starts
+  (`/new`, start-up and resume), so a patch changes them from the next session.
+- Who made a skill and whether it is pinned are kept in `.azazel/skills-state.json` (`~/.azazel/skills-state.json`
+  for your own skills), never in the skill file. A skill missing from that file counts as written by you. How often
+  a skill was used is kept in your azazel home (`projects/<project>/skill-usage.json`), so reading a skill never
+  changes the repository; the lock file that guards the state file is in the azazel home too
+  (`projects/<project>/skills-state.lock`). An entry that says an agent made a skill is dropped when the skill's
+  folder is gone. When its file no longer matches what `skill_write` last wrote, someone changed it, perhaps an
+  agent with another tool: the skill stays restricted like any skill an agent made (no `allowed-tools` or `hooks`)
+  and `skill_write` refuses it, until you claim it with `azazel skills pin <name>`, which makes it yours with
+  everything its file says. `azazel skills list` and `/skills` mark such a skill `changed by hand`. Line endings do
+  not count as a change, and an agent's entry that an older version wrote without a seal is treated as changed
+  until you pin it. If you edited an agent's skill by hand, pin it to keep your edit. `skills.agent_write` can be
+  set only by your own configuration until a project is trusted.
 
 ```
 azazel skills list [--stale]       # who made each skill, uses, last use; --stale: unused for skills.stale_days
@@ -131,7 +186,8 @@ azazel skills restore <name>       # the newest archived copy, unless a skill of
 
 ### Built-in skills
 
-The built-in skills are extracted to `~/.azazel/cache/skills-<hash>/` the first time a build runs. To change one, put a skill with the same `name` in `~/.azazel/skills` or the project.
+The built-in skills are extracted to `~/.azazel/cache/skills-<hash>/` the first time a build runs. To change one,
+put a skill with the same `name` in `~/.azazel/skills` or the project.
 
 | Skill | Use it for |
 |---|---|
@@ -163,7 +219,8 @@ The built-in skills are extracted to `~/.azazel/cache/skills-<hash>/` the first 
 
 ## Custom commands
 
-A custom command is a Markdown file. Its path below a `commands` directory, without `.md` and with `/` written as `:`, is its name: `commands/review.md` is `/review`, `commands/git/sync.md` is `/git:sync`.
+A custom command is a Markdown file. Its path below a `commands` directory, without `.md` and with `/` written as
+`:`, is its name: `commands/review.md` is `/review`, `commands/git/sync.md` is `/git:sync`.
 
 | Order | Directory |
 |---|---|
@@ -172,7 +229,8 @@ A custom command is a Markdown file. Its path below a `commands` directory, with
 | 3 | `<project>/.claude/commands/` (while `[compat] claude = true`) |
 | 4 | `<project>/.azazel/commands/` |
 
-A command in a later directory replaces one of the same name from an earlier directory. Choose names that are not already in `/help`.
+A command in a later directory replaces one of the same name from an earlier directory. Choose names that are not
+already in `/help`.
 
 For example, `<project>/.azazel/commands/changes.md`:
 
@@ -211,11 +269,16 @@ In the body:
 | A line that is only `` !`command` `` | The command's output. It runs in the resolved shell (see [tools](tools.md)) in the working directory, with a 30 second limit, and only when the project is trusted; otherwise the line stays as text |
 | `@path` | Left in place; the file's content is attached in a `<file path="...">` block when the prompt is sent |
 
-The expanded text is sent to the lead as your prompt. `@path` works in any prompt you type, not only in commands: the file must be UTF-8 text of at most 256 KB, paths are relative to the working directory, and an attached file counts as read for the [freshness rule](tools.md) of `write` and `edit`.
+The expanded text is sent to the lead as your prompt. `@path` works in any prompt you type, not only in commands:
+the file must be UTF-8 text of at most 256 KB, paths are relative to the working directory, and an attached file
+counts as read for the [freshness rule](tools.md) of `write` and `edit`.
 
 ## Saved scripts
 
-A saved script is a Luau script you keep so that the agent's later `eval` scripts can run it with `tools.run(name, input)` (see [`eval`](tools.md#code-execution)). You save it, not the agent: run a Luau `eval` that does what you want, then type `/script save <name> [description]`. That stores the source of the session's most recent successful foreground Luau `eval` (a failed one, a `background` one, and Python and JavaScript are skipped).
+A saved script is a Luau script you keep so that the agent's later `eval` scripts can run it with `tools.run(name,
+input)` (see [`eval`](tools.md#code-execution)). You save it, not the agent: run a Luau `eval` that does what you
+want, then type `/script save <name> [description]`. That stores the source of the session's most recent successful
+foreground Luau `eval` (a failed one, a `background` one, and Python and JavaScript are skipped).
 
 | Command | Does |
 |---|---|
@@ -224,22 +287,33 @@ A saved script is a Luau script you keep so that the agent's later `eval` script
 | `/script show <name>`, `azazel scripts show <name>` | Print a script with its header |
 | `/script delete <name>`, `azazel scripts delete <name>` | Delete its file |
 
-A script is one file, `<name>.luau`, with a header holding `description`, `saved-at` and `input`. A comment `-- input: { path: string }` in the source becomes the `input` note that `tools.describe` shows. Names are lowercase letters, digits and `-`, up to 64 characters.
+A script is one file, `<name>.luau`, with a header holding `description`, `saved-at` and `input`. A comment `--
+input: { path: string }` in the source becomes the `input` note that `tools.describe` shows. Names are lowercase
+letters, digits and `-`, up to 64 characters.
 
 | Order | Directory |
 |---|---|
 | 1 | `~/.azazel/scripts/` (where `/script save` writes) |
 | 2 | `<project>/.azazel/scripts/`, only when the project is [trusted](configuration.md); replaces a script of the same name |
 
-A script from an untrusted project is not loaded. Running a script costs the calling script's tool calls and time, and each tool call is checked by the permission rules as if the caller made it. A browser connected with [`azazel remote`](background-and-remote.md) may use `/script list` and `/script show` only; `save` and `delete` are refused there.
+A script from an untrusted project is not loaded. Running a script costs the calling script's tool calls and time,
+and each tool call is checked by the permission rules as if the caller made it. A browser connected with [`azazel
+remote`](background-and-remote.md) may use `/script list` and `/script show` only; `save` and `delete` are refused
+there.
 
 ## `/init`
 
-`/init` sends the lead a fixed prompt: explore the repository and write `AGENTS.md` at the project root with the sections Build, Test, Layout and Conventions, giving exact commands, in under 200 lines. An existing `AGENTS.md` is corrected and extended rather than replaced. Azazel loads `AGENTS.md` into the system prompt of every later session in the project.
+`/init` sends the lead a fixed prompt: explore the repository and write `AGENTS.md` at the project root with the
+sections Build, Test, Layout and Conventions, giving exact commands, in under 200 lines. An existing `AGENTS.md` is
+corrected and extended rather than replaced. Azazel loads `AGENTS.md` into the system prompt of every later session
+in the project.
 
-This is not the same as the `azazel init` subcommand, which chooses your default model and creates the project's config file; see [getting started](getting-started.md).
+This is not the same as the `azazel init` subcommand, which chooses your default model and creates the project's
+config file; see [getting started](getting-started.md).
 
 ## Extending further
 
-- Slash commands that run code are added by [extensions](extensions.md) (`azazel.command`) and by MCP servers (`/mcp:<server>:<prompt>`, see [mcp](mcp.md)).
-- The built-in `azazel-extensions` skill holds these formats in a form the model can use: ask the agent to write a skill, a command or an agent definition for you.
+- Slash commands that run code are added by [extensions](extensions.md) (`azazel.command`) and by MCP servers
+  (`/mcp:<server>:<prompt>`, see [mcp](mcp.md)).
+- The built-in `azazel-extensions` skill holds these formats in a form the model can use: ask the agent to write a
+  skill, a command or an agent definition for you.

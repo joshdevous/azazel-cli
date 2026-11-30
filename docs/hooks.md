@@ -22,7 +22,8 @@ timeout = 30
 command = "date +'Today is %A, %F.'"
 ```
 
-Hook arrays concatenate across config layers: hooks from `~/.azazel/config.toml` run first, then the project's, then `config.local.toml`. An unknown event name or an unknown field is a config error.
+Hook arrays concatenate across config layers: hooks from `~/.azazel/config.toml` run first, then the project's,
+then `config.local.toml`. An unknown event name or an unknown field is a config error.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -72,7 +73,9 @@ Hook arrays concatenate across config layers: hooks from `~/.azazel/config.toml`
 | `worktree_remove` | `WorktreeRemove` | `worktree_path`, `agent_id` | Cannot block. Fires when that worktree was removed |
 | `setup` | `Setup` | `trigger`: `init` or `trust` | Cannot block. Fires when `azazel init` finished, and the first time a project runs trusted |
 
-Every hook also receives `session_id`, `transcript_path`, `cwd`, `agent_id` (`lead` or a sub-agent id) and `permission_mode` (`plan`, `manual`, `accept-edits`, `auto` or `bypass`: the session's mode, or `plan` for an agent whose definition keeps it there). `tool_response` is `{ "content": "<text>", "is_error": bool, "details"?: ... }`.
+Every hook also receives `session_id`, `transcript_path`, `cwd`, `agent_id` (`lead` or a sub-agent id) and
+`permission_mode` (`plan`, `manual`, `accept-edits`, `auto` or `bypass`: the session's mode, or `plan` for an agent
+whose definition keeps it there). `tool_response` is `{ "content": "<text>", "is_error": bool, "details"?: ... }`.
 
 ```json
 {
@@ -88,7 +91,9 @@ Every hook also receives `session_id`, `transcript_path`, `cwd`, `agent_id` (`le
 }
 ```
 
-Where a hook runs in the life of a tool call: deny rules, the git push guard, the kill guard and protected paths are checked first and cannot be overridden; then `pre_tool_use` hooks; then the permission mode and rules; then, only if you would be asked, `permission_request` hooks. See [permissions](permissions.md).
+Where a hook runs in the life of a tool call: deny rules, the git push guard, the kill guard and protected paths
+are checked first and cannot be overridden; then `pre_tool_use` hooks; then the permission mode and rules; then,
+only if you would be asked, `permission_request` hooks. See [permissions](permissions.md).
 
 ## What a command hook returns
 
@@ -100,7 +105,8 @@ Where a hook runs in the life of a tool call: deny rules, the git push guard, th
 | 2 | ignored | Block, with stderr as the reason |
 | other | ignored | Not blocking. You get a warning with stderr |
 
-A hook that times out, prints invalid JSON or (for `http`) gets a non-2xx reply also only warns. Up to 1 MB of each output stream is kept.
+A hook that times out, prints invalid JSON or (for `http`) gets a non-2xx reply also only warns. Up to 1 MB of each
+output stream is kept.
 
 JSON fields:
 
@@ -113,9 +119,13 @@ JSON fields:
 | `hookSpecificOutput.updatedInput` | `pre_tool_use` only: an object that replaces the tool's whole input |
 | `hookSpecificOutput.additionalContext` | Text added to the prompt (`user_prompt_submit`, `session_start`) or to the tool result (`post_tool_use`, `post_tool_use_failure`) |
 
-When one answer says several things the strictest wins: `continue: false`, then `deny`, then `block`, then `ask`, then `allow`. An `allow` never overrides a deny rule, the push guard, the kill guard, a protected path, a secret file or a destructive command, and a rewritten input is checked against them again. In `bypass` mode hooks still run and may still block; `ask` then has no prompt left to keep.
+When one answer says several things the strictest wins: `continue: false`, then `deny`, then `block`, then `ask`,
+then `allow`. An `allow` never overrides a deny rule, the push guard, the kill guard, a protected path, a secret
+file or a destructive command, and a rewritten input is checked against them again. In `bypass` mode hooks still
+run and may still block; `ask` then has no prompt left to keep.
 
-Hooks of one event run in order. The first one that blocks ends the chain; input rewrites accumulate, each hook seeing what the previous ones left.
+Hooks of one event run in order. The first one that blocks ends the chain; input rewrites accumulate, each hook
+seeing what the previous ones left.
 
 ## Examples
 
@@ -138,7 +148,8 @@ if = "shell(cargo build:*)"
 command = "jq '{hookSpecificOutput: {updatedInput: (.tool_input + {command: (.tool_input.command + \" --locked\")})}}'"
 ```
 
-Post every file change to a local service without waiting, ask a model about risky commands, and have a verifier check the work before the lead stops:
+Post every file change to a local service without waiting, ask a model about risky commands, and have a verifier
+check the work before the lead stops:
 
 ```toml
 [[hooks.post_tool_use]]
@@ -158,7 +169,8 @@ prompt = "Run the project's tests. The event may proceed only if they pass."
 timeout = 600
 ```
 
-A `stop` hook that blocks makes the agent take another turn and then fires again, this time with `stop_hook_active: true`. Let the agent stop at some point, or it will loop.
+A `stop` hook that blocks makes the agent take another turn and then fires again, this time with `stop_hook_active:
+true`. Let the agent stop at some point, or it will loop.
 
 Format a file whenever an agent changed it, and install dependencies once when the project is set up:
 
@@ -174,7 +186,10 @@ timeout = 600
 
 ## Hooks that report back later
 
-An `async` hook is not waited for, so normally its result is lost. With `wake = true` its output goes to the lead agent when it finishes: what it printed (or `additionalContext`, or the reason when it exits 2), wrapped in `<hook-result event="...">`. While the lead is working the text arrives as a steer message before its next request; when the lead is idle it starts a new run. A hook that prints nothing wakes nobody.
+An `async` hook is not waited for, so normally its result is lost. With `wake = true` its output goes to the lead
+agent when it finishes: what it printed (or `additionalContext`, or the reason when it exits 2), wrapped in
+`<hook-result event="...">`. While the lead is working the text arrives as a steer message before its next request;
+when the lead is idle it starts a new run. A hook that prints nothing wakes nobody.
 
 ```toml
 [[hooks.post_tool_use]]
@@ -187,11 +202,15 @@ timeout = 300
 
 `wake` without `async` is a mistake and the hook is not loaded: a hook that is waited for answers directly.
 
-`once = true` suits hooks that should not repeat, such as a reminder on the first `stop` of a session or a one-time check before the first tool call. The count starts over when another session is opened.
+`once = true` suits hooks that should not repeat, such as a reminder on the first `stop` of a session or a one-time
+check before the first tool call. The count starts over when another session is opened.
 
 ## Seeing what is configured
 
-`/hooks` lists every loaded hook by event: what it runs, its matcher and `if`, its options, the file it comes from (or the skill), and how its last run ended and how long it took (`ok`, `blocked: <reason>`, `failed: <why>`, `allowed`, `asked`). Hooks that are loaded but will not run are marked with the reason: hooks switched off for the run (`--no-hooks`), or project hooks in a project that is not trusted.
+`/hooks` lists every loaded hook by event: what it runs, its matcher and `if`, its options, the file it comes from
+(or the skill), and how its last run ended and how long it took (`ok`, `blocked: <reason>`, `failed: <why>`,
+`allowed`, `asked`). Hooks that are loaded but will not run are marked with the reason: hooks switched off for the
+run (`--no-hooks`), or project hooks in a project that is not trusted.
 
 ## Environment
 
@@ -207,7 +226,9 @@ Command hooks inherit your environment plus:
 
 Like every process started for an agent, a hook cannot push to a git remote.
 
-`AZAZEL_HOOKS_DISABLED` is the recursion guard: when it is set in the environment Azazel starts with, no hooks are loaded at all. Because hooks run with it set, an `azazel -p ...` started from a hook runs without hooks. You can set it yourself to start one session without hooks:
+`AZAZEL_HOOKS_DISABLED` is the recursion guard: when it is set in the environment Azazel starts with, no hooks are
+loaded at all. Because hooks run with it set, an `azazel -p ...` started from a hook runs without hooks. You can
+set it yourself to start one session without hooks:
 
 ```bash
 AZAZEL_HOOKS_DISABLED=1 azazel
@@ -217,7 +238,8 @@ An `agent` hook does not fire for events caused by the verifier it started.
 
 ## Hooks carried by skills
 
-A skill can bring hooks in its `SKILL.md` frontmatter. They become active the first time the skill is used in a session and stay active until the session ends. See [skills and commands](skills-and-commands.md).
+A skill can bring hooks in its `SKILL.md` frontmatter. They become active the first time the skill is used in a
+session and stay active until the session ends. See [skills and commands](skills-and-commands.md).
 
 ```yaml
 hooks:
@@ -235,9 +257,13 @@ hooks:
 
 Differences from config hooks:
 
-- Events are named as in `hook_event_name` (`PreToolUse`, `Stop`, ...). Only `command` hooks are accepted. Of the options, `timeout` and `once` are understood.
-- `matcher` and the `tool_name` on stdin use these names for built-in tools: `Bash` (`shell`), `Read`, `Write`, `Edit`, `Glob`, `Grep`, `WebFetch` (`web_fetch`), `WebSearch` (`web_search`), `Task` (`task`). Other tools keep their own names.
-- The environment adds `AZAZEL_SKILL_DIR` and `CLAUDE_SKILL_DIR` (the directory holding `SKILL.md`) and, for skills of a package, `CLAUDE_PLUGIN_ROOT`.
+- Events are named as in `hook_event_name` (`PreToolUse`, `Stop`, ...). Only `command` hooks are accepted. Of the
+  options, `timeout` and `once` are understood.
+- `matcher` and the `tool_name` on stdin use these names for built-in tools: `Bash` (`shell`), `Read`, `Write`,
+  `Edit`, `Glob`, `Grep`, `WebFetch` (`web_fetch`), `WebSearch` (`web_search`), `Task` (`task`). Other tools keep
+  their own names.
+- The environment adds `AZAZEL_SKILL_DIR` and `CLAUDE_SKILL_DIR` (the directory holding `SKILL.md`) and, for skills
+  of a package, `CLAUDE_PLUGIN_ROOT`.
 - They run after the config hooks of the same event.
 
 ## Trust
@@ -251,4 +277,5 @@ Hooks run commands on your machine, so where they come from matters:
 | Skills in the project (`.azazel/skills`, `.claude/skills`, `.agents/skills`) | Only when the project is trusted |
 | Skills of a [package](packages.md) | Only when you enabled the package's code at install |
 
-Headless runs (`-p`, `goal`, `rpc`) use the recorded trust decision; pass `--trust` to trust the project for one run.
+Headless runs (`-p`, `goal`, `rpc`) use the recorded trust decision; pass `--trust` to trust the project for one
+run.
