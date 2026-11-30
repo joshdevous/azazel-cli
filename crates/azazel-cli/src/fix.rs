@@ -248,6 +248,8 @@ fn carried(kind: &EntryKind, moved: &HashMap<String, String>, gone: &HashSet<Str
         | EntryKind::Archive { .. }
         | EntryKind::Agent { .. }
         | EntryKind::Label { .. } => return None,
+        // Its snapshot is named by the checkpoint written again, which is resolved first.
+        EntryKind::CheckpointResult { .. } => return None,
         EntryKind::ContextEdit { target_id, .. } if gone.contains(target_id) => return None,
         EntryKind::ContextEdit {
             target_id,
@@ -280,7 +282,7 @@ fn carried(kind: &EntryKind, moved: &HashMap<String, String>, gone: &HashSet<Str
 /// the session's leaf is the end of the repaired branch afterwards; the agent has to be
 /// started again from it.
 pub(crate) fn fix(session: &SessionStore) -> Fixed {
-    let branch = session.branch(None);
+    let branch = session.resolve_checkpoints(session.branch(None));
     // Only what is sent is looked at: what a compaction summarised is not.
     let start = branch
         .iter()
