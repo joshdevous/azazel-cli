@@ -302,7 +302,8 @@ that are set up, and leave the others out:
   `OLLAMA_API_KEY`), or it listed its models in this session (`/models`, then refresh).
 - Bedrock and Vertex: once their credentials can be [found](#bedrock-vertex-and-azure).
 
-A provider that is left out still answers a model named in full (`ollama/qwen3:8b`), and `--all` lists it.
+A provider that is left out still answers a model named in full (`ollama/qwen3:8b`), and `--all` lists it. See
+[configuration](configuration.md) for `[providers.<id>]`.
 
 ```sh
 azazel --model anthropic/claude-sonnet-4-5 --model ollama/<local-model> -p "summarise src/"
@@ -1143,8 +1144,10 @@ and no other model of the chain answers, the run stops and asks:
 
 Before the question is put, azazel asks the provider for the account's usage and its resets, so the question says
 what holds now. When that report shows room (the window was reset elsewhere), the request is sent again without a
-question. The box names the account (its e-mail address shortened unless `[usage] redact_email = false`), the agent
-when it is not the lead, and what the reset gives back.
+question.
+
+The box names the account (its e-mail address shortened unless `[usage] redact_email = false`), the agent when it is
+not the lead, and what the reset gives back.
 
 The question is asked through whatever is attached: the box in the UI, a `ui_request` of kind `select` (and a
 second one for the model) to an [RPC](rpc.md) client, a choice in an ACP client. It is asked for logins only: a
