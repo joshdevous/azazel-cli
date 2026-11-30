@@ -1,6 +1,15 @@
 # Permissions
 
-Every tool call an agent makes passes one gate before it runs. The gate combines the session's permission mode, allow/ask/deny rules from config, and six safety guards: deny rules, protected paths, secret files, destructive commands, a guard that stops agents from pushing and a guard that stops them killing azazel by name. When it has to ask, your answer decides. There is no OS-level sandbox: containment is this gate, [checkpoints](sessions-and-checkpoints.md) and [worktree isolation](team.md#worktree-isolation).
+Every tool call an agent makes passes one gate before it runs. The gate combines the session's permission mode, allow/ask/deny rules from config, and six safety guards: deny rules, protected paths, secret files, destructive commands, a guard that stops agents from pushing and a guard that stops them killing azazel by name. When it has to ask, your answer decides.
+
+There is no OS-level sandbox: containment is this gate, [checkpoints](sessions-and-checkpoints.md) and [worktree isolation](team.md#worktree-isolation).
+
+```sh
+azazel --mode plan        # start read-only: investigate and write a plan
+azazel --mode auto        # no approvals; the guards still ask
+```
+
+In the UI, `/mode` switches the mode of the running session.
 
 ## Modes
 

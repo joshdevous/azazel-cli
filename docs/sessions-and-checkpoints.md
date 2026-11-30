@@ -2,8 +2,16 @@
 
 A session is one conversation with the lead agent, stored as a file so it can be continued, branched and exported.
 A checkpoint is a snapshot of the project's files taken before each prompt, so that `/rewind` can put the files,
-the conversation or both back to an earlier point. This page covers where sessions live, how to resume and branch
-them, how context compaction works, and how checkpoints behave.
+the conversation or both back to an earlier point.
+
+```sh
+azazel -c                  # continue the latest session of this folder
+azazel -r 0193a5           # open one by id; a unique prefix is enough
+azazel sessions list       # what is stored
+azazel export -o chat.md   # write the latest session as Markdown
+```
+
+In the UI, `/resume` picks a session, `/tree` goes back within it and `/rewind` (or `Esc` twice) puts files back.
 
 ## Where sessions live
 
@@ -567,6 +575,12 @@ micro_min_savings = 0.1
 
 Before each prompt you send (in the UI, in print mode and over [RPC](rpc.md)), azazel snapshots the project tree
 and adds a `checkpoint` entry to the session. Messages sent while the agent is already working do not take one.
+
+The snapshot runs in the background, so the first request goes out without waiting for it. The `checkpoint` entry is
+written at once with an empty `commit`, and a `checkpoint_result` entry records the snapshot when it is done. Until
+it is done, every tool call waits, so that nothing changes the tree before the snapshot has seen it; the same goes
+for `/diff`, `/fork`, `/bg` and their RPC counterparts, and for the handlers of the session's end and for closing the
+session, which wait for the last snapshot before they go on.
 
 Snapshots are stored with `git` in a separate bare repository, `shadow.git` in the project's data directory. Your
 own repository, its index and its history are never touched, and the project does not need to be a git repository.
