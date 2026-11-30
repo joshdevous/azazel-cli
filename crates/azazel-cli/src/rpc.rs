@@ -781,7 +781,11 @@ impl Session {
             Command::GetAgentMessages { agent, before, limit } => {
                 self.agent_messages(&agent, before.as_deref(), limit).map(Some)
             }
-            Command::GetTree => data(self.tree()).map(Some),
+            Command::GetTree => {
+                // The newest prompt's checkpoint counts as rewindable only once its snapshot is in.
+                self.active.checkpoints.settled().await;
+                data(self.tree()).map(Some)
+            }
             Command::SetLeaf { entry_id, before } => self.set_leaf(&entry_id, before).await.map(Some),
             Command::SetLabel { entry_id, label } => {
                 if self.active.session.entry(&entry_id).is_none() {
