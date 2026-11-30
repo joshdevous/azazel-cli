@@ -275,6 +275,7 @@ fn wrapper_round(words: &[String], start: usize, for_kill_guard: bool) -> Round 
     let is_env = wrapper == "env";
     let mut i = 1;
     let mut substituted = false;
+    let mut shell_c = false;
     while i < rest.len() {
         let word = rest[i].as_str();
         if word == "--" {
@@ -283,6 +284,7 @@ fn wrapper_round(words: &[String], start: usize, for_kill_guard: bool) -> Round 
         }
         if for_kill_guard && substituted && is_shell_c(word) {
             // `sudo $SHELL -c script`: the variable may be a shell, and `-c` is its option.
+            shell_c = true;
             break;
         }
         if word.starts_with('-') || (wrapper == "start" && word.starts_with('/')) {
@@ -296,10 +298,28 @@ fn wrapper_round(words: &[String], start: usize, for_kill_guard: bool) -> Round 
         }
     }
     // The duration of `timeout 5 cmd` and the empty title of `start "" cmd`.
-    let duration = wrapper == "timeout" || (wrapper == "start" && rest.get(i).is_some_and(String::is_empty));
-    let past = if duration && i < rest.len() { i + 1 } else { i };
+    let mut duration =
+        wrapper == "timeout" || (wrapper == "start" && rest.get(i).is_some_and(String::is_empty));
     // `timeout $T cmd`: the variable may have been the duration, so `cmd` may be one word later.
-    let other = (wrapper == "timeout" && substituted && i < rest.len()).then_some(start + i);
+    // A word that is no duration and no variable can only be the command then.
+    let after = rest.get(i).map(|w| unquote(w));
+    let looks_like_duration = |w: &str| {
+        let digits = w.trim_end_matches(['s', 'm', 'h', 'd']);
+        !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+    };
+    let mut other = (wrapper == "timeout" && substituted && i < rest.len()).then_some(start + i);
+    if other.is_some()
+        && after.as_deref().is_some_and(|w| {
+            !looks_like_duration(w) && !bare_variable(w) && !w.starts_with("$(") && !w.starts_with('`')
+        })
+    {
+        duration = false;
+    }
+    let past = if duration && i < rest.len() { i + 1 } else { i };
+    if shell_c && other.is_none() && i + 1 < rest.len() {
+        // `exec $X -c pkill azazel`: the variable may instead be a command taking `-c` as an option.
+        other = Some(start + i + 1);
+    }
     if past >= rest.len() {
         // Nothing follows the wrapper: it is the command, unless the variable was the duration.
         return match other {
@@ -548,6 +568,8 @@ struct KillScan {
     visited: std::collections::HashSet<std::path::PathBuf>,
     /// Bytes of script files still to read for this command.
     budget: u64,
+    /// Inline scripts read so far for this command.
+    scans: usize,
     /// An encoded command that cannot be decoded.
     opaque: bool,
     /// The first script file whose text made the command refused.
@@ -557,6 +579,9 @@ struct KillScan {
 /// The word that stands for a brace expansion too long to read, and for a substitution that is
 /// an argument. It holds a `$` and a letter, so `computed` takes it for a variable.
 const TOO_MANY: &str = "$TOO_MANY";
+
+/// The most inline scripts one command may have read; wrapper readings multiply nested scripts.
+const MAX_SCANS: usize = 200;
 
 /// The words that start a statement and are not its command.
 const LEADING: [&str; 8] = ["do", "then", "else", "elif", "if", "while", "until", "!"];
@@ -878,6 +903,12 @@ impl KillScan {
             && let Some(script) = inline_script(unexpanded).or_else(|| windows_script(unexpanded))
         {
             // What the pipe fed in (`pgrep azazel | xargs sh -c 'kill $@'`) is what the script reads.
+            self.scans += 1;
+            if self.scans > MAX_SCANS {
+                // No real command nests so many readings of scripts: refuse.
+                self.kills = true;
+                return;
+            }
             self.block(&parse_statements(&script), depth + 1, Some(&*facts));
         }
     }
@@ -4167,5 +4198,36 @@ pkill azazel",
             "$(command -v sh) --login -c 'pkill azazel'",
             "`which bash` -e -c 'pkill azazel'",
         ]);
+    }
+
+    #[test]
+    fn nested_wrapper_readings_of_inline_scripts_are_bounded() {
+        let inner = "echo hi";
+        let once = format!("{}-c '{inner}'", "timeout $A sh ".repeat(15));
+        let twice = format!("{}-c \"{}\"", "timeout $A sh ".repeat(15), once.replace('"', ""));
+        let start = std::time::Instant::now();
+        let _ = kill_guard(&twice);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        assert_refused(&[&format!("{}-c 'pkill azazel'", "timeout $A sh ".repeat(15))]);
+    }
+
+    #[test]
+    fn variable_and_wrapper_shapes_that_are_plain_commands() {
+        assert_allowed(&[
+            "${VAR:-default} --help",
+            "sudo -E env A=1 B=2 nice -n 5 timeout 60 nohup cargo test",
+            "timeout $T echo pkill azazel",
+        ]);
+        assert_refused(&["exec $X -c pkill azazel"]);
+    }
+
+    #[test]
+    fn the_wrapper_cap_is_pinned() {
+        let allowed = (1..40)
+            .take_while(|n| kill_guard(&format!("{}cargo test", "timeout $T ".repeat(*n))).is_none())
+            .count();
+        assert!(allowed >= 8, "only {allowed} stacked timeouts are allowed");
+        let over = format!("{}cargo test", "timeout $T ".repeat(allowed + 1));
+        assert!(kill_guard(&over).is_some());
     }
 }
