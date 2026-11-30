@@ -666,11 +666,16 @@ replacements and carries the same `diagnostics:` and `checks:` blocks an edit wo
 
 `shell` returns stdout and stderr together, then `exit code: N`. Long output keeps its first 100 and last 300
 lines; lines over 4000 characters are cut. On timeout (default `shell_timeout_secs`) or abort the whole process
-tree is killed. With `background: true` the call returns a job id (`job-1`, ...) at once; `job output` returns the
-last `tail` lines (default 100, a job keeps its last 2000) and the job's state. Background jobs are killed when the
-session ends. A background Luau script (`eval` with `background: true`) is a job too: `job output` shows what it
-printed and its state, `job kill` stops it, and it is stopped when the agent that started it ends; see
-[`eval`](#eval). Processes started for a sub-agent can never push to a git remote; the lead's can; see
+tree is killed.
+
+With `background: true` the call returns a job id (`job-1`, ...) at once. `job output` returns the last `tail`
+lines (default 100, a job keeps its last 2000) and the job's state. Background jobs are killed when the session
+ends.
+
+A background Luau script (`eval` with `background: true`) is a job too: `job output` shows what it printed and its
+state, `job kill` stops it, and it is stopped when the agent that started it ends. See [`eval`](#eval).
+
+Processes started for a sub-agent can never push to a git remote; the lead's can. See
 [permissions](permissions.md#sub-agents-never-push).
 
 ### Programs in a terminal
