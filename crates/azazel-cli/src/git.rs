@@ -55,17 +55,51 @@ fn git(dir: &Path) -> Command {
     command
 }
 
+/// The most of git's output that is read; a patch that large is cut anyway, and the rest is never
+/// held in memory.
+const MAX_OUTPUT_BYTES: usize = 32 << 20;
+
 /// Runs git in `dir`; the output on success, what git said otherwise.
 pub(crate) async fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = git(dir)
+    run_capped(dir, args, MAX_OUTPUT_BYTES).await
+}
+
+/// Like [`run`], but reads at most `max` bytes of output and stops git once it has them.
+pub(crate) async fn run_capped(dir: &Path, args: &[&str], max: usize) -> Result<String, String> {
+    use tokio::io::AsyncReadExt;
+    let mut child = git(dir)
         .args(args)
-        .output()
-        .await
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("git could not be started: {e}"))?;
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    let (mut stdout, stderr) = match (child.stdout.take(), child.stderr.take()) {
+        (Some(out), Some(err)) => (out, err),
+        _ => return Err("git could not be started: no pipes".to_string()),
+    };
+    let errors = tokio::spawn(async move {
+        let mut said = Vec::new();
+        let _ = stderr.take(64_000).read_to_end(&mut said).await;
+        said
+    });
+    let mut out = Vec::new();
+    let read = (&mut stdout).take(max as u64 + 1).read_to_end(&mut out).await;
+    let capped = out.len() > max;
+    if capped {
+        out.truncate(max);
+        // Git is still writing: stop it rather than wait for the rest.
+        let _ = child.kill().await;
     }
-    let said = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    drop(stdout);
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("git could not be run: {e}"))?;
+    let said = errors.await.unwrap_or_default();
+    if capped || (status.success() && read.is_ok()) {
+        return Ok(String::from_utf8_lossy(&out).into_owned());
+    }
+    let said = String::from_utf8_lossy(&said).trim().to_string();
     Err(if said.is_empty() {
         format!("git {} failed", args.first().copied().unwrap_or_default())
     } else {
@@ -705,6 +739,24 @@ new mode 100755
             ]
         );
         assert_eq!(split("nothing here"), []);
+    }
+
+    #[tokio::test]
+    async fn output_is_read_up_to_a_cap_and_git_is_stopped() {
+        let repo = tempfile::tempdir().unwrap();
+        run(repo.path(), &["init", "-q"]).await.unwrap();
+        std::fs::write(
+            repo.path().join("big.txt"),
+            "line
+"
+            .repeat(100_000),
+        )
+        .unwrap();
+        run(repo.path(), &["add", "big.txt"]).await.unwrap();
+        let args = ["diff", "--cached"];
+        assert!(run(repo.path(), &args).await.unwrap().len() > 500_000);
+        assert_eq!(run_capped(repo.path(), &args, 1000).await.unwrap().len(), 1000);
+        assert!(run_capped(repo.path(), &["nonsense"], 1000).await.is_err());
     }
 
     #[tokio::test]
