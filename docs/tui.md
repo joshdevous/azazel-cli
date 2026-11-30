@@ -1,9 +1,34 @@
 # The terminal UI
 
-Running `azazel` with no subcommand and no `-p` opens the interactive UI. It is inline, not full-screen: finished
-output is written once into your terminal's own scrollback, and only the live region below it is redrawn. This
-page lists the layout, keys, input prefixes, slash commands and themes. The UI needs a real terminal; without
-one, use [print mode](getting-started.md#print-mode) or [RPC mode](rpc.md).
+The interactive UI is where you talk to the lead agent, steer it while it works and answer its questions. It is
+inline, not full-screen: finished output is written once into your terminal's own scrollback, and only the live
+region below it is redrawn. It needs a real terminal; without one, use
+[print mode](getting-started.md#print-mode) or [RPC mode](rpc.md).
+
+```sh
+azazel                 # open the UI in this directory
+azazel -r <id>         # come back to an earlier session
+```
+
+Type a prompt and press `Enter`. The rest of this page is the reference; these are the parts you use first.
+
+| To | Do |
+|---|---|
+| Send a prompt, or steer the agent while it works | `Enter` |
+| Queue a message for when the agent finishes | `Alt+Enter` |
+| Add a line break | `Shift+Enter` or `Ctrl+J` |
+| Interrupt the agent | `Esc` |
+| Change the permission mode | `Shift+Tab`, or `/mode` |
+| Change the model | `Ctrl+P` to cycle, `Ctrl+L` to pick, or `/models` |
+| Find an earlier prompt | `Ctrl+R` |
+| Mention a file | `@` and part of its name |
+| Run a shell command yourself | `!command` |
+| See every command | `/help` |
+| Change a setting, sign in, add a key | `/settings` |
+| Quit | `Ctrl+C` twice, or `/quit` |
+
+The full tables are under [Keys](#keys), [Input prefixes](#input-prefixes) and [Slash commands](#slash-commands);
+[Themes](#themes) and [Symbols](#symbols) cover the look.
 
 The same UI opens on a session that runs elsewhere: `azazel attach <id>` on a background session, and
 `azazel --ssh <host>` on another machine. A few commands need the session to be in the UI's own process;
