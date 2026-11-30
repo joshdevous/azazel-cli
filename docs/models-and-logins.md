@@ -469,16 +469,19 @@ agent's requests of the run; summaries and other side requests stay at the provi
 | `anthropic-messages` (Claude models only) | Fast mode: `speed: "fast"`, with the `fast-mode-2026-02-01` beta header on the models where it is a preview (Claude Opus 5 and the Opus 4 models) | Nothing: Anthropic has no cheaper tier for a live request |
 | The others | Nothing | Nothing |
 
-While a tier is on, the status line shows `fast` or `slow` before the thinking level. A model that refuses the tier
-is asked again without it and stays without it for the rest of the session; the
-transcript says so once (`<model> does not take the priority tier; …`). The catalogue has no tier prices, so
-`/cost` and the status line count at standard rates; `/cost` says so while a tier is on.
+While a tier is on, the status line shows `fast` or `slow` before the thinking level.
+
+A model that refuses the tier is asked again without it and stays without it for the rest of the session. The
+transcript says so once (`<model> does not take the priority tier; …`).
+
+The catalogue has no tier prices, so `/cost` and the status line count at standard rates; `/cost` says so while a
+tier is on.
 
 ## Prompt cache
 
 Providers charge less, and answer sooner, for the start of a request that repeats the request before it. What
 is cached is a prefix: the tools, then the system prompt, then the conversation. One changed byte early in a
-request makes everything after it new, so azazel keeps what changes out of the prefix:
+request makes everything after it new, so azazel keeps what changes out of the prefix.
 
 - The system prompt holds only what stays the same for the session: identity, rules, the team, the skill index,
   the environment (OS, shell, directories), the context files, and what MCP servers and extensions add.
@@ -488,9 +491,9 @@ request makes everything after it new, so azazel keeps what changes out of the p
   passing midnight therefore leaves the cache as it was.
 - Tools are sent in name order, whatever order they were registered in.
 - On the `anthropic-messages` API the cache marks go on the system prompt, the last two user turns, and, once
-  the conversation has 32 messages, on a user turn before its middle. That mark moves only every 16 messages,
-  so when something near the end changes (a rewind, a retried reply) the older half is still read from the
-  cache.
+  the conversation has 32 messages, on a user turn before its middle. That mark moves only every 16 messages
+  (`ANCHOR_STEP`, `crates/azazel-ai/src/wire/anthropic.rs:53`), so when something near the end changes (a rewind,
+  a retried reply) the older half is still read from the cache.
 - On a Claude subscription login every mark asks for a 1-hour cache instead of the 5-minute one: the login
   pays out of its usage window, not by the token, and a cache that outlives a pause saves sending the whole
   conversation again.
