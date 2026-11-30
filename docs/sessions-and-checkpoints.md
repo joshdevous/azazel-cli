@@ -116,9 +116,9 @@ it. Sessions are keyed by the folder azazel was started in (the working director
 `foo/web` and `foo` each have sessions of their own, though all of the project's are kept in one place so that memory,
 the code index, checkpoints and the prompt history stay shared.
 
-- `-c`, `[session] resume = "last"`, `/resume` and `azazel sessions list` and `search` show the sessions started in the
-  folder you are in. A session started before this existed shows in the folder it was started in, which its header
-  records.
+- `-c`, `[session] resume = "last"`, `/resume` and `azazel sessions list` and `search` show the sessions started in
+  the folder you are in.
+  - A session started before this existed shows in the folder it was started in, which its header records.
 - To see the others, `/resume` has `ctrl+f` (all folders of the project, and back), and `azazel sessions list` and
   `search` take `--all-folders`. `--all-projects` includes every folder of every project.
 - `--session <id>`, `--fork` and `azazel export <id>` open any session of the project by id, wherever it began.
@@ -165,10 +165,10 @@ file ends in the middle of the run, and the next process that opens the session 
 
 - Tool calls of the last reply that have no result get one. A call that had not started yet runs as it would
   have. A call that had started is run again when it only reads (`read`, `glob`, `grep`, the reading actions of
-  `lsp`, `web_fetch`, `web_search`, `web_grep`, `memory_search`, `semantic_search`, `session_recall`). Any other call that had
-  started (`shell`, `write`, `edit`, an MCP tool, a sub-agent, ...) is not repeated: its result is `interrupted:
-  the process stopped before this call finished; check its effects before retrying`, and the model decides what
-  to do.
+  `lsp`, `web_fetch`, `web_search`, `web_grep`, `memory_search`, `semantic_search`, `session_recall`).
+  - Any other call that had started (`shell`, `write`, `edit`, an MCP tool, a sub-agent, ...) is not repeated: its
+    result is `interrupted: the process stopped before this call finished; check its effects before retrying`, and
+    the model decides what to do.
 - A request the model never answered is sent again as it was.
 
 | Where | How the run goes on |
@@ -538,9 +538,11 @@ two steps. Both are recorded as new entries; the original messages stay in the s
 
 1. **Eliding old tool results.** When the estimate passes `micro_threshold` of the window, the body of every tool
    result older than the newest `keep_tool_results` becomes
-   `[result elided: <n> bytes; session_recall expand=<entry id>]`. Eliding changes messages the provider has
-   cached, so the next request writes the whole conversation to the cache again; it is therefore done in
-   batches, once the results to elide add up to `micro_min_savings` of the window (or when a summary is due).
+   `[result elided: <n> bytes; session_recall expand=<entry id>]`.
+
+   Eliding changes messages the provider has cached, so the next request writes the whole conversation to the
+   cache again. It is therefore done in batches, once the results to elide add up to `micro_min_savings` of the
+   window (or when a summary is due).
 2. **Summarising.** When the estimate comes within `reserve_tokens` of the window, everything except roughly the
    last `keep_recent_tokens` is replaced by a summary with the headings Goal, Constraints, Progress, Decisions,
    Files read, Files modified and Next steps. The cut never separates a tool call from its result, and an earlier
@@ -600,9 +602,12 @@ and `edit`.
   `.azazel/worktrees/` (sub-agent worktrees); a list of your own replaces it. The list is applied each time a
   session starts; a file a snapshot already holds stays in the snapshots after it is excluded.
 - Only files under the project root are covered; effects outside it cannot be undone.
-- A prompt that changed no file since the last snapshot takes none of its own: its checkpoint is the snapshot that is already there.
-- A fork continues the history of the session it was copied from, so the prompts it inherited can be rewound to in the fork as well.
-- When a session ends, the repository is packed once it has gathered a few hundred loose objects (`git gc --auto` with `gc.auto` at 256).
+- A prompt that changed no file since the last snapshot takes none of its own: its checkpoint is the snapshot that
+  is already there.
+- A fork continues the history of the session it was copied from, so the prompts it inherited can be rewound to in
+  the fork as well.
+- When a session ends, the repository is packed once it has gathered a few hundred loose objects (`git gc --auto`
+  with `gc.auto` at 256).
 
 ### `/rewind`
 
