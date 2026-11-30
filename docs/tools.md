@@ -581,23 +581,27 @@ transcript says `rule runaway stopped the reply; retrying`.
 | `grep` | `pattern`, `path?`, `glob?`, `ignore_case?`, `context?`, `mode?`, `limit?`, `multiline?` | Searches file contents with a Rust regular expression |
 | `ast_grep` | `action`, `pattern`, `lang?`, `paths?`, `rewrite?`, `max_matches?`, `apply?` | Searches code by its syntax tree, or rewrites what matches. Only when [ast-grep](https://ast-grep.github.io) is installed |
 
-Both honour `.gitignore` and other ignore files, include hidden files and skip `.git`. In `glob`, `*.rs` matches at
-any depth, `src/*.rs` only directly in `src`, and `src/**/*.rs` anywhere below it. `grep` modes are `content`
-(default, `path:line:text`), `files` (paths only) and `count` (`path:N`); `limit` defaults to 200 results,
-`context` adds lines around each match, `multiline` lets a pattern span lines. Binary files are skipped and
-matching lines are clipped at 500 characters.
+`glob` and `grep` honour `.gitignore` and other ignore files, include hidden files and skip `.git`.
+
+In `glob`, `*.rs` matches at any depth, `src/*.rs` only directly in `src`, and `src/**/*.rs` anywhere below it.
+
+`grep` modes are `content` (default, `path:line:text`), `files` (paths only) and `count` (`path:N`). `limit`
+defaults to 200 results, `context` adds lines around each match, and `multiline` lets a pattern span lines. Binary
+files are skipped and matching lines are clipped at 500 characters.
 
 A `grep` over a directory passes [secret files](permissions.md#secret-files) by (`.env`, private keys and the like)
 and ends with `[1 secret file was not searched; name it as `path` to search it]`. Naming the file as `path` asks
-you, as reading it does; a file you allowed for the session is searched like any other, and so is every file in
+you, as reading it does. A file you allowed for the session is searched like any other, and so is every file in
 `bypass` mode.
 
 ### `ast_grep`
 
 `ast_grep` runs the external [ast-grep](https://ast-grep.github.io) program, found on `PATH` as `ast-grep` or `sg`.
 Azazel does not install it. Without it the tool does not exist and `azazel doctor` says `ast_grep: off, ast-grep is
-not installed`. (On Linux `sg` is usually another program, which runs a command under a group; it is used only when
-it answers `--version` as ast-grep does.)
+not installed`.
+
+On Linux `sg` is usually another program, which runs a command under a group. It is used only when it answers
+`--version` as ast-grep does.
 
 A pattern is code with metavariables: `$NAME` stands for any one node of the syntax tree and `$$$NAME` for any
 number of them, so `console.log($$$ARGS)` matches every call whatever its arguments and `if ($COND) { return $X }`
@@ -636,10 +640,12 @@ preview: 3 replacements in 2 files, nothing written. To write them, run this aga
 ```
 
 `replace` with `apply: true` writes the files named in `paths`, which must be files, not directories: they are what
-permission is asked for. The replacements are made by azazel from what ast-grep found, not by ast-grep, so each
-file goes the way of an `edit`: under the file's lock, through the [read guard](#the-read-guard), format on write,
-checks on write and the language server, and the agents that had read it are told. The result names each file with
-its number of replacements and carries the same `diagnostics:` and `checks:` blocks an edit would.
+permission is asked for.
+
+The replacements are made by azazel from what ast-grep found, not by ast-grep, so each file goes the way of an
+`edit`: under the file's lock, through the [read guard](#the-read-guard), format on write, checks on write and the
+language server, and the agents that had read it are told. The result names each file with its number of
+replacements and carries the same `diagnostics:` and `checks:` blocks an edit would.
 
 - A file is written only when the agent has seen the lines being replaced, in the preview or by reading them, and
   the file has not changed since. A file that changed after the preview is refused with `file changed since you
