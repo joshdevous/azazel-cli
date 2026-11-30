@@ -1,6 +1,7 @@
 # azazel documentation
 
-New here? Read [getting started](getting-started.md) first.
+New here? Read [getting started](getting-started.md) first: it installs azazel and sends a first prompt. The pages
+below are grouped in the order most people need them.
 
 ## Using azazel
 

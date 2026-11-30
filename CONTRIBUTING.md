@@ -1,7 +1,7 @@
 # Contributing to azazel
 
-Issues and pull requests are both welcome. Issues are how bugs and ideas reach the project: they are read by people and by
-the agents that work on azazel, so a clear issue gets fixed sooner.
+Issues and pull requests are both welcome. People and the agents that work on azazel read the issues, so a clear
+one gets fixed sooner.
 
 ## Ground rules
 
