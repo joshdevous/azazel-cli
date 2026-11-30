@@ -421,9 +421,9 @@ export class ServeStack {
 			});
 		} catch (e) {
 			child.kill();
-			throw new Error(`${e instanceof Error ? e.message : e}
-${errors.join('
-')}`);
+			throw new Error(
+				[e instanceof Error ? e.message : String(e), ...errors].join(String.fromCharCode(10))
+			);
 		} finally {
 			clearTimeout(timer);
 		}
