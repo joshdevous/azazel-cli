@@ -119,8 +119,8 @@ the provider's prompt cache is used. The guess, a line of up to about 20 words i
 as ghost text in the empty input in place of the hint. `Tab` or `Right` puts it in the input; it is never sent for
 you.
 
-The guess is dropped when you type, when a new turn starts, when the model has no guess, after 15 seconds, or when
-the reply is over 500 characters. The requests are counted in `/cost` under `prediction`. Only a session that runs
+The guess is dropped when you type or when a new turn starts. There is none when the model has no guess, when the
+reply is over 500 characters, or when the model takes more than 15 seconds to answer. The requests are counted in `/cost` under `prediction`. Only a session that runs
 in this process predicts; an attached session does not. Both settings are on the Input page of `/settings` and
 apply at once.
 
