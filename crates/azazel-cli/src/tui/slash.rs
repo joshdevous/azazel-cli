@@ -1300,6 +1300,31 @@ with a second line"
         );
     }
 
+    #[test]
+    fn a_checkpoint_is_offered_once_its_result_is_written_and_not_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let session = SessionStore::create_at(&tmp.path().join("s.jsonl"), "s", tmp.path(), None).unwrap();
+        let user = |text: &str| EntryKind::Message {
+            message: azazel_ai::Message::user(text),
+        };
+        let pending = session.append(EntryKind::Checkpoint {
+            turn_entry_id: String::new(),
+            commit: String::new(),
+        });
+        session.append(user("first"));
+        // Aborted or failed before the snapshot settled: nothing to go back to.
+        assert!(rewind_points(&session).is_empty());
+        session.append(EntryKind::CheckpointResult {
+            of: pending,
+            commit: "abc".into(),
+        });
+        let rows: Vec<(String, String)> = rewind_points(&session)
+            .into_iter()
+            .map(|point| (point.commit, point.prompt))
+            .collect();
+        assert_eq!(rows, [("abc".to_string(), "first".to_string())]);
+    }
+
     /// Timing of opening the picker on a long session; run with
     /// `cargo test -p azazel-cli --lib opening_the_rewind_picker -- --ignored --nocapture`.
     #[tokio::test]
