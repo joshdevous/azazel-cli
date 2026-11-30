@@ -24,7 +24,7 @@ pub(crate) type IsSecret<'a> = &'a (dyn Fn(&Path) -> bool + Sync);
 /// absolute, drive-relative or UNC path, no `..`, no `:` for a stream on Windows, no `.git`), a path that does not
 /// exist, one whose real file is outside `root` (a symlink or junction out of it) and a secret,
 /// as written and as resolved.
-fn resolve(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<PathBuf, String> {
+pub(super) fn resolve(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<PathBuf, String> {
     let outside = || format!("`{relative}` is not inside the session's folder");
     let written = written_path(root, relative)?;
     let real = dunce::canonicalize(&written).map_err(|_| format!("`{relative}` does not exist"))?;
@@ -45,7 +45,7 @@ fn resolve(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<PathB
 }
 
 /// `relative` below `root` as written, after the checks of plain names only.
-fn written_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+pub(super) fn written_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let outside = || format!("`{relative}` is not inside the session's folder");
     if (cfg!(windows) && relative.contains(':')) || relative.contains('\0') {
         return Err(outside());

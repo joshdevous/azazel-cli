@@ -1,0 +1,365 @@
+//! The git repository of the session's folder, read-only, for the Git views of the page: status,
+//! the log and one commit. Git runs with the helpers of `crate::git` (no shell); every value that
+//! comes from the browser is checked before it reaches git, and secret files are left out.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use azazel_core::paths::canonical;
+use azazel_protocol::{ChangedFile, GitCommit, GitCommitDetail, GitFileStatus, GitLog, GitStatus};
+
+use super::files::{IsSecret, written_path};
+use crate::git;
+
+const DEFAULT_LOG: u32 = 50;
+const MAX_LOG: u32 = 200;
+/// An untracked file larger than this has no line count.
+const MAX_COUNTED_BYTES: u64 = 256_000;
+const LOG_FORMAT: &str = "%H%x1f%h%x1f%P%x1f%an%x1f%aI%x1f%s%x1f%D";
+
+/// The repository's top and the session folder's place in it, as a prefix (empty, or ending in `/`).
+async fn repo(root: &Path) -> Result<(PathBuf, String, PathBuf), String> {
+    let not_a_repo = || "not_a_repo: the session's folder is not in a git repository".to_string();
+    let top = git::toplevel(root).await.ok_or_else(not_a_repo)?;
+    let root_real = canonical(root);
+    let prefix = root_real
+        .strip_prefix(canonical(&top))
+        .map_err(|_| not_a_repo())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let prefix = if prefix.is_empty() {
+        prefix
+    } else {
+        format!("{prefix}/")
+    };
+    Ok((top, prefix, root_real))
+}
+
+/// Whether the file `inside` the repository (a path from its top) may be named to the browser.
+fn shown(top: &Path, root_real: &Path, inside: &str, is_secret: IsSecret<'_>) -> bool {
+    let written = top.join(inside);
+    if is_secret(&written) || inside.split('/').any(|p| p.eq_ignore_ascii_case(".git")) {
+        return false;
+    }
+    // A link in the folder may lead out of it, or to a secret.
+    dunce::canonicalize(&written).map_or(true, |real| real.starts_with(root_real) && !is_secret(&real))
+}
+
+/// `added\tremoved\tpath` entries of `git diff --numstat -z --no-renames`.
+fn numstat(text: &str) -> HashMap<String, (u64, u64)> {
+    text.split('\0')
+        .filter_map(|entry| {
+            let mut parts = entry.splitn(3, '\t');
+            let (a, r, path) = (parts.next()?, parts.next()?, parts.next()?);
+            Some((path.to_string(), (a.parse().unwrap_or(0), r.parse().unwrap_or(0))))
+        })
+        .collect()
+}
+
+fn lines_of(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return 0;
+    };
+    if !meta.is_file() || meta.len() > MAX_COUNTED_BYTES {
+        return 0;
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return 0;
+    };
+    if bytes.contains(&0) {
+        return 0;
+    }
+    let newlines = bytes.iter().filter(|b| **b == b'\n').count() as u64;
+    newlines + u64::from(bytes.last().is_some_and(|b| *b != b'\n'))
+}
+
+pub(crate) async fn status(root: &Path, is_secret: IsSecret<'_>) -> Result<GitStatus, String> {
+    let (top, prefix, root_real) = repo(root).await?;
+    let raw = git::run(
+        &top,
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=all",
+        ],
+    )
+    .await?;
+    let staged = numstat(&git::run(&top, &["diff", "--cached", "--numstat", "-z", "--no-renames"]).await?);
+    let unstaged = numstat(&git::run(&top, &["diff", "--numstat", "-z", "--no-renames"]).await?);
+    let mut out = GitStatus {
+        branch: None,
+        detached: false,
+        head: None,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+        files: Vec::new(),
+    };
+    let side = |c: char| if c == '.' { " ".to_string() } else { c.to_string() };
+    let mut entries = raw.split('\0');
+    while let Some(entry) = entries.next() {
+        if let Some(header) = entry.strip_prefix("# ") {
+            let (key, value) = header.split_once(' ').unwrap_or((header, ""));
+            match key {
+                "branch.oid" => out.head = (value != "(initial)").then(|| value.chars().take(7).collect()),
+                "branch.head" if value == "(detached)" => out.detached = true,
+                "branch.head" => out.branch = Some(value.to_string()),
+                "branch.upstream" => out.upstream = Some(value.to_string()),
+                "branch.ab" => {
+                    let mut n = value
+                        .split(' ')
+                        .map(|v| v.trim_start_matches(['+', '-']).parse().unwrap_or(0));
+                    (out.ahead, out.behind) = (n.next().unwrap_or(0), n.next().unwrap_or(0));
+                }
+                _ => {}
+            }
+            continue;
+        }
+        let kind = entry.chars().next();
+        // `1`: ordinary, `2`: renamed or copied (the old name follows as its own entry), `u`:
+        // unmerged, `?`: untracked. Ignored entries are not asked for.
+        let (xy, path) = match kind {
+            Some('1') => (entry.get(2..4), entry.splitn(9, ' ').nth(8)),
+            Some('2') => {
+                entries.next();
+                (entry.get(2..4), entry.splitn(10, ' ').nth(9))
+            }
+            Some('u') => (entry.get(2..4), entry.splitn(11, ' ').nth(10)),
+            Some('?') => (Some("??"), entry.get(2..)),
+            _ => continue,
+        };
+        let (Some(xy), Some(path)) = (xy, path) else {
+            continue;
+        };
+        let Some(inside) = path.strip_prefix(&prefix) else {
+            continue;
+        };
+        if !shown(&top, &root_real, path, is_secret) {
+            continue;
+        }
+        let mut chars = xy.chars();
+        let (x, y) = (chars.next().unwrap_or('.'), chars.next().unwrap_or('.'));
+        let (staged_n, unstaged_n) = (staged.get(path), unstaged.get(path));
+        let untracked = kind == Some('?');
+        let (added, removed) = if untracked {
+            (lines_of(&top.join(path)), 0)
+        } else {
+            unstaged_n.copied().unwrap_or_default()
+        };
+        out.files.push(GitFileStatus {
+            path: inside.to_string(),
+            index: if untracked { "?".into() } else { side(x) },
+            worktree: if untracked { "?".into() } else { side(y) },
+            conflicted: kind == Some('u'),
+            staged_added: staged_n.map_or(0, |n| n.0),
+            staged_removed: staged_n.map_or(0, |n| n.1),
+            added,
+            removed,
+        });
+    }
+    Ok(out)
+}
+
+fn commit_of(record: &str) -> Option<GitCommit> {
+    let mut f = record.trim_start_matches(['\n', '\0']).split('\x1f');
+    let hash = f.next().filter(|h| !h.is_empty())?.to_string();
+    let short = f.next()?.to_string();
+    let parents = f
+        .next()?
+        .split(' ')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    let author = f.next()?.to_string();
+    let date = f.next()?.to_string();
+    let subject = f.next()?.to_string();
+    let refs = f
+        .next()
+        .unwrap_or_default()
+        .split(", ")
+        .filter(|r| !r.is_empty())
+        .map(|r| r.replace("HEAD -> ", "HEAD → "))
+        .collect();
+    Some(GitCommit {
+        hash,
+        short,
+        parents,
+        author,
+        date,
+        subject,
+        refs,
+    })
+}
+
+/// A commit named by a hex id or a ref name, as its full id. Anything git could take for an
+/// option or a revision expression (`a..b`, `x:path`, `@{-1}`) is refused before git is run.
+async fn resolve_commit(top: &Path, name: &str) -> Result<String, String> {
+    let plain = !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with('-')
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-' | '@' | '^' | '~'));
+    if !plain {
+        return Err(format!("`{name}` is not a commit id or a ref name"));
+    }
+    let spec = format!("{name}^{{commit}}");
+    let found = git::run(
+        top,
+        &["rev-parse", "--verify", "--quiet", "--end-of-options", &spec],
+    )
+    .await;
+    match found {
+        Ok(id) if !id.trim().is_empty() => Ok(id.trim().to_string()),
+        _ => Err(format!("no commit is named `{name}`")),
+    }
+}
+
+pub(crate) async fn log(root: &Path, limit: Option<u32>, before: Option<&str>) -> Result<GitLog, String> {
+    let (top, _, _) = repo(root).await?;
+    let limit = limit.unwrap_or(DEFAULT_LOG).clamp(1, MAX_LOG) as usize;
+    let start = match before {
+        Some(before) => resolve_commit(&top, before).await?,
+        None if git::run(&top, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+            .await
+            .is_ok() =>
+        {
+            "HEAD".to_string()
+        }
+        // Before the first commit there is no history.
+        None => {
+            return Ok(GitLog {
+                commits: Vec::new(),
+                more: false,
+            });
+        }
+    };
+    // `before` itself is the first line git prints, and one more than asked for says whether
+    // there is a next page.
+    let skip = usize::from(before.is_some());
+    let count = (limit + skip + 1).to_string();
+    let format = format!("--format={LOG_FORMAT}%x1e");
+    let text = git::run(
+        &top,
+        &[
+            "log",
+            "--topo-order",
+            "--decorate=short",
+            "-n",
+            &count,
+            &format,
+            "--end-of-options",
+            &start,
+        ],
+    )
+    .await?;
+    let mut commits: Vec<GitCommit> = text.split('\x1e').filter_map(commit_of).skip(skip).collect();
+    let more = commits.len() > limit;
+    commits.truncate(limit);
+    Ok(GitLog { commits, more })
+}
+
+pub(crate) async fn show(
+    root: &Path,
+    commit: &str,
+    path: Option<&str>,
+    is_secret: IsSecret<'_>,
+) -> Result<GitCommitDetail, String> {
+    let (top, prefix, root_real) = repo(root).await?;
+    // Checked before git runs: a secret or outside path is refused, not merely not found.
+    let wanted = match path {
+        Some(path) => {
+            let path = path.replace('\\', "/");
+            let written = written_path(root, &path)?;
+            if is_secret(&written) {
+                return Err(format!("`{path}` is a secret file and is not shown"));
+            }
+            Some(format!("{prefix}{path}"))
+        }
+        None => None,
+    };
+    let id = resolve_commit(&top, commit).await?;
+    let format = format!("--format={LOG_FORMAT}%x1f%b");
+    let head = git::run(
+        &top,
+        &["show", "-s", "--decorate=short", &format, "--end-of-options", &id],
+    )
+    .await?;
+    // The body is the eighth field; the first seven are the commit.
+    let mut at = 0;
+    for _ in 0..7 {
+        at += head[at..].find('\x1f').ok_or("the commit could not be read")? + 1;
+    }
+    let commit = commit_of(&head[..at - 1]).ok_or("the commit could not be read")?;
+    let body = head[at..].trim().to_string();
+    // A merge is shown against its first parent; a root commit against the empty tree.
+    let base = match commit.parents.first() {
+        Some(parent) => parent.clone(),
+        None => git::run(&top, &["hash-object", "-t", "tree", "--stdin"])
+            .await?
+            .trim()
+            .to_string(),
+    };
+    let spec = format!(":(top,literal){}", wanted.as_deref().unwrap_or(&prefix));
+    let narrowed = wanted.is_some() || !prefix.is_empty();
+    let diff = |extra: &[&str]| {
+        let mut args = vec![
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+        ];
+        args.extend(extra);
+        args.extend([base.as_str(), id.as_str(), "--"]);
+        if narrowed {
+            args.push(spec.as_str());
+        }
+        let top = top.clone();
+        let args: Vec<String> = args.into_iter().map(str::to_string).collect();
+        async move {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            git::run(&top, &args).await
+        }
+    };
+    if let Some(wanted) = wanted {
+        let patch = git::split(&diff(&[]).await?)
+            .into_iter()
+            .find(|d| d.path == wanted)
+            .map(|d| d.text);
+        return Ok(GitCommitDetail {
+            commit,
+            body,
+            files: Vec::new(),
+            patch,
+        });
+    }
+    let counts = numstat(&diff(&["--numstat", "-z"]).await?);
+    let names = diff(&["--name-status", "-z"]).await?;
+    let mut files = Vec::new();
+    let mut it = names.split('\0');
+    while let (Some(status), Some(path)) = (it.next(), it.next()) {
+        let Some(inside) = path.strip_prefix(&prefix) else {
+            continue;
+        };
+        if !shown(&top, &root_real, path, is_secret) {
+            continue;
+        }
+        let (added, removed) = counts.get(path).copied().unwrap_or_default();
+        files.push(ChangedFile {
+            path: inside.to_string(),
+            status: status.chars().take(1).collect(),
+            added,
+            removed,
+        });
+    }
+    Ok(GitCommitDetail {
+        commit,
+        body,
+        files,
+        patch: None,
+    })
+}

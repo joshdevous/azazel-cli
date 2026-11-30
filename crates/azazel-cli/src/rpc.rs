@@ -10,6 +10,7 @@
 pub(crate) mod admin;
 pub(crate) mod browser;
 pub(crate) mod files;
+mod gitview;
 pub(crate) mod session;
 
 use std::collections::{HashMap, VecDeque};
@@ -135,6 +136,11 @@ async fn run_files(app: &Arc<App>, command: Command) -> Result<Value, String> {
             .map_err(|e| e.to_string())??,
         ),
         Command::SessionDiff { path } => data(files::session_diff(&root, path.as_deref(), &secret).await?),
+        Command::GitStatus => data(gitview::status(&root, &secret).await?),
+        Command::GitLog { limit, before } => data(gitview::log(&root, limit, before.as_deref()).await?),
+        Command::GitShow { commit, path } => {
+            data(gitview::show(&root, &commit, path.as_deref(), &secret).await?)
+        }
         _ => Err("not a file command".to_string()),
     }
 }
@@ -870,7 +876,12 @@ impl Session {
                 data(files).map(Some)
             }
             // Off the session loop: reading and hashing files and running git take a while.
-            Command::ListTree { .. } | Command::ReadFile { .. } | Command::SessionDiff { .. } => {
+            Command::ListTree { .. }
+            | Command::ReadFile { .. }
+            | Command::SessionDiff { .. }
+            | Command::GitStatus
+            | Command::GitLog { .. }
+            | Command::GitShow { .. } => {
                 let (app, out, id) = (self.app.clone(), self.out.clone(), id.clone());
                 tokio::spawn(async move { out.respond(id, files_command(&app, command).await) });
                 Ok(None)

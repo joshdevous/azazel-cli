@@ -791,9 +791,12 @@ impl TerminalSessions {
                 self.source.agent_messages(&agent, before.as_deref(), limit)
             }
             Command::GetTree => self.source.tree(),
-            Command::ListTree { .. } | Command::ReadFile { .. } | Command::SessionDiff { .. } => {
-                Err("not available from this session".to_string())
-            }
+            Command::ListTree { .. }
+            | Command::ReadFile { .. }
+            | Command::SessionDiff { .. }
+            | Command::GitStatus
+            | Command::GitLog { .. }
+            | Command::GitShow { .. } => Err("not available from this session".to_string()),
             Command::ListModels { .. }
             | Command::ListProviders
             | Command::ListRoles
@@ -928,7 +931,10 @@ impl TerminalSessions {
                 Ok(
                     command @ (Command::ListTree { .. }
                     | Command::ReadFile { .. }
-                    | Command::SessionDiff { .. }),
+                    | Command::SessionDiff { .. }
+                    | Command::GitStatus
+                    | Command::GitLog { .. }
+                    | Command::GitShow { .. }),
                 ) if self.source.app().is_some() => {
                     if let Some(app) = self.source.app() {
                         let (this, out) = (self.clone(), out.clone());

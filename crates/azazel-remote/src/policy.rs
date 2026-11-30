@@ -78,6 +78,9 @@ const CONTROL: &[&str] = &[
     "list_tree",
     "read_file",
     "session_diff",
+    "git_status",
+    "git_log",
+    "git_show",
 ];
 
 /// The commands a control device may send only with what they carry checked, or not at all
@@ -313,7 +316,12 @@ pub fn check(access: Access, command: &Value, grants: Grants) -> Result<(), Stri
                 false => Ok(()),
             };
         }
-        if grants.view_files && matches!(kind, "list_tree" | "read_file" | "session_diff") {
+        if grants.view_files
+            && matches!(
+                kind,
+                "list_tree" | "read_file" | "session_diff" | "git_status" | "git_log" | "git_show"
+            )
+        {
             return Ok(());
         }
         return match VIEW.contains(&kind) {
@@ -718,6 +726,9 @@ mod tests {
             json!({ "type": "list_tree" }),
             json!({ "type": "read_file", "path": "a.txt" }),
             json!({ "type": "session_diff" }),
+            json!({ "type": "git_status" }),
+            json!({ "type": "git_log" }),
+            json!({ "type": "git_show", "commit": "HEAD" }),
         ];
         let open = Grants {
             view_files: true,

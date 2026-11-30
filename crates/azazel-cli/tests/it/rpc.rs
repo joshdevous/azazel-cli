@@ -1066,3 +1066,75 @@ fn session_diff_covers_the_subfolder_without_secrets_links_or_other_folders() {
         );
     }
 }
+
+#[test]
+fn git_views_show_status_log_and_commits_and_refuse_bad_names() {
+    let mut client = Client::start("write_read.json");
+    let repo = client.dir.path().to_path_buf();
+    let project = client.project();
+    // Not a repository yet.
+    let (_, r) = client.ask(1, json!({ "type": "git_status" }));
+    assert_eq!(r["success"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("not_a_repo"), "{r}");
+    git_in(&repo, &["init", "-q"]);
+    git_in(&repo, &["config", "user.name", "T"]);
+    git_in(&repo, &["config", "user.email", "t@example.invalid"]);
+    std::fs::write(project.join("a.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(project.join(".env"), "A=1\n").unwrap();
+    std::fs::write(repo.join("top.txt"), "x\n").unwrap();
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-qm", "first"]);
+    std::fs::write(project.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+    std::fs::write(project.join(".env"), "A=2\n").unwrap();
+    std::fs::write(project.join("new.txt"), "fresh\n").unwrap();
+    git_in(&project, &["add", "a.txt"]);
+    std::fs::write(project.join("a.txt"), "one\nTWO\nthree\nfour\n").unwrap();
+    let (_, st) = client.ask(2, json!({ "type": "git_status" }));
+    assert_eq!(st["success"], true, "{st}");
+    let files = st["data"]["files"].as_array().unwrap();
+    let find = |p: &str| files.iter().find(|f| f["path"] == p);
+    let a = find("a.txt").expect("a.txt");
+    assert_eq!(
+        (a["index"].as_str(), a["worktree"].as_str()),
+        (Some("M"), Some("M")),
+        "{a}"
+    );
+    assert_eq!(a["staged_added"], 2);
+    assert_eq!(a["added"], 1);
+    assert_eq!(find("new.txt").unwrap()["index"], "?");
+    assert!(find(".env").is_none() && find("top.txt").is_none(), "{st}");
+    assert!(st["data"]["branch"].is_string(), "{st}");
+
+    let (_, log) = client.ask(3, json!({ "type": "git_log", "limit": 1 }));
+    assert_eq!(log["data"]["commits"][0]["subject"], "first", "{log}");
+    assert_eq!(log["data"]["more"], false);
+    let hash = log["data"]["commits"][0]["hash"].as_str().unwrap().to_string();
+    let (_, page) = client.ask(4, json!({ "type": "git_log", "before": hash }));
+    assert_eq!(page["data"]["commits"].as_array().unwrap().len(), 0, "{page}");
+
+    let (_, shown) = client.ask(5, json!({ "type": "git_show", "commit": "HEAD" }));
+    let paths: Vec<&str> = shown["data"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["a.txt"], "{shown}");
+    let (_, one) = client.ask(6, json!({ "type": "git_show", "commit": hash, "path": "a.txt" }));
+    assert!(one["data"]["patch"].as_str().unwrap().contains("+two"), "{one}");
+
+    for (i, bad) in [
+        json!({ "type": "git_show", "commit": "--output=x" }),
+        json!({ "type": "git_show", "commit": "HEAD", "path": ".env" }),
+        json!({ "type": "git_show", "commit": "HEAD", "path": "../top.txt" }),
+        json!({ "type": "git_show", "commit": "HEAD:top.txt" }),
+        json!({ "type": "git_log", "before": "-p" }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (_, r) = client.ask(10 + i as u64, bad.clone());
+        assert_eq!(r["success"], false, "{bad}: {r}");
+        assert!(!r.to_string().contains("A=1"), "{bad}: {r}");
+    }
+}

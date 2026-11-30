@@ -983,6 +983,69 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "git_status"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The state of the git repository the session's folder is in: branch, upstream, ahead and\nbehind, and the changed files with their state in the index and in the working tree.\nSecret files are left out. Outside a repository the request fails with `not_a_repo`.\nAnswers with [`GitStatus`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "git_log"
+            },
+            "limit": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "before": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The commits of `HEAD`, newest first: `limit` (default 50, at most 200), and with `before`\nthe commits reached from that commit's parents. Answers with [`GitLog`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "git_show"
+            },
+            "commit": {
+              "type": "string"
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "commit"
+          ],
+          "description": "One commit (a hex id or a ref name) with its files, below the session's folder; with `path`\nalso that file's patch. Refused for a secret path. Answers with [`GitCommitDetail`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "get_usage"
             }
           },

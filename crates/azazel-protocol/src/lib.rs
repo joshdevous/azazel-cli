@@ -354,6 +354,26 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
     },
+    /// The state of the git repository the session's folder is in: branch, upstream, ahead and
+    /// behind, and the changed files with their state in the index and in the working tree.
+    /// Secret files are left out. Outside a repository the request fails with `not_a_repo`.
+    /// Answers with [`GitStatus`].
+    GitStatus,
+    /// The commits of `HEAD`, newest first: `limit` (default 50, at most 200), and with `before`
+    /// the commits reached from that commit's parents. Answers with [`GitLog`].
+    GitLog {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+    },
+    /// One commit (a hex id or a ref name) with its files, below the session's folder; with `path`
+    /// also that file's patch. Refused for a secret path. Answers with [`GitCommitDetail`].
+    GitShow {
+        commit: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
     /// What is known of each provider account's usage windows. Answers with a list of
     /// [`AccountUsage`].
     GetUsage,
@@ -1782,6 +1802,77 @@ pub struct SessionChanges {
     /// Empty when `path` was given.
     pub files: Vec<ChangedFile>,
     /// The unified diff of the file `path` names, when it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
+}
+
+/// One file of [`GitStatus`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitFileStatus {
+    /// Relative to the session's folder.
+    pub path: String,
+    /// The letter `git status` shows for the index (`M`, `A`, `D`, `R`, `C`, `T`, `U`) and for the
+    /// working tree, or a space. `?` and `?` for an untracked file.
+    pub index: String,
+    pub worktree: String,
+    /// Both sides changed the file and the merge is not finished.
+    pub conflicted: bool,
+    /// Lines changed in the index against `HEAD`.
+    pub staged_added: u64,
+    pub staged_removed: u64,
+    /// Lines changed in the working tree against the index; for an untracked file, its lines.
+    pub added: u64,
+    pub removed: u64,
+}
+
+/// The data of `git_status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitStatus {
+    /// The branch, absent when `HEAD` is detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub detached: bool,
+    /// Short id of `HEAD`, absent before the first commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
+    pub ahead: u64,
+    pub behind: u64,
+    pub files: Vec<GitFileStatus>,
+}
+
+/// One commit of [`GitLog`] and [`GitCommitDetail`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitCommit {
+    pub hash: String,
+    pub short: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    /// Author date, ISO 8601.
+    pub date: String,
+    pub subject: String,
+    /// Branches, tags and `HEAD` pointing at the commit, as `git log --decorate` names them.
+    pub refs: Vec<String>,
+}
+
+/// The data of `git_log`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitLog {
+    pub commits: Vec<GitCommit>,
+    /// There are more commits behind the last one.
+    pub more: bool,
+}
+
+/// The data of `git_show`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GitCommitDetail {
+    pub commit: GitCommit,
+    /// The message after its subject.
+    pub body: String,
+    /// Empty when `path` was given.
+    pub files: Vec<ChangedFile>,
+    /// The unified diff of the file `path` names, when the commit changed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<String>,
 }
