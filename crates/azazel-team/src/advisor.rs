@@ -189,6 +189,15 @@ impl Advisor {
         let side = services
             .get::<Side>()
             .ok_or("side requests are not available in this session")?;
+        let pending = self
+            .attached
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|attached| attached.checkpoints.clone());
+        if let Some(checkpoints) = pending {
+            checkpoints.settled().await;
+        }
         let (lead, work, checkpoints) = {
             let attached = self.attached.read().unwrap_or_else(PoisonError::into_inner);
             let attached = attached.as_ref().ok_or("no session is open")?;

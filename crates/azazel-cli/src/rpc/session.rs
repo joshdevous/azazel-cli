@@ -661,6 +661,8 @@ impl Session {
     /// Goes back to a checkpoint: the files, the conversation, or both.
     pub(super) async fn rewind(&mut self, entry_id: &str, what: RewindWhat) -> Result<Value, String> {
         self.idle_to("rewind")?;
+        // The prompt's snapshot fills in its checkpoint's commit; wait for it.
+        self.active.checkpoints.settled().await;
         let session = self.active.session.clone();
         let (checkpoint, commit, prompt) =
             rewind_point(&session.resolve_checkpoints(session.branch(None)), entry_id)?;

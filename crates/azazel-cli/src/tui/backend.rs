@@ -1061,6 +1061,8 @@ impl Backend for Local {
     }
 
     async fn go(&mut self, to: Go) -> Result<Moved, String> {
+        // A fork copies the session with the commits its checkpoints have by now.
+        self.active.checkpoints.settled().await;
         match to {
             Go::New => self.open(Open::New, StartSource::Clear).await,
             Go::File(path) => self.open(Open::File(path), StartSource::Resume).await,
@@ -1092,6 +1094,7 @@ impl Backend for Local {
     }
 
     async fn rewind_points(&mut self) -> Result<Vec<RewindPoint>, String> {
+        self.active.checkpoints.settled().await;
         let points = slash::rewind_points(&self.active.session);
         if points.is_empty() {
             return Err(match self.active.checkpoints.disabled().await {
@@ -1198,6 +1201,7 @@ impl Backend for Local {
     }
 
     async fn fix(&mut self) -> Result<(String, Option<Moved>), String> {
+        self.active.checkpoints.settled().await;
         let session = self.active.session.clone();
         let fixed = crate::fix::fix(&session);
         if !fixed.changed() {
