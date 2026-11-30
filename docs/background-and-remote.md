@@ -250,6 +250,7 @@ Where the prompt goes:
 
 - By default, and with `--new`, every run starts a background session of its own, named `schedule <id>`. It ends
   two minutes after it has finished when nobody is attached; what it did stays in `azazel logs` and in its session.
+  The runs of a [comment or message trigger](#comments-and-messages-as-triggers) wait 900 seconds instead.
 - With `--session <id>` every run goes to that session. When a background session has it open, the prompt is sent
   to it: it starts on it at once when it has nothing to do, and after its current work otherwise. When none has, a
   background session is started on it. A session you have open in the interactive UI at that moment is not held by
