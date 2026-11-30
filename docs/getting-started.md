@@ -1,8 +1,15 @@
 # Getting started
 
 Azazel is a coding-agent harness for the terminal: one binary, `azazel`, that runs a lead agent and a team of
-specialists against the project in your current directory. This page covers installing it, setting up a model,
-sending a first prompt, running it without the interactive UI, and removing it again.
+specialists against the project in your current directory. This page takes you from nothing installed to a first
+answer, then to print mode, updates and removal.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sinnafuls/azazel-cli/main/install/install.sh | sh  # Windows: see Install
+cd my-project                          # azazel works on the directory you start it in
+azazel                                 # opens the UI; the first run asks you to sign in or add a key
+azazel -p "what does this project do?" # the same without the UI: prints the answer and exits
+```
 
 ## Install
 
@@ -32,6 +39,18 @@ Open a new terminal afterwards so the PATH change takes effect, then check:
 ```sh
 azazel --version
 ```
+
+The scripts take a few options:
+
+| Unix | PowerShell | Effect |
+|---|---|---|
+| `--dir <directory>` | `-Dir <directory>` | Install there instead; also set by `AZAZEL_INSTALL_DIR` |
+| `--from <binary>` | `-From <binary>` | Install a binary you already have |
+| `--no-modify-path` | `-NoPath` | Leave PATH alone; also set by `AZAZEL_NO_MODIFY_PATH` on Windows |
+
+The Unix installer adds a line marked `# added by the azazel installer` to the shell files above, only when the
+directory is not already on PATH; uninstalling removes those lines again. Options go after `sh -s --` when the
+script is piped: `curl ... | sh -s -- --dir ~/bin`.
 
 ### From source
 
@@ -202,8 +221,13 @@ verified, see [goals](goals.md).
 
 ## Where things are stored
 
-Settings, logins, sessions and logs live in `~/.azazel` (set `AZAZEL_HOME` to move it). Per-project files live in
-`<project>/.azazel`. Logs go to `~/.azazel/logs/azazel.log`; add `--debug` for debug-level logs.
+| Where | What |
+|---|---|
+| `~/.azazel` | Settings (`config.toml`), logins and keys (`auth.json`), sessions and logs; set `AZAZEL_HOME` to move it |
+| `~/.azazel/logs/azazel.log` | The log; add `--debug` for debug-level lines |
+| `<project>/.azazel` | Per-project settings, plans and other files; see [configuration](configuration.md#files-and-load-order) |
+
+`azazel doctor` reports which of these it found.
 
 ## Uninstall
 
