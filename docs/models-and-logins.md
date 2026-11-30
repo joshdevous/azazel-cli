@@ -58,19 +58,28 @@ azazel logout anthropic --account work   # forget that account only
 | `openrouter` | OpenRouter's key flow for applications | Port 54549. What is stored is a lasting API key |
 | `xai-oauth` | SuperGrok or X Premium+ | Device flow at `auth.x.ai` |
 
-A sign-in must be finished within ten minutes; `Ctrl+C` cancels it. Providers may restrict the use of subscription accounts from third-party clients; check their terms before relying on one.
+A sign-in must be finished within ten minutes; `Ctrl+C` cancels it. Providers may restrict the use of subscription
+accounts from third-party clients, so check their terms before relying on one.
 
-`azazel login` reads providers from the built-in list and the files in `~/.azazel` only, so a project file cannot redirect where a key is sent.
+`azazel login` reads providers from the built-in list and the files in `~/.azazel` only. A project file cannot
+redirect where a key is sent.
 
 In the TUI:
 
-- `/login [provider] [account]` signs in, or asks for the key of a provider without a sign-in; with an account label it is kept as another account. `--device` and `--enterprise <domain>` work as on the command line. `/logout <provider> [account]` forgets it.
+- `/login [provider] [account]` signs in, or asks for the key of a provider that has no sign-in. With an account
+  label the login is kept as another account. `--device` and `--enterprise <domain>` work as on the command line.
+  `/logout <provider> [account]` forgets it.
 - `/account [provider]` lists a provider's accounts with their usage and switches between them.
-- `/settings` has an Accounts page (sign in with a subscription, add an API key, sign out or forget a key, the credentials in use) and a Models page (the default model and the model of every role). After the first credential it goes straight on to choosing a default model. See [settings](tui.md#settings).
+- `/settings` has an Accounts page (sign in with a subscription, add an API key, sign out or forget a key, see the
+  credentials in use) and a Models page (the default model and the model of every role). After the first
+  credential it goes straight on to choosing a default model.
+
+See [settings](tui.md#settings).
 
 ## Roles
 
-Roles are named chains in `[roles]`. Agents, hooks and internal jobs refer to roles, so you can re-point a whole class of work in one place.
+A role is a named chain of models in `[roles]`. Agents, hooks and internal jobs refer to roles, so you can re-point
+a whole class of work in one place.
 
 ```toml
 # ~/.azazel/config.toml
@@ -98,13 +107,28 @@ slow    = ["anthropic/claude-opus-4-5:high", "@default"]
 | `verifier` | `@verify` | The `verifier` agent |
 | `playtester` | `@vision` | The `playtester` agent |
 
-The lead starts on `@lead`, and each built-in agent on the role named after it, so any one of them can be given its own model without touching the others: [`/models`](tui.md#models) writes `[roles] <name> = ["provider/model:high", "@slow"]` (the model, its thinking level, its fallbacks), and you can write the same by hand.
+The lead starts on `@lead`, and each built-in agent on the role named after it, so any one of them can be given its
+own model without touching the others. [`/models`](tui.md#models) writes
+`[roles] <name> = ["provider/model:high", "@slow"]` (the model, its thinking level, its fallbacks), and you can
+write the same by hand.
 
-You may define further roles and use them anywhere a spec is accepted. When a chain is resolved, roles are expanded in order, a model that already appeared is dropped, and an unknown role or a role that refers back to itself is skipped.
+You may define further roles and use them anywhere a spec is accepted. When a chain is resolved, roles are expanded
+in order and a model that already appeared is dropped. An unknown role, or a role that refers back to itself, is
+skipped.
 
-A role's value comes from the last of these that sets it: its built-in value, `~/.azazel/config.toml` (home), the project's `.azazel/config.toml` (project; a trusted project only), `.azazel/config.local.toml` (local), or a change made in the running session. `azazel roles`, the RPC `list_roles` command and `/settings` → Models name that source beside each role. Clearing a role in one file lets the next one down show through, and in the end the built-in value.
+A role's value comes from the last of these that sets it:
 
-A thinking level written on a role's model (`smol = ["openai/gpt-5-mini:low"]`) is that role's own [thinking level](#thinking-levels): the role's requests ask for it unless a level was chosen for the session.
+1. its built-in value;
+2. `~/.azazel/config.toml` (home);
+3. the project's `.azazel/config.toml` (project; a trusted project only);
+4. `.azazel/config.local.toml` (local);
+5. a change made in the running session.
+
+`azazel roles`, the RPC `list_roles` command and `/settings` → Models name that source beside each role. Clearing a
+role in one file lets the next one down show through, and in the end the built-in value.
+
+A thinking level written on a role's model (`smol = ["openai/gpt-5-mini:low"]`) is that role's own
+[thinking level](#thinking-levels). The role's requests ask for it unless a level was chosen for the session.
 
 ### `azazel roles`
 
@@ -129,9 +153,12 @@ azazel roles preset save cheap
 
 ### Profiles
 
-A profile is a named set of role chains, for switching the whole team between, say, a cheap and a thorough set of models. Profiles were called presets before 0.16: `[presets.<name>]`, `/preset` and `--preset` still work. When a name is in both `[profiles]` and `[presets]`, the profile wins and azazel logs a warning.
+A profile is a named set of role chains, for switching the whole team between, say, a cheap and a thorough set of
+models. Profiles were called presets before 0.16: `[presets.<name>]`, `/preset` and `--preset` still work. When a
+name is in both `[profiles]` and `[presets]`, the profile wins and azazel logs a warning.
 
-Six profiles are built in. Each names models for the lead (`default`), planning and review (`slow`, `reviewer`), the coders, testers, scouts and `vision` (the middle tier) and quick structured tasks (`smol`):
+Six profiles are built in. Each names models for the lead (`default`), planning and review (`slow`, `reviewer`),
+the coders, testers, scouts and `vision` (the middle tier) and quick structured tasks (`smol`):
 
 | Profile | Models |
 |---|---|
@@ -142,9 +169,16 @@ Six profiles are built in. Each names models for the lead (`default`), planning 
 | `frontend` | As `claude`, with Fable for `designer` |
 | `research` | As `claude`, with Opus for `researcher` and `scout` |
 
-A `[profiles.<name>.roles]` table of the same name replaces a built-in whole. A profile whose providers have no credentials is listed with the login it needs (`azazel login <provider>`) and `/profile <name>` refuses it.
+A `[profiles.<name>.roles]` table of the same name replaces a built-in whole. A profile whose providers have no
+credentials is listed with the login it needs (`azazel login <provider>`), and `/profile <name>` refuses it.
 
-You don't have to edit the file: the Profiles view of [`/models`](tui.md#models) creates, copies, renames, deletes and edits profiles, and turns built-ins off and on. A built-in named in `[profiles] disabled` is hidden from `/profile`, `--profile`, the web page and RPC, and cannot be `on_limit`. The view writes `disabled` to `~/.azazel/config.toml` only; a project that sets `[profiles] disabled` replaces that list in that project. Edits to a profile reach usage-limit switching and `on_reset = "auto"` at once, and changing one role keeps the comments on the others.
+You don't have to edit the file. The Profiles view of [`/models`](tui.md#models) creates, copies, renames, deletes
+and edits profiles, and turns built-ins off and on. Edits reach usage-limit switching and `on_reset = "auto"` at
+once, and changing one role keeps the comments on the others.
+
+A built-in named in `[profiles] disabled` is hidden from `/profile`, `--profile`, the web page and RPC, and cannot
+be `on_limit`. The view writes `disabled` to `~/.azazel/config.toml` only; a project that sets
+`[profiles] disabled` replaces that list in that project.
 
 ```toml
 # ~/.azazel/config.toml
@@ -164,16 +198,38 @@ default = ["anthropic/claude-opus-4-5:high", "openai/gpt-5"]
 | `/profile save <name>` | Writes every role as it is now to `[profiles.<name>.roles]` in `~/.azazel/config.toml`, replacing a profile of that name. `save`, `on_limit` and `on_reset` cannot be profile names |
 | `--profile <name>` (or `--preset`) | Applies the profile to the roles of this run, also before a subcommand (`azazel --profile cheap roles`); an unknown name exits with status 2 and lists the profiles |
 
-`[profiles]` also has two keys for switching on a usage limit: `on_limit`, the profile to switch to (empty, the default, never switches; a name that is no built-in and has no table is a load error), and `on_reset`, what happens when the limit has reset: `ask` (the default), `auto` or `off`.
+`[profiles]` also has two keys for switching on a usage limit:
+
+- `on_limit` is the profile to switch to. Empty, the default, never switches; a name that is no built-in and has no
+  table is a load error.
+- `on_reset` is what happens when the limit has reset: `ask` (the default), `auto` or `off`.
 
 #### Switching on a usage limit
 
-When a request of the lead fails because the account is out of allowance, and no other account or fallback model of its chain can take it, azazel moves the lead to the `on_limit` profile, sends the request again on its models and tells you: a notice in the terminal UI, a notification in the web page and other `azazel rpc` clients, a line on standard error in print mode. The notice names the provider, when the limit resets, and the cost: a model change starts a new prompt cache, so the whole conversation is sent to the new model once and the next reply costs more.
+When a request of the lead fails because the account is out of allowance, and no other account or fallback model of
+its chain can take it, azazel moves the lead to the `on_limit` profile and sends the request again on its models.
+It tells you: a notice in the terminal UI, a notification in the web page and other `azazel rpc` clients, a line on
+standard error in print mode.
 
-- **Only limits with a reset window count.** A refusal that says when the allowance returns, or a 429 that asks for more than a minute of waiting, is a limit. A refusal that names no time is assumed to last 15 minutes; that time is a guess, and `on_reset = "auto"` then asks instead of going back by itself. A 429 with a short `retry-after`, an overloaded provider (529) and server errors are throttling: they are retried on the same model as before and never switch the profile.
-- **Once per window.** While a switch is in force nothing else switches. If the `on_limit` profile hits a limit too, the request ends with the usual error.
-- **No switch** when `on_limit` is empty, is the profile the session is already on, offers no model the failed request had not tried, or needs a login you do not have (the notice says which). Sub-agents that are running keep the models they had; agents started after the switch use the new profile. The request that failed is sent again with the tools and instructions of the new model.
-- **After the reset**, `on_reset` decides, when you send the next prompt (never in the middle of a run): `ask` says that the limit has reset and which `/profile` command goes back; `auto` goes back by itself to the profile you were on (or, if you were on none, to the models the roles had before) and says so; `off` stays. Moving to another profile by hand, or picking a model for the lead (`/model`), in the meantime cancels the way back. Going back to no named profile is written into the session, so a resumed session no longer shows the profile of the limit.
+The notice names the provider, when the limit resets, and the cost. A model change starts a new prompt cache, so the
+whole conversation is sent to the new model once and the next reply costs more.
+
+- **Only limits with a reset window count.** A refusal that says when the allowance returns, or a 429 that asks for
+  more than a minute of waiting, is a limit. A refusal that names no time is assumed to last 15 minutes; that time
+  is a guess, and `on_reset = "auto"` then asks instead of going back by itself. A 429 with a short `retry-after`,
+  an overloaded provider (529) and server errors are throttling: they are retried on the same model as before and
+  never switch the profile.
+- **Once per window.** While a switch is in force nothing else switches. If the `on_limit` profile hits a limit
+  too, the request ends with the usual error.
+- **No switch** when `on_limit` is empty, is the profile the session is already on, offers no model the failed
+  request had not tried, or needs a login you do not have (the notice says which). Sub-agents that are running keep
+  the models they had; agents started after the switch use the new profile. The request that failed is sent again
+  with the tools and instructions of the new model.
+- **After the reset**, `on_reset` decides, when you send the next prompt (never in the middle of a run): `ask` says
+  that the limit has reset and which `/profile` command goes back; `auto` goes back by itself to the profile you
+  were on (or, if you were on none, to the models the roles had before) and says so; `off` stays. Moving to another
+  profile by hand, or picking a model for the lead (`/model`), in the meantime cancels the way back. Going back to
+  no named profile is written into the session, so a resumed session no longer shows the profile of the limit.
 
 ## Choosing the model
 
@@ -298,17 +354,26 @@ max_attempts = 3      # attempts per model before moving on
 cooldown_secs = 300   # how long a failed model is skipped
 ```
 
-- Network errors, overload, rate limits and HTTP 5xx are retried on the same model. The delay is the provider's `retry-after` when it sends one, otherwise 1 s doubling per attempt, capped at 60 s, plus up to 250 ms of jitter.
-- A rate limit that asks for more than 60 s is treated as a used-up allowance, and the model is given up at once only when something else can take the request: another [account](#several-accounts) of the provider, a later model in the chain, or, for the lead only, a profile named by `[profiles] on_limit`. Sub-agents, and a single model with nowhere to go (for example an API key from the environment), keep retrying on the same model at the capped 60 s delay until the attempts are used up.
-- When the attempts are used up, or at once on an authentication failure, the model goes into cooldown and the next one in the chain is tried. The TUI prints `<from> is unavailable; falling back to <to>`.
+- Network errors, overload, rate limits and HTTP 5xx are retried on the same model. The delay is the provider's
+  `retry-after` when it sends one, otherwise 1 s doubling per attempt, capped at 60 s, plus up to 250 ms of jitter.
+- A rate limit that asks for more than 60 s is treated as a used-up allowance, and the model is given up at once
+  only when something else can take the request: another [account](#several-accounts) of the provider, a later
+  model in the chain, or, for the lead only, a profile named by `[profiles] on_limit`. Sub-agents, and a single
+  model with nowhere to go (for example an API key from the environment), keep retrying on the same model at the
+  capped 60 s delay until the attempts are used up.
+- When the attempts are used up, or at once on an authentication failure, the model goes into cooldown and the next
+  one in the chain is tried. The TUI prints `<from> is unavailable; falling back to <to>`.
 - Models in cooldown are skipped unless every model in the chain is.
 - A response that breaks off mid-stream is discarded and counts as one attempt.
 - Context overflow, an invalid request and a user abort are not retried and do not fall back.
-- A used-up usage allowance (a subscription's 5-hour or weekly window, for example) is not retried on the same account. With [several accounts](#several-accounts) the same model is asked again on the next one; otherwise the next model in the chain is tried.
+- A used-up usage allowance (a subscription's 5-hour or weekly window, for example) is not retried on the same
+  account. With [several accounts](#several-accounts) the same model is asked again on the next one; otherwise the
+  next model in the chain is tried.
 
 ### Stalls
 
-A provider that accepts a request and then sends nothing would otherwise hold a turn for minutes. A watchdog gives such a request up:
+A provider that accepts a request and then sends nothing would otherwise hold a turn for minutes. A watchdog gives
+such a request up:
 
 ```toml
 [retry]
@@ -317,15 +382,29 @@ stall_secs = 120        # between two signs of life once the response has begun
 max_stalls = 3          # stalls of one model within a request before moving down the chain
 ```
 
-- Anything the provider sends counts as a sign of life, a keep-alive line too. Response headers alone do not: the first limit runs until the body begins.
-- A stalled attempt is dropped whole. What had arrived of the reply is not kept, not stored in the session and never sent back to the model.
-- The same model is asked again after a pause (1 s, doubling per stall, capped at 60 s). The transcript and print mode say `no answer from <model> for 20 s; retrying (attempt 1)`.
-- Stalls have their own count: they do not use up `max_attempts`. When a model has stalled `max_stalls` times within one request it goes into cooldown and the chain moves on as after any other failure; with one model in the chain the request fails with `no answer for 20 s`.
-- `0` turns a limit off: `first_event_secs = 0` and `stall_secs = 0` wait for as long as the connection lives (the HTTP client gives up a connection that is silent for 5 minutes), and `max_stalls = 0` asks the stalled model again without end.
-- The limits apply to every HTTP provider, Amazon Bedrock, Vertex AI and providers added by extensions. A provider's model list, asked for once when the catalogue does not know a model, is given up after `first_event_secs` too.
-- One provider can have its own limits: `first_event_secs` and `stall_secs` in `[providers.<id>]` replace the `[retry]` ones for it, and `timeout_secs` limits the whole request, from sending it to the end of the reply, however lively the reply is. A request that takes longer fails with `no complete answer within <n> s (the provider's timeout_secs)` and is retried like a network error. `0` turns a limit off; `timeout_secs` is off unless set.
+- Anything the provider sends counts as a sign of life, a keep-alive line too. Response headers alone do not: the
+  first limit runs until the body begins.
+- A stalled attempt is dropped whole. What had arrived of the reply is not kept, not stored in the session and
+  never sent back to the model.
+- The same model is asked again after a pause (1 s, doubling per stall, capped at 60 s). The transcript and print
+  mode say `no answer from <model> for 20 s; retrying (attempt 1)`.
+- Stalls have their own count: they do not use up `max_attempts`. When a model has stalled `max_stalls` times
+  within one request it goes into cooldown and the chain moves on as after any other failure; with one model in the
+  chain the request fails with `no answer for 20 s`.
+- `0` turns a limit off: `first_event_secs = 0` and `stall_secs = 0` wait for as long as the connection lives (the
+  HTTP client gives up a connection that is silent for 5 minutes), and `max_stalls = 0` asks the stalled model
+  again without end.
+- The limits apply to every HTTP provider, Amazon Bedrock, Vertex AI and providers added by extensions. A
+  provider's model list, asked for once when the catalogue does not know a model, is given up after
+  `first_event_secs` too.
+- One provider can have its own limits: `first_event_secs` and `stall_secs` in `[providers.<id>]` replace the
+  `[retry]` ones for it, and `timeout_secs` limits the whole request, from sending it to the end of the reply,
+  however lively the reply is. A request that takes longer fails with `no complete answer within <n> s (the
+  provider's timeout_secs)` and is retried like a network error. `0` turns a limit off; `timeout_secs` is off
+  unless set.
 
-A local server that loads a model on the first request can take longer than 20 seconds to begin; raise `first_event_secs` for it, or set it to `0`:
+A local server that loads a model on the first request can take longer than 20 seconds to begin; raise
+`first_event_secs` for it, or set it to `0`:
 
 ```toml
 [providers.ollama]
@@ -338,7 +417,8 @@ timeout_secs = 600       # the gateway closes requests after ten minutes anyway
 
 ## Service tiers
 
-Some providers serve a request faster for a higher price, or slower for a lower one. The tier applies to every agent's requests of the run; summaries and other side requests stay at the provider's default.
+Some providers serve a request faster for a higher price, or slower for a lower one. The tier applies to every
+agent's requests of the run; summaries and other side requests stay at the provider's default.
 
 | Where | Effect |
 |---|---|
@@ -352,7 +432,10 @@ Some providers serve a request faster for a higher price, or slower for a lower 
 | `anthropic-messages` (Claude models only) | Fast mode: `speed: "fast"`, with the `fast-mode-2026-02-01` beta header on the models where it is a preview (Claude Opus 5 and the Opus 4 models) | Nothing: Anthropic has no cheaper tier for a live request |
 | The others | Nothing | Nothing |
 
-While a tier is on, the status line shows `fast` or `slow` before the thinking level. A model that refuses the tier is asked again without it and stays without it for the rest of the session; the transcript says so once (`<model> does not take the priority tier; …`). The catalogue has no tier prices, so `/cost` and the status line count at standard rates; `/cost` says so while a tier is on.
+While a tier is on, the status line shows `fast` or `slow` before the thinking level. A model that refuses the tier
+is asked again without it and stays without it for the rest of the session; the
+transcript says so once (`<model> does not take the priority tier; …`). The catalogue has no tier prices, so
+`/cost` and the status line count at standard rates; `/cost` says so while a tier is on.
 
 ## Prompt cache
 
