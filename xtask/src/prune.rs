@@ -24,9 +24,25 @@ pub fn split(name: &str) -> Option<(&str, &str)> {
     (hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then(|| (&name[..dash], hash))
 }
 
+/// The same for a directory of `incremental/`, whose names end in a shorter hash of lower-case
+/// letters and digits: `azazel_cli-0ex7b9hp1w8x0` is `("azazel_cli", "0ex7b9hp1w8x0")`. These
+/// directories hold most of a debug build's size.
+pub fn split_incremental(name: &str) -> Option<(&str, &str)> {
+    let dash = name.rfind('-')?;
+    let hash = &name[dash + 1..];
+    let valid =
+        (10..=16).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase());
+    (valid && dash > 0).then(|| (&name[..dash], hash))
+}
+
 /// The entries of `dir` to delete: for each name, every hash but the newest one and those built
 /// within [`RECENT`] of `now`.
+#[cfg(test)]
 pub fn stale(dir: &Path, now: SystemTime) -> Vec<PathBuf> {
+    stale_by(dir, now, split)
+}
+
+fn stale_by(dir: &Path, now: SystemTime, split: fn(&str) -> Option<(&str, &str)>) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -37,10 +53,7 @@ pub fn stale(dir: &Path, now: SystemTime) -> Vec<PathBuf> {
         let Some((name, hash)) = file_name.to_str().and_then(split) else {
             continue;
         };
-        let modified = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let modified = last_used(&entry.path());
         let version = groups
             .entry(name.to_string())
             .or_default()
@@ -83,6 +96,25 @@ fn profiles(target: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// When a build last wrote to an entry. A directory's own time changes only when an entry is
+/// added or removed in it, so for a directory this is the newest time of its entries (cargo
+/// writes a new session file in an incremental directory on every build that uses it).
+fn last_used(path: &Path) -> SystemTime {
+    let own = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    if !path.is_dir() {
+        return own;
+    }
+    std::fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.metadata().and_then(|meta| meta.modified()).ok())
+        .max()
+        .unwrap_or(own)
+}
+
 fn size(path: &Path) -> u64 {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => std::fs::read_dir(path)
@@ -101,7 +133,12 @@ pub fn prune(target: &Path, dry_run: bool) -> (u64, Vec<String>) {
     let mut failed = Vec::new();
     for profile in profiles(target) {
         for dir in HASHED {
-            for path in stale(&profile.join(dir), now) {
+            let split = if dir == "incremental" {
+                split_incremental
+            } else {
+                split
+            };
+            for path in stale_by(&profile.join(dir), now, split) {
                 let bytes = size(&path);
                 let removed = match dry_run {
                     true => Ok(()),
@@ -156,6 +193,49 @@ mod tests {
         );
         assert_eq!(split("azazel.exe"), None);
         assert_eq!(split("foo-bar.d"), None);
+    }
+
+    #[test]
+    fn incremental_directories_split_at_their_hash() {
+        assert_eq!(
+            split_incremental("azazel_cli-0ex7b9hp1w8x0"),
+            Some(("azazel_cli", "0ex7b9hp1w8x0"))
+        );
+        assert_eq!(
+            split_incremental("build_script_build-0jbd2z44vpz9n"),
+            Some(("build_script_build", "0jbd2z44vpz9n"))
+        );
+        assert_eq!(split_incremental("it"), None);
+        assert_eq!(split_incremental("foo-Bar"), None);
+    }
+
+    #[test]
+    fn old_incremental_directories_go() {
+        let target = tempfile::tempdir().unwrap();
+        let incremental = target.path().join("debug").join("incremental");
+        std::fs::create_dir_all(target.path().join("debug").join("deps")).unwrap();
+        let session = |name: &str, age_hours: u64| {
+            let dir = incremental.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("s-x.lock");
+            std::fs::write(&file, b"x").unwrap();
+            let when = SystemTime::now() - Duration::from_secs(age_hours * 3600);
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+        };
+        session("azazel_cli-0ex7b9hp1w8x0", 0);
+        session("azazel_cli-1rq4vsnx1q5is", 5);
+        session("acp-2j2xzqdl2yi57", 48);
+        let (freed, failed) = prune(target.path(), false);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert!(freed > 0);
+        assert!(incremental.join("azazel_cli-0ex7b9hp1w8x0").exists());
+        assert!(!incremental.join("azazel_cli-1rq4vsnx1q5is").exists());
+        assert!(incremental.join("acp-2j2xzqdl2yi57").exists());
     }
 
     #[test]
