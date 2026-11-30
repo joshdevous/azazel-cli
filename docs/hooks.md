@@ -91,9 +91,14 @@ whose definition keeps it there). `tool_response` is `{ "content": "<text>", "is
 }
 ```
 
-Where a hook runs in the life of a tool call: deny rules, the git push guard, the kill guard and protected paths
-are checked first and cannot be overridden; then `pre_tool_use` hooks; then the permission mode and rules; then,
-only if you would be asked, `permission_request` hooks. See [permissions](permissions.md).
+For a tool call the order is:
+
+1. Deny rules, the git push guard, the kill guard and protected paths. Nothing overrides them.
+2. `pre_tool_use` hooks.
+3. The permission mode and rules.
+4. `permission_request` hooks, only if you would be asked.
+
+See [permissions](permissions.md).
 
 ## What a command hook returns
 
@@ -120,11 +125,13 @@ JSON fields:
 | `hookSpecificOutput.additionalContext` | Text added to the prompt (`user_prompt_submit`, `session_start`) or to the tool result (`post_tool_use`, `post_tool_use_failure`) |
 
 When one answer says several things the strictest wins: `continue: false`, then `deny`, then `block`, then `ask`,
-then `allow`. An `allow` never overrides a deny rule, the push guard, the kill guard, a protected path, a secret
-file or a destructive command, and a rewritten input is checked against them again. In `bypass` mode hooks still
-run and may still block; `ask` then has no prompt left to keep.
+then `allow`.
 
-Hooks of one event run in order. The first one that blocks ends the chain; input rewrites accumulate, each hook
+An `allow` never overrides a deny rule, the push guard, the kill guard, a protected path, a secret file or a
+destructive command, and a rewritten input is checked against them again. In `bypass` mode hooks still run and may
+still block; `ask` then has no prompt left to keep.
+
+Hooks of one event run in order. The first one that blocks ends the chain. Input rewrites accumulate, each hook
 seeing what the previous ones left.
 
 ## Examples
@@ -226,9 +233,9 @@ Command hooks inherit your environment plus:
 
 Like every process started for an agent, a hook cannot push to a git remote.
 
-`AZAZEL_HOOKS_DISABLED` is the recursion guard: when it is set in the environment Azazel starts with, no hooks are
-loaded at all. Because hooks run with it set, an `azazel -p ...` started from a hook runs without hooks. You can
-set it yourself to start one session without hooks:
+`AZAZEL_HOOKS_DISABLED` is the recursion guard. When it is set in the environment Azazel starts with, no hooks are
+loaded at all. Hooks run with it set, so an `azazel -p ...` started from a hook runs without hooks. You can set it
+yourself to start one session without hooks:
 
 ```bash
 AZAZEL_HOOKS_DISABLED=1 azazel
@@ -255,15 +262,15 @@ hooks:
           command: "$AZAZEL_SKILL_DIR/guard.sh"
 ```
 
-Differences from config hooks:
+They differ from config hooks in four ways:
 
-- Events are named as in `hook_event_name` (`PreToolUse`, `Stop`, ...). Only `command` hooks are accepted. Of the
-  options, `timeout` and `once` are understood.
-- `matcher` and the `tool_name` on stdin use these names for built-in tools: `Bash` (`shell`), `Read`, `Write`,
-  `Edit`, `Glob`, `Grep`, `WebFetch` (`web_fetch`), `WebSearch` (`web_search`), `Task` (`task`). Other tools keep
-  their own names.
-- The environment adds `AZAZEL_SKILL_DIR` and `CLAUDE_SKILL_DIR` (the directory holding `SKILL.md`) and, for skills
-  of a package, `CLAUDE_PLUGIN_ROOT`.
+- Events are named as in `hook_event_name` (`PreToolUse`, `Stop`, ...). Only `command` hooks are accepted, and of
+  the options only `timeout` and `once` are understood.
+- `matcher` and the `tool_name` on stdin use Claude-style names for built-in tools: `Bash` (`shell`), `Read`,
+  `Write`, `Edit`, `Glob`, `Grep`, `WebFetch` (`web_fetch`), `WebSearch` (`web_search`), `Task` (`task`). Other
+  tools keep their own names.
+- The environment adds `AZAZEL_SKILL_DIR` and `CLAUDE_SKILL_DIR` (the directory holding `SKILL.md`) and, for
+  skills of a package, `CLAUDE_PLUGIN_ROOT`.
 - They run after the config hooks of the same event.
 
 ## Trust
