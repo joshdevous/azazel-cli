@@ -97,8 +97,7 @@ cd my-project
 azazel
 ```
 
-Azazel needs a model before it can answer. When none is usable, the UI opens `/settings` straight away, on
-its Accounts page:
+Azazel needs a model before it can answer. When none is usable, the UI opens `/settings` on its Accounts page:
 
 | Row | What it does |
 |---|---|
@@ -106,11 +105,10 @@ its Accounts page:
 | Add an API key | Stores a provider key in `~/.azazel/auth.json` |
 | Sign out or forget a key | Removes a stored login or key (shown once something is stored) |
 
-After the first sign-in or key, it goes straight on to choosing a default model, which is saved as
-`roles.default` in `~/.azazel/config.toml`; the Models page (`Tab`) changes it later. Come back any time with
-`/settings`. Providers, roles and fallback chains are described in [models and logins](models-and-logins.md).
+After your first sign-in or key, it moves on to choosing a default model. That choice is saved as `roles.default`
+in `~/.azazel/config.toml`, and the Models page (`Tab`) changes it later. Come back any time with `/settings`.
 
-Two commands do the same from the shell:
+The shell has two commands for the same job:
 
 ```sh
 azazel init      # pick the default model; in a project without one, write .azazel/config.toml
@@ -119,11 +117,8 @@ azazel doctor    # report what was found: config files, credentials, roles, shel
 
 `azazel init` offers the providers that are ready: those with a key in the environment (for example
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`) or in `auth.json`, and local servers such as Ollama
-that answer. `azazel doctor` exits with code 1 when it finds an error.
-
-Coming from pi, omp, jcode, Claude Code or Codex CLI? `azazel migrate --dry-run` shows what `azazel migrate`
-would bring over: models and roles, API keys, skills, commands, MCP servers, settings, conversations and
-memory. See [migrating](migrating.md).
+that answer. `azazel doctor` exits with code 1 when it finds an error. Providers, roles and fallback chains are
+in [models and logins](models-and-logins.md).
 
 To try a model without saving anything:
 
@@ -133,6 +128,10 @@ azazel --model <provider>/<model-id>
 
 If the project contains configuration that can run commands (hooks, extensions, MCP servers and similar), azazel
 asks once whether you trust it. See [trust](configuration.md#trust).
+
+Coming from pi, omp, jcode, Claude Code or Codex CLI? `azazel migrate --dry-run` shows what `azazel migrate`
+would bring over: models and roles, API keys, skills, commands, MCP servers, settings, conversations and
+memory. See [migrating](migrating.md).
 
 ## A first prompt
 
@@ -145,21 +144,21 @@ Type a request and press `Enter`:
 - `@path` attaches a file, `!command` runs a command in your own shell, `/` starts a slash command.
 - The reply streams in; finished output scrolls into your terminal's normal scrollback.
 - In the default `manual` mode, edits and shell commands need your approval. The prompt offers `Allow once`,
-  `Allow this session`, `Always allow <rule>`, `Deny` and `Deny and say why`. `Shift+Tab` switches the mode; see
-  [permissions](permissions.md).
+  `Allow this session`, `Always allow <rule>`, `Deny` and `Deny and say why`. `Shift+Tab` switches the mode.
 - `Enter` while the agent is working steers it; `Esc` interrupts it.
-- `/rewind` puts files, conversation or both back to before an earlier prompt; see
-  [sessions and checkpoints](sessions-and-checkpoints.md).
+- `/rewind` puts files, conversation or both back to before an earlier prompt.
 - `Ctrl+C` twice, `Ctrl+D` on an empty line, or `/quit` exits.
 
-All keys and commands are listed in [the terminal UI](tui.md). To continue where you left off next time, run
-`azazel -c`. `azazel open` (or `/open` in the UI) lists the recent sessions of every project, and opening one
-takes you to its project; `/cd <dir>` and `/worktree` take the session elsewhere. See
-[projects and directories](sessions-and-checkpoints.md#projects-and-directories).
+See [permissions](permissions.md), [sessions and checkpoints](sessions-and-checkpoints.md) and
+[the terminal UI](tui.md) for the keys and commands.
 
 Words after `azazel` are sent as the first message: `azazel fix the failing test` opens the UI and starts on it.
 Quote the prompt or put `--` before it when it contains something that looks like a flag or starts with a
 subcommand's name (`azazel -- init the repository`).
+
+To continue where you left off next time, run `azazel -c`. `azazel open` (or `/open` in the UI) lists the recent
+sessions of every project, and opening one takes you to its project; `/cd <dir>` and `/worktree` take the session
+elsewhere. See [projects and directories](sessions-and-checkpoints.md#projects-and-directories).
 
 ## Print mode
 
@@ -194,6 +193,8 @@ Nobody is there to approve a tool call in print mode, so a call that would promp
 `permission required for <tool>: re-run with --mode auto or add an allow rule`. A project that needs trust and
 has no recorded decision runs untrusted unless you pass `--trust`.
 
+Exit codes:
+
 | Exit code | Meaning |
 |---|---|
 | 0 | The agent finished |
@@ -205,8 +206,8 @@ To leave a prompt running after you close the terminal, use `azazel bg "<prompt>
 opens it again, and `azazel --ssh <host>` works on another machine. See
 [background sessions and remote work](background-and-remote.md).
 
-For driving azazel from another program, see [RPC mode](rpc.md). For runs that only end when the work is
-verified, see [goals](goals.md).
+To drive azazel from another program, see [RPC mode](rpc.md). For runs that only end when the work is verified,
+see [goals](goals.md).
 
 ## Tab completion
 
@@ -243,5 +244,5 @@ Windows (PowerShell):
 & "$env:LOCALAPPDATA\Programs\azazel\install.ps1" -Uninstall
 ```
 
-Add `--purge` (Unix) or `-Purge` (Windows) to also delete `~/.azazel`, which holds your settings, logins and
-sessions.
+By default `~/.azazel` stays, with your settings, logins and sessions. Add `--purge` (Unix) or `-Purge`
+(Windows) to delete it too.
