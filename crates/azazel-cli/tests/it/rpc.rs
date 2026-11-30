@@ -1541,3 +1541,125 @@ fn git_commit_amends_refuses_a_merge_and_reports_a_failing_hook() {
     assert_eq!(r["success"], false, "{r}");
     assert!(r["error"].as_str().unwrap().contains("hook says no"), "{r}");
 }
+
+#[test]
+fn git_write_commands_refuse_conflicts_and_nested_repos_and_unstage_renames_whole() {
+    let mut client = Client::start("write_read.json");
+    let repo = git_repo(&client);
+    let project = client.project();
+    std::fs::write(project.join("c.txt"), "base\n").unwrap();
+    std::fs::write(project.join("old.txt"), "rename me\nmore lines here\n").unwrap();
+    git_in(&repo, &["add", "project"]);
+    git_in(&repo, &["commit", "-qm", "base"]);
+    git_in(&repo, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(project.join("c.txt"), "other\n").unwrap();
+    git_in(&repo, &["commit", "-qam", "other"]);
+    git_in(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(project.join("c.txt"), "main\n").unwrap();
+    git_in(&repo, &["commit", "-qam", "main"]);
+    let _ = Command::new("git")
+        .current_dir(&repo)
+        .args(["merge", "other"])
+        .output();
+    let (_, r) = client.ask(
+        1,
+        json!({ "type": "git_unstage", "paths": ["c.txt"], "confirm": true }),
+    );
+    assert_eq!(r["success"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("conflict"), "{r}");
+    let (_, r) = client.ask(
+        2,
+        json!({ "type": "git_discard", "paths": ["c.txt"], "confirm": true }),
+    );
+    assert_eq!(r["success"], false, "{r}");
+    git_in(&repo, &["merge", "--abort"]);
+
+    // An untracked repository inside the folder is listed as `sub/` and left alone.
+    let sub = project.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    git_in(&sub, &["init", "-q"]);
+    std::fs::write(sub.join("f.txt"), "x\n").unwrap();
+    for (i, kind) in ["git_stage", "git_discard"].into_iter().enumerate() {
+        let (_, r) = client.ask(
+            3 + i as u64,
+            json!({ "type": kind, "paths": ["sub"], "confirm": true, "untracked": true }),
+        );
+        assert_eq!(r["success"], false, "{kind}: {r}");
+    }
+    assert!(sub.join("f.txt").exists());
+    std::fs::remove_dir_all(&sub).unwrap();
+
+    // Unstaging a staged rename resets both names.
+    git_in(&repo, &["mv", "project/old.txt", "project/new.txt"]);
+    let (_, r) = client.ask(
+        5,
+        json!({ "type": "git_unstage", "paths": ["new.txt"], "confirm": true }),
+    );
+    assert_eq!(r["success"], true, "{r}");
+    let out = Command::new("git")
+        .args(["diff", "--cached", "--name-only"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(
+        out.stdout.is_empty(),
+        "still staged: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn git_commit_refuses_a_rename_from_a_secret_or_outside_path() {
+    let mut client = Client::start("write_read.json");
+    let repo = git_repo(&client);
+    let project = client.project();
+    std::fs::write(project.join(".env"), "KEY=1\nmore\nlines\nhere\n").unwrap();
+    std::fs::write(repo.join("outside.txt"), "outside file\nwith lines\nin it\nok\n").unwrap();
+    git_in(&repo, &["add", "-f", "project/.env", "outside.txt"]);
+    git_in(&repo, &["commit", "-qm", "base"]);
+    git_in(&repo, &["mv", "project/.env", "project/plain.txt"]);
+    let (_, r) = client.ask(
+        1,
+        json!({ "type": "git_commit", "message": "m", "confirm": true }),
+    );
+    assert_eq!(r["success"], false, "{r}");
+    assert!(!r.to_string().contains(".env"), "names a hidden path: {r}");
+    git_in(&repo, &["reset", "-q"]);
+    git_in(&repo, &["checkout", "--", "."]);
+    git_in(&repo, &["mv", "outside.txt", "project/inside.txt"]);
+    let (_, r) = client.ask(
+        2,
+        json!({ "type": "git_commit", "message": "m", "confirm": true }),
+    );
+    assert_eq!(r["success"], false, "{r}");
+    assert!(!r.to_string().contains("outside.txt"), "{r}");
+}
+
+#[test]
+fn git_stage_of_many_files_runs_in_batches() {
+    let mut client = Client::start("write_read.json");
+    git_repo(&client);
+    let dir = client.project().join("d".repeat(60));
+    std::fs::create_dir_all(&dir).unwrap();
+    // About 1500 files x ~90 characters of pathspec: more than one 20k batch.
+    for i in 0..1500 {
+        std::fs::write(dir.join(format!("{}{i}.txt", "f".repeat(20))), "x\n").unwrap();
+    }
+    let (_, r) = client.ask(
+        1,
+        json!({ "type": "git_stage", "paths": [dir.file_name().unwrap().to_str().unwrap()], "confirm": true }),
+    );
+    assert_eq!(
+        r["success"],
+        true,
+        "{}",
+        r.to_string().chars().take(300).collect::<String>()
+    );
+    assert_eq!(r["data"]["paths"], 1500);
+    let out = Command::new("git")
+        .args(["diff", "--cached", "--name-only"])
+        .current_dir(client.dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), 1500);
+}
