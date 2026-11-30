@@ -614,10 +614,10 @@ struct KillScan {
     /// Where a relative script file is looked for; none, and files are not read.
     cwd: Option<std::path::PathBuf>,
     /// The files already read, so a script that runs itself or is named twice is read once.
-    visited: std::collections::HashSet<std::path::PathBuf>,
-    /// Bytes of script files still to read for this command.
+    visited: std::collections::HashMap<std::path::PathBuf, usize>,
+    /// Bytes of script files still to read for this statement.
     budget: u64,
-    /// Extra readings made so far for this command.
+    /// Extra readings made so far for this statement.
     scans: usize,
     /// A command with more readings than can be followed.
     too_deep: bool,
@@ -631,7 +631,7 @@ struct KillScan {
 /// an argument. It holds a `$` and a letter, so `computed` takes it for a variable.
 const TOO_MANY: &str = "$TOO_MANY";
 
-/// The most extra readings (a second tail of one command, a variable read as a shell) one command
+/// The most extra readings (a second tail of one command, a variable read as a shell) one statement
 /// may have; they multiply when scripts nest. Plain scripts and statements are not counted.
 const MAX_EXTRA_READINGS: usize = 200;
 
@@ -751,7 +751,11 @@ impl KillScan {
             self.too_deep = true;
             return;
         };
-        for (n, at) in tails.into_iter().enumerate() {
+        // The plain tail first: it is the reading that is nearly always right, and it reads a
+        // script file at its shallowest nesting.
+        let plain = plain_tail(words);
+        let tails = std::iter::once(plain).chain(tails.into_iter().filter(|&at| at != plain));
+        for (n, at) in tails.enumerate() {
             if n > 0 && !self.extra_reading() {
                 return;
             }
@@ -958,7 +962,7 @@ impl KillScan {
             facts.others.extend(words.iter().cloned());
         }
         if depth < MAX_NESTING {
-            for (file, script) in self.script_files(unexpanded) {
+            for (file, script) in self.script_files(unexpanded, depth) {
                 let before = (self.kills, self.opaque, self.mass, self.too_deep);
                 self.block(&parse_statements(&script), depth + 1, None);
                 if before != (self.kills, self.opaque, self.mass, self.too_deep) && self.refused_in.is_none()
@@ -995,8 +999,8 @@ impl KillScan {
 
     /// The texts of the script files a command runs (`bash x.sh`, `bash < x.sh`, `powershell -File
     /// x.ps1`, `cmd /c call x.bat`, `. ./x.ps1`, `./kill`) that are regular files under the cwd.
-    /// Each file is read once per command, within a total budget.
-    fn script_files(&mut self, words: &[String]) -> Vec<(String, String)> {
+    /// Each file is read once per nesting depth, within a total budget.
+    fn script_files(&mut self, words: &[String], depth: usize) -> Vec<(String, String)> {
         let Some(cwd) = self.cwd.clone() else {
             return Vec::new();
         };
@@ -1081,9 +1085,17 @@ impl KillScan {
             let Some(path) = under_cwd(&cwd, file.trim_matches(['\'', '"'])) else {
                 continue;
             };
-            if !self.visited.insert(path.clone()) {
+            // A file first reached deep is read again when a shallower reading reaches it, as
+            // it has more nesting left there.
+            if self.visited.get(&path).is_some_and(|&seen| seen <= depth) {
                 continue;
             }
+            if self.budget == 0 {
+                // The rest of the files cannot be read: refuse rather than call them clean.
+                self.too_deep = true;
+                break;
+            }
+            self.visited.insert(path.clone(), depth);
             if let Some(text) = read_script(&path, &mut self.budget) {
                 texts.push((file.clone(), blank_comments(&text, &file)));
             }
@@ -4276,6 +4288,10 @@ pkill azazel",
             "timeout \"$SECS\" ./kill.sh",
             "timeout -k 5 $T ./kill.sh",
             "sudo timeout $T ./kill.sh",
+            "timeout $(x) \\5 ./kill.sh",
+            "timeout $(x) infs ./kill.sh",
+            "timeout $(x) -scont 5 ./kill.sh",
+            "timeout $(x) ' 5' ./kill.sh",
         ] {
             assert!(guard(c).is_some(), "should refuse: {c}");
         }
@@ -4298,7 +4314,7 @@ pkill azazel",
     }
 
     #[test]
-    fn nested_wrapper_readings_of_inline_scripts_are_bounded() {
+    fn extra_wrapper_readings_of_a_pipeline_are_bounded() {
         // `timeout $A 5 cmd` has two tails, so each stage of one pipeline is one extra reading.
         let nested = vec!["timeout $A 5 true"; MAX_EXTRA_READINGS + 50].join(" | ");
         let mut scan = KillScan::default();
@@ -4306,6 +4322,26 @@ pkill azazel",
         assert!(scan.too_deep);
         assert_eq!(scan.scans, MAX_EXTRA_READINGS + 1);
         assert_eq!(kill_guard(&nested), Some(TOO_DEEP_DENIED));
+    }
+
+    #[test]
+    fn a_script_reached_by_a_deeper_reading_first_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kill.sh"), "sh -c \"sh -c 'pkill azazel'\"").unwrap();
+        for c in ["exec $(true) -c ./kill.sh", "$X -c ./kill.sh; ./kill.sh"] {
+            assert!(kill_guard_in(c, Some(dir.path())).is_some(), "should refuse: {c}");
+        }
+    }
+
+    #[test]
+    fn an_exhausted_script_budget_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.sh"), "true").unwrap();
+        let mut scan = KillScan::default();
+        scan.cwd = Some(dir.path().to_path_buf());
+        scan.budget = 0;
+        scan.script_files(&["bash".to_string(), "a.sh".to_string()], 0);
+        assert!(scan.too_deep);
     }
 
     #[test]
