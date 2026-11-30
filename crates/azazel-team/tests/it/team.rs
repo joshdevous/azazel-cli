@@ -1690,7 +1690,6 @@ async fn stopping_a_queued_agent_cancels_it_before_it_starts() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_parent_waiting_for_its_queued_child_does_not_keep_the_only_slot() {
     let bench = Bench::new(1, false).await;
-    spawn_for_lead(&bench, "boss", "delegate", "boss").await;
     let agents = json!([{ "agent": "worker", "prompt": "child work", "model": "mock/kid" }]);
     bench.mock.push(
         "boss",
@@ -1705,6 +1704,8 @@ async fn a_parent_waiting_for_its_queued_child_does_not_keep_the_only_slot() {
         bench.mock.push("boss", MockStep::text("all handed in"));
     }
     bench.mock.push("kid", MockStep::text("child done"));
+    // Spawned last: the boss asks its model at once, so its script must be in place.
+    spawn_for_lead(&bench, "boss", "delegate", "boss").await;
     until_state(&bench, "worker-1", |state| *state == MemberState::Done).await;
     until_state(&bench, "boss-1", MemberState::is_finished).await;
     assert_eq!(bench.state("boss-1"), MemberState::Done);
