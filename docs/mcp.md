@@ -238,7 +238,7 @@ Servers can ask the client for things. Azazel answers these requests:
 | Request | Behaviour |
 |---|---|
 | Roots | The project root and the `permissions.additional_dirs` |
-| Sampling (the server asks for a model completion) | The first time a server asks, you are asked `MCP server ... asks to use your model to generate text. Allow it for this session?`. Allowed requests run on the `@smol` role, without tools; text and images in the request are kept. Without an interactive user the request is refused |
+| Sampling (the server asks for a model completion) | The first time a server asks, you are asked `MCP server `<name>` asks to use your model to generate text. Allow it for this session?` and the answer holds for the session. Allowed requests run on the `@smol` role, without tools; text and images in the request are kept. Without an interactive user the request is refused |
 | Elicitation (the server asks you for input) | Form requests are asked field by field in the UI; URL requests show the address and ask you to confirm when done. Without an interactive user the request is declined |
 | Logging | Written to `~/.azazel/logs/azazel.log` |
 
