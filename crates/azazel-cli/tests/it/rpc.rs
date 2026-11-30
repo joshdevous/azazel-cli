@@ -1192,3 +1192,77 @@ fn git_log_pages_by_position_across_a_merge_and_the_folder_narrows_it() {
     let (_, out) = client.ask(id, json!({ "type": "git_show", "commit": "HEAD" }));
     assert_eq!(out["success"], false, "{out}");
 }
+
+#[test]
+fn git_status_covers_an_empty_repo_a_staged_rename_a_conflict_and_a_detached_head() {
+    let mut client = Client::start("write_read.json");
+    let repo = client.dir.path().to_path_buf();
+    let project = client.project();
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    git_in(&repo, &["config", "user.name", "T"]);
+    git_in(&repo, &["config", "user.email", "t@example.invalid"]);
+    let (_, st) = client.ask(1, json!({ "type": "git_status" }));
+    assert_eq!(st["success"], true, "{st}");
+    assert!(st["data"]["head"].is_null(), "{st}");
+    let (_, log) = client.ask(2, json!({ "type": "git_log" }));
+    assert_eq!(log["data"]["commits"].as_array().unwrap().len(), 0, "{log}");
+    std::fs::write(
+        project.join("old.txt"),
+        "base
+base2
+base3
+",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("c.txt"),
+        "base
+",
+    )
+    .unwrap();
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-qm", "one"]);
+    git_in(&project, &["mv", "old.txt", "new.txt"]);
+    let (_, st) = client.ask(3, json!({ "type": "git_status" }));
+    let paths: Vec<&str> = st["data"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["new.txt"], "{st}");
+    git_in(&repo, &["commit", "-qm", "rename"]);
+    git_in(&repo, &["checkout", "-q", "-b", "other", "HEAD~1"]);
+    std::fs::write(
+        project.join("c.txt"),
+        "other
+",
+    )
+    .unwrap();
+    git_in(&repo, &["commit", "-qam", "other"]);
+    git_in(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(
+        project.join("c.txt"),
+        "main
+",
+    )
+    .unwrap();
+    git_in(&repo, &["commit", "-qam", "main"]);
+    let _ = std::process::Command::new("git")
+        .current_dir(&repo)
+        .args(["merge", "other"])
+        .output();
+    let (_, st) = client.ask(4, json!({ "type": "git_status" }));
+    let c = st["data"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "c.txt")
+        .cloned()
+        .expect("c.txt");
+    assert_eq!(c["conflicted"], true, "{st}");
+    git_in(&repo, &["merge", "--abort"]);
+    git_in(&repo, &["checkout", "-q", "--detach", "HEAD"]);
+    let (_, st) = client.ask(5, json!({ "type": "git_status" }));
+    assert_eq!(st["data"]["detached"], true, "{st}");
+}
