@@ -215,10 +215,11 @@ end)
   - When two scripts bind the same key, the one that loaded first has it.
   - `/keys` lists the keys scripts bound, each with its script (`lua:tests`), and says which of them never run
     and why.
-- Escape sequences and control characters in a text or a line are removed before it is drawn. The screen is
-  drawn again as soon as a script sets or removes something, also while nothing else happens.
-- `/reload` takes all of it off with the rest of the scripts' state and loads the scripts again. What a
-  script that was disabled showed is taken off the screen.
+Escape sequences and control characters in a text or a line are removed before it is drawn. The screen is drawn
+again as soon as a script sets or removes something, also while nothing else happens.
+
+`/reload` takes all of it off with the rest of the scripts' state and loads the scripts again. What a script that
+was disabled showed is taken off the screen.
 
 ### Replacing and wrapping tools
 
@@ -295,7 +296,7 @@ script audit`), and `azazel doctor` lists both.
 | `session_start` | `source`: `startup`, `resume`, `clear`, `compact` | | |
 | `session_end` | | | |
 | `user_prompt` | `text`, `images` (a count) | `text` | yes: the prompt is rejected |
-| `before_agent_start` | `agent`, `system` | `system_append` | never fires: the name is accepted and the current version does not emit the event |
+| `before_agent_start` | `agent`, `system` | `system_append` | never fires: a handler registers without an error, but nothing in the agent loop emits the event |
 | `turn_start`, `turn_end` | `agent` | | |
 | `tool_call` | `agent`, `call_id`, `tool`, `input`, `skip_prompt` | `input`, `skip_prompt` (true runs the call without asking you) | yes: the call is denied and the model sees the reason |
 | `tool_result` | `agent`, `call_id`, `tool`, `content`, `is_error` | `content`, `is_error` | |
@@ -318,7 +319,6 @@ When the less obvious events fire:
 - `config_change`: after `/settings` or a reload changed the configuration.
 - `worktree_create`, `worktree_remove`: when an isolated agent's worktree is made or removed.
 - `setup`: the first time a project runs trusted. `azazel init` runs no scripts, so a script sees only `trust`.
-- `before_agent_start`: never. A handler registers without an error and is never called.
 
 A `tool_call` handler cannot override deny rules, the git push guard, the kill guard or protected paths; they are
 checked before it runs and again on a rewritten input.
