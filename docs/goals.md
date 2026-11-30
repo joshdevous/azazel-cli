@@ -40,7 +40,9 @@ azazel goal "make the test suite pass" --mode auto --max-iterations 5 --max-cost
 | `--max-cost <USD>` | Pause when the whole team has spent this much | no limit |
 | `--max-minutes <N>` | Pause after this long | no limit |
 
-The global flags `--mode`, `--model`, `--thinking`, `--output text|json`, `--cwd` and `--trust` apply too. Nobody can answer approval prompts in this mode, so pick a [permission mode](permissions.md#headless-behaviour) or allow rules that let the agent do the work.
+The global flags `--mode`, `--model`, `--thinking`, `--output text|json`, `--cwd` and `--trust` apply too. Nobody
+can answer approval prompts in this mode, so pick a [permission mode](permissions.md#headless-behaviour) or allow
+rules that let the agent do the work.
 
 | Exit code | Meaning |
 |---|---|
@@ -84,15 +86,25 @@ stop and report what is still wrong. The cost and time limits are checked whenev
 still open; exceeding one pauses the goal with the reason. Cost is the spend of the lead and all sub-agents, and is
 only known for models with prices in the [catalogue](models-and-logins.md#model-catalogue).
 
-Each change of state is recorded in the session transcript. When a session with an unfinished goal is reopened, the goal comes back `paused`; `/goal resume` continues it with the default budget.
+Each change of state is recorded in the session transcript. When a session with an unfinished goal is reopened, the
+goal comes back `paused`; `/goal resume` continues it with the default budget.
 
 ## The checker
 
 `goal_done` (and `/verify`) runs these stages:
 
-1. **Commands.** The commands in `verify.commands`, or the auto-detected ones when that list is empty, run one after another in the project root, in the same shell and environment as the agent's `shell` tool (including the [push guard](permissions.md#sub-agents-never-push)). Each may take `verify.timeout_secs`. The run stops at the first command that exits non-zero, times out or cannot be started.
-2. **A command failed.** The verdict is a failure naming the command, with the last 200 lines of its output. The verifier agent does not run.
-3. **Verifier agent.** When the commands pass and `verify.agent` is true, a [`verifier`](team.md#built-in-agents) sub-agent is started. It receives the objective, the lead's summary and evidence, the command results, and the diffstat and diff of the project since the goal began (up to 60 000 bytes; taken from [checkpoints](sessions-and-checkpoints.md), so absent when checkpoints are off). If no command is known, it is told to find and run the project's build and tests itself. It can read and run commands but not `write` or `edit`.
+1. **Commands.** The commands in `verify.commands`, or the auto-detected ones when that list is empty, run one
+   after another in the project root, in the same shell and environment as the agent's `shell` tool (including the
+   [push guard](permissions.md#sub-agents-never-push)). Each may take `verify.timeout_secs`. The run stops at the
+   first command that exits non-zero, times out or cannot be started.
+2. **A command failed.** The verdict is a failure naming the command, with the last 200 lines of its output. The
+   verifier agent does not run.
+3. **Verifier agent.** When the commands pass and `verify.agent` is true, a [`verifier`](team.md#built-in-agents)
+   sub-agent is started. It receives the objective, the lead's summary and evidence, the command results, and the
+   diffstat and diff of the project since the goal began (up to 60 000 bytes; taken from
+   [checkpoints](sessions-and-checkpoints.md), so absent when checkpoints are off). If no command is known, it is
+   told to find and run the project's build and tests itself. It can read and run commands but not `write` or
+   `edit`.
 4. **Verdict.** The verifier's report must end with a fenced JSON block:
 
    ````text
@@ -101,9 +113,11 @@ Each change of state is recorded in the session transcript. When a session with 
    ```
    ````
 
-   `{"pass": true, "failures": []}` passes. A report without a readable block fails with `verifier produced no verdict`; so does a verifier that fails or is stopped.
+   `{"pass": true, "failures": []}` passes. A report without a readable block fails with
+   `verifier produced no verdict`; so does a verifier that fails or is stopped.
 
-On a pass, `goal_done` returns the commands with their results followed by `verified`, and the goal is `done`. On a failure it returns an error result such as:
+On a pass, `goal_done` returns the commands with their results followed by `verified`, and the goal is `done`. On a
+failure it returns an error result such as:
 
 ```text
 $ cargo build --all-targets (exit code 0)
@@ -116,13 +130,16 @@ not verified:
 Fix this and call goal_done again (attempt 2 of 8).
 ```
 
-With `verify.agent = false` only the commands decide. If there are also no commands, nothing is checked and every claim passes, so keep at least one of the two.
+With `verify.agent = false` only the commands decide. If there are also no commands, nothing is checked and every
+claim passes, so keep at least one of the two.
 
-The verifier runs on the `@verify` role; point it at a different model than the lead with `[roles] verify = [...]` or `[agents.verifier] model = [...]`.
+The verifier runs on the `@verify` role; point it at a different model than the lead with `[roles] verify = [...]`
+or `[agents.verifier] model = [...]`.
 
 ## Auto-detected commands
 
-When `verify.commands` is empty, the commands come from files at the project root. Every matching row contributes, in this order:
+When `verify.commands` is empty, the commands come from files at the project root. Every matching row contributes,
+in this order:
 
 | Marker | Commands |
 |---|---|
@@ -149,15 +166,21 @@ max_iterations = 8    # rejected goal_done calls before the goal fails
 max_nudges = 3        # stops in a row without finishing before the goal is paused
 ```
 
-`verify.commands` in a project's config names programs to run, so it is ignored until the project is trusted (or `--trust` is passed); auto-detection is used meanwhile. See [configuration](configuration.md).
+`verify.commands` in a project's config names programs to run, so it is ignored until the project is trusted (or
+`--trust` is passed); auto-detection is used meanwhile. See [configuration](configuration.md).
 
 ## `/verify`
 
-`/verify [what should be true]` runs the checker on the work so far without a goal and prints the same report. Without an argument the objective given to the verifier is "The work done in this session is complete and correct." No diff is supplied, so the verifier inspects the project itself.
+`/verify [what should be true]` runs the checker on the work so far without a goal and prints the same report.
+Without an argument the objective given to the verifier is "The work done in this session is complete and correct."
+No diff is supplied, so the verifier inspects the project itself.
 
 ## `verify.on_stop`
 
-With `on_stop = true`, ordinary sessions get the command stage too. When the lead finishes a prompt during which it used `write`, `edit` or `shell`, the commands run. If one fails, its output is sent back to the lead with the instruction to fix it before finishing. This happens at most twice per prompt, and the verifier agent is not involved. It does not apply while a goal is active.
+With `on_stop = true`, ordinary sessions get the command stage too. When the lead finishes a prompt during which it
+used `write`, `edit` or `shell`, the commands run. If one fails, its output is sent back to the lead with the
+instruction to fix it before finishing. This happens at most twice per prompt, and the verifier agent is not
+involved. It does not apply while a goal is active.
 
 ## Example: a CI job
 
@@ -167,6 +190,8 @@ azazel goal "all tests in tests/api pass" \
 echo "exit: $?"   # 0 verified, 2 not verified
 ```
 
-Each line of `run.jsonl` is one event tagged with the agent that produced it; the `goal_done` tool results show every check that ran.
+Each line of `run.jsonl` is one event tagged with the agent that produced it; the `goal_done` tool results show
+every check that ran.
 
-See [the team](team.md#built-in-agents) for the verifier definition and [hooks](hooks.md) for running your own checks on `stop`.
+See [the team](team.md#built-in-agents) for the verifier definition and [hooks](hooks.md) for running your own
+checks on `stop`.

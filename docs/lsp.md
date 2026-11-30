@@ -304,4 +304,5 @@ go  not started  `gopls`  .go
 `azazel doctor` lists the servers whose commands were found (`lsp: rust, go`) or prints `lsp: no language server is
 installed`.
 
-See [tools](tools.md) for `read`, `write` and `edit`, and [configuration](configuration.md) for where config files live.
+See [tools](tools.md) for `read`, `write` and `edit`, and [configuration](configuration.md) for where config files
+live.
