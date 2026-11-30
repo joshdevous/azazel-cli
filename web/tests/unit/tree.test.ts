@@ -82,7 +82,7 @@ describe('entryFor', () => {
 });
 
 describe('rewindable', () => {
-	const checkpoint = (id: string): TreeEntry => ({ id, kind: 'checkpoint' });
+	const checkpoint = (id: string): TreeEntry => ({ id, kind: 'checkpoint', resolved: true });
 	it("lists the prompts a checkpoint was taken before, not the notes written in the user's name", () => {
 		const tree: TreeEntry[] = [
 			checkpoint('c1'),
@@ -100,5 +100,9 @@ describe('rewindable', () => {
 		];
 		expect(rewindable(tree).map((e) => e.id)).toEqual(['e1', 'e5', 'e7']);
 		expect(rewindable([entry('e1', 'user', 'no checkpoint before it')])).toEqual([]);
+	});
+	it('offers no rewind to a checkpoint whose snapshot is not done', () => {
+		const tree: TreeEntry[] = [{ id: 'c1', kind: 'checkpoint' }, entry('e1', 'user', 'first')];
+		expect(rewindable(tree)).toEqual([]);
 	});
 });

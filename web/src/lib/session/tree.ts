@@ -12,6 +12,8 @@ export interface TreeEntry {
 	text?: string | null;
 	target_id?: string | null;
 	current?: boolean;
+	/** For a checkpoint: its snapshot is done, so a rewind can go back to it. */
+	resolved?: boolean;
 }
 
 const norm = (t: string | null | undefined) => (t ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -75,7 +77,7 @@ export function rewindable(tree: TreeEntry[]): TreeEntry[] {
 	let checkpointed = false;
 	for (const e of tree) {
 		if (e.current === false) continue;
-		if (e.kind === 'checkpoint') checkpointed = true;
+		if (e.kind === 'checkpoint') checkpointed = e.resolved === true;
 		else if (e.role === 'user' && (e.kind === 'message' || !e.kind)) {
 			const text = e.text ?? '';
 			if (HOST_NOTES.some((note) => text.startsWith(note))) continue;

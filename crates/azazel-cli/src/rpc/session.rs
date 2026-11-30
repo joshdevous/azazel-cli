@@ -160,8 +160,10 @@ fn tree_row(entry: Entry, current: &HashSet<String>) -> TreeRow {
         EntryKind::Checkpoint { turn_entry_id, .. } => (None, None, Some(turn_entry_id.clone())),
         _ => (None, None, None),
     };
+    let resolved = matches!(&entry.kind, EntryKind::Checkpoint { commit, .. } if !commit.is_empty());
     TreeRow {
         current: current.contains(&entry.id),
+        resolved,
         kind: kind_name(&entry.kind).to_string(),
         id: entry.id,
         parent_id: entry.parent_id,
@@ -366,7 +368,7 @@ pub(crate) fn agent_messages_of(
 /// The rows of the tree of `session`.
 pub(crate) fn tree_of(session: &SessionStore) -> Vec<TreeRow> {
     let mut current: HashSet<String> = session.branch(None).into_iter().map(|entry| entry.id).collect();
-    let entries = session.entries();
+    let entries = session.resolve_checkpoints(session.entries());
     // What a run noted hangs from the branch rather than being on it.
     for entry in &entries {
         if entry.kind.is_journal()

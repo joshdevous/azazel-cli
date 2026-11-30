@@ -3465,6 +3465,10 @@
         "current": {
           "type": "boolean",
           "description": "Whether the entry is on the branch that ends at the current leaf, or, for an entry of a\nrun's journal (`run_started`, ...), hangs from that branch."
+        },
+        "resolved": {
+          "type": "boolean",
+          "description": "For a `checkpoint`: whether its snapshot is done, so a rewind can go back to it. A\ncheckpoint of the prompt being started is not resolved until its snapshot finishes."
         }
       },
       "required": [

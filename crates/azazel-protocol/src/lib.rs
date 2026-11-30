@@ -1272,6 +1272,10 @@ pub struct TreeRow {
     /// Whether the entry is on the branch that ends at the current leaf, or, for an entry of a
     /// run's journal (`run_started`, ...), hangs from that branch.
     pub current: bool,
+    /// For a `checkpoint`: whether its snapshot is done, so a rewind can go back to it. A
+    /// checkpoint of the prompt being started is not resolved until its snapshot finishes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resolved: bool,
 }
 
 /// One model of `list_models`.

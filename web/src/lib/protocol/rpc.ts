@@ -1231,6 +1231,11 @@ export interface TreeRow {
 	 * run's journal (`run_started`, ...), hangs from that branch.
 	 */
 	current: boolean;
+	/**
+	 * For a `checkpoint`: whether its snapshot is done, so a rewind can go back to it. A
+	 * checkpoint of the prompt being started is not resolved until its snapshot finishes.
+	 */
+	resolved?: boolean;
 }
 /**
  * One model of `list_models`.
