@@ -233,6 +233,19 @@ export type Request1 =
 			path?: string | null;
 	  }
 	| {
+			type: 'git_status';
+	  }
+	| {
+			type: 'git_log';
+			limit?: number | null;
+			before?: string | null;
+	  }
+	| {
+			type: 'git_show';
+			commit: string;
+			path?: string | null;
+	  }
+	| {
 			type: 'get_usage';
 	  }
 	| {
@@ -796,6 +809,11 @@ export interface Rpc {
 	FileRange?: FileRange;
 	SessionChanges?: SessionChanges;
 	ChangedFile?: ChangedFile;
+	GitStatus?: GitStatus;
+	GitFileStatus?: GitFileStatus;
+	GitLog?: GitLog;
+	GitCommit?: GitCommit;
+	GitCommitDetail?: GitCommitDetail;
 }
 /**
  * An image sent with a prompt.
@@ -2022,4 +2040,97 @@ export interface ChangedFile {
 	status: string;
 	added: number;
 	removed: number;
+}
+/**
+ * The data of `git_status`.
+ */
+export interface GitStatus {
+	/**
+	 * The branch, absent when `HEAD` is detached.
+	 */
+	branch?: string | null;
+	detached: boolean;
+	/**
+	 * Short id of `HEAD`, absent before the first commit.
+	 */
+	head?: string | null;
+	upstream?: string | null;
+	ahead: number;
+	behind: number;
+	files: GitFileStatus[];
+}
+/**
+ * One file of [`GitStatus`].
+ */
+export interface GitFileStatus {
+	/**
+	 * Relative to the session's folder.
+	 */
+	path: string;
+	/**
+	 * The letter `git status` shows for the index (`M`, `A`, `D`, `R`, `C`, `T`, `U`) and for the
+	 * working tree, or a space. `?` and `?` for an untracked file.
+	 */
+	index: string;
+	worktree: string;
+	/**
+	 * Both sides changed the file and the merge is not finished.
+	 */
+	conflicted: boolean;
+	/**
+	 * Lines changed in the index against `HEAD`.
+	 */
+	staged_added: number;
+	staged_removed: number;
+	/**
+	 * Lines changed in the working tree against the index; for an untracked file, its lines.
+	 */
+	added: number;
+	removed: number;
+}
+/**
+ * The data of `git_log`.
+ */
+export interface GitLog {
+	commits: GitCommit[];
+	/**
+	 * There are more commits behind the last one.
+	 */
+	more: boolean;
+}
+/**
+ * One commit of [`GitLog`] and [`GitCommitDetail`].
+ */
+export interface GitCommit {
+	hash: string;
+	short: string;
+	parents: string[];
+	author: string;
+	/**
+	 * Author date, ISO 8601.
+	 */
+	date: string;
+	subject: string;
+	/**
+	 * Branches, tags and `HEAD` pointing at the commit, as `git log --decorate` names them.
+	 */
+	refs: string[];
+}
+/**
+ * The data of `git_show`.
+ */
+export interface GitCommitDetail {
+	commit: GitCommit;
+	/**
+	 * The message after its subject.
+	 */
+	body: string;
+	/**
+	 * Empty when `path` was given.
+	 */
+	files: ChangedFile[];
+	/**
+	 * The unified diff of the file `path` names, when the commit changed it.
+	 */
+	patch?: string | null;
 }

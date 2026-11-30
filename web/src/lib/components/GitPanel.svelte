@@ -1,0 +1,348 @@
+<script lang="ts">
+	// The git views inside the Code tab, read-only: Changes (the files git sees as a tree, with
+	// staged/unstaged state and +/-, a folder rolling up its files) and History (commits beside a
+	// lane graph; a commit opens its files and their diffs). A patch is fetched only when its file
+	// is expanded; the file list shows 200 rows, then 300 more.
+	import { untrack } from 'svelte';
+	import type { Session } from '$lib/session/session.svelte';
+	import type { GitCommit, GitCommitDetail, GitStatus } from '$lib/protocol';
+	import {
+		buildTree,
+		graph,
+		morePage,
+		rows as treeRows,
+		FIRST_PAGE,
+		type FileState
+	} from '$lib/code/git';
+	import DiffView from '$lib/components/DiffView.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { Badge } from '$lib/components/ui/badge';
+	import { Skeleton } from '$lib/components/ui/skeleton';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import GitBranch from '@lucide/svelte/icons/git-branch';
+
+	let {
+		session,
+		mode,
+		active = true
+	}: { session: Session; mode: 'changes' | 'history'; active?: boolean } = $props();
+
+	let error = $state<string | null>(null);
+	const fail = (e: unknown) => (error = e instanceof Error ? e.message : String(e));
+	const notRepo = $derived(error?.startsWith('not_a_repo') ?? false);
+
+	const LABEL: Record<FileState, string> = {
+		conflicted: 'Conflict',
+		partial: 'Partly staged',
+		unstaged: 'Unstaged',
+		staged: 'Staged',
+		untracked: 'New'
+	};
+	const TONE: Record<FileState, string> = {
+		conflicted: 'text-destructive-text',
+		partial: 'text-warning',
+		unstaged: 'text-muted-foreground',
+		staged: 'text-success',
+		untracked: 'text-muted-foreground'
+	};
+
+	// Changes
+	let status = $state.raw<GitStatus | null>(null);
+	let closed = $state.raw(new Set<string>());
+	let limit = $state(FIRST_PAGE);
+	let openFile = $state<string | null>(null);
+	let patch = $state<string | null>(null);
+	let seq = 0;
+	async function loadStatus() {
+		const mine = ++seq;
+		try {
+			const r = await session.gitStatus();
+			if (mine !== seq) return;
+			status = r;
+			error = null;
+		} catch (e) {
+			fail(e);
+		}
+		const was = openFile;
+		if (was && status?.files.some((f) => f.path === was)) await toggle(was, true);
+	}
+	async function toggle(path: string, keep = false) {
+		if (!keep && openFile === path) {
+			openFile = null;
+			return;
+		}
+		openFile = path;
+		patch = null;
+		try {
+			const r = await session.sessionDiff(path);
+			if (openFile === path) patch = r.patch ?? '';
+		} catch (e) {
+			if (openFile === path) patch = e instanceof Error ? e.message : String(e);
+		}
+	}
+	$effect(() => {
+		void session.writes;
+		if (active && mode === 'changes') untrack(() => void loadStatus());
+	});
+	const tree = $derived(buildTree(status?.files ?? []));
+	const all = $derived(treeRows(tree, closed));
+	const shown = $derived(all.slice(0, limit));
+	function fold(path: string) {
+		const next = new Set(closed);
+		if (!next.delete(path)) next.add(path);
+		closed = next;
+	}
+
+	// History
+	let commits = $state.raw<GitCommit[]>([]);
+	let more = $state(false);
+	let loadedLog = $state(false);
+	let loadingMore = $state(false);
+	const lanes = $derived(graph(commits));
+	async function loadLog(append = false) {
+		loadingMore = true;
+		try {
+			const r = await session.gitLog(append ? commits.at(-1)?.hash : undefined);
+			commits = append ? [...commits, ...r.commits] : r.commits;
+			more = r.more;
+			error = null;
+		} catch (e) {
+			fail(e);
+		} finally {
+			loadedLog = true;
+			loadingMore = false;
+		}
+	}
+	$effect(() => {
+		void session.writes;
+		if (active && mode === 'history') untrack(() => void loadLog());
+	});
+	let detail = $state.raw<GitCommitDetail | null>(null);
+	let commitFile = $state<string | null>(null);
+	let commitPatch = $state<string | null>(null);
+	async function openCommit(c: GitCommit) {
+		detail = null;
+		commitFile = null;
+		try {
+			detail = await session.gitShow(c.hash);
+			error = null;
+		} catch (e) {
+			fail(e);
+		}
+	}
+	async function toggleCommitFile(path: string) {
+		if (commitFile === path) {
+			commitFile = null;
+			return;
+		}
+		const hash = detail?.commit.hash;
+		if (!hash) return;
+		commitFile = path;
+		commitPatch = null;
+		try {
+			const r = await session.gitShow(hash, path);
+			if (commitFile === path) commitPatch = r.patch ?? '';
+		} catch (e) {
+			if (commitFile === path) commitPatch = e instanceof Error ? e.message : String(e);
+		}
+	}
+	const when = (iso: string) =>
+		new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' });
+
+	const ROW = 44;
+	const LANE = 14;
+	const x = (lane: number) => LANE / 2 + lane * LANE;
+	const COLORS = [
+		'var(--brand)',
+		'var(--success)',
+		'var(--warning)',
+		'var(--destructive)',
+		'var(--chart-3)'
+	];
+	const color = (lane: number) => COLORS[lane % COLORS.length];
+</script>
+
+{#snippet skeleton()}
+	<div class="flex flex-col gap-2 p-2" role="status" aria-label="Loading">
+		{#each [0, 1, 2, 3] as i (i)}<Skeleton class="h-8 w-full" />{/each}
+	</div>
+{/snippet}
+
+{#if error && !notRepo}<p class="p-2 text-sm text-destructive" role="alert">{error}</p>{/if}
+{#if notRepo}
+	<p class="p-2 text-sm text-muted-foreground">This folder is not in a git repository.</p>
+{:else if mode === 'changes'}
+	{#if !status}
+		{#if !error}{@render skeleton()}{/if}
+	{:else}
+		<div class="flex flex-wrap items-center gap-2 px-2 pb-2 text-xs" data-git-status>
+			<GitBranch class="size-4 shrink-0 text-muted-foreground" />
+			<span class="min-w-0 truncate font-mono"
+				>{status.detached
+					? `detached at ${status.head ?? ''}`
+					: (status.branch ?? 'no commits')}</span
+			>
+			{#if status.upstream}
+				<Badge variant="outline" title={status.upstream}>↑{status.ahead} ↓{status.behind}</Badge>
+			{/if}
+		</div>
+		{#if status.files.length === 0}
+			<p class="p-2 text-sm text-muted-foreground">Nothing has changed yet.</p>
+		{/if}
+		<ul class="flex flex-col gap-0.5">
+			{#each shown as { node, depth } (node.path + node.dir)}
+				<li>
+					<button
+						type="button"
+						class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+						style="padding-left: {depth * 12 + 8}px"
+						aria-expanded={node.dir ? !closed.has(node.path) : openFile === node.path}
+						onclick={() => (node.dir ? fold(node.path) : toggle(node.path))}
+					>
+						{#if node.dir}
+							{#if closed.has(node.path)}<ChevronRight class="size-4 shrink-0" />{:else}<ChevronDown
+									class="size-4 shrink-0"
+								/>{/if}
+						{/if}
+						<span class="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}
+							>{node.name}{node.dir ? '/' : ''}</span
+						>
+						<span class="shrink-0 text-xs {TONE[node.state]}">{LABEL[node.state]}</span>
+						<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
+							>+{node.added} −{node.removed}</span
+						>
+					</button>
+					{#if !node.dir && openFile === node.path}
+						<div class="my-1" data-code-diff>
+							{#if patch === null}{@render skeleton()}
+							{:else if patch}<DiffView diff={patch} file={node.path} />
+							{:else}<p class="p-2 text-xs text-muted-foreground">No patch to show.</p>{/if}
+						</div>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+		{#if all.length > shown.length}
+			<Button
+				variant="outline"
+				size="sm"
+				class="mt-2 w-full"
+				onclick={() => (limit = morePage(limit))}
+				>Show more ({all.length - shown.length} left)</Button
+			>
+		{/if}
+	{/if}
+{:else if detail}
+	<div class="flex items-center gap-2 pb-2">
+		<Button
+			variant="ghost"
+			size="icon-sm"
+			aria-label="Back to the history"
+			onclick={() => (detail = null)}><ArrowLeft /></Button
+		>
+		<span class="min-w-0 flex-1 truncate text-sm" data-commit-subject>{detail.commit.subject}</span>
+	</div>
+	<p class="px-2 pb-2 text-xs text-muted-foreground">
+		<span class="font-mono">{detail.commit.short}</span> · {detail.commit.author} · {when(
+			detail.commit.date
+		)}
+	</p>
+	{#if detail.body}<p class="px-2 pb-2 text-xs whitespace-pre-wrap">{detail.body}</p>{/if}
+	<ul class="flex flex-col gap-0.5">
+		{#each detail.files as f (f.path)}
+			<li>
+				<button
+					type="button"
+					class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+					aria-expanded={commitFile === f.path}
+					onclick={() => toggleCommitFile(f.path)}
+				>
+					<Badge variant="outline" class="font-mono">{f.status}</Badge>
+					<span class="min-w-0 flex-1 truncate font-mono text-xs" title={f.path}>{f.path}</span>
+					<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
+						>+{f.added} −{f.removed}</span
+					>
+				</button>
+				{#if commitFile === f.path}
+					<div class="my-1" data-commit-diff>
+						{#if commitPatch === null}{@render skeleton()}
+						{:else if commitPatch}<DiffView diff={commitPatch} file={f.path} />
+						{:else}<p class="p-2 text-xs text-muted-foreground">No patch to show.</p>{/if}
+					</div>
+				{/if}
+			</li>
+		{/each}
+	</ul>
+{:else if !loadedLog}
+	{@render skeleton()}
+{:else}
+	{#if commits.length === 0 && !error}<p class="p-2 text-sm text-muted-foreground">
+			No commits yet.
+		</p>{/if}
+	<ul data-git-log>
+		{#each commits as c, i (c.hash)}
+			{@const g = lanes.rows[i]}
+			<li>
+				<button
+					type="button"
+					class="flex w-full items-center gap-1 rounded-md pr-2 text-left hover:bg-accent"
+					style="height: {ROW}px"
+					onclick={() => openCommit(c)}
+				>
+					<svg
+						width={lanes.lanes * LANE}
+						height={ROW}
+						class="shrink-0"
+						aria-hidden="true"
+						data-lanes
+					>
+						{#each g.passing as p (p)}
+							<line x1={x(p)} y1="0" x2={x(p)} y2={ROW} stroke={color(p)} stroke-width="2" />
+						{/each}
+						{#each g.incoming as p (p)}
+							<line
+								x1={x(p)}
+								y1="0"
+								x2={x(g.col)}
+								y2={ROW / 2}
+								stroke={color(p)}
+								stroke-width="2"
+							/>
+						{/each}
+						{#each g.outgoing as p (p)}
+							<line
+								x1={x(g.col)}
+								y1={ROW / 2}
+								x2={x(p)}
+								y2={ROW}
+								stroke={color(p)}
+								stroke-width="2"
+							/>
+						{/each}
+						<circle cx={x(g.col)} cy={ROW / 2} r="4" fill={color(g.col)} />
+					</svg>
+					<span class="flex min-w-0 flex-1 flex-col">
+						<span class="truncate text-sm">{c.subject}</span>
+						<span class="truncate text-xs text-muted-foreground"
+							><span class="font-mono">{c.short}</span> · {c.author} · {when(c.date)}</span
+						>
+					</span>
+					{#each c.refs.slice(0, 2) as r (r)}<Badge variant="outline" class="max-w-24 truncate"
+							>{r}</Badge
+						>{/each}
+				</button>
+			</li>
+		{/each}
+	</ul>
+	{#if more}
+		<Button
+			variant="outline"
+			size="sm"
+			class="mt-2 w-full"
+			disabled={loadingMore}
+			onclick={() => loadLog(true)}>Show older commits</Button
+		>
+	{/if}
+{/if}

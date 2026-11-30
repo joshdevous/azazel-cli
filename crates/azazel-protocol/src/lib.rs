@@ -1990,6 +1990,9 @@ pub fn schema() -> Value {
     generator.subschema_for::<TreeList>();
     generator.subschema_for::<FileRange>();
     generator.subschema_for::<SessionChanges>();
+    generator.subschema_for::<GitStatus>();
+    generator.subschema_for::<GitLog>();
+    generator.subschema_for::<GitCommitDetail>();
     generator.subschema_for::<BrowserState>();
     let definitions = generator.take_definitions(true);
     serde_json::json!({

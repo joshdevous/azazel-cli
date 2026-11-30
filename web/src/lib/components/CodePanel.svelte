@@ -8,6 +8,7 @@
 	import type { ChangedFile, FileRange, TreeEntry } from '$lib/protocol';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import DiffView from '$lib/components/DiffView.svelte';
+	import GitPanel from '$lib/components/GitPanel.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import Folder from '@lucide/svelte/icons/folder';
@@ -22,7 +23,7 @@
 	const WHOLE = 4 * 1024 * 1024;
 	const RANGE = 1024 * 1024;
 
-	let view = $state<'changes' | 'files'>('changes');
+	let view = $state<'changes' | 'history' | 'files'>('changes');
 	let error = $state<string | null>(null);
 
 	// Changes
@@ -228,13 +229,18 @@
 				bind:value={view}
 				options={[
 					{ value: 'changes', label: 'Changes' },
+					{ value: 'history', label: 'History' },
 					{ value: 'files', label: 'Files' }
 				]}
 			/>
 		</div>
 		<div class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
 			{#if error}<p class="p-2 text-sm text-destructive" role="alert">{error}</p>{/if}
-			{#if view === 'changes'}
+			{#if view === 'history'}
+				<GitPanel {session} mode="history" {active} />
+			{:else if view === 'changes' && git && loadedChanges}
+				<GitPanel {session} mode="changes" {active} />
+			{:else if view === 'changes'}
 				{#if !loadedChanges}
 					<p class="p-2 text-sm text-muted-foreground">Looking for changes…</p>
 				{:else if !git}

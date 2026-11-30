@@ -4945,6 +4945,206 @@
         "removed"
       ],
       "description": "One file of [`SessionChanges`]."
+    },
+    "GitStatus": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The branch, absent when `HEAD` is detached."
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short id of `HEAD`, absent before the first commit."
+        },
+        "upstream": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ahead": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "behind": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GitFileStatus"
+          }
+        }
+      },
+      "required": [
+        "detached",
+        "ahead",
+        "behind",
+        "files"
+      ],
+      "description": "The data of `git_status`."
+    },
+    "GitFileStatus": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative to the session's folder."
+        },
+        "index": {
+          "type": "string",
+          "description": "The letter `git status` shows for the index (`M`, `A`, `D`, `R`, `C`, `T`, `U`) and for the\nworking tree, or a space. `?` and `?` for an untracked file."
+        },
+        "worktree": {
+          "type": "string"
+        },
+        "conflicted": {
+          "type": "boolean",
+          "description": "Both sides changed the file and the merge is not finished."
+        },
+        "staged_added": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Lines changed in the index against `HEAD`."
+        },
+        "staged_removed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "added": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Lines changed in the working tree against the index; for an untracked file, its lines."
+        },
+        "removed": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "index",
+        "worktree",
+        "conflicted",
+        "staged_added",
+        "staged_removed",
+        "added",
+        "removed"
+      ],
+      "description": "One file of [`GitStatus`]."
+    },
+    "GitLog": {
+      "type": "object",
+      "properties": {
+        "commits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GitCommit"
+          }
+        },
+        "more": {
+          "type": "boolean",
+          "description": "There are more commits behind the last one."
+        }
+      },
+      "required": [
+        "commits",
+        "more"
+      ],
+      "description": "The data of `git_log`."
+    },
+    "GitCommit": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "short": {
+          "type": "string"
+        },
+        "parents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "author": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string",
+          "description": "Author date, ISO 8601."
+        },
+        "subject": {
+          "type": "string"
+        },
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Branches, tags and `HEAD` pointing at the commit, as `git log --decorate` names them."
+        }
+      },
+      "required": [
+        "hash",
+        "short",
+        "parents",
+        "author",
+        "date",
+        "subject",
+        "refs"
+      ],
+      "description": "One commit of [`GitLog`] and [`GitCommitDetail`]."
+    },
+    "GitCommitDetail": {
+      "type": "object",
+      "properties": {
+        "commit": {
+          "$ref": "#/$defs/GitCommit"
+        },
+        "body": {
+          "type": "string",
+          "description": "The message after its subject."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "description": "Empty when `path` was given."
+        },
+        "patch": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The unified diff of the file `path` names, when the commit changed it."
+        }
+      },
+      "required": [
+        "commit",
+        "body",
+        "files"
+      ],
+      "description": "The data of `git_show`."
     }
   }
 }

@@ -25,6 +25,9 @@ import type {
 	Roles,
 	Row,
 	SessionChanges,
+	GitStatus,
+	GitLog,
+	GitCommitDetail,
 	State,
 	TerminalTheme,
 	TreeList
@@ -469,6 +472,15 @@ export class Session {
 	}
 	sessionDiff(path?: string) {
 		return this.client.send<SessionChanges>({ type: 'session_diff', path: path ?? null });
+	}
+	gitStatus() {
+		return this.client.send<GitStatus>({ type: 'git_status' });
+	}
+	gitLog(before?: string) {
+		return this.client.send<GitLog>({ type: 'git_log', limit: 50, before: before ?? null });
+	}
+	gitShow(commit: string, path?: string) {
+		return this.client.send<GitCommitDetail>({ type: 'git_show', commit, path: path ?? null });
 	}
 
 	async loadFiles() {
