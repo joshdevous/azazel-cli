@@ -152,31 +152,36 @@ does not see it, when `skills.agent_write = false`, when `write` or `edit` is di
   later under the same name is yours, not the agent's; `restore` refuses while a skill of that name exists.
 - An agent may write only `name`, `description`, `when_to_use` and `argument-hint` in the frontmatter of a skill. A
   skill an agent made never gets its `allowed-tools` or `hooks` honoured, whatever its file says, so an agent
-  cannot give itself permissions or run commands. Move such a skill's file under your own name to use them. The
-  file tools (`write`, `edit`, `patch`, and `lsp` `rename` and `rename_file`) ask you every time before they write
-  in any folder skills are loaded from (the project's `.azazel/skills/`, `.claude/skills/` and `.agents/skills/`
-  and copies of them in an agent's worktree, `~/.claude/skills/` and `~/.agents/skills/`, and the folders of
-  packages, `--skill` and `-e`), in the project's Luau extensions (`.azazel/extensions/`) and custom command
-  folders (`.azazel/commands/`, `.claude/commands/`, and those of packages and `-e`), or to
-  `.azazel/skills-state.json`, in every mode but `bypass`, and `plan` mode refuses instead of asking; `skill_write`
-  writes in `.azazel/skills/` only. So only `skill_write` changes a skill without asking; a shell command is not
-  checked this way, as it is not for `.azazel/config.toml`.
+  cannot give itself permissions or run commands. Move such a skill's file under your own name to use them.
+- The file tools (`write`, `edit`, `patch`, and `lsp` `rename` and `rename_file`) ask you every time before they
+  write in:
+  - any folder skills are loaded from: the project's `.azazel/skills/`, `.claude/skills/` and `.agents/skills/`
+    and copies of them in an agent's worktree, `~/.claude/skills/` and `~/.agents/skills/`, and the folders of
+    packages, `--skill` and `-e`;
+  - the project's Luau extensions (`.azazel/extensions/`) and custom command folders (`.azazel/commands/`,
+    `.claude/commands/`, and those of packages and `-e`);
+  - `.azazel/skills-state.json`.
+
+  They ask in every mode but `bypass`, and `plan` mode refuses instead of asking. `skill_write` writes in
+  `.azazel/skills/` only, so only `skill_write` changes a skill without asking. A shell command is not checked this
+  way, as it is not for `.azazel/config.toml`.
 - The skill list and the bodies of skills a primary agent preloads (`skills:`) are fixed when a session starts
   (`/new`, start-up and resume), so a patch changes them from the next session.
 - Who made a skill and whether it is pinned are kept in `.azazel/skills-state.json` (`~/.azazel/skills-state.json`
-  for your own skills), never in the skill file. A skill missing from that file counts as written by you. How often
-  a skill was used is kept in your azazel home (`projects/<project>/skill-usage.json`), so reading a skill never
-  changes the repository; the lock file that guards the state file is in the azazel home too
-  (`projects/<project>/skills-state.lock`). An entry that says an agent made a skill is dropped when the skill's
-  folder is gone. When its file no longer matches what `skill_write` last wrote, someone changed it, perhaps an
-  agent with another tool: the skill stays restricted like any skill an agent made (no `allowed-tools` or `hooks`)
-  and `skill_write` refuses it, until you claim it with `azazel skills pin <name>`, which makes it yours with
-  everything its file says. `azazel skills list` and `/skills` mark such a skill `changed by hand`. Line endings do
-  not count as a change, and an agent's entry that an older version wrote without a seal is treated as changed
-  until you pin it. If you edited an agent's skill by hand, pin it to keep your edit. `skills.agent_write` can be
-  set only by your own configuration until a project is trusted.
+  for your own skills), never in the skill file. A skill missing from that file counts as written by you. An entry
+  that says an agent made a skill is dropped when the skill's folder is gone.
+- How often a skill was used is kept in your azazel home (`projects/<project>/skill-usage.json`), so reading a
+  skill never changes the repository. The lock file that guards the state file is in the azazel home too
+  (`projects/<project>/skills-state.lock`).
+- When a skill's file no longer matches what `skill_write` last wrote, someone changed it, perhaps an agent with
+  another tool. The skill stays restricted like any skill an agent made (no `allowed-tools` or `hooks`) and
+  `skill_write` refuses it, until you claim it with `azazel skills pin <name>`, which makes it yours with
+  everything its file says. `azazel skills list` and `/skills` mark such a skill `changed by hand`.
+- Line endings do not count as a change. An agent's entry that an older version wrote without a seal is treated as
+  changed until you pin it, so pin a skill you edited by hand to keep your edit.
+- `skills.agent_write` can be set only by your own configuration until a project is trusted.
 
-```
+```sh
 azazel skills list [--stale]       # who made each skill, uses, last use; --stale: unused for skills.stale_days
 azazel skills pin <name>           # agents may not change or archive it; claims a skill an agent made that was changed by hand
 azazel skills unpin <name>
