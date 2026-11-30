@@ -118,7 +118,11 @@ A [program in a terminal](tools.md#programs-in-a-terminal) is started by a `shel
 
 The `pty` tool then types into the program and stops it. There are no rules for `pty` to write: those for `shell` decide.
 
-- `pty` `send` and `stop` are allowed where running the program is. They are matched against the command that runs in the terminal, as the `shell` call that started it was. With `allow = ["shell(npm init:*)"]` an agent starts `npm init` and answers its questions without a prompt; in `manual` mode without such a rule you are asked for each `send`, the prompt shows what would be typed, and `Allow this session` and `Always allow` add the rule for the program.
+- `pty` `send` and `stop` are allowed where running the program is. They are matched against the command that runs
+  in the terminal, as the `shell` call that started it was.
+  - With `allow = ["shell(npm init:*)"]` an agent starts `npm init` and answers its questions without a prompt.
+  - In `manual` mode without such a rule you are asked for each `send`. The prompt shows what would be typed, and
+    `Allow this session` and `Always allow` add the rule for the program.
 - What is typed is held to the limits no mode lifts, as if it were a command of its own, because the program may be
   a shell:
   - a `deny` rule for `shell` that matches the text refuses the call;
@@ -137,12 +141,15 @@ These checks read what the agent sends, not what the program does with it. Like 
 In this order; the first step that settles the call wins.
 
 1. A `deny` rule matches: refused, with the rule and the file it came from.
-2. The calling agent's definition restricts the tool to patterns (`tools: shell(git diff:*)`) and the call is outside them: refused.
+2. The calling agent's definition restricts the tool to patterns (`tools: shell(git diff:*)`) and the call is
+   outside them: refused.
 3. The push guard matches: refused.
 4. The kill guard matches (a command that ends processes by a name that can match azazel, or every process): refused.
 5. `[permissions] destructive = "deny"` and the call is a destructive command: refused.
-6. [Hooks](hooks.md) and [extensions](extensions.md) see the call. They can block it, rewrite its input (the rewritten call goes through steps 1–5 again), or waive the prompt.
-7. The agent is in `plan` mode and the call is not a read: refused, unless it writes a plan file or is `plan_submit`.
+6. [Hooks](hooks.md) and [extensions](extensions.md) see the call. They can block it, rewrite its input (the
+   rewritten call goes through steps 1–5 again), or waive the prompt.
+7. The agent is in `plan` mode and the call is not a read: refused, unless it writes a plan file or is
+   `plan_submit`.
 8. The session is in `bypass` mode: allowed.
 9. The call writes to a protected path: it goes to step 14, whatever the mode, allow rules or a waived prompt say.
 10. An `ask` rule matches: it goes to step 14, unless a hook waived the prompt, in which case it is allowed.
@@ -151,7 +158,8 @@ In this order; the first step that settles the call wins.
 13. A hook waived the prompt: allowed.
 14. `permission_request` hooks may settle it. Otherwise you are asked.
 
-A [destructive command](#destructive-commands), and a call that names a [secret file](#secret-files), that steps 10 to 13 would allow goes to step 14 instead.
+A [destructive command](#destructive-commands), and a call that names a [secret file](#secret-files), that steps 10
+to 13 would allow goes to step 14 instead.
 
 ## Protected paths
 
@@ -368,8 +376,17 @@ Not refused: killing by id written out (`taskkill /PID 1234`, `kill 1234`, `Stop
 
 It also reads:
 
-- `powershell -EncodedCommand`, `-enc`, `-ec` and `-e` (also `/enc`, `--enc`): the base64 is decoded (UTF-16LE) and the script analysed like any other, together with the rest of the command line. What follows `-Command` or `-File` belongs to that script or file, so `pwsh -File build.ps1 -e prod` is not an encoded command. A value that cannot be decoded, and an encoded command nested deeper than the guard reads (three levels), is refused with its own message (the third one below): pass the script with `-Command` or a script file. `pwsh build.ps1 -e prod` and `pwsh -wd /e build.ps1` are not encoded commands either: the scan stops at the first argument that is neither a switch nor a switch's value.
-- Bash brace expansion (`pkill {azazel,x}`, `killall azazel{,.exe}`; up to 16 groups and 256 words, and a longer expansion counts as a computed name) and globs in a `killall` or `pkill` pattern (`killall azaz?l`).
+- `powershell -EncodedCommand`, `-enc`, `-ec` and `-e` (also `/enc`, `--enc`):
+  - The base64 is decoded (UTF-16LE) and the script analysed like any other, together with the rest of the command
+    line.
+  - What follows `-Command` or `-File` belongs to that script or file, so `pwsh -File build.ps1 -e prod` is not an
+    encoded command.
+  - A value that cannot be decoded, and an encoded command nested deeper than the guard reads (three levels), is
+    refused with its own message (the third one below): pass the script with `-Command` or a script file.
+  - `pwsh build.ps1 -e prod` and `pwsh -wd /e build.ps1` are not encoded commands either: the scan stops at the
+    first argument that is neither a switch nor a switch's value.
+- Bash brace expansion (`pkill {azazel,x}`, `killall azazel{,.exe}`; up to 16 groups and 256 words, and a longer
+  expansion counts as a computed name) and globs in a `killall` or `pkill` pattern (`killall azaz?l`).
 - A script file a command runs (`bash x.sh`, `bash < x.sh`, `bash -o pipefail x.sh`, `powershell -File x.ps1`,
   `cmd /c x.bat`, `call x.bat`, `. ./x.ps1`, `./x.sh`, `./kill`) when it is a regular file under the working
   directory of the agent that runs the command:
