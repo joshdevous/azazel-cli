@@ -278,17 +278,16 @@ fn wrapper_round(words: &[String], start: usize, for_kill_guard: bool) -> Round 
     let is_env = wrapper == "env";
     let mut i = 1;
     let mut substituted = false;
-    let mut shell_c = false;
+    let mut shell_c = None;
     while i < rest.len() {
         let word = rest[i].as_str();
         if word == "--" {
             i += 1;
             break;
         }
-        if for_kill_guard && substituted && is_shell_c(word) {
+        if for_kill_guard && substituted && shell_c.is_none() && is_shell_c(word) {
             // `sudo $SHELL -c script`: the variable may be a shell, and `-c` is its option.
-            shell_c = true;
-            break;
+            shell_c = Some(i);
         }
         if word.starts_with('-') || (wrapper == "start" && word.starts_with('/')) {
             i += if takes_value.contains(&word) { 2 } else { 1 };
@@ -306,22 +305,23 @@ fn wrapper_round(words: &[String], start: usize, for_kill_guard: bool) -> Round 
     // `timeout $T cmd`: the variable may have been the duration, so `cmd` may be one word later.
     // A word that is no duration and no variable can only be the command then.
     let after = rest.get(i).map(|w| unquote(w));
-    let looks_like_duration = |w: &str| {
-        let digits = w.trim_end_matches(['s', 'm', 'h', 'd']);
-        !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+    // Anything that could be one: a number in any spelling, `inf`, or text computed at run time.
+    let may_be_duration = |w: &str| {
+        w.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '+')
+            || w.eq_ignore_ascii_case("inf")
+            || w.eq_ignore_ascii_case("infinity")
+            || w.contains('$')
+            || w.contains('`')
     };
-    let mut other = (wrapper == "timeout" && substituted && i < rest.len()).then_some(start + i);
-    if other.is_some()
-        && after.as_deref().is_some_and(|w| {
-            !looks_like_duration(w) && !bare_variable(w) && !w.starts_with("$(") && !w.starts_with('`')
-        })
-    {
+    let other = (wrapper == "timeout" && substituted && i < rest.len()).then_some(start + i);
+    if other.is_some() && after.as_deref().is_some_and(|w| !may_be_duration(w)) {
         duration = false;
     }
     let past = if duration && i < rest.len() { i + 1 } else { i };
-    if shell_c && other.is_none() && i + 1 < rest.len() {
-        // `exec $X -c pkill azazel`: the variable may instead be a command taking `-c` as an option.
-        other = Some(start + i + 1);
+    if let Some(c) = shell_c {
+        // `exec $X -c pkill azazel`: the variable may be a shell, whose script follows `-c`, or a
+        // command taking `-c` as an option, whose own options end where the loop stopped.
+        return Round::Next(start + c, (i < rest.len()).then_some(start + i));
     }
     if past >= rest.len() {
         // Nothing follows the wrapper: it is the command, unless the variable was the duration.
@@ -571,7 +571,7 @@ struct KillScan {
     visited: std::collections::HashSet<std::path::PathBuf>,
     /// Bytes of script files still to read for this command.
     budget: u64,
-    /// Inline scripts read so far for this command.
+    /// Extra readings made so far for this command.
     scans: usize,
     /// A command with more readings than can be followed.
     too_deep: bool,
@@ -585,8 +585,9 @@ struct KillScan {
 /// an argument. It holds a `$` and a letter, so `computed` takes it for a variable.
 const TOO_MANY: &str = "$TOO_MANY";
 
-/// The most inline scripts one command may have read; wrapper readings multiply nested scripts.
-const MAX_SCANS: usize = 200;
+/// The most extra readings (a second tail of one command, a variable read as a shell) one command
+/// may have; they multiply when scripts nest. Plain scripts and statements are not counted.
+const MAX_EXTRA_READINGS: usize = 200;
 
 /// The words that start a statement and are not its command.
 const LEADING: [&str; 8] = ["do", "then", "else", "elif", "if", "while", "until", "!"];
@@ -697,27 +698,42 @@ impl KillScan {
             self.too_deep = true;
             return;
         };
-        for at in tails {
+        for (n, at) in tails.into_iter().enumerate() {
+            if n > 0 && !self.extra_reading() {
+                return;
+            }
             self.command_tail(&words[at..], facts, depth);
-            // `$SHELL -l -c 'pkill azazel'`: the word dropped before the tail may be a shell, so a
-            // `-c` among its options takes a script. A leading `$(which bash)` leaves only `-c`.
-            // `$SHELL <options> -c script` is the only shape: the tail starts with an option.
-            let dropped_shell = match at.checked_sub(1) {
-                Some(before) => bare_variable(&unquote(&words[before])),
-                None => true,
-            };
+            // `$SHELL -l -c 'pkill azazel'`: a word dropped before the tail (behind its options)
+            // may be a shell, so a `-c` among those options takes a script. A leading `$(which
+            // bash)` leaves only the options.
             let tail = &words[at..];
-            if dropped_shell
-                && tail.first().is_some_and(|w| w.starts_with('-'))
-                && tail.iter().any(|w| is_shell_c(w))
-                && inline_script(tail).is_none()
-            {
+            if !tail.first().is_some_and(|w| w.starts_with('-')) || !tail.iter().any(|w| is_shell_c(w)) {
+                continue;
+            }
+            let mut from = at;
+            while from > 0 && words[from - 1].starts_with('-') {
+                from -= 1;
+            }
+            if from == 0 || bare_variable(&unquote(&words[from - 1])) {
+                if !self.extra_reading() {
+                    return;
+                }
                 let as_shell: Vec<String> = std::iter::once("sh".to_string())
-                    .chain(words[at..].iter().cloned())
+                    .chain(words[from..].iter().cloned())
                     .collect();
                 self.command_tail(&as_shell, facts, depth);
             }
         }
+    }
+
+    /// Counts a reading of a command beyond its first; false once there are more than can be followed.
+    fn extra_reading(&mut self) -> bool {
+        self.scans += 1;
+        if self.scans > MAX_EXTRA_READINGS {
+            // No real command has so many readings, and nested scripts multiply them: refuse.
+            self.too_deep = true;
+        }
+        !self.too_deep
     }
 
     fn command_tail(&mut self, unexpanded: &[String], facts: &mut Facts, depth: usize) {
@@ -887,9 +903,10 @@ impl KillScan {
         }
         if depth < MAX_NESTING {
             for (file, script) in self.script_files(unexpanded) {
-                let before = (self.kills, self.opaque, self.mass);
+                let before = (self.kills, self.opaque, self.mass, self.too_deep);
                 self.block(&parse_statements(&script), depth + 1, None);
-                if before != (self.kills, self.opaque, self.mass) && self.refused_in.is_none() {
+                if before != (self.kills, self.opaque, self.mass, self.too_deep) && self.refused_in.is_none()
+                {
                     self.refused_in = Some(file);
                 }
             }
@@ -908,12 +925,6 @@ impl KillScan {
             && let Some(script) = inline_script(unexpanded).or_else(|| windows_script(unexpanded))
         {
             // What the pipe fed in (`pgrep azazel | xargs sh -c 'kill $@'`) is what the script reads.
-            self.scans += 1;
-            if self.scans > MAX_SCANS {
-                // No real command nests so many readings of scripts: refuse.
-                self.too_deep = true;
-                return;
-            }
             self.block(&parse_statements(&script), depth + 1, Some(&*facts));
         }
     }
@@ -4209,13 +4220,58 @@ pkill azazel",
 
     #[test]
     fn nested_wrapper_readings_of_inline_scripts_are_bounded() {
-        let inner = "echo hi";
-        let once = format!("{}-c '{inner}'", "timeout $A sh ".repeat(15));
-        let twice = format!("{}-c \"{}\"", "timeout $A sh ".repeat(15), once.replace('"', ""));
-        let start = std::time::Instant::now();
-        let _ = kill_guard(&twice);
-        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        let wrapped = format!("{}-c 'echo hi'", "timeout $A sh ".repeat(15));
+        let twice = format!(
+            "{}-c \"{}\"",
+            "timeout $A sh ".repeat(15),
+            wrapped.replace('"', "")
+        );
+        let mut scan = KillScan::default();
+        scan.block(&parse_statements(&twice), 0, None);
+        assert!(scan.scans <= MAX_EXTRA_READINGS + 1, "{} readings", scan.scans);
+        assert_eq!(kill_guard(&twice), None);
         assert_refused(&[&format!("{}-c 'pkill azazel'", "timeout $A sh ".repeat(15))]);
+    }
+
+    #[test]
+    fn long_ordinary_scripts_are_not_too_deep() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("big.sh"),
+            "eval \"x=1\"
+"
+            .repeat(300),
+        )
+        .unwrap();
+        assert_eq!(kill_guard_in("bash big.sh", Some(dir.path())), None);
+        let inline = format!("sh -c '{}'", "eval x=1; ".repeat(300));
+        assert_eq!(kill_guard(&inline), None);
+    }
+
+    #[test]
+    fn a_variable_may_be_a_duration_or_a_command() {
+        assert_refused(&[
+            "timeout $(x) 1e3 killall azaz?l",
+            "timeout $(x) inf killall azaz?l",
+            "timeout $(x) +5 pkill $n",
+            "timeout $(x) 0x10 pkill az{azel,x}",
+            "timeout $(x) ${N}s killall azaz?l",
+            "exec $(x) -c -l killall azaz?l",
+            "timeout $T $X -c pkill $n",
+            "exec $X -c pkill azazel",
+            "sudo $SHELL -l -c 'pkill azazel'",
+            "exec $SHELL --login -c 'pkill azazel'",
+            "nohup $(which bash) -l -c 'pkill azazel'",
+            "timeout $T $SHELL -l -c 'pkill azazel'",
+        ]);
+        assert_allowed(&[
+            "timeout $T echo pkill azazel",
+            "timeout $T grep -c 'pkill azazel' f",
+            "timeout $T cargo test",
+            "${SHELL} -c 'echo hi'",
+            "$CC -c foo.c",
+            "sudo $OPTS rg -ic \"pkill azazel\" .",
+        ]);
     }
 
     #[test]
@@ -4233,8 +4289,8 @@ pkill azazel",
         let allowed = (1..40)
             .take_while(|n| kill_guard(&format!("{}cargo test", "timeout $T ".repeat(*n))).is_none())
             .count();
-        assert!(allowed >= 8, "only {allowed} stacked timeouts are allowed");
-        let over = format!("{}cargo test", "timeout $T ".repeat(allowed + 1));
-        assert!(kill_guard(&over).is_some());
+        assert_eq!(allowed, 31, "the boundary moved");
+        let over = format!("{}cargo test", "timeout $T ".repeat(32));
+        assert_eq!(kill_guard(&over), Some(TOO_DEEP_DENIED));
     }
 }
