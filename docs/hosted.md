@@ -189,7 +189,8 @@ docker run -d --name azazel -p 127.0.0.1:7420:7420 \
   -v azazel-data:/data \
   -e AZAZEL_ADMIN_USER=owner -e AZAZEL_ADMIN_PASSWORD \
   -e AZAZEL_SERVE__PUBLIC_URL=http://localhost:7420 \
-  azazel azazel serve --insecure-http
+  azazel \
+  azazel serve --insecure-http
 ```
 
 Every compose file here is the project `azazel`, so the data volume is `azazel_azazel-data` in all of them
