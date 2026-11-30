@@ -1,6 +1,19 @@
 # Web search, web fetch and the browser
 
-Agents reach the web in three ways: `web_search` asks the model provider's own search or a search service, `web_fetch` downloads one URL and returns its main content as text (with `web_grep` to search that text), and `browser` drives a real Chromium-based browser for pages that need scripts, clicks or screenshots. `web_search`, `web_fetch` and `web_grep` are always present; `browser` is part of the default build (cargo feature `browser`).
+Agents reach the web in three ways: `web_search` asks the model provider's own search or a search service,
+`web_fetch` downloads one URL and returns its main content as text (with `web_grep` to search that text), and
+`browser` drives a real Chromium-based browser for pages that need scripts, clicks or screenshots. `web_search`,
+`web_fetch` and `web_grep` are always present; `browser` is part of the default build (cargo feature `browser`).
+
+The tools prompt in `manual` and `accept-edits` mode. To let agents use them without asking:
+
+```toml
+[permissions]
+allow = ["web_search", "web_fetch(domain:docs.rs)", "browser(domain:localhost)"]
+```
+
+Search works with no key when the lead's provider has a search tool, and falls back to DuckDuckGo. For a
+browser, install Chrome, Chromium, Edge or Brave; `azazel doctor` shows which one azazel would use.
 
 ## `web_search`
 

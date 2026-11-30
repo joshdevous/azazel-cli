@@ -1,6 +1,17 @@
 # Screen capture, input and playtesting
 
-The `screen` tool lets an agent see and operate the desktop: it lists windows, captures a window or display as an image, and sends mouse and keyboard input. On top of it, the `playtester` agent, the `playtest` skill and the `/playtest` command run a build, play it the way a user would and report defects with the frames that show them. `screen` is part of the default build (cargo feature `screen`); web builds are driven with the `browser` tool instead (see [web and browser](web-and-browser.md)).
+The `screen` tool lets an agent see and operate the desktop: it lists windows, captures a window or display as
+an image, and sends mouse and keyboard input. On top of it, the `playtester` agent, the `playtest` skill and the
+`/playtest` command run a build, play it the way a user would and report defects with the frames that show
+them. `screen` is part of the default build (cargo feature `screen`); web builds are driven with the `browser`
+tool instead (see [web and browser](web-and-browser.md)).
+
+To playtest a build, point `[roles] vision` at a model that can see images (see
+[the `playtester` agent](#the-playtester-agent)), then run:
+
+```text
+/playtest ./build/game.exe -- the pause menu
+```
 
 ## The `screen` tool
 

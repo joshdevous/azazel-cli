@@ -1,6 +1,17 @@
 # Media generation and sprite sheets
 
-Azazel can generate images, video, 3D models and audio through hosted services and save them into the project, and it can pack animation frames into a sprite sheet with a descriptor for Godot, Unity, Unreal, Roblox or generic JSON. The tools are `generate_image`, `generate_video`, `generate_3d`, `generate_audio` and `sprite_sheet` (cargo feature `media`, on by default). No model ids ship with azazel: which model generates what is configuration.
+Generate images, video, 3D models and audio through hosted services and save them into the project, or pack
+animation frames into a sprite sheet with a descriptor for Godot, Unity, Unreal, Roblox or generic JSON. The tools
+are `generate_image`, `generate_video`, `generate_3d`, `generate_audio` and `sprite_sheet` (cargo feature
+`media`, on by default). No model ids ship with azazel: which model generates what is configuration.
+
+```toml
+# ~/.azazel/config.toml, with FAL_KEY set in the environment
+[media.models]
+image = "fal:<fal model path>"
+```
+
+Then ask for an image; it is saved under `assets/generated/image/`. `/media` shows what is usable.
 
 ## Backends and credentials
 

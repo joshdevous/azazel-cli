@@ -1,6 +1,15 @@
 # Memory and search index
 
-Azazel keeps a small long-term memory per project so that facts, decisions and conventions learned in one session are available in the next, and an index of the project's files so agents can search by meaning instead of exact words. Both live in SQLite files under `~/.azazel`; nothing is written into the project. Memory is part of the default build (cargo feature `memory`) and is on unless `[memory] enabled = false`.
+Azazel keeps a small long-term memory per project, so facts, decisions and conventions learned in one session are
+available in the next. It also keeps an index of the project's files, so agents can search by meaning instead of
+exact words. Both live in SQLite files under `~/.azazel`; nothing is written into the project. Memory is part of
+the default build (cargo feature `memory`) and is on unless `[memory] enabled = false`.
+
+```sh
+# always run clippy before committing    (typed in the UI: saved as a preference)
+azazel memory list                       # what is remembered
+azazel index                             # build the code index agents search with semantic_search
+```
 
 ## What is remembered
 
@@ -19,7 +28,8 @@ A memory is one self-contained sentence with a kind, optional tags and a scope.
 | `project` (default) | `~/.azazel/projects/<slug>/memory.db` | This project |
 | `global` | `~/.azazel/memory.db` | Every project of this user |
 
-Memories never hold secrets by design: the tool description and the extraction prompt both tell the model to leave out keys, tokens and passwords. Review with `azazel memory list` if in doubt.
+Memories never hold secrets by design: the tool description and the extraction prompt both tell the model to
+leave out keys, tokens and passwords. Review with `azazel memory list` if in doubt.
 
 ## Tools
 
@@ -50,9 +60,9 @@ With `memory.auto_extract = true` (the default), one extra model call turns the 
 - after each full compaction of the lead's context, in the background, and
 - for a session that ends with something prompted since then: the end of the session does not wait for a
   model, so the session is put in line, and the next session of the same project extracts from it in the
-  background once it has run for a minute (a run of `azazel -p` that ends sooner leaves it to a later one). A session that is resumed and left without a prompt asks nothing. An
-  extraction that fails, or that a process ending cuts short, is tried again by the next session, three
-  times at most.
+  background once it has run for a minute (a run of `azazel -p` that ends sooner leaves it to a later one). A
+  session that is resumed and left without a prompt asks nothing. An extraction that fails, or that a process
+  ending cuts short, is tried again by the next session, three times at most.
 
 The call uses the `@memory` role (which falls back to `@smol`, then `@default`; see [models and logins](models-and-logins.md)). It receives the most recent part of the conversation (about 30k tokens) and the 20 most related existing memories, and may return at most 8 items. The prompt tells the model to leave out one-off tool failures, refused calls, retries and its own status notes, and to use `preference` and `convention` (which are put in every request's system prompt) only for a standing rule the user gave or the codebase shows. After extraction, a filter drops an item that is about a failed or refused call or a retry, unless it also states a lasting rule (`always`, `never`, `must`, …); for the two pinned kinds, it is dropped regardless.
 

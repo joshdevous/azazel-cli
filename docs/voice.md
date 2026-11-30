@@ -1,13 +1,13 @@
 # Voice
 
-Azazel can take a prompt by voice and read its replies aloud (cargo feature `voice`, on by default). It records
-from the microphone, sends the recording to a speech-to-text service, and puts the words in the input. For
-spoken replies it sends the text of a reply to a text-to-speech service and plays the audio.
+Dictate prompts with the microphone and have replies read aloud (cargo feature `voice`, on by default). Azazel
+records, sends the recording to a speech-to-text service and puts the words in the input; for spoken replies it
+sends the text of a reply to a text-to-speech service and plays the audio.
 
 Nothing ships with a speech model. Both directions use the OpenAI-style audio endpoints of a
 [provider](models-and-logins.md) you already have, or a program on your machine.
 
-## Set-up
+## Quick start
 
 ```toml
 # ~/.azazel/config.toml
@@ -16,6 +16,10 @@ stt = "openai/whisper-1"       # speech to text: "<provider>/<model>"
 tts = "openai/tts-1"           # text to speech: "<provider>/<model>"
 voice = "alloy"                # the voice the speech model reads with
 ```
+
+Press `Ctrl+Space` (or run `/voice`) to record, and again to transcribe. Run `/speak on` to hear replies.
+
+## Set-up
 
 | Key | Default | Meaning |
 |---|---|---|
