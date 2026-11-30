@@ -187,19 +187,22 @@ When a language server covers the file, its errors for the new content are appen
 - `*** Update File:` changes a file with `@@` hunks: lines starting with a space are context, `-` lines are removed
   and `+` lines added. The text after `@@` is a line looked for first, to tell apart places that look alike; a
   hunk's lines are looked for after it and after the previous hunk, exactly, then ignoring spaces at the ends of
-  lines. `*** End of File` after a hunk ties it to the end of the file. A hunk of only `+` lines adds them after
-  its `@@` line, or at the end of the file. `*** Move to:` right after the header moves the file as well; the new
-  path must not exist.
+  lines.
+- `*** End of File` after a hunk ties it to the end of the file. A hunk of only `+` lines adds them after its `@@`
+  line, or at the end of the file.
+- `*** Move to:` right after the header moves the file as well; the new path must not exist.
 - `*** Delete File:` deletes a file the agent has read.
 
 Every file is checked before any is written: a hunk whose lines are not found fails the whole patch with the file
 and the hunk named (`src/app.py, hunk 2: its lines were not found, starting with ...; nothing was changed`), and so
-does a file the [read guard](#the-read-guard) stops. Each file then goes the way of a `write` or an `edit`: under
-its lock, through format on write, checks on write and the language server, and the agents that had read it are
-told. The result names each file with a letter (`A` added, `M` changed, `R` moved, `D` deleted) and carries what
-the formatter, the checker and the language server said of it. Permission is asked as for `write`, for every file
-the patch names, move targets included: the rules of `write` and `edit` apply to `patch` too, and the patch is
-allowed only when each file is.
+does a file the [read guard](#the-read-guard) stops.
+
+Each file then goes the way of a `write` or an `edit`: under its lock, through format on write, checks on write and
+the language server, and the agents that had read it are told. The result names each file with a letter (`A` added, `M` changed, `R` moved, `D` deleted) and carries what
+the formatter, the checker and the language server said of it.
+
+Permission is asked as for `write`, for every file the patch names, move targets included. The rules of `write` and
+`edit` apply to `patch` too, and the patch is allowed only when each file is.
 
 `[tools] patch` decides who is offered it: with `auto` (the default), a lead or agent whose first model is an
 OpenAI GPT model (GPT-5 and later; not `gpt-4*` or `gpt-oss`) or a Codex model gets `patch` and no `edit`, every
@@ -469,8 +472,8 @@ counts as checked when, after it:
 | [Checks on write](#checks-on-write), on every changed file, without an error | the built-in checkers or `[tools.check]` |
 | `goal_done` | the [goal](goals.md)'s own verification |
 
-- The command has to have run, not passed: an agent that saw its tests fail knows where it stands. A check that ran
-  before the last change does not count.
+- The command has to have run, not passed: an agent that saw its tests fail knows where it stands.
+- A check that ran before the last change does not count.
 - Prose is not checked: files ending in `.md`, `.mdx`, `.markdown`, `.txt`, `.rst`, `.adoc` or `.org` never cause
   the note.
 - Only changes made with `write` and `edit` are seen. What a `shell` command changes (a formatter, `sed -i`) or
@@ -492,8 +495,9 @@ The loop guard watches the calls of every tool, for the lead and for each agent 
 
 What counts as a failure, and what resets the counts:
 
-- A call that succeeds ends the run of failures of that call. A failure that says something new (a poll such as
-  `curl -sf …/health` that prints a different status each time) starts the count again.
+- A call that succeeds ends the run of failures of that call.
+- A failure that says something new (a poll such as `curl -sf …/health` that prints a different status each time)
+  starts the count again.
 - Calls that succeed again and again, such as reading one file twice, are never a failure.
 - Only `shell` and `eval` count a non-zero exit code as a failure. `pty read` reports the code of a program it
   watches, and that is data.
@@ -931,10 +935,12 @@ agent on its plan:
   set (or what you changed with `/todo` after it). A compacted session keeps its list. A new session starts with
   none.
 - **The agent is reminded of it.** While the list has an item that is not `done`, every request ends with a note
-  such as `[Plan] 1/3 done`, followed by the list as `[x]`, `[~]` and `[ ]` lines. The note is added to what is
-  sent, after the conversation and beside the date and the mode, and is not part of the session, so it costs no
-  context later and leaves the [cached part](models-and-logins.md#prompt-cache) of the request as it is. It stops
-  when every item is done or the list is cleared.
+  such as `[Plan] 1/3 done`, followed by the list as `[x]`, `[~]` and `[ ]` lines. It stops when every item is
+  done or the list is cleared.
+
+The note is added to what is sent, after the conversation and beside the date and the mode. It is not part of the
+session, so it costs no context later and leaves the [cached part](models-and-logins.md#prompt-cache) of the
+request as it is.
 
 ### `ask_user`
 
@@ -983,26 +989,29 @@ answer` the same way. Use it for a decision that is needed later, while there is
 |---|---|---|
 | `schedule` | `action` (`add`, `list`, `pause`, `resume`, `remove`), `when?`, `prompt?`, `session?` (`new`, `this`), `if?`, `until?` (each `{run, is?, matches?, changes?}`), `ends?` (`{after?, at?, times?}`), `tz?`, `id?` | Adds, lists, pauses, resumes and removes the [schedules](background-and-remote.md#schedules) of the project |
 
-`add` takes `when` as `azazel schedule add` does (five cron fields, `every 10m`, `at +2h`, `at 17:30`),
-or `on ci-failure`, `on pr-comment`, `on slack:<channel id>` and `on file:<glob>` for a
-[trigger](background-and-remote.md#triggers), and the
-`prompt` a run is given. A run starts a background session that knows nothing of the conversation, so
-the prompt has to stand on its own; `session: "this"` sends every run to the session the agent works in
-instead. The runs work as the session does at that moment: its model, thinking level, permission mode
-and settings.
+`add` takes `when` as `azazel schedule add` does (five cron fields, `every 10m`, `at +2h`, `at 17:30`), or `on
+ci-failure`, `on pr-comment`, `on slack:<channel id>` and `on file:<glob>` for a
+[trigger](background-and-remote.md#triggers). `prompt` is what a run is given.
 
-`if`, `until`, `ends` and `tz` are the [checks and ends](background-and-remote.md#checks-and-ends) of
-`azazel schedule add`: `if` lets the prompt run at a due time only when its command holds, `until` ends the
-schedule once its command holds, `ends` stops it after a length of time (`after`), at a time (`at`) or
-after a number of runs (`times`), and `tz` is the zone of a cron expression or `at` time.
+A run starts a background session that knows nothing of the conversation, so the prompt has to stand on its own.
+`session: "this"` sends every run to the session the agent works in instead. The runs work as the session does at
+that moment: its model, thinking level, permission mode and settings.
 
-`add`, `pause`, `resume` and `remove` run things later with nobody watching, so they are asked about like a
-command (access `exec`): in `manual` and `accept-edits` mode you approve them, plan mode refuses them, and a
-run without a user refuses them unless a rule allows `schedule`. The command of each check of an `add` is
-asked about besides, as a `shell` call of it would be: the rules for `shell` and the mode decide, a deny
-rule for `shell` refuses the call, and a destructive command is asked about in every mode. `list` only
-reads. The tool is not in
-builds without background sessions.
+`if`, `until`, `ends` and `tz` are the [checks and ends](background-and-remote.md#checks-and-ends) of `azazel
+schedule add`:
+
+- `if` lets the prompt run at a due time only when its command holds.
+- `until` ends the schedule once its command holds.
+- `ends` stops it after a length of time (`after`), at a time (`at`) or after a number of runs (`times`).
+- `tz` is the zone of a cron expression or `at` time.
+
+`add`, `pause`, `resume` and `remove` run things later with nobody watching, so they are asked about like a command
+(access `exec`). In `manual` and `accept-edits` mode you approve them, plan mode refuses them, and a run without a
+user refuses them unless a rule allows `schedule`.
+
+The command of each check of an `add` is asked about besides, as a `shell` call of it would be: the rules for
+`shell` and the mode decide, a deny rule for `shell` refuses the call, and a destructive command is asked about in
+every mode. `list` only reads. The tool is not in builds without background sessions.
 
 ## Recalling the conversation
 
@@ -1061,11 +1070,15 @@ See [lsp](lsp.md).
 
 `start` runs `program` (an executable built with debug info, a test binary or a script) with `args` in `cwd` and
 waits until it stops, ends or the time limit passes. `breakpoints` (`file`, `line`, `condition?`) are set before it
-runs; `stop_on_entry` stops it before its first line. `break` adds a breakpoint at `file` and `line` (stopping only
-when `condition` is true), or with `clear` removes the one at `line`, or all of `file`'s. `continue`, `step`
-(`kind` is `over`, `in` or `out`) and `pause` wait for the next stop. `state` reports where the program is stopped;
-with `timeout_secs` it waits for the next stop. `eval` evaluates `expression` in `frame` (0, the top, by default).
-`output` is what the program printed; `stop` ends the session, which also ends when the agent does.
+runs; `stop_on_entry` stops it before its first line.
+
+- `break` adds a breakpoint at `file` and `line` (stopping only when `condition` is true), or with `clear` removes
+  the one at `line`, or all of `file`'s.
+- `continue`, `step` (`kind` is `over`, `in` or `out`) and `pause` wait for the next stop.
+- `state` reports where the program is stopped; with `timeout_secs` it waits for the next stop.
+- `eval` evaluates `expression` in `frame` (0, the top, by default).
+- `output` is what the program printed.
+- `stop` ends the session, which also ends when the agent does.
 
 A stop is reported as its reason, the thread, the stack (up to 12 frames, `#0 inner at src/main.rs:5`) and the
 locals of the top frame (up to 30, each value cut at 160 characters), followed by what the program printed since
@@ -1179,13 +1192,18 @@ See [mcp](mcp.md).
 ### Code-first mode
 
 With `[tools] code_first = true` the model gets full schemas for a small core only: `read`, `edit`, `write`,
-`shell`, `eval`, `ask_user`, `todo` and `task`, plus the other team tools (`agent_send`, `agent_stop`,
-`agent_wait`, `agent_list`, `agent_status`, `worktree_apply`, `worktree_discard`), which are not hidden because
-scripts cannot call them (`worktree_apply` and `worktree_discard` are in the default `[tools] defer` list, so on
-Claude 4.5 and later they are deferred, not hidden), `patch` where it replaces `edit`, `plan_submit`, the
-goal and report tools of runs that must end themselves, and `screen`, whose captures are pictures a script
-cannot hand back to the model. Every other tool (search, web, LSP, MCP, memory, the
-browser, and so on) is left out of the tool list and called from a Luau script in `eval`:
+`shell`, `eval`, `ask_user`, `todo` and `task`. Also kept are:
+
+- the other team tools (`agent_send`, `agent_stop`, `agent_wait`, `agent_list`, `agent_status`, `worktree_apply`,
+  `worktree_discard`), which are not hidden because scripts cannot call them; `worktree_apply` and
+  `worktree_discard` are in the default `[tools] defer` list, so on Claude 4.5 and later they are deferred, not
+  hidden;
+- `patch` where it replaces `edit`, and `plan_submit`;
+- the goal and report tools of runs that must end themselves;
+- `screen`, whose captures are pictures a script cannot hand back to the model.
+
+Every other tool (search, web, LSP, MCP, memory, the browser, and so on) is left out of the tool list and called
+from a Luau script in `eval`:
 
 ```lua
 local hits = tools.grep{ pattern = "TODO", path = "src" }
@@ -1194,13 +1212,13 @@ return tools.read{ path = "src/main.rs" }
 
 `eval`'s description lists those tools by name only, with the tools of each MCP server counted on one line
 (`mcp__github (40 tools)`); `tools.search(query)` finds a tool and `tools.describe(name)` gives its arguments.
-With `code_first_listing = "signatures"` the description lists one-line signatures instead, as many as fit in
-about 6000 characters, and the rest by name; use it to measure what each listing costs. The description is
-built once and stays the same for the whole session, so the provider's prompt cache holds. A script can also
-call a tool that is in the list. Tools that need a person's decision (`ask_user`, `task`) stay direct calls.
 
-- The list and the description are fixed for the session, so the provider's prompt cache stays valid. An MCP
-  server that connects after the description was built is not in it; reach its tools with `tools.search` or
+With `code_first_listing = "signatures"` the description lists one-line signatures instead, as many as fit in
+about 6000 characters, and the rest by name; use it to measure what each listing costs. A script can also call a
+tool that is in the list. Tools that need a person's decision (`ask_user`, `task`) stay direct calls.
+
+- The list and the description are built once and fixed for the session, so the provider's prompt cache stays
+  valid. An MCP server that connects after that is not in the description; reach its tools with `tools.search` or
   `tools["mcp__server__tool"]`.
 - `defer` and `tool_search` do not apply to hidden tools: they are not in the list at all.
 - Permissions, hooks and the read guard apply to a call from a script exactly as to a direct one.
@@ -1218,9 +1236,8 @@ On Claude 4.5 and later through Anthropic's own API, the tools `[tools] defer` n
 and the system prompt lists their names so it knows they are there. Finding a tool adds nothing to the tool
 list, so the cached prompt stays valid. The default list holds every MCP tool (`mcp__*`) and built-in tools
 most sessions never call (`browser`, `screen`, `debug`, `sprite_sheet`, `generate_*`, `schedule`, `pty`,
-`http`, `list_mcp_resources`, `worktree_apply`, `worktree_discard`, `memory_forget`, `skill_write`). With more MCP
-tools
-than `[mcp] defer_threshold`, every MCP tool is deferred this way and `tool_search` is not offered.
+`http`, `list_mcp_resources`, `worktree_apply`, `worktree_discard`, `memory_forget`, `skill_write`). With more MCP tools than `[mcp]
+defer_threshold`, every MCP tool is deferred this way and `tool_search` is not offered.
 
 On every other provider and model the tools are sent in full, as before; `defer = []` turns deferral off.
 
@@ -1254,9 +1271,10 @@ agents start, never to your own `!` commands.
 
 - **Priority.** `[tools] priority` (`low` by default, also `idle` or `normal`) sets the operating-system priority
   of every process started for an agent: `shell` (also in the background), `pty` terminals, `eval`, the checks that
-  run after a write, verify commands and hooks. Programs they start inherit it. On Windows it is
-  `BELOW_NORMAL_PRIORITY_CLASS` (`IDLE_PRIORITY_CLASS` for `idle`); on Linux and macOS the program is started
-  through `nice -n 10` (`19` for `idle`), and nothing changes when `nice` is not installed.
+  run after a write, verify commands and hooks. Programs they start inherit it.
+- On Windows the priority is `BELOW_NORMAL_PRIORITY_CLASS` (`IDLE_PRIORITY_CLASS` for `idle`). On Linux and macOS
+  the program is started through `nice -n 10` (`19` for `idle`), and nothing changes when `nice` is not
+  installed.
 - **Build jobs.** `[tools] build_jobs` (`half` by default) sets `CARGO_BUILD_JOBS`, `MAKEFLAGS=-j<n>` and
   `CMAKE_BUILD_PARALLEL_LEVEL` in those processes: half of the logical cores, at least 2; or a number; `all` sets
   nothing. A variable your environment already sets is left as it is.
@@ -1291,15 +1309,17 @@ afterwards, so the prompt cache is not disturbed.
 text, and null or empty values. When the JSON looks like it comes from GitHub or Linear (an object with `node_id`,
 `html_url` or `gravatar_id`, or a link to `api.github.com` or `linear.app`) it also loses colours, avatar, image
 and other media links, and links into an API (`api.…`, `repos/…`, URL templates). Numbers, `false` and `0` stay,
-and so does everything in JSON from any other source. The result is then compact JSON. Whenever fields were
-removed, a last line says how many and gives the full original as `artifact://slim-<call id>`, which `read` opens.
-Text that is not JSON, and JSON with nothing to drop, is left as it is.
+and so does everything in JSON from any other source. The result is then compact JSON.
+
+Whenever fields were removed, a last line says how many and gives the full original as `artifact://slim-<call id>`,
+which `read` opens. Text that is not JSON, and JSON with nothing to drop, is left as it is.
 
 **Digests** (`[tools] digest = "smol"`, off by default). A result of an MCP tool or `web_fetch` longer than
 `digest_min_chars` (after slimming), or a `read` of a local PDF of more than `digest_min_pages` pages, is replaced
 by notes written by the model of the `smol` [role](models-and-logins.md), who is given your last request. The notes
-cite the line ranges they come from, are cut at 1500 words, and start with a line that says they are notes. The
-full text, with one JSON field to a line, is saved as `artifact://digest-<call id>`; the model reads it, with
+cite the line ranges they come from, are cut at 1500 words, and start with a line that says they are notes.
+
+The full text, with one JSON field to a line, is saved as `artifact://digest-<call id>`; the model reads it, with
 `offset` and `limit` for the cited lines, when the notes are not enough. Notes are cached under
 `~/.azazel/cache/digests` by a hash of the text and the request, so the same result is not summarised twice.
 
@@ -1364,8 +1384,10 @@ count as network access to `github.com`: in `manual` mode you are asked, and the
 (`<sessions>/<id>/local/`) and deleted with it. The lead and its sub-agents share it. Unlike the other schemes it
 is a place to write: `read`, `write`, `edit`, `patch`, `glob` and `grep` take `local://<name>` where they take a
 path, and a name may have subdirectories (`local://runs/2/report.md`). A name with `..`, a leading `/` or a drive
-is refused. Writing there is not a change to the project: it is never asked about, in plan mode too. `write`,
-`edit` and `patch` take no other scheme (`write does not take agent:// addresses; only local:// and file paths`).
+is refused.
+
+Writing there is not a change to the project: it is never asked about, in plan mode too. `write`, `edit` and
+`patch` take no other scheme (`write does not take agent:// addresses; only local:// and file paths`).
 
 A scheme says what reading one of its addresses touches. Addresses that stay on this machine are plain reads.
 Extensions can add more schemes; see [extensions](extensions.md).
