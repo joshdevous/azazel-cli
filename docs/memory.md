@@ -95,12 +95,15 @@ With `memory.auto_extract = true` (the default), one extra model call turns the 
   session that is resumed and left without a prompt asks nothing. An extraction that fails, or that a process
   ending cuts short, is tried again by the next session, three times at most.
 
-The call uses the `@memory` role (which falls back to `@smol`, then `@default`; see [models and
-logins](models-and-logins.md)). It receives the most recent part of the conversation (about 30k tokens) and the 20
-most related existing memories, and may return at most 8 items. The prompt tells the model to leave out one-off
-tool failures, refused calls, retries and its own status notes, and to use `preference` and `convention` (which are
-put in every request's system prompt) only for a standing rule the user gave or the codebase shows. After
-extraction, a filter drops an item that is about a failed or refused call or a retry, unless it also states a
+The call uses the `@memory` role (which falls back to `@smol`, then `@default`; see
+[models and logins](models-and-logins.md)). It receives the most recent part of the conversation (about 30k tokens)
+and the 20 most related existing memories, and may return at most 8 items.
+
+The prompt tells the model to leave out one-off tool failures, refused calls, retries and its own status notes, and
+to use `preference` and `convention` (which are put in every request's system prompt) only for a standing rule the
+user gave or the codebase shows.
+
+After extraction, a filter drops an item that is about a failed or refused call or a retry, unless it also states a
 lasting rule (`always`, `never`, `must`, …); for the two pinned kinds, it is dropped regardless.
 
 Each remaining item is compared with the memories already stored: when one in the global store says the same, the
