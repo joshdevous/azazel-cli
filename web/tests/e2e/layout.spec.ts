@@ -1224,20 +1224,10 @@ for (const view of VIEWS)
 				await expect(page.getByRole('img', { name: 'Attached 1' })).toBeVisible();
 				await capture('image');
 				await page.getByRole('button', { name: 'Remove image 1' }).click();
-				await box.fill('/trust');
-				await box.press('Enter');
-				const toast = page.locator('[data-sonner-toast]');
-				await expect(toast).toBeVisible();
-				await capture('toast');
-				await toastsClear(page, 'toast');
-				// It leaves by itself; nothing after this is measured while it does.
-				await expect(toast).toHaveCount(0, { timeout: 20_000 });
-				await box.fill('');
-				// An error, in one line, and the button that closes it.
 				const closeToast = page.getByRole('button', { name: 'Close toast' });
-				// An error lives 10 s and a warning 5 s; the screenshots below can take longer than that on a
-				// loaded machine, and a toast that left by itself breaks the counts. Stretch those two timers
-				// and close the toasts by hand, as the test does. A hover pauses a toast and restarts its timer
+				// A toast lives 5 s (an error 10 s); the screenshots below can take longer than that on a
+				// loaded machine, and a toast that left by itself breaks the counts. Stretch those timers
+				// from the first toast on and close the toasts by hand, as the test does. A hover pauses a toast and restarts its timer
 				// with the time left (4.2 s, say), so every timer from 1 s to 10 s is stretched while this runs.
 				await page.evaluate(() => {
 					const real = window.setTimeout.bind(window);
@@ -1249,6 +1239,16 @@ for (const view of VIEWS)
 							...a
 						)) as typeof window.setTimeout;
 				});
+				await box.fill('/trust');
+				await box.press('Enter');
+				const toast = page.locator('[data-sonner-toast]');
+				await expect(toast).toBeVisible();
+				await capture('toast');
+				await toastsClear(page, 'toast');
+				await closeToast.click();
+				await expect(toast).toHaveCount(0);
+				await box.fill('');
+				// An error, in one line, and the button that closes it.
 				await box.fill('/export pdf');
 				await box.press('Enter');
 				await expect(toast).toHaveText(/Export as markdown, html or jsonl\./);
