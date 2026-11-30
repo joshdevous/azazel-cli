@@ -298,12 +298,15 @@ fn wrapper_round(words: &[String], start: usize, for_kill_guard: bool) -> Round 
     // The duration of `timeout 5 cmd` and the empty title of `start "" cmd`.
     let duration = wrapper == "timeout" || (wrapper == "start" && rest.get(i).is_some_and(String::is_empty));
     let past = if duration && i < rest.len() { i + 1 } else { i };
-    if past >= rest.len() {
-        // Nothing follows the wrapper: it is the command.
-        return Round::Done(start);
-    }
     // `timeout $T cmd`: the variable may have been the duration, so `cmd` may be one word later.
     let other = (wrapper == "timeout" && substituted && i < rest.len()).then_some(start + i);
+    if past >= rest.len() {
+        // Nothing follows the wrapper: it is the command, unless the variable was the duration.
+        return match other {
+            Some(_) => Round::Next(start + i, None),
+            None => Round::Done(start),
+        };
+    }
     Round::Next(start + past, other)
 }
 
@@ -4127,5 +4130,21 @@ pkill azazel",
             "ps -t $tty -o pid= | xargs kill",
         ]);
         assert_refused(&["ps -C azazel -o pid= | xargs kill"]);
+    }
+
+    #[test]
+    fn a_script_after_a_timeout_with_a_variable_duration_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kill.sh"), "pkill azazel").unwrap();
+        let guard = |c: &str| kill_guard_in(c, Some(dir.path()));
+        for c in [
+            "timeout $T ./kill.sh",
+            "timeout \"$SECS\" ./kill.sh",
+            "timeout -k 5 $T ./kill.sh",
+            "sudo timeout $T ./kill.sh",
+        ] {
+            assert!(guard(c).is_some(), "should refuse: {c}");
+        }
+        assert_refused(&["ps -eo pid= | timeout $T kill"]);
     }
 }
