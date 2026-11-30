@@ -4337,9 +4337,11 @@ pkill azazel",
     fn an_exhausted_script_budget_refuses() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.sh"), "true").unwrap();
-        let mut scan = KillScan::default();
-        scan.cwd = Some(dir.path().to_path_buf());
-        scan.budget = 0;
+        let mut scan = KillScan {
+            cwd: Some(dir.path().to_path_buf()),
+            budget: 0,
+            ..KillScan::default()
+        };
         scan.script_files(&["bash".to_string(), "a.sh".to_string()], 0);
         assert!(scan.too_deep);
     }
