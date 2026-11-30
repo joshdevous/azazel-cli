@@ -438,6 +438,10 @@ fn exec(lua: &Lua, shared: &Arc<Shared>) -> mlua::Result<Function> {
         async move {
             const NAME: &str = "azazel.exec";
             script.running(NAME)?;
+            // A prompt's snapshot sees the tree before anything a script changes.
+            if let Some(checkpoints) = script.services.get::<azazel_core::checkpoint::Checkpoints>() {
+                checkpoints.settled().await;
+            }
             let (cwd, timeout) = match &options {
                 Some(options) => (
                     optional::<String>(options, NAME, "cwd")?,
@@ -541,6 +545,10 @@ fn fs(lua: &Lua, shared: &Arc<Shared>) -> mlua::Result<Table> {
         async move {
             const NAME: &str = "azazel.fs.write";
             script.running(NAME)?;
+            // A prompt's snapshot sees the tree before anything a script changes.
+            if let Some(checkpoints) = script.services.get::<azazel_core::checkpoint::Checkpoints>() {
+                checkpoints.settled().await;
+            }
             let file = script
                 .roots
                 .resolve(&path)

@@ -2126,6 +2126,8 @@ impl App {
             namer.settle().await;
         }
         took("naming");
+        // Handlers of the end may change files: the last snapshot has seen the tree first.
+        active.checkpoints.settled().await;
         self.registry.bus.emit(&mut Event::SessionEnd).await;
         took("session_end handlers");
         let notes = self.close(active).await;

@@ -678,6 +678,43 @@ async fn exec_runs_a_program_directly_and_returns_its_exit_code_and_output() {
 }
 
 #[tokio::test]
+async fn exec_and_fs_write_wait_for_the_prompts_snapshot() {
+    use futures::FutureExt;
+    let bench = Bench::new();
+    bench.home_script(
+        "held.luau",
+        r#"
+        azazel.command({ name = "run", run = function(args)
+            return azazel.exec(args, { "--version" }).code
+        end })
+        azazel.command({ name = "put", run = function()
+            azazel.fs.write("held.txt", "x")
+            return "done"
+        end })
+        "#,
+    );
+    bench.load(false);
+    let (checkpoints, release) = azazel_core::checkpoint::Checkpoints::new(
+        &bench.paths,
+        "s1",
+        &azazel_core::config::CheckpointsConfig {
+            enabled: false,
+            ..Default::default()
+        },
+    )
+    .held();
+    let checkpoints = Arc::new(checkpoints);
+    bench.services.insert(checkpoints.clone());
+    checkpoints.begin("prompt", |_| {});
+    assert!(bench.command("run", env!("CARGO")).now_or_never().is_none());
+    assert!(bench.command("put", "").now_or_never().is_none());
+    assert!(!bench.paths.project_root.join("held.txt").exists());
+    release.notify_one();
+    assert_eq!(bench.shown("put", "").await, "done");
+    assert!(bench.paths.project_root.join("held.txt").exists());
+}
+
+#[tokio::test]
 async fn what_the_session_lacks_is_reported_to_the_script_as_an_error() {
     let bench = Bench::new();
     bench.home_script(

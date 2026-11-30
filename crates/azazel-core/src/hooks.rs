@@ -1200,6 +1200,10 @@ impl Inner {
     }
 
     async fn command(&self, hook: &Hook, command: &str, job: &Job) -> Result<Reply, String> {
+        // A prompt's snapshot sees the tree before a command changes it.
+        if let Some(checkpoints) = job.services.get::<crate::checkpoint::Checkpoints>() {
+            checkpoints.settled().await;
+        }
         let env = self.env(hook, job);
         let stdin = job.payload.to_string().into_bytes();
         let priority = job
