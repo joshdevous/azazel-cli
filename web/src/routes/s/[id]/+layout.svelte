@@ -332,9 +332,9 @@
 	<Tabs.Root bind:value={ui.rightTab} class="flex h-full min-h-0 flex-col gap-0">
 		<div class="flex h-14 shrink-0 items-center border-b px-4">
 			<!-- The line under the chosen tab is drawn in the accent. -->
-			<!-- Three tabs fill the narrow 1024 px pane; less side padding keeps them inside it
-			     with fonts that run wider (Linux). -->
-			<Tabs.List variant="line" class="max-w-full">
+			<!-- Four tabs fill the narrow 1024 px pane; less side padding and a narrower gap keep
+			     them inside it with fonts that run wider (Linux). -->
+			<Tabs.List variant="line" class="max-w-full gap-0.5">
 				<Tabs.Trigger value="agents" class="px-1.5 after:bg-brand">Agents</Tabs.Trigger>
 				<Tabs.Trigger value="usage" class="px-1.5 after:bg-brand">Usage</Tabs.Trigger>
 				<Tabs.Trigger value="browser" class="px-1.5 after:bg-brand">Browser</Tabs.Trigger>
