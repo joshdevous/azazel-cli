@@ -137,3 +137,22 @@ export function graph(commits: { hash: string; parents: string[] }[]): {
 	}
 	return { rows: out, lanes: width };
 }
+
+/** The changed files at or below `path` (a file, or a folder). */
+export function filesUnder(files: GitFileStatus[], path: string): GitFileStatus[] {
+	return files.filter((f) => f.path === path || f.path.startsWith(path + '/'));
+}
+
+/** Whether Stage and Discard have anything to act on: a new file, a changed one, or a conflict. */
+export const canStage = (files: GitFileStatus[]) =>
+	files.some((f) => f.index === '?' || f.worktree !== ' ' || f.conflicted);
+
+/** Whether some file has changes in the index. */
+export const canUnstage = (files: GitFileStatus[]) =>
+	files.some((f) => f.index !== ' ' && f.index !== '?');
+
+export const stagedCount = (files: GitFileStatus[]) => files.filter((f) => canUnstage([f])).length;
+
+/** Commit needs a message, and something staged unless the last commit is amended. */
+export const canCommit = (message: string, staged: number, amend: boolean) =>
+	message.trim() !== '' && (staged > 0 || amend);

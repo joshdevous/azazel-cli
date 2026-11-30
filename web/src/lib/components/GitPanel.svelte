@@ -9,6 +9,11 @@
 	import type { GitCommit, GitCommitDetail, GitStatus } from '$lib/protocol';
 	import {
 		buildTree,
+		canCommit,
+		canStage,
+		canUnstage,
+		filesUnder,
+		stagedCount,
 		graph,
 		morePage,
 		rows as treeRows,
@@ -26,6 +31,9 @@
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Plus from '@lucide/svelte/icons/plus';
+	import Minus from '@lucide/svelte/icons/minus';
+	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 
 	let {
@@ -129,15 +137,8 @@
 		}
 		await loadStatus();
 	}
-	const filesOf = (path: string) =>
-		(status?.files ?? []).filter((f) => f.path === path || f.path.startsWith(path + '/'));
-	const canStage = (path: string) =>
-		filesOf(path).some((f) => f.index === '?' || f.worktree !== ' ' || f.conflicted);
-	const canUnstage = (path: string) =>
-		filesOf(path).some((f) => f.index !== ' ' && f.index !== '?');
-	const stagedCount = $derived(
-		(status?.files ?? []).filter((f) => f.index !== ' ' && f.index !== '?').length
-	);
+	const filesOf = (path: string) => filesUnder(status?.files ?? [], path);
+	const stagedN = $derived(stagedCount(status?.files ?? []));
 	let discarding = $state<string | null>(null);
 	const discardFiles = $derived(discarding ? filesOf(discarding) : []);
 	const discardsNew = $derived(discardFiles.some((f) => f.index === '?'));
@@ -283,7 +284,7 @@
 			</p>{/if}
 		<ul class="flex flex-col gap-0.5">
 			{#each shown as { node, depth } (node.path + node.dir)}
-				<li aria-level={depth + 1} class="flex flex-wrap items-center">
+				<li aria-level={depth + 1} class="flex items-center">
 					<button
 						type="button"
 						class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
@@ -306,26 +307,29 @@
 					</button>
 					{#if canWrite}
 						<div class="flex shrink-0 gap-1">
-							{#if canStage(node.path)}<Button
+							{#if canStage(filesOf(node.path))}<Button
 									variant="outline"
-									size="sm"
+									size="icon-sm"
 									disabled={working}
 									aria-label="Stage {node.path}"
-									onclick={() => act(() => session.gitStage([node.path]))}>Stage</Button
+									onclick={() => act(() => session.gitStage([node.path]))}
+									title="Stage"><Plus /></Button
 								>{/if}
-							{#if canUnstage(node.path)}<Button
+							{#if canUnstage(filesOf(node.path))}<Button
 									variant="outline"
-									size="sm"
+									size="icon-sm"
 									disabled={working}
 									aria-label="Unstage {node.path}"
-									onclick={() => act(() => session.gitUnstage([node.path]))}>Unstage</Button
+									onclick={() => act(() => session.gitUnstage([node.path]))}
+									title="Unstage"><Minus /></Button
 								>{/if}
-							{#if canStage(node.path)}<Button
+							{#if canStage(filesOf(node.path))}<Button
 									variant="outline"
-									size="sm"
+									size="icon-sm"
 									disabled={working || session.busy}
 									aria-label="Discard {node.path}"
-									onclick={() => (discarding = node.path)}>Discard</Button
+									onclick={() => (discarding = node.path)}
+									title="Discard"><Undo2 /></Button
 								>{/if}
 						</div>
 					{/if}
@@ -380,8 +384,8 @@
 					<Button
 						type="submit"
 						class="ml-auto"
-						disabled={working || !message.trim() || (stagedCount === 0 && !amend)}
-						>Commit{stagedCount ? ` (${stagedCount})` : ''}</Button
+						disabled={working || !canCommit(message, stagedN, amend)}
+						>Commit{stagedN ? ` (${stagedN})` : ''}</Button
 					>
 				</div>
 			</form>

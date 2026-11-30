@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { GitFileStatus } from '$lib/protocol';
-import { buildTree, graph, morePage, rows, stateOf } from './git';
+import {
+	buildTree,
+	canCommit,
+	canStage,
+	canUnstage,
+	filesUnder,
+	graph,
+	morePage,
+	rows,
+	stagedCount,
+	stateOf
+} from './git';
 
 const file = (path: string, o: Partial<GitFileStatus> = {}): GitFileStatus => ({
 	path,
@@ -65,5 +76,38 @@ describe('the commit graph', () => {
 		expect(g.rows[1]).toMatchObject({ col: 0, passing: [1], outgoing: [0] });
 		expect(g.rows[2]).toMatchObject({ col: 1, passing: [0], outgoing: [0] });
 		expect(g.rows[3]).toMatchObject({ col: 0, incoming: [0], outgoing: [] });
+	});
+});
+
+describe('what decides the write buttons', () => {
+	const f = (path: string, index: string, worktree: string, conflicted = false) =>
+		({
+			path,
+			index,
+			worktree,
+			conflicted,
+			staged_added: 0,
+			staged_removed: 0,
+			added: 0,
+			removed: 0
+		}) as GitFileStatus;
+	const files = [f('a/x.txt', 'M', ' '), f('a/y.txt', ' ', 'M'), f('b.txt', '?', '?')];
+	it('finds the files of a folder and not of a name that only starts the same', () => {
+		expect(filesUnder(files, 'a').map((x) => x.path)).toEqual(['a/x.txt', 'a/y.txt']);
+		expect(filesUnder(files, 'a/x')).toEqual([]);
+	});
+	it('offers Stage for unstaged or new files and Unstage for staged ones', () => {
+		expect(canStage([files[0]])).toBe(false);
+		expect(canStage([files[1]])).toBe(true);
+		expect(canStage([files[2]])).toBe(true);
+		expect(canUnstage([files[0]])).toBe(true);
+		expect(canUnstage([files[2]])).toBe(false);
+		expect(stagedCount(files)).toBe(1);
+	});
+	it('commits with a message and something staged, or amending', () => {
+		expect(canCommit('  ', 1, false)).toBe(false);
+		expect(canCommit('m', 0, false)).toBe(false);
+		expect(canCommit('m', 0, true)).toBe(true);
+		expect(canCommit('m', 2, false)).toBe(true);
 	});
 });
