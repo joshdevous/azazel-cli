@@ -77,7 +77,7 @@ and left in place.
 ## Resuming
 
 ```sh
-azazel -c                      # continue the most recent session of this project
+azazel -c                      # continue the most recent session of this folder
 azazel -r 0193a5                # by session id; a unique prefix is enough
 azazel --session ./saved.jsonl  # by file, from anywhere
 azazel --fork 0193a5 try another way   # continue in a copy, the original stays as it is
@@ -100,6 +100,14 @@ newest session of this folder as `-c` does, on the same model and thinking level
 yet it starts a new one. Print mode (`-p`) is not affected: it starts a new session unless `-c` or `--session` is
 given.
 
+The session id is the part of the file name after the underscore; `/export` without a path also puts it in the
+name of the file it writes. A resumed session opens at its last entry and the UI shows the last two messages.
+
+A session that a [background session](background-and-remote.md) has open cannot be opened a second time: it
+fails with `this session is running in the background: azazel attach <id>`. `azazel attach` opens it where it
+runs, and `azazel attach --take` brings it back here. Plain `azazel` that would continue such a session attaches to it
+instead of failing.
+
 ### Sessions belong to a folder
 
 A project is the folder with `.git` or `.azazel/` and everything under it, and azazel can be started in any folder of
@@ -119,14 +127,6 @@ the code index, checkpoints and the prompt history stay shared.
   the project covers its folders), `AGENTS.md` files (read from the project root down to the folder), git, worktrees,
   checkpoints and memory. What is per folder: the sessions, the shell and relative paths, and where agents may write
   without asking ([Permissions](permissions.md#modes)).
-
-The session id is the part of the file name after the underscore; `/export` without a path also puts it in the
-name of the file it writes. A resumed session opens at its last entry and the UI shows the last two messages.
-
-A session that a [background session](background-and-remote.md) has open cannot be opened a second time: it
-fails with `this session is running in the background: azazel attach <id>`. `azazel attach` opens it where it
-runs, and `azazel attach --take` brings it back here. Plain `azazel` that would continue such a session attaches to it
-instead of failing.
 
 ### Resuming from the browser
 
@@ -256,10 +256,10 @@ Names are stored as `session_info` entries and show in the welcome line, `/sessi
 | Command | What it does |
 |---|---|
 | `/new` | Starts a new session and keeps the current model |
-| `/resume` | Lists the project's sessions, pinned ones first, then by last use; type to filter, `Enter` opens one. See [the session picker](#the-session-picker) |
+| `/resume` | Lists the sessions started in this folder, pinned ones first, then by last use; type to filter, `Enter` opens one. See [the session picker](#the-session-picker) |
 | `/name [text]` | Names the session; without text, has a name suggested |
 | `/session` | Shows the session's file, id, name, when it was created and last used, messages by who wrote them, branch points, tokens and cost of the lead, of sub-agents and of requests on the side, the model chain, checkpoints and the agents that ran |
-| `/search <text>` | Lists the lines of this project's sessions that contain the text (case-insensitive), each with its session and date; `Enter` resumes that session |
+| `/search <text>` | Lists the lines of the sessions started in this folder that contain the text (case-insensitive), each with its session and date; `Enter` resumes that session |
 | `/tree` | Lists every prompt and reply of this session, newest first; `•` marks the current branch. Choosing one of your prompts goes back to before it and puts its text in the input; choosing a reply continues from it. See [labels and filters](#labels-and-filters-in-tree) |
 | `/fork` | Copies the current branch into a new session file and switches to it. The original is unchanged |
 | `/retry` (`F5`) | Goes back to before your last prompt and sends it again, with its images; `@` mentions are read again. It is checkpointed and hooked like any prompt. The first attempt stays in the session as another branch, which `/tree` shows |
@@ -269,7 +269,7 @@ Names are stored as `session_info` entries and show in the welcome line, `/sessi
 | `/debug` | Shows, full screen, where azazel keeps its files (and which of them are not there), the state of the UI and the session, the variables that describe the terminal, the names of the `AZAZEL_` variables that are set, and the last 200 lines of the log with secrets hidden |
 | `/handoff [what matters]` | Has the current model write a structured brief of this session, then opens a new session whose first message is that brief and whose header names this session. Nothing runs until you send a message. Both ids are shown. See [handoff](#handoff) |
 | `/consult [question]` | Pick a saved session and ask it a question. The answer comes from that session's conversation in a single request, shows in a panel (`Enter` on a row closes it, copies it or opens it full screen) and is stored in neither session |
-| `/export [path]` | Writes the conversation to `path` (relative to the working directory), or to `azazel-session-<id>.md`. The extension picks the format: `.md`, `.html` or `.jsonl` |
+| `/export [path]` | Writes the conversation to `path` (relative to the working directory), or to `azazel-session-<id>.md`. The extension picks the format: `.md`, `.html` or `.jsonl`. `--sanitize` writes it [for sharing](#sanitized-exports) |
 | `/share` | Uploads the conversation, secrets hidden, as a secret gist and prints its link. It asks first. See [sharing a session](#sharing-a-session) |
 | `/bug [what went wrong]` | Writes a bug report to a zip under `~/.azazel/reports/` and offers to open an issue. See [bug reports](#bug-reports) |
 | `/compact [what to keep]` | Summarises the conversation now; the optional text is passed to the summariser as extra instructions |
@@ -295,6 +295,10 @@ With `[session] handoff_at` set, azazel offers `/handoff` once per session when 
 tokens, and with `[cache] suggest_handoff_at` it says so when the [prompt cache](models-and-logins.md#prompt-cache)
 is about to run out. Neither makes a request.
 
+`/handoff` and `/consult` are requests outside the conversation: the model gets the lead's system prompt and the
+conversation, may not use tools, and its reply is not added to any session. What they cost is counted in the
+run's spend and listed by `/session`. `Esc` stops one while its reply arrives.
+
 ### Branch summaries
 
 Going back with `/tree` leaves a branch: everything that was said after the point the conversation goes on
@@ -312,10 +316,6 @@ you left:` with the lines.
 - Moving forward along the same branch leaves nothing, and nothing is summarised.
 - `/retry`, `/rewind` and `/fork` do not summarise.
 - Turn it off with `[session] branch_summary = false`.
-
-`/handoff` and `/consult` are requests outside the conversation: the model gets the lead's system prompt and the
-conversation, may not use tools, and its reply is not added to any session. What they cost is counted in the
-run's spend and listed by `/session`. `Esc` stops one while its reply arrives.
 
 ### The session picker
 
@@ -379,6 +379,9 @@ Export formats:
 | HTML | One file with its own styles and no scripts: messages, tool calls with their output (diffs coloured) and thinking folded under `<details>`, images inline |
 | JSON lines | The branch's entries exactly as stored in the session file |
 
+Tool output and thinking are left out of Markdown. Compacted history appears under the heading
+`Earlier (summarised)` in Markdown and HTML.
+
 With `tui.redact` on (the default), what looks like a secret is replaced by `[redacted:<kind>]` in a Markdown
 or HTML export, as it is [on screen](tui.md#hiding-secrets). A JSON lines export holds the entries as stored,
 secrets included, so that it opens as a session again: mind where you send it.
@@ -396,16 +399,17 @@ not see your code or your keys, in any format:
 
 A sanitized JSON lines export still opens as a session (`azazel sessions import`), without what was removed.
 
-With `[session] retention_days = N` (0, the default, keeps everything), sessions of the project not used for `N`
-days are deleted in the background when azazel starts, at most once a day. Pinned sessions and the open one are
-kept.
-
-A Markdown export holds your prompts, the assistant's text and one line per tool call; tool output and thinking are
-left out. Compacted history appears under the heading `Earlier (summarised)` in Markdown and HTML.
+### Importing other harnesses' chats
 
 Conversations held in pi, omp, jcode, Claude Code or Codex CLI become sessions with `azazel migrate --only chats`
 (or `/migrate`): each in the project it was held in, named `imported from <source>: <title>`, with the times
 of the original. See [migrating](migrating.md#conversations).
+
+### Pruning old sessions
+
+With `[session] retention_days = N` (0, the default, keeps everything), sessions of the project not used for `N`
+days are deleted in the background when azazel starts, at most once a day. Pinned sessions and the open one are
+kept.
 
 ### Archived sessions
 
