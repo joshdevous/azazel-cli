@@ -27,8 +27,8 @@ These are used without any configuration, each only when its command is found on
 | `go` | `gopls` | `go` |
 | `c` | `clangd` | `c`, `h`, `cc`, `cpp`, `hpp` |
 
-A default whose command is not found is not used, until it is installed: see [installing
-servers](#installing-servers). A server you configure yourself is never installed by azazel.
+A default whose command is not found is not used until it is installed; see
+[installing servers](#installing-servers). A server you configure yourself is never installed by azazel.
 
 ## Installing servers
 
@@ -55,11 +55,12 @@ there, the message says what to install first. An install stops after 10 minutes
 | `auto` | Install without asking |
 | `off` | Never install; the tool result says the command |
 
-The `lsp` call that triggers an install waits up to 45 seconds for it and then goes on with the file. If the
-install takes longer, the call answers `installing language server <name>… it is still running in the background;
-ask again in a minute`, and the next call finds the server. The wait is short so that an agent is not held up for
-minutes by a slow download, and long enough that most installs end within one call. A failed install is reported
-once, with the end of the installer's output, and is not tried again in the session.
+The `lsp` call that triggers an install waits up to 45 seconds for it, then goes on with the file. The wait is
+short so that a slow download does not hold an agent up, and long enough that most installs end within one call.
+
+If the install takes longer, the call answers `installing language server <name>… it is still running in the
+background; ask again in a minute`, and the next call finds the server. A failed install is reported once, with
+the end of the installer's output, and is not tried again in the session.
 
 Two commands work without an agent:
 
@@ -70,73 +71,6 @@ Two commands work without an agent:
 
 `azazel doctor` warns about each default server that is not installed while the project has files for it, with the
 command that installs it.
-
-## Configuring servers
-
-Add or replace servers under `[lsp.servers.<name>]`:
-
-```toml
-[lsp.servers.rust]
-command = "rust-analyzer"
-args = []
-extensions = ["rs"]
-
-[lsp.servers.deno]
-command = "deno"
-args = ["lsp"]
-extensions = ["ts", "tsx"]
-```
-
-| Key | Required | Meaning |
-|---|---|---|
-| `command` | yes | A program name on `PATH`, or a path to the executable. On Windows the `PATHEXT` extensions are tried, so `server` finds `server.cmd` |
-| `args` | no (default `[]`) | Arguments; the server must speak LSP over standard input and output |
-| `extensions` | yes | File extensions it serves, with or without the leading dot, any case |
-| `warm_files` | no (default `[]`) | Files opened in the server as soon as it starts, relative to the project root; see [when servers start](#when-servers-start) |
-
-Two keys under `[lsp]` apply to every server:
-
-```toml
-[lsp]
-idle_secs = 240            # stop a server none of whose files was touched for this long; 0 never stops one
-write_severity = "error"   # what follows a write: "error", or "warning" for warnings too
-```
-
-How configured servers combine with the defaults:
-
-- A configured server with the same name as a default replaces it.
-- A configured server takes its extensions away from the defaults. In the example above, `deno` serves `ts` and
-  `tsx`, and the default `typescript` server keeps only `js` and `jsx`.
-- A configured server is always considered available. If its command cannot be found, using it fails with an error
-  and `azazel doctor` warns `lsp server <name>: its command was not found`.
-
-See [configuration](configuration.md) for where config files live and how they merge.
-
-## When servers start
-
-Nothing starts at launch. A server is started in the background the first time an agent
-
-- reads a file it serves with `read`,
-- writes or edits such a file with `write` or `edit`, or
-- calls the `lsp` tool on such a file.
-
-It is initialised with the project root as its workspace. A file is opened in the server the first time it is
-touched, and its full text is sent again (followed by a save notification) whenever its content on disk has
-changed. Files larger than 4 MB are not sent.
-
-`warm_files` are opened as soon as the server has started, before the file that made it start. A language server
-works out a project from the files it is shown, so naming the entry points (`src/main.rs`, `src/index.ts`) gets
-that work done while the agent is still reading, and the first question about another file is answered sooner. A
-warm file that does not exist is passed over.
-
-A server none of whose files has been touched (read, written, or asked about with `lsp`) for `lsp.idle_secs`
-seconds is shut down, and `/lsp` shows it as `stopped, idle`. It costs memory, not correctness: the next touch of
-one of its files starts it again, with its warm files, exactly as the first touch did. `idle_secs = 0` keeps
-servers running until the session ends.
-
-A server that exits on its own is started again on next use, up to three starts; after that calls report why it is
-not running. Being stopped for idleness does not count towards the three. All servers are shut down when the
-session ends.
 
 ## Diagnostics after edits
 
@@ -161,9 +95,9 @@ src/config.rs:57:9 error cannot find value `timeout` in this scope
   first edit of a session may come back without diagnostics.
 - If nothing arrives in time, the result is returned without a `diagnostics:` block.
 
-This gives the agent immediate feedback without running a build. It does not replace the build and tests; see
-[goals](goals.md) for the checker. Linters run after a write in the same way and add a `checks:` block; see [checks
-on write](tools.md#checks-on-write).
+This gives the agent feedback without running a build. It does not replace the build and tests; see
+[goals](goals.md) for the checker. Linters run after a write in the same way and add a `checks:` block; see
+[checks on write](tools.md#checks-on-write).
 
 ## The `lsp` tool
 
@@ -280,6 +214,73 @@ file moved with the shell is not.
 They follow the same mode rules as `edit` and `read`, and rules use the tool name with a path pattern, for example
 `lsp(src/**)`. See [permissions](permissions.md).
 
+## When servers start
+
+Nothing starts at launch. A server is started in the background the first time an agent
+
+- reads a file it serves with `read`,
+- writes or edits such a file with `write` or `edit`, or
+- calls the `lsp` tool on such a file.
+
+The server is initialised with the project root as its workspace. A file is opened in it the first time it is
+touched, and its full text is sent again, followed by a save notification, whenever its content on disk has
+changed. Files larger than 4 MB are not sent.
+
+`warm_files` are opened as soon as the server has started, before the file that made it start. A language server
+works out a project from the files it is shown, so naming the entry points (`src/main.rs`, `src/index.ts`) gets
+that work done while the agent is still reading. The first question about another file is then answered sooner.
+A warm file that does not exist is passed over.
+
+A server is shut down when none of its files has been touched (read, written, or asked about with `lsp`) for
+`lsp.idle_secs` seconds, and `/lsp` shows it as `stopped, idle`. That costs memory, not correctness: the next
+touch of one of its files starts it again, with its warm files, as the first touch did. `idle_secs = 0` keeps
+servers running until the session ends.
+
+A server that exits on its own is started again on next use, up to three starts; after that calls report why it is
+not running. Being stopped for idleness does not count towards the three. All servers are shut down when the
+session ends.
+
+## Configuring servers
+
+Add or replace servers under `[lsp.servers.<name>]`:
+
+```toml
+[lsp.servers.rust]
+command = "rust-analyzer"
+args = []
+extensions = ["rs"]
+
+[lsp.servers.deno]
+command = "deno"
+args = ["lsp"]
+extensions = ["ts", "tsx"]
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `command` | yes | A program name on `PATH`, or a path to the executable. On Windows the `PATHEXT` extensions are tried, so `server` finds `server.cmd` |
+| `args` | no (default `[]`) | Arguments; the server must speak LSP over standard input and output |
+| `extensions` | yes | File extensions it serves, with or without the leading dot, any case |
+| `warm_files` | no (default `[]`) | Files opened in the server as soon as it starts, relative to the project root; see [when servers start](#when-servers-start) |
+
+Two keys under `[lsp]` apply to every server:
+
+```toml
+[lsp]
+idle_secs = 240            # stop a server none of whose files was touched for this long; 0 never stops one
+write_severity = "error"   # what follows a write: "error", or "warning" for warnings too
+```
+
+How configured servers combine with the defaults:
+
+- A configured server with the same name as a default replaces it.
+- A configured server takes its extensions away from the defaults. In the example above, `deno` serves `ts` and
+  `tsx`, and the default `typescript` server keeps only `js` and `jsx`.
+- A configured server is always considered available. If its command cannot be found, using it fails with an error
+  and `azazel doctor` warns `lsp server <name>: its command was not found`.
+
+See [configuration](configuration.md) for where config files live and how they merge.
+
 ## `/lsp`
 
 Shows one line per server: name, state, command line and extensions.
@@ -303,4 +304,4 @@ go  not started  `gopls`  .go
 `azazel doctor` lists the servers whose commands were found (`lsp: rust, go`) or prints `lsp: no language server is
 installed`.
 
-See also: [tools](tools.md) for `read`, `write` and `edit`.
+See [tools](tools.md) for `read`, `write` and `edit`, and [configuration](configuration.md) for where config files live.
