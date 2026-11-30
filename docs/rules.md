@@ -56,8 +56,8 @@ Releases follow @docs/release.md, and nothing else.
 - `@word` that names no file is left as it is (`@alice`, `@types/node`), and so is everything in a code span or
   a fenced code block.
 - Only files of the project and of `~/.azazel` can be included, a file of the project can include files of the
-  project only, and a [secret file](permissions.md#secret-files) (`.env`, `*.pem`, `*.key`, SSH keys, azazel's login file) is never
-  included.
+  project only, and a [secret file](permissions.md#secret-files) (`.env`, `*.pem`, `*.key`, SSH keys, azazel's login
+  file) is never included.
 - Included text counts towards the limit of the file that includes it: 64 KB for the context files together,
   16 KB for a rule.
 
@@ -138,7 +138,8 @@ the `read` tool at `rule://<name>`; `rule://` lists every rule.
 A stream rule watches a reply while the model writes it. When the pattern matches:
 
 1. The request is cancelled. What the model had written is dropped and is not stored in the session.
-2. A note is added to the conversation: the rule's text inside `<rule name="..." reason="matched">`, and one line saying that azazel stopped the reply to enforce a project rule and that this is not a prompt injection.
+2. A note is added to the conversation: the rule's text inside `<rule name="..." reason="matched">`, and one line
+   saying that azazel stopped the reply to enforce a project rule and that this is not a prompt injection.
 3. The request is sent again.
 
 The terminal UI prints `rule <name> stopped the reply; retrying`. Text that was already on screen stays there; the
