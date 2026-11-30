@@ -167,8 +167,9 @@ connection that lasted 30 seconds starts the count over). A failed server is als
 of each turn, by a call to one of its tools and by `tool_search`, so a local server started after the session joins
 it without `/mcp reconnect`. A `lazy` server whose connection ends is not retried; the next call starts it.
 
-`azazel mcp list` and `/mcp` show these states: `ready`, `connecting`, `not started`, `not started (cached N tools)` for a server that
-waits for its first call, `disabled`, `waiting for approval`, `rejected`, `needs login`, `failed: <why>`.
+`azazel mcp list` and `/mcp` show these states: `ready`, `connecting`, `not started`,
+`not started (cached N tools)` for a server that waits for its first call, `disabled`, `waiting for approval`,
+`rejected`, `needs login` and `failed: <why>`.
 
 ## Tools
 
@@ -198,8 +199,8 @@ description and input schema, and makes the hits callable from the agent's next 
 In a Luau `eval` script, `tools.search(query)` does the same search and the script can call what it found at once
 (see [code execution](tools.md#code-execution)).
 
-On Claude 4.5 and later through Anthropic's own API, `tool_search` is not offered: every MCP tool is sent
-kept out of the prompt and the model finds it with the API's own search, which leaves the cached prompt valid
+On Claude 4.5 and later through Anthropic's own API, `tool_search` is not offered. Every MCP tool is sent but
+kept out of the prompt, and the model finds it with the API's own search, which leaves the cached prompt valid
 (see [deferred tools](tools.md#deferred-tools)).
 
 ## Resources and prompts
