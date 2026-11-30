@@ -671,11 +671,17 @@ impl KillScan {
             self.command_tail(&words[at..], facts, depth);
             // `$SHELL -l -c 'pkill azazel'`: the word dropped before the tail may be a shell, so a
             // `-c` among its options takes a script. A leading `$(which bash)` leaves only `-c`.
+            // `$SHELL <options> -c script` is the only shape: the tail starts with an option.
             let dropped_shell = match at.checked_sub(1) {
                 Some(before) => bare_variable(&unquote(&words[before])),
-                None => words.first().is_some_and(|w| is_shell_c(w)),
+                None => true,
             };
-            if dropped_shell && words[at..].iter().any(|w| is_shell_c(w)) {
+            let tail = &words[at..];
+            if dropped_shell
+                && tail.first().is_some_and(|w| w.starts_with('-'))
+                && tail.iter().any(|w| is_shell_c(w))
+                && inline_script(tail).is_none()
+            {
                 let as_shell: Vec<String> = std::iter::once("sh".to_string())
                     .chain(words[at..].iter().cloned())
                     .collect();
@@ -4146,5 +4152,20 @@ pkill azazel",
             assert!(guard(c).is_some(), "should refuse: {c}");
         }
         assert_refused(&["ps -eo pid= | timeout $T kill"]);
+    }
+
+    #[test]
+    fn a_variable_before_a_plain_command_is_not_a_shell() {
+        assert_allowed(&[
+            "timeout $T grep -c 'pkill azazel' notes.md",
+            "$SUDO grep -c 'pkill azazel' f",
+            "sudo $OPTS rg -ic \"pkill azazel\" .",
+        ]);
+        assert_refused(&[
+            "$SHELL -c 'pkill azazel'",
+            "$(which bash) -l -c 'pkill azazel'",
+            "$(command -v sh) --login -c 'pkill azazel'",
+            "`which bash` -e -c 'pkill azazel'",
+        ]);
     }
 }
