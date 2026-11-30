@@ -478,8 +478,10 @@ fn another_program_drives_a_background_session_through_the_bridge() {
 #[test]
 fn a_background_session_with_nothing_to_do_and_nobody_attached_ends() {
     let sandbox = Sandbox::new(&json!({ "lead": [{ "reply": { "text": "Done." } }] }));
+    // The id names a pipe that is global on Windows: a fixed one collides with another test run.
+    let id = format!("{:08x}", std::process::id());
     let host = sandbox
-        .azazel(&["host", "--id", "feedc0de", "--idle-secs", "1", "say done"])
+        .azazel(&["host", "--id", &id, "--idle-secs", "1", "say done"])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -487,8 +489,8 @@ fn a_background_session_with_nothing_to_do_and_nobody_attached_ends() {
     let ended = host.wait_with_output().unwrap();
     assert!(ended.status.success(), "{}", text(&ended).1);
     assert!(sandbox.ps().is_empty());
-    assert!(!sandbox.run_file("feedc0de.json").exists());
-    assert_eq!(sandbox.ok(&["logs", "feedc0de"]), "\n❯ say done\nDone.\n· done\n");
+    assert!(!sandbox.run_file(&format!("{id}.json")).exists());
+    assert_eq!(sandbox.ok(&["logs", &id]), "\n❯ say done\nDone.\n· done\n");
 }
 
 #[test]
