@@ -1019,7 +1019,7 @@ Session and display:
 | `/issues` | List the repository's GitHub issues; `Tab` steps through open, closed and all, `Enter` puts `#<n>` in the input, `o` opens the issue in the browser. See [GitHub](github.md) |
 | `/prs` | The same for pull requests |
 | `/pr [title]` | Open a pull request from this branch: the lead drafts the title and description, you edit them, and it asks before pushing the branch |
-| `/review [number]` | Review a pull request (this branch's by default) with the `reviewer` role, show the findings, and ask whether to post them as a review comment |
+| `/review [number]` | Review a pull request (this branch's by default) with the `reviewer` role, show the findings, and ask whether to post them as a review comment. In the web page and over RPC, `/review [ref]` is a different command: see [team](team.md#starting-agents-yourself) |
 | `/share` | Upload the conversation, secrets hidden, as a secret gist and print its link; asks first |
 | `/bug [what went wrong]` | Write a bug report to a zip and offer to open an issue |
 | `/transcript` | Read the whole conversation full screen; see [transcript viewer](#transcript-viewer) |
@@ -1095,7 +1095,6 @@ Team and goals ([team](team.md), [goals](goals.md), [screen and playtesting](scr
 | `/goal <objective>` | Set an objective the agent works on until it is verified; also `/goal status\|pause\|resume\|drop` |
 | `/verify [what should be true]` | Run the project's checks and a verifier agent on the work so far |
 | `/playtest <launch command> [-- <what to test>]` | Have a playtester run a build, play it and report defects |
-| `/review [ref]` | Have a reviewer read the uncommitted changes, or the commits since `ref`, and report findings to the lead |
 | `/security-review [ref]` | The same review, limited to security and guided by the `security-review` skill |
 | `/task <agent> [name=<id>] <prompt>` | Start any agent yourself; its report goes to the lead. `/task` alone lists the agents |
 | `/coordinator [on\|off]` | Have the lead only plan and delegate; alone, shows the mode ([coordinator mode](team.md#coordinator-mode)) |
