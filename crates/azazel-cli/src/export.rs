@@ -68,7 +68,7 @@ pub fn render(session: &SessionStore, format: Format, redact: bool) -> String {
         Format::Markdown => redacted(markdown(session), redact),
         Format::Html => html(session, redact),
         Format::Jsonl => session
-            .branch(None)
+            .resolve_checkpoints(session.branch(None))
             .iter()
             .filter_map(|entry| serde_json::to_string(entry).ok())
             .map(|line| line + "\n")
@@ -639,5 +639,25 @@ mod tests {
         let (_, entries, skipped) = azazel_core::session::parse_lines(&lines);
         assert_eq!((entries.len(), skipped), (store.branch(None).len(), 0));
         assert!(render(&store, Format::Jsonl, true).contains("secret_sauce"));
+    }
+
+    #[test]
+    fn a_jsonl_export_carries_the_commits_of_checkpoints_still_pending_in_the_file() {
+        let (_dir, store) = session();
+        let pending = store.append(EntryKind::Checkpoint {
+            turn_entry_id: "t".into(),
+            commit: String::new(),
+        });
+        store.append(EntryKind::CheckpointResult {
+            of: pending.clone(),
+            commit: "abc123".into(),
+        });
+        let lines = render(&store, Format::Jsonl, false);
+        let (_, entries, _) = azazel_core::session::parse_lines(&lines);
+        let commit = entries.iter().find_map(|e| match &e.kind {
+            EntryKind::Checkpoint { commit, .. } if e.id == pending => Some(commit.clone()),
+            _ => None,
+        });
+        assert_eq!(commit.as_deref(), Some("abc123"));
     }
 }
