@@ -949,7 +949,7 @@ ca = "{file:~/.certs/company-ca.pem}"  # the server's certificate must come from
 
 ## models.yml
 
-`~/.azazel/models.yml` defines providers together with their models. A trusted project may have its own at
+`~/.azazel/models.yml` defines providers and their models in one file. A trusted project can have its own at
 `<project>/.azazel/models.yml`.
 
 ```yaml
@@ -1006,7 +1006,7 @@ Merge order, later wins, key by key:
 5. `<project>/.azazel/config.toml`, then `config.local.toml`
 6. `AZAZEL_*` environment variables, then command-line flags
 
-So within one directory `config.toml` overrides the `models.yml` beside it, and the project overrides the home.
+In one directory `config.toml` overrides the `models.yml` beside it, and the project overrides the home.
 `headers` and `extra_body` merge by key; every other value replaces the one below.
 
 A mistake stops the load with the file and the key, for example
@@ -1032,8 +1032,8 @@ provider's credential comes from, never the secret.
 
 ### Several accounts
 
-`auth.json` can hold more than one key or sign-in per provider. The entry under the provider's id is the default
-account; the others are kept as `<provider>#<label>`. A label is made of letters, digits, `-`, `_` and `.`.
+`auth.json` can hold several keys or sign-ins for one provider. The entry under the provider's id is the default
+account; the rest are stored as `<provider>#<label>`, where a label is letters, digits, `-`, `_` and `.`.
 
 ```sh
 azazel login anthropic --as work        # a second Claude subscription, kept beside the first
@@ -1041,8 +1041,8 @@ azazel login groq --as team             # a second key
 azazel logout anthropic --account work  # forget that one only
 ```
 
-A sign-in whose e-mail address and organisation match an account that is already stored renews that account,
-whatever label was asked for.
+Signing in again with the same e-mail address and organisation renews the stored account, whatever label you ask
+for.
 
 Which account a request uses, first match:
 
@@ -1074,8 +1074,8 @@ The mark lasts until the reset time the provider gave (15 minutes when it gave n
 `crates/azazel-ai/src/providers/http.rs:154`). An account out of credit stays marked until you pick it again in
 `/account` or the model answers on it. The mark covers the models the window that ran out counts, or all of them.
 
-If the provider has another stored account with room for the model, azazel selects it and asks the same model again. The
-line names the account and the window that ran out:
+If another stored account of the provider has room for the model, azazel switches to it and asks the same model
+again. A line names the account and the window that ran out:
 
 ```text
 anthropic: account work reached its 5-hour limit (resets 14:05); now using personal
@@ -1296,7 +1296,7 @@ the 5-hour limit of this account is full; it resets in 2 h 10 min
 
 ### Keys in `.env` files
 
-A `.env` file holds `NAME=value` lines; `export NAME=value`, quoted values and `#` comments are understood.
+A `.env` file is a list of `NAME=value` lines. `export NAME=value`, quoted values and `#` comments work too.
 
 ```sh
 # ~/.azazel/.env
@@ -1304,11 +1304,11 @@ ANTHROPIC_API_KEY=sk-ant-...
 export OPENAI_API_KEY="sk-..."
 ```
 
-- Only the variables a provider names as its key are taken from the file. Everything else in it is ignored.
+- Azazel takes only the variables a provider names as its key. Everything else in the file is ignored.
 - The values are used for requests to that provider and nothing else: they are not put into azazel's environment,
   so the commands agents run, hooks and MCP servers do not see them.
-- The project's `.env` is read only when the project is trusted (or with `--trust`): a file in a repository you
-  just cloned must not decide which account your requests go to.
+- The project's `.env` is read only when the project is trusted (or with `--trust`), so a freshly cloned repository
+  cannot choose the account your requests go to.
 - A variable set in the real environment wins over both files.
 
 `azazel doctor` and `azazel auth status` show the file as the source: `OPENAI_API_KEY in /work/app/.env`.
@@ -1326,8 +1326,7 @@ and [signing in](web-and-browser.md#signing-in).
 `azazel auth status [--json]` lists each provider that has a credential and where it comes from (`--api-key`, an
 environment variable, a `.env` file, `api_key_command`, the configuration, or `auth.json`), and for logins the
 account and when the token expires. A provider with several stored accounts lists their labels, and its source
-names the one in
-use (`auth.json (login, account work)`). Keys and tokens are never printed.
+names the one in use (`auth.json (login, account work)`). Keys and tokens are never printed.
 
 ## Bedrock, Vertex and Azure
 
