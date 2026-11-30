@@ -1,11 +1,17 @@
 # Configuration
 
-Azazel is configured with TOML files, environment variables and command-line flags. This page lists where the
-files live, how they are merged, every table and key with its default, which project settings are held back until
-you trust the project, the command-line flags and the subcommands.
+Azazel is configured with TOML files, environment variables and command-line flags. Most people never edit a file:
+[`/settings`](tui.md#settings) in the UI shows every key below with its value, its default and the layer that sets
+it, and changes it.
 
-Every key below can also be read and changed from inside the UI: [`/settings`](tui.md#settings) shows each one
-with its value, its default and the layer that sets it.
+```sh
+azazel doctor                                       # which config files were loaded, and what was skipped
+azazel --set tui.popups=false                       # one setting, for one run
+AZAZEL_PERMISSIONS__MODE=auto azazel -p "run tests" # the same through the environment
+```
+
+The sections below cover where the files live and how they merge, every table and key with its default, the
+project settings held back until you trust the project, the command-line flags and the subcommands.
 
 ## Files and load order
 
