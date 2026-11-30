@@ -522,6 +522,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_slow_background_snapshot_settles_before_files_change_and_a_rewind_restores_them() {
+        let f = fixture();
+        write(&f, "a.txt", b"v1");
+        let hold = std::sync::Arc::new(tokio::sync::Notify::new());
+        let mut ck = checkpoints(&f, 100_000);
+        ck.hold = Some(hold.clone());
+        let ck = std::sync::Arc::new(ck);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        ck.begin("prompt", move |outcome| {
+            let _ = tx.send(outcome);
+        });
+        // The snapshot is held back: whoever waits on `settled` (the gate) is still waiting.
+        let waiting = tokio::time::timeout(Duration::from_millis(200), ck.settled()).await;
+        assert!(waiting.is_err());
+        hold.notify_one();
+        ck.settled().await;
+        // Only now may a tool overwrite the file.
+        write(&f, "a.txt", b"v2");
+        let commit = rx.await.unwrap().unwrap().unwrap();
+        ck.restore(&commit).await.unwrap();
+        assert_eq!(read(&f, "a.txt").as_deref(), Some(&b"v1"[..]));
+    }
+
+    #[tokio::test]
     async fn rewind_restores_edits_and_removes_new_files_and_can_be_undone() {
         let f = fixture();
         let ck = checkpoints(&f, 100_000);
