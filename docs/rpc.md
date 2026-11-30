@@ -1,6 +1,10 @@
 # RPC mode
 
-`azazel rpc` runs one session for another program instead of a person: an editor plugin, a web front end, a test harness. The client writes commands to azazel's standard input and reads responses and events from its standard output, one JSON object per line. Everything the interactive UI can do with a session is available: prompting, steering, aborting, changing model and mode, answering approval prompts and questions, and messaging or stopping sub-agents.
+`azazel rpc` runs one session for another program instead of a person: an editor plugin, a web front end, a test
+harness. The client writes commands to azazel's standard input and reads responses and events from its standard
+output, one JSON object per line. Everything the interactive UI can do with a session is available: prompting,
+steering, aborting, changing model and mode, answering approval prompts and questions, and messaging or stopping
+sub-agents. A complete client is [below](#a-client-in-python).
 
 ## Starting
 

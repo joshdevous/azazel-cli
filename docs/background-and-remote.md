@@ -1,9 +1,9 @@
 # Background sessions, schedules and remote work
 
-A session does not need a terminal that stays open. `azazel bg` runs a prompt in a background session
-that goes on after you close the terminal; you look in, answer it, or take it over later. The same
-mechanism lets the UI on your machine show a session that runs on another machine over SSH, and
-lets a [schedule](#schedules) run a prompt at a time or when something happens.
+A session does not need a terminal that stays open. `azazel bg` runs a prompt in a background session that goes
+on after you close the terminal; you look in, answer it, or take it over later. The same mechanism shows a session
+that runs on another machine over SSH, and lets a [schedule](#schedules) run a prompt at a time or when something
+happens.
 
 To watch and steer these sessions from a browser or a phone, see [remote](remote.md).
 

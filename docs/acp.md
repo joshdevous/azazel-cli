@@ -1,8 +1,12 @@
 # Agent Client Protocol
 
-`azazel acp` makes azazel an agent of the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP), the protocol editors such as Zed speak to coding agents. The editor starts azazel, sends it prompts, shows what it does, and asks you when a tool call needs your permission. azazel speaks protocol version 1: JSON-RPC on standard input and output.
+`azazel acp` makes azazel an agent of the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP), the
+protocol editors such as Zed speak to coding agents. The editor starts azazel, sends it prompts, shows what it does,
+and asks you when a tool call needs your permission. azazel speaks protocol version 1: JSON-RPC on standard input
+and output.
 
-azazel works the way it does in the terminal: it reads files and runs commands itself, with the same tools, permission rules, skills, hooks and MCP servers. Only the interface is the editor's.
+azazel works as it does in the terminal: it reads files and runs commands itself, with the same tools, permission
+rules, skills, hooks and MCP servers. Only the interface is the editor's.
 
 ## Setting up an editor
 

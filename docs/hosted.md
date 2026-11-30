@@ -7,8 +7,12 @@ files and the folders under `[serve] workspaces` and the projects sessions have 
 machine can be started in; a project there that is not [trusted](remote.md#starting-a-session-from-the-browser) is
 started only when the request confirms it with `trust: true`.
 
-This page covers the server, its account, the web page's sign-in and the container image. A program can sign in
-with `POST /api/login` ([routes](remote.md#routes)).
+A program can sign in with `POST /api/login` ([routes](remote.md#routes)).
+
+```sh
+AZAZEL_ADMIN_USER=owner AZAZEL_ADMIN_PASSWORD='a long password' azazel serve   # http://127.0.0.1:7420
+docker compose up -d --build                                                   # or: the container, see below
+```
 
 ## First sign-in and the security page
 

@@ -1,18 +1,19 @@
 # Remote: follow and steer a session from a browser
 
-Remote opens a session of azazel in a web page, on this machine or on a phone. It shows what the session does as
-it happens and, when you allow it, lets you answer approvals and questions, steer the run and stop it.
+`azazel remote` opens a session of azazel in a web page, on this machine or on a phone. The page shows what the
+session does as it happens and, when you allow it, lets you answer approvals and questions, steer the run and stop
+it. For a server nobody sits at, see [hosted](hosted.md).
 
 ## The model: master and child
 
 The azazel process is the **master**. It owns the session, the agents, the tools, the credentials and the
 permissions, and it keeps running with or without a browser. The browser is a thin **child**: it sends commands and
-draws the frames it gets back. Nothing of the session lives in the page; close the tab and the session goes on, open
+draws the frames it gets back. Nothing of the session lives in the page: close the tab and the session goes on, open
 another and it catches up from the session's own log.
 
-The page speaks the [RPC protocol](rpc.md) unchanged: one JSON object per WebSocket text message, in both
-directions. This page describes what is around that: how a browser gets in, which commands each kind of access may
-send, and the routes the server answers.
+The page speaks the [RPC protocol](rpc.md) unchanged, one JSON object per WebSocket text message in both
+directions. The rest of this page covers how a browser gets in, which commands each kind of access may send, and the
+routes the server answers.
 
 ## Using it
 
