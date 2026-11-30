@@ -480,7 +480,7 @@ consent screen.
 
 **Sign in from the web page.** In the Browser tab of `azazel remote`, **Sign in** shows the agents' own browser
 profile in a window on the computer that runs azazel, optionally opened on an address, without pausing the agents
-and without asking anyone. It needs a control link. The window stays until the session ends.
+and without asking anyone. It needs a control link. The window stays until the session ends. See [remote](remote.md).
 
 To sign in without a session, `azazel browser open [URL]` opens the same profile in a window; it prints a line
 saying so and then waits until you close the window, because the browser is the command and ends with it; it fails
