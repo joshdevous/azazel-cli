@@ -16,6 +16,7 @@ GitHub are its section here.
 
 ### Fixed
 
+- On the remote page, a tab left open across an upgrade that follows a link now loads the page it was going to, not the one it was leaving, when the page's old files are gone.
 - Stopping agents or ending a session no longer deletes a worktree or branch that holds commits on no other branch, or uncommitted changes. They are kept and the report or session note says where; `worktree_discard` keeps such a branch and gives the `git branch -D` command.
 - Code-first mode no longer hides the team tools (`agent_send`, `agent_stop`, `agent_wait`, `agent_list`, `agent_status`, `worktree_apply`, `worktree_discard`) from the lead: they stay in its tool list, so the lead can still manage sub-agents. (`task` was never hidden.) `worktree_apply` and `worktree_discard` are also in the default `[tools] defer` list, so on Claude 4.5 and later the model finds them through tool search.
 - A worktree kept at the end of a session no longer makes the next isolated agent of that project fail with "worktree already exists": the new agent takes the next free name. At the end of a session azazel prints where each kept worktree is and the `git worktree remove` and `git branch -D` commands that clean it up.
