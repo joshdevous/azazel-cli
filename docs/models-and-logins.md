@@ -1397,9 +1397,10 @@ Levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. The default i
 | `:level` suffix on a model spec (`[roles] smol = ["openai/gpt-5-mini:low"]`) | That model, wherever the spec is used, when none of the above chose a level |
 
 A level chosen in one of the first three ways wins over a model's `:level`, so `/thinking low` lowers the
-thinking of a lead whose role is written `:high`, and `/thinking off` turns it off. Until a level is chosen, each
-request asks for the `:level` of the model it goes to, else `off`. The status line and the RPC `get_state` command
-show the level the lead's requests go out at.
+thinking of a lead whose role is written `:high`, and `/thinking off` turns it off.
+
+Until a level is chosen, each request asks for the `:level` of the model it goes to, else `off`. The status line and
+the RPC `get_state` command show the level the lead's requests go out at.
 
 `/thinking` offers `off` and the levels the lead's model takes, as `Alt+T` steps through them (every level for a
 model the catalogue names none for); `/thinking <level>` with a level the model does not take sets the nearest one
@@ -1416,8 +1417,9 @@ it does, and says so.
 | `max` | the model's `max_output` − 1024 | `high` | `xhigh` | `max` |
 
 Budgets are capped at `max_output` − 1024. No thinking parameter is sent when the catalogue says the model does not
-reason. A model that lists `thinking_levels` is asked at the nearest level it accepts. `Ctrl+T` shows or hides
-thinking text in the TUI.
+reason. A model that lists `thinking_levels` is asked at the nearest level it accepts.
+
+`Ctrl+T` shows or hides thinking text in the TUI.
 
 ## Model catalogue
 
@@ -1440,11 +1442,16 @@ thinking_levels = ["low", "medium", "high"]
 cost = { input = 3.0, output = 15.0, cache_read = 0.3, cache_write = 3.75 }  # USD per million tokens
 ```
 
-Every key is optional. A model the catalogue does not know is looked up once in its provider's own model list;
-failing that it is assumed to have a 128000-token context window, 8192 output tokens, no vision, no reasoning and
-no price (so no cost is shown). Set `reasoning = true` for such a model if you want thinking levels to apply, and
-`vision = true` if it accepts images. When a provider reports what a response cost (OpenRouter and gateways like
-it), that amount is shown instead of one computed from the catalogue's prices.
+Every key is optional. A model the catalogue does not know is looked up once in its provider's own model list.
+Failing that, it is assumed to have:
+
+- a 128000-token context window and 8192 output tokens;
+- no vision and no reasoning;
+- no price, so no cost is shown.
+
+Set `reasoning = true` for such a model if you want thinking levels to apply, and `vision = true` if it accepts
+images. When a provider reports what a response cost (OpenRouter and gateways like it), that amount is shown instead
+of one computed from the catalogue's prices.
 
 ### Model discovery
 
