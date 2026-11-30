@@ -1,6 +1,16 @@
 # Goals and the checker
 
-A goal is an objective the lead agent keeps working on until an independent check agrees it is met. The agent cannot simply declare success: when it claims the goal is done, the **checker** runs the project's build and tests and then has a separate verifier agent inspect the result. A failed check sends the agent back to work. Goals stop on their own when they are verified, when the agent says it is blocked, or when a budget runs out.
+A goal is an objective the lead keeps working on until an independent check agrees it is met. The agent cannot
+declare success itself: when it claims the goal is done, the **checker** runs the project's build and tests, then a
+separate verifier agent inspects the result. A failed check sends the agent back to work.
+
+```sh
+azazel goal "make the test suite pass"     # headless: exits 0 when verified, 2 when not
+azazel goal "make the test suite pass" --max-iterations 5 --max-cost 2.50 --max-minutes 30
+```
+
+In the UI, `/goal make cargo test pass` does the same. A goal stops when it is verified, when the agent says it is
+blocked, or when a budget runs out.
 
 ## Starting a goal
 
@@ -51,22 +61,28 @@ The global flags `--mode`, `--model`, `--thinking`, `--output text|json`, `--cwd
 | `failed` | The checker rejected it `max_iterations` times |
 | `paused` | Waiting for you: blocked, over budget, stalled, paused by hand, or the session was reopened |
 
-While a goal is open every request of the lead ends with a note that carries `<goal>…</goal>` with the objective (after the conversation, so setting or closing a goal leaves the [prompt cache](models-and-logins.md#prompt-cache) as it was), and the lead (not sub-agents) has two extra tools:
+While a goal is open, every request of the lead ends with a note carrying `<goal>…</goal>` and the objective. The
+note comes after the conversation, so setting or closing a goal leaves the
+[prompt cache](models-and-logins.md#prompt-cache) as it was. The lead (not sub-agents) has two extra tools:
 
 | Tool | Input | Effect |
 |---|---|---|
 | `goal_done` | `summary`, `evidence` | Claims the goal is met and runs the checker. Returns `verified`, or an error listing what is still wrong. |
 | `goal_blocked` | `reason` | Says the agent cannot continue without you. The goal becomes `paused`. |
 
-**Nudges.** If the lead stops while the goal is still `active`, it is sent:
+If the lead stops while the goal is still `active`, it is nudged:
 
 ```text
 The goal is not marked complete. Continue working, call goal_done with evidence, or call goal_blocked.
 ```
 
-After `goal.max_nudges` nudges in a row with no `goal_done` in between, the next stop pauses the goal and you are notified.
+After `goal.max_nudges` nudges in a row with no `goal_done` in between, the next stop pauses the goal and you are
+notified.
 
-**Budgets.** Each rejected `goal_done` counts one iteration; at `max_iterations` the goal is `failed` and the agent is told to stop and report what is still wrong. The cost and time limits are checked whenever the lead stops with the goal still open; exceeding one pauses the goal with the reason. Cost is the spend of the lead and all sub-agents, and is only known for models with prices in the [catalogue](models-and-logins.md#model-catalogue).
+Each rejected `goal_done` counts one iteration. At `max_iterations` the goal is `failed` and the agent is told to
+stop and report what is still wrong. The cost and time limits are checked whenever the lead stops with the goal
+still open; exceeding one pauses the goal with the reason. Cost is the spend of the lead and all sub-agents, and is
+only known for models with prices in the [catalogue](models-and-logins.md#model-catalogue).
 
 Each change of state is recorded in the session transcript. When a session with an unfinished goal is reopened, the goal comes back `paused`; `/goal resume` continues it with the default budget.
 
@@ -153,4 +169,4 @@ echo "exit: $?"   # 0 verified, 2 not verified
 
 Each line of `run.jsonl` is one event tagged with the agent that produced it; the `goal_done` tool results show every check that ran.
 
-See also [team](team.md) for the verifier definition and [hooks](hooks.md) for running your own checks on `stop`.
+See [the team](team.md#built-in-agents) for the verifier definition and [hooks](hooks.md) for running your own checks on `stop`.
