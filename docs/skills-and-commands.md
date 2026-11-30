@@ -138,9 +138,13 @@ only the hooks they carry need trust.
 
 With `skills.agent_write = true` (the default) agents have the `skill_write` tool: it creates, patches and archives
 skills of this project (`.azazel/skills/<name>/SKILL.md`), and asks for approval like `write`. Permission rules
-name it as `skill_write`, with a path such as `skill_write(.azazel/skills/**)`. `skill_write` is off, and the agent
-does not see it, when `skills.agent_write = false`, when `write` or `edit` is disabled (`--disallowed-tools` or
-`[tools] disabled`), when an agent definition disallows `write` or `edit` (for that agent), and with `--no-skills`.
+name it as `skill_write`, with a path such as `skill_write(.azazel/skills/**)`.
+
+`skill_write` is off, and the agent does not see it, in these cases:
+
+- `skills.agent_write = false`, or `--no-skills`;
+- `write` or `edit` is disabled (`--disallowed-tools` or `[tools] disabled`);
+- an agent definition disallows `write` or `edit` (off for that agent only).
 
 - A new skill can be loaded with `skill` at once. The skill list in the system prompt is fixed when a session
   starts, so that the provider's prompt cache stays valid; the new skill is listed from the next session.
