@@ -588,7 +588,9 @@ Because the whole tree is captured, changes made by shell commands are covered a
 and `edit`.
 
 - Files matched by the project's `.gitignore` are neither saved nor restored.
-- So are the patterns of `checkpoints.exclude`, written like `.gitignore` lines. The default leaves out `.azazel/worktrees/` (sub-agent worktrees); a list of your own replaces it. The list is applied each time a session starts; a file a snapshot already holds stays in the snapshots after it is excluded.
+- So are the patterns of `checkpoints.exclude`, written like `.gitignore` lines. The default leaves out
+  `.azazel/worktrees/` (sub-agent worktrees); a list of your own replaces it. The list is applied each time a
+  session starts; a file a snapshot already holds stays in the snapshots after it is excluded.
 - Only files under the project root are covered; effects outside it cannot be undone.
 - A prompt that changed no file since the last snapshot takes none of its own: its checkpoint is the snapshot that is already there.
 - A fork continues the history of the session it was copied from, so the prompts it inherited can be rewound to in the fork as well.
