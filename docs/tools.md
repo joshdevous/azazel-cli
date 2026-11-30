@@ -860,13 +860,14 @@ reshaping data, trying out a snippet.
 - `AZAZEL_LOCAL` names the session's scratch directory, the files `local://<name>` addresses (see [URL
   schemes](#url-schemes-read-accepts)).
 - stdout and stderr come back together, the first 100 and last 300 lines of them, with the exit code; a code other
-  than 0 makes the result an error. The output streams into the running card as it is printed: its last 12 lines, a
-  line that is not finished yet included, and a `\r` takes a line back to its start, so a progress bar shows its
-  latest state. The card is redrawn about twelve times a second at most; the result the model gets is the same as
-  without the live view. `shell` sets `PYTHONUNBUFFERED=1`, because a Python program otherwise writes to a pipe in
-  blocks and nothing shows until the block is full or the program ends; a program that buffers its output in
-  another way (most do, when they are not on a terminal) shows it when it flushes. `Esc` kills the program, and so
-  does the timeout: `timeout_secs`, else `shell_timeout_secs` (120).
+  than 0 makes the result an error. Lines over 4000 characters are cut.
+- The output streams into the running card as it is printed: its last 12 lines, a line that is not finished yet
+  included, and a `\r` takes a line back to its start, so a progress bar shows its latest state. The card is
+  redrawn about twelve times a second at most; the result the model gets is the same as without the live view.
+- `shell` sets `PYTHONUNBUFFERED=1`, because a Python program otherwise writes to a pipe in blocks and nothing
+  shows until the block is full or the program ends. A program that buffers its output in another way (most do,
+  when they are not on a terminal) shows it when it flushes.
+- `Esc` kills the program, and so does the timeout: `timeout_secs`, else `shell_timeout_secs` (120).
 - It can do whatever a program can, so it is approved like `shell`: `manual` and `accept-edits` ask, `auto` runs
   it, plan mode refuses it. A rule names the language: `allow = ["eval(python)"]`.
 - `[tools.eval]` turns each language on or off; see [`eval` settings](#eval-settings).
