@@ -1479,9 +1479,12 @@ for (const view of VIEWS)
 
 				// Messages waiting for the agent: the queueDrawer above the box, then one in edit.
 				const queueBox = page.getByRole('combobox', { name: 'Message' });
-				for (const text of ['then run the tests', LONG_PROMPT]) {
+				for (const [n, text] of ['then run the tests', LONG_PROMPT].entries()) {
 					await queueBox.fill(text);
 					await queueBox.press('Control+Enter');
+					// The box clears when the host has taken the message; the next fill must come after.
+					await expect(page.locator('[data-queue] [data-queued]')).toHaveCount(n + 1);
+					await expect(queueBox).toHaveValue('');
 				}
 				const queueDrawer = page.locator('[data-queue]');
 				await expect(queueDrawer.locator('[data-queued]')).toHaveCount(2);
