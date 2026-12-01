@@ -3305,6 +3305,7 @@ for (const view of VIEWS)
 				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
 			}
 			const code = page.locator('[data-code]');
+			await expect(code).toBeVisible({ timeout: 15_000 });
 			const states: [string, () => Promise<void>][] = [
 				['changes', async () => {}],
 				[
@@ -3350,6 +3351,91 @@ for (const view of VIEWS)
 				expect(m.rows, `${name}: rows measured`).toBeGreaterThan(0);
 				expect(m.texts, `${name}: texts measured`).toBeGreaterThan(0);
 				expect(m.findings.join('\n'), `${name}: findings`).toBe('');
+			}
+		});
+
+// Quick open, the text search of the Code tab, and the message search of the sidebar.
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(view, `the search views hold at ${view.name}, ${theme}`, async ({ page, auto }) => {
+			test.setTimeout(90_000);
+			const dir = join(SHOTS, `${view.name}-${theme}-search`);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(
+				join(auto.project, 'needle.txt'),
+				'one' + String.fromCharCode(10) + 'findme here'
+			);
+			await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+			await page.goto(auto.pair);
+			await page.waitForSelector('[data-session-list]:visible');
+			await page.locator('[data-session-list]:visible a').first().click();
+			await expect(
+				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
+			).toBeVisible();
+			const tab = page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' });
+			if (await tab.isVisible()) await tab.click();
+			else {
+				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
+				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
+			}
+			const code = page.locator('[data-code]');
+			const states: [string, string, () => Promise<void>][] = [
+				[
+					'quick-open',
+					'[role=dialog]',
+					async () => {
+						await expect(code.getByRole('radio', { name: 'Files' })).toBeVisible({
+							timeout: 15_000
+						});
+						await code.getByRole('radio', { name: 'Files' }).click();
+						await page.keyboard.press('Control+p');
+						await page.getByRole('combobox', { name: 'Open a file' }).fill('needle');
+						await expect(page.getByRole('option', { name: 'needle.txt' })).toBeVisible();
+					}
+				],
+				[
+					'text-search',
+					'[data-code-search]',
+					async () => {
+						await page.keyboard.press('Escape');
+						await code.getByRole('radio', { name: 'Search' }).click();
+						await code.getByRole('textbox', { name: 'Search the files' }).fill('findme');
+						await expect(code.getByRole('button', { name: /findme here/ })).toBeVisible();
+					}
+				],
+				[
+					'messages',
+					'[role=dialog]',
+					async () => {
+						// The Code sheet of a phone must be gone before the sidebar opens.
+						await page.keyboard.press('Escape');
+						await expect(page.getByRole('dialog', { name: 'Code' })).toBeHidden({
+							timeout: 10_000
+						});
+						const opener = page.getByRole('button', { name: 'Open the sidebar' });
+						if (await opener.isVisible()) await opener.click({ timeout: 10_000 });
+						await page.getByRole('button', { name: 'Search messages' }).click();
+						await page
+							.getByRole('textbox', { name: 'Search what was said' })
+							.fill('zzzz-no-such-text');
+						await expect(page.getByText('No message mentions')).toBeVisible();
+					}
+				]
+			];
+			for (const [name, sel, go] of states) {
+				await go();
+				await settle(page);
+				await page
+					.locator(sel)
+					.last()
+					.evaluate((el) => el.setAttribute('data-audit', ''));
+				const m = await page.evaluate(audit, '[data-audit]');
+				await page.screenshot({ path: join(dir, `${name}.png`) });
+				expect(m.rows, `${name}: rows measured`).toBeGreaterThan(0);
+				expect(m.findings.join(String.fromCharCode(10)), `${name}: findings`).toBe('');
+				await page.evaluate(() =>
+					document.querySelectorAll('[data-audit]').forEach((e) => e.removeAttribute('data-audit'))
+				);
 			}
 		});
 
