@@ -1411,7 +1411,8 @@ test.describe('the reader moves on a long session', () => {
 			await open(page, stack);
 			await page.locator('[data-transcript]').click({ position: { x: 400, y: 300 } });
 			// Find looks at loaded rows only: bring the older ones in first.
-			await page.getByRole('button', { name: 'Load earlier messages' }).click();
+			// From the keyboard: a pinned transcript may scroll the button away under a pointer.
+			await page.getByRole('button', { name: 'Load earlier messages' }).press('Enter');
 			await expect(
 				page.getByRole('paragraph').filter({ hasText: 'Question number 31' })
 			).toBeAttached();
