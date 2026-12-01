@@ -378,8 +378,8 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
-    /// Full-text search over the messages of the saved sessions of this project (SQLite FTS5),
-    /// best match first: `limit` defaults to 50 (at most 200); `folder` keeps the sessions
+    /// A substring scan of the messages of the saved sessions of this project (every word of
+    /// `query` must occur, case does not matter), newest session first: `limit` defaults to 50 (at most 200); `folder` keeps the sessions
     /// started in that folder. Answers with a list of [`SessionHit`].
     SearchSessions {
         query: String,

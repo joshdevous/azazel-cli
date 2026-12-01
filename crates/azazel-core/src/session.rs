@@ -206,8 +206,12 @@ fn snippet_around(text: &str, word: &str) -> (String, u32, u32) {
         lower.windows(needle.len()).position(|w| w == needle.as_slice())
     } else {
         None
-    }
-    .unwrap_or(0);
+    };
+    let Some(at) = at else {
+        // Lowercasing changed the length: the place is unknown, so nothing is marked.
+        let head: String = chars.iter().take(BEFORE + AFTER).collect();
+        return (head, 0, 0);
+    };
     let from = at.saturating_sub(BEFORE);
     let to = (at + needle.len() + AFTER).min(chars.len());
     let mut snippet = String::new();

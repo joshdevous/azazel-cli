@@ -1128,7 +1128,7 @@
             "type",
             "query"
           ],
-          "description": "Full-text search over the messages of the saved sessions of this project (SQLite FTS5),\nbest match first: `limit` defaults to 50 (at most 200); `folder` keeps the sessions\nstarted in that folder. Answers with a list of [`SessionHit`]."
+          "description": "A substring scan of the messages of the saved sessions of this project (every word of\n`query` must occur, case does not matter), newest session first: `limit` defaults to 50 (at most 200); `folder` keeps the sessions\nstarted in that folder. Answers with a list of [`SessionHit`]."
         },
         {
           "type": "object",
