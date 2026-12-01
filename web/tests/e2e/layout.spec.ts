@@ -3594,7 +3594,16 @@ for (const view of VIEWS)
 					els.map((e) => Math.round(e.getBoundingClientRect().height))
 				);
 				expect(new Set(heights).size, `approval button heights ${heights}`).toBe(1);
+				// Under the phone's approval drawer Ctrl+F is the browser's; the bar opens once it is gone.
 				await page.keyboard.press('Control+f');
+				if (view.width < 768) {
+					await expect(page.locator('[data-find]')).toHaveCount(0);
+					await page.getByRole('button', { name: 'Deny', exact: true }).first().focus();
+					await page.getByRole('button', { name: 'Allow once', exact: true }).click();
+					await expect(page.locator('[data-request="approval"]')).toHaveCount(0);
+					await page.locator('[data-transcript]').click({ position: { x: 100, y: 100 } });
+					await page.keyboard.press('Control+f');
+				}
 				await expect(page.locator('[data-find]')).toBeVisible();
 				await page.getByLabel('Find in this chat', { exact: true }).fill('a');
 				await check('[data-find]', 'find');

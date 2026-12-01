@@ -276,7 +276,15 @@
 	}
 	function onwindowkey(e: KeyboardEvent) {
 		if (!matches(e, 'mod+f', mac) || e.defaultPrevented) return;
-		if ((e.target as Element | null)?.closest?.('[data-code]')) return;
+		const target = e.target as Element | null;
+		if (target?.closest?.('[data-code]')) return;
+		// Over a dialog or outside the chat column the browser's own find stays; so it does on a
+		// second press while the bar's input already has focus.
+		if (document.querySelector('[role=dialog], [role=alertdialog], [role=menu], dialog:modal'))
+			return;
+		const column = scroller?.closest('main');
+		if (target && target !== document.body && column && !column.contains(target)) return;
+		if (finding && document.activeElement === findInput) return;
 		e.preventDefault();
 		finding = true;
 		void tick().then(() => {
