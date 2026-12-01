@@ -57,7 +57,7 @@ looked.
 | `rules` | The files below | `~/.azazel/rules/`, `<project>/.azazel/rules/` |
 | `settings` | The settings below | `~/.azazel/config.toml` |
 | `chats` | pi and omp session files; jcode session snapshots with their journals; Claude Code transcripts; Codex rollouts. Of every project, not only this one | Sessions of the project each was held in (`~/.azazel/projects/<project>/sessions/`) |
-| `memory` | omp's mnemopi banks; jcode `memory/*.json`; Claude Code `projects/<project>/memory/*.md` | The [memory](memory.md) of the project each belongs to, or the memory of every project |
+| `memory` | omp's mnemopi banks; jcode `memory/global.json` and `memory/projects/*.json`; Claude Code `projects/<project>/memory/*.md` | The [memory](memory.md) of the project each belongs to, or the memory of every project |
 
 ### Models and roles
 
@@ -147,7 +147,7 @@ they wait for your approval like any project server.
 | `~/.claude/rules/**/*.md` | `~/.azazel/rules/claude/` (their `paths:` is read as it is) |
 | `<project>/CLAUDE.md` beside an `AGENTS.md` (which is the one azazel reads), `<project>/.claude/CLAUDE.md`, `<project>/CLAUDE.local.md` | `<project>/.azazel/rules/claude.md`, `claude-project.md`, `claude-local.md` |
 | omp `RULES.md` and `AGENTS.md` of the user and of `<project>/.omp` | `rules/omp-rules.md`, `rules/omp-agents.md` |
-| omp `rules/*.md` and `*.mdc` | `rules/omp/`; `condition` (or `ttsr_trigger`) becomes `trigger`, `globs` and `alwaysApply` are read as they are, other keys are dropped and named |
+| omp `rules/*.md` and `*.mdc` | `rules/omp/`; `condition` (or `ttsr_trigger`) becomes `trigger`; `description`, `globs`, `paths`, `alwaysApply`, `always` and `agents` are kept as they are; other keys are dropped and named |
 | pi `~/.pi/agent/AGENTS.md` | `~/.azazel/rules/pi-agents.md` |
 | jcode `~/AGENTS.md`, `~/.jcode/prompt-overlay.md`, `<project>/.jcode/prompt-overlay.md` | `rules/jcode-agents.md`, `rules/jcode-prompt-overlay.md` |
 | Codex `~/.codex/AGENTS.md` | `~/.azazel/rules/codex-agents.md` |
