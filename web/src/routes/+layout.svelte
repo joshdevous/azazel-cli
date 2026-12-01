@@ -27,8 +27,6 @@
 	import AppSidebar from '$lib/components/Sidebar.svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import SearchPalette from '$lib/components/SearchPalette.svelte';
-	import SettingsWindow from '$lib/components/settings/SettingsWindow.svelte';
 	import PairDevice from '$lib/components/PairDevice.svelte';
 	import NewChat from '$lib/components/NewChat.svelte';
 	import ResumePicker from '$lib/components/ResumePicker.svelte';
@@ -48,9 +46,7 @@
 		ui.init();
 		viewport.init();
 		const stopKeyboard = watchKeyboard();
-		void app.init().then(() => {
-			if (app.auth === 'ok') void keys.load();
-		});
+		void app.init();
 		// A tab left open across an upgrade asks for files that are gone: load the page again, once.
 		// Only when the server serves another build and a reload may be tried; otherwise the import is
 		// left to reject (no preventDefault), and the fallback says so.
@@ -98,21 +94,30 @@
 			);
 	});
 
+	let searchSeen = $state(false);
+	let settingsSeen = $state(false);
+	$effect(() => {
+		if (ui.search) searchSeen = true;
+		if (ui.settings !== null) settingsSeen = true;
+	});
+
 	$effect(() => loadBar.set(navigating.to !== null));
+	// Signing in does not remount this layout, so the bindings are read whenever the device is in.
+	$effect(() => {
+		if (app.auth === 'ok') void keys.load();
+	});
 
 	function onkeydown(e: KeyboardEvent) {
-		if (app.auth !== 'ok') return;
+		if (app.auth !== 'ok' || e.defaultPrevented || e.isComposing || e.repeat) return;
 		const a = dispatch(e, mac, ACTIONS, keys.map, makeCtx());
 		if (!a) return;
 		const modal = document.querySelector(
 			'[role=dialog], [role=alertdialog], [role=menu], dialog:modal'
 		);
 		// Escape belongs first to whatever is open: a menu, a dialog, the `/` list.
-		if (a.id === 'stop' && (e.defaultPrevented || modal)) return;
+		if (a.id === 'stop' && modal) return;
 		// Find is the transcript's own: it decides whether the browser's find stays.
 		if (a.id === 'find') return;
-		// Over the Code viewer the palette key stays the viewer's own, as find does.
-		if (a.id === 'palette' && (e.target as Element | null)?.closest?.('[data-code]')) return;
 		// The palette closes itself; any other action waits while another dialog is open.
 		if (modal && a.id !== 'palette' && a.id !== 'stop' && !a.id.startsWith('settings')) return;
 		e.preventDefault();
@@ -169,8 +174,11 @@
 			</Sidebar.Inset>
 		</Sidebar.Provider>
 
-		<SearchPalette />
-		<SettingsWindow />
+		<!-- Loaded when first opened: they are not needed to draw the page. -->
+		{#if ui.search || searchSeen}{#await import('$lib/components/SearchPalette.svelte') then m}<m.default
+				/>{/await}{/if}
+		{#if ui.settings !== null || settingsSeen}{#await import('$lib/components/settings/SettingsWindow.svelte') then m}<m.default
+				/>{/await}{/if}
 		<PairDevice open={ui.pairing} onclose={() => (ui.pairing = false)} />
 		{#if newChat.available}<NewChat />{/if}
 		{#if resume.available}<ResumePicker />{/if}

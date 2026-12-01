@@ -1,20 +1,5 @@
-// The keyboard shortcuts of the page, in one table: the handler and the list in Settings read it.
+// Key matching and printing. The keys themselves are the registry's (actions.ts).
 
-export interface Shortcut {
-	id: 'stop' | 'new-chat' | 'search' | 'settings' | 'sidebar' | 'shortcuts' | 'find';
-	/** `mod` is Command on a Mac and Control elsewhere. */
-	combo: string;
-	label: string;
-}
-export const SHORTCUTS: Shortcut[] = [
-	{ id: 'new-chat', combo: 'mod+shift+o', label: 'New chat' },
-	{ id: 'search', combo: 'mod+k', label: 'Search sessions' },
-	{ id: 'sidebar', combo: 'mod+shift+s', label: 'Show or hide the sidebar' },
-	{ id: 'settings', combo: 'mod+.', label: 'Settings' },
-	{ id: 'shortcuts', combo: 'mod+/', label: 'Keyboard shortcuts' },
-	{ id: 'find', combo: 'mod+f', label: 'Find in the chat' },
-	{ id: 'stop', combo: 'escape', label: 'Stop the agent' }
-];
 /** What the message box answers to; listed, not handled here. */
 export const COMPOSER_KEYS: [string, string][] = [
 	['enter', 'Send (or a new line, see General)'],
@@ -46,11 +31,6 @@ export function matches(e: KeyLike, combo: string, mac: boolean): boolean {
 		if (shift !== e.shiftKey) return false;
 	}
 	return e.key.toLowerCase() === key;
-}
-
-/** The shortcut `e` is, if any. */
-export function shortcutFor(e: KeyLike, mac: boolean): Shortcut | null {
-	return SHORTCUTS.find((s) => matches(e, s.combo, mac)) ?? null;
 }
 
 /** The keys of a combo as they are printed on the keyboard. */

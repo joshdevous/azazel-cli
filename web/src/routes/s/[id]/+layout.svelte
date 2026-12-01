@@ -88,9 +88,9 @@
 	// The Code tab loads when it is first chosen.
 	let codeSeen = $state(false);
 	$effect(() => {
-		if (ui.rightTab === 'code' || panel === 'code') codeSeen = true;
+		if (ui.rightTab === 'code' || ui.sheet === 'code') codeSeen = true;
 	});
-	let panel = $state<'agents' | 'usage' | 'browser' | 'code' | null>(null);
+
 	const SIDE = 'Agents, usage and browser';
 
 	// The right pane opens and closes as the sidebar does: its width runs for 200ms while the chat
@@ -254,7 +254,7 @@
 						side="bottom"
 						size={live ? 'sm' : 'icon-sm'}
 						aria-label={SIDE}
-						onclick={() => (panel = 'agents')}
+						onclick={() => (ui.sheet = 'agents')}
 					>
 						<Users />
 						{#if live}<span class="num text-xs text-success">{live}</span>{/if}
@@ -435,21 +435,21 @@
 </div>
 
 <Sheet
-	open={panel !== null}
-	title={panel === 'usage'
+	open={ui.sheet !== null}
+	title={ui.sheet === 'usage'
 		? 'Usage'
-		: panel === 'browser'
+		: ui.sheet === 'browser'
 			? 'Browser'
-			: panel === 'code'
+			: ui.sheet === 'code'
 				? 'Code'
 				: 'Agents'}
-	onclose={() => (panel = null)}
+	onclose={() => (ui.sheet = null)}
 >
 	<Segmented
 		class="mb-4"
 		label="Panel"
-		value={panel ?? 'agents'}
-		onchange={(v) => (panel = v)}
+		value={ui.sheet ?? 'agents'}
+		onchange={(v) => (ui.sheet = v)}
 		options={[
 			{ value: 'agents', label: 'Agents' },
 			{ value: 'usage', label: 'Usage' },
@@ -458,11 +458,11 @@
 		]}
 	/>
 	<!-- In the sheet the Browser panel reaches the edges too, past the padding of the sheet's body. -->
-	{#if panel === 'usage'}<UsagePanel {session} />{:else if panel === 'code'}<div
+	{#if ui.sheet === 'usage'}<UsagePanel {session} />{:else if ui.sheet === 'code'}<div
 			class="-mx-4 -mb-4 h-[calc(var(--shell-h)*0.6)] border-t"
 		>
 			{#await import('$lib/components/CodePanel.svelte') then m}<m.default {session} />{/await}
-		</div>{:else if panel === 'browser'}<BrowserPanel
+		</div>{:else if ui.sheet === 'browser'}<BrowserPanel
 			{session}
 			canControl={app.canControl}
 			class="-mx-4 -mb-4 border-t"

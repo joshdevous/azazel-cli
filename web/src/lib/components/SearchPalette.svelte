@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Search over the sessions, as the Command palette: type, arrows, Enter. With nothing typed it
 	// also offers the two things people open it for besides a session.
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { ui } from '$lib/ui.svelte';
 	import { sessions, STATE_LABEL } from '$lib/sessions.svelte';
@@ -19,7 +20,9 @@
 	const shown = $derived.by(() => {
 		const c = makeCtx();
 		const hits = search(
-			allActions(c).filter((a) => !a.id.startsWith('open:') && (a.enabled?.(c) ?? true)),
+			allActions(c).filter(
+				(a) => !a.id.startsWith('open:') && a.id !== 'palette' && (a.enabled?.(c) ?? true)
+			),
 			query
 		);
 		return GROUPS.map((group) => ({ group, items: hits.filter((a) => a.group === group) })).filter(
@@ -30,9 +33,12 @@
 	// Opening resets the query and reloads the list.
 	$effect(() => {
 		if (!ui.search) return;
-		query = '';
-		void sessions.refresh();
-		void ui.session?.loadCommands().catch(() => {});
+		// Not tracked: the commands arriving must not clear what was typed meanwhile.
+		untrack(() => {
+			query = '';
+			void sessions.refresh();
+			void ui.session?.loadCommands().catch(() => {});
+		});
 	});
 
 	function run(fn: () => void) {
@@ -51,7 +57,7 @@
 >
 	<Command.Input
 		placeholder="Search sessions and actions…"
-		aria-label="Search sessions"
+		aria-label="Command palette"
 		bind:value={query}
 	/>
 	<Command.List
@@ -80,8 +86,8 @@
 				Nothing matches “{query.trim()}”.
 			</p>
 		{/if}
-		{#each shown as g (g.group)}
-			{#if g.group !== 'Sessions' || !found.length}<Command.Separator />{/if}
+		{#each shown as g, i (g.group)}
+			{#if found.length || i > 0}<Command.Separator />{/if}
 			<Command.Group heading={g.group}>
 				{#each g.items as a (a.id)}
 					<Command.Item value="action:{a.id}" onSelect={() => run(() => a.run(makeCtx()))}>

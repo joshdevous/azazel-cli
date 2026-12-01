@@ -24,7 +24,7 @@ const ctx = (o: Partial<Ctx> = {}): Ctx => ({
 	canStart: true,
 	inSession: true,
 	busy: false,
-	wide: true,
+	canReadFiles: true,
 	sessions: [
 		{ id: 'a', title: 'build', cwd: '/w' },
 		{ id: 'b', title: 'docs', cwd: '/w' }
@@ -89,7 +89,11 @@ describe('recording a key', () => {
 	it('reads mod, shift and the key', () => {
 		expect(comboOf(key('J', { shiftKey: true }), false)).toBe('mod+shift+j');
 		expect(comboOf(key('.'), false)).toBe('mod+.');
-		expect(comboOf(key('Escape', { ctrlKey: false }), false)).toBe('escape');
+		expect(comboOf(key('Escape', { ctrlKey: false }), false)).toBeNull();
+		expect(comboOf(key('+'), false)).toBeNull();
+		expect(comboOf(key(' '), false)).toBeNull();
+		expect(comboOf(key('c'), false)).toBeNull();
+		expect(comboOf(key('Enter'), false)).toBeNull();
 	});
 	it('ignores a lone modifier and a bare letter', () => {
 		expect(comboOf(key('Control'), false)).toBeNull();

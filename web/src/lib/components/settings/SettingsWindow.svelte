@@ -15,7 +15,6 @@
 	import AllSettings from './AllSettings.svelte';
 	import Devices from './Devices.svelte';
 	import Shortcuts from './Shortcuts.svelte';
-	import Keybindings from './Keybindings.svelte';
 	import About from './About.svelte';
 	import X from '@lucide/svelte/icons/x';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
@@ -39,7 +38,6 @@
 		all: { icon: Settings2, view: AllSettings },
 		devices: { icon: Smartphone, view: Devices },
 		shortcuts: { icon: Keyboard, view: Shortcuts },
-		keybindings: { icon: Keyboard, view: Keybindings },
 		about: { icon: Info, view: About }
 	};
 

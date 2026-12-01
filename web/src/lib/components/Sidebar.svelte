@@ -11,6 +11,8 @@
 	import { sessions } from '$lib/sessions.svelte';
 	import { inbox } from '$lib/attention';
 	import { isMac, keysOf } from '$lib/shortcuts';
+	import { ACTIONS, keyOf } from '$lib/actions';
+	import { keys as keyStore } from '$lib/keys.svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import Brand from './Brand.svelte';
 	import Tip from './Tip.svelte';
@@ -28,7 +30,13 @@
 	ui.sidebar = sidebar;
 
 	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
-	const keys = (combo: string) => keysOf(combo, mac).join(mac ? '' : '+');
+	const keys = (id: string) => {
+		const a = ACTIONS.find((x) => x.id === id);
+		const combo = a && keyOf(a, keyStore.map);
+		return combo ? keysOf(combo, mac).join(mac ? '' : '+') : '';
+	};
+	// A tooltip names the key only when the action has one.
+	const hintOf = (id: string) => (keys(id) ? ` (${keys(id)})` : '');
 	const current = $derived(page.params.id ?? null);
 	const waiting = $derived(inbox(sessions.list, sessions.unread).length);
 	const access = $derived(
@@ -48,9 +56,7 @@
 			onclick={close}><Brand /></a
 		>
 		<Tip
-			text="{folded ? 'Show' : sidebar.isMobile ? 'Close' : 'Hide'} the sidebar ({keys(
-				'mod+shift+s'
-			)})"
+			text="{folded ? 'Show' : sidebar.isMobile ? 'Close' : 'Hide'} the sidebar {hintOf('sidebar')}"
 			side={folded ? 'right' : 'bottom'}
 			class="group-data-[collapsible=icon]:mx-auto"
 			aria-label={folded
@@ -70,7 +76,7 @@
 					{#if newChat.available}
 						<Sidebar.MenuItem>
 							<Sidebar.MenuButton
-								tooltipContent="New chat ({keys('mod+shift+o')})"
+								tooltipContent="New chat{hintOf('new-chat')}"
 								aria-label="New chat"
 								onclick={() => {
 									close();
@@ -81,7 +87,7 @@
 								<span>New chat</span>
 							</Sidebar.MenuButton>
 							<Sidebar.MenuBadge class={hint} aria-hidden="true"
-								>{keys('mod+shift+o')}</Sidebar.MenuBadge
+								>{keys('new-chat')}</Sidebar.MenuBadge
 							>
 						</Sidebar.MenuItem>
 					{/if}
@@ -102,7 +108,7 @@
 					{/if}
 					<Sidebar.MenuItem>
 						<Sidebar.MenuButton
-							tooltipContent="Search sessions ({keys('mod+k')})"
+							tooltipContent="Command palette{hintOf('palette')}"
 							aria-label={waiting ? `Search sessions, ${waiting} need you` : 'Search sessions'}
 							onclick={() => {
 								close();
@@ -112,7 +118,7 @@
 							<Search />
 							<span>Search</span>
 						</Sidebar.MenuButton>
-						<Sidebar.MenuBadge class={hint} aria-hidden="true">{keys('mod+k')}</Sidebar.MenuBadge>
+						<Sidebar.MenuBadge class={hint} aria-hidden="true">{keys('palette')}</Sidebar.MenuBadge>
 						{#if waiting}
 							<!-- On the rail the list is folded away: this mark says a session needs you. -->
 							<span
@@ -134,7 +140,7 @@
 		<Sidebar.Menu>
 			<Sidebar.MenuItem>
 				<Sidebar.MenuButton
-					tooltipContent="Settings ({keys('mod+.')}) · {access}"
+					tooltipContent="Settings{hintOf('settings')} · {access}"
 					aria-label="Settings"
 					onclick={() => ui.openSettings(viewport.wide ? 'general' : '')}
 				>

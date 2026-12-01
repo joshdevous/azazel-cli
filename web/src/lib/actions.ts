@@ -1,6 +1,7 @@
 // Every action the page offers, registered once: the palette lists them, the key handler runs them,
 // and Settings rebinds their keys. Pure: what an action does is handed in as a `Ctx`.
-import { matches, type KeyLike } from '$lib/shortcuts';
+import { COMPOSER_KEYS, matches, type KeyLike } from '$lib/shortcuts';
+import { PANES } from '$lib/ui.svelte';
 
 export const GROUPS = ['Session', 'Sessions', 'Go to', 'Settings', 'Commands', 'Page'] as const;
 export type Group = (typeof GROUPS)[number];
@@ -11,7 +12,8 @@ export interface Ctx {
 	canStart: boolean;
 	inSession: boolean;
 	busy: boolean;
-	wide: boolean;
+	/** Whether this device may read the session's files (the Code tab). */
+	canReadFiles: boolean;
 	sessions: { id: string; title: string; cwd: string }[];
 	/** Commands and skills the server offers, not the ones the page runs itself. */
 	commands: { name: string; description: string }[];
@@ -38,19 +40,6 @@ export interface Action {
 	enabled?(ctx: Ctx): boolean;
 	run(ctx: Ctx): void;
 }
-
-const PANES: [string, string][] = [
-	['general', 'General'],
-	['models', 'Models and roles'],
-	['permissions', 'Permissions'],
-	['usage', 'Usage'],
-	['context', 'Context'],
-	['all', 'All settings'],
-	['devices', 'Devices and remote'],
-	['shortcuts', 'Keyboard shortcuts'],
-	['keybindings', 'Keybindings'],
-	['about', 'About']
-];
 
 const TABS = [
 	['agents', 'Agents'],
@@ -89,7 +78,8 @@ const STATIC: Action[] = [
 		title: 'Find in the chat',
 		group: 'Session',
 		key: 'mod+f',
-		// The transcript owns it: it decides whether the browser's find stays.
+		// The transcript owns the key; there is nothing for the palette to run.
+		hidden: true,
 		enabled: (c) => c.inSession,
 		run: () => {}
 	},
@@ -131,7 +121,7 @@ const STATIC: Action[] = [
 		id: `tab-${tab}`,
 		title: `Open ${title}`,
 		group: 'Go to',
-		enabled: (c) => c.inSession,
+		enabled: (c) => c.inSession && (tab !== 'code' || c.canReadFiles),
 		run: (c) => c.tab(tab)
 	})),
 	...Array.from({ length: 9 }, (_, i): Action => ({
@@ -173,6 +163,8 @@ export type Overrides = Record<string, string>;
 
 /** The key an action answers to: the person's choice (empty: none), else its default. */
 export function keyOf(a: Pick<Action, 'id' | 'key'>, overrides: Overrides): string | undefined {
+	// One switch turns off the nine keys that go to a session.
+	if (/^session-\d$/.test(a.id) && overrides['session-jump'] === '') return undefined;
 	if (a.id in overrides) return overrides[a.id] || undefined;
 	return a.key;
 }
@@ -202,6 +194,22 @@ export function conflict(
 	return actions.find((a) => a.id !== id && keyOf(a, overrides) === combo) ?? null;
 }
 
+const COMBO = /^(mod\+(shift\+)?[a-z0-9./,;'[\]=-]|(mod\+)?(shift\+)?(f\d{1,2}|escape|enter))$/;
+/** Keys the page or the person needs for something else: the composer's, clipboard, undo, tabs, Stop. */
+const TAKEN = new Set([
+	...COMPOSER_KEYS.map(([k]) => k),
+	'mod+c',
+	'mod+v',
+	'mod+x',
+	'mod+a',
+	'mod+z',
+	'mod+tab',
+	'escape'
+]);
+/** Whether `combo` is one the page can store and read back: empty, or what `comboOf` produces. */
+export const validCombo = (combo: string) =>
+	combo === '' || (COMBO.test(combo) && !TAKEN.has(combo));
+
 /** The combo a key press records as, or null for a lone modifier or one `matches` cannot read. */
 export function comboOf(e: KeyLike, mac: boolean): string | null {
 	const key = e.key.toLowerCase();
@@ -210,8 +218,17 @@ export function comboOf(e: KeyLike, mac: boolean): string | null {
 	if (!mod && (e.ctrlKey || e.metaKey)) return null;
 	if (!mod && key !== 'escape' && !/^f\d+$/.test(key)) return null;
 	const named = /^[a-z]$/.test(key) || key === 'escape' || key === 'enter';
-	return [mod ? 'mod' : '', e.shiftKey && named ? 'shift' : '', key].filter(Boolean).join('+');
+	const combo = [mod ? 'mod' : '', e.shiftKey && named ? 'shift' : '', key]
+		.filter(Boolean)
+		.join('+');
+	return combo && validCombo(combo) ? combo : null;
 }
+
+/** The overrides that could have been recorded: a bad one stored by hand is ignored. */
+export const cleanOverrides = (o: Overrides): Overrides =>
+	Object.fromEntries(
+		Object.entries(o).filter(([id, c]) => /^[a-z0-9-]+$/.test(id) && validCombo(c))
+	);
 
 /**
  * How well `query` fits `text`, higher is better; null when it does not. Every word must be found:

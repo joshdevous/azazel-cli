@@ -4,21 +4,34 @@ import type { Ctx } from '$lib/actions';
 import { app } from '$lib/app.svelte';
 import { newChat } from '$lib/newchat.svelte';
 import { sessions } from '$lib/sessions.svelte';
-import { titleOf } from '$lib/sidebar';
+import { arrange, titleOf } from '$lib/sidebar';
+import { inbox } from '$lib/attention';
 import { toasts } from '$lib/toasts.svelte';
 import { ui, type Pane } from '$lib/ui.svelte';
 import { SESSION_COMMANDS } from '$lib/slash';
 import { viewport } from '$lib/media.svelte';
+
+// The order the sidebar shows: what needs you, then what runs, then the folders.
+function sidebarOrder() {
+	const asking = inbox(sessions.list, sessions.unread).map((a) => a.session);
+	const ids = new Set(asking.map((s) => s.id));
+	const view = arrange(sessions.list.filter((s) => !ids.has(s.id)));
+	return [...asking, ...view.running, ...view.recent.flatMap((g) => g.sessions)];
+}
 
 export const makeCtx = (): Ctx => ({
 	control: app.canControl,
 	canStart: newChat.available,
 	inSession: ui.session !== null,
 	busy: ui.session?.busy ?? false,
-	wide: viewport.wide,
-	sessions: sessions.list.map((s) => ({ id: s.id, title: titleOf(s), cwd: s.cwd })),
+	canReadFiles: app.canReadFiles,
+	sessions: sidebarOrder().map((s) => ({ id: s.id, title: titleOf(s), cwd: s.cwd })),
 	commands: (ui.session?.commands ?? [])
-		.filter((r) => !SESSION_COMMANDS.some((c) => c.name === r.name))
+		.filter(
+			(r, i, all) =>
+				!SESSION_COMMANDS.some((c) => c.name === r.name) &&
+				all.findIndex((o) => o.name === r.name) === i
+		)
 		.map((r) => ({ name: r.name, description: r.description ?? '' })),
 	go: (path) => void goto(path),
 	newChat: () => newChat.show(),
@@ -36,6 +49,10 @@ export const makeCtx = (): Ctx => ({
 		ui.session?.abort().catch((err) => toasts.push(String(err?.message ?? err), 'error'));
 	},
 	tab: (name) => {
+		if (!viewport.lg) {
+			ui.sheet = name;
+			return;
+		}
 		ui.rightTab = name;
 		ui.setRight(true);
 	},

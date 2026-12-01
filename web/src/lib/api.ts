@@ -138,7 +138,8 @@ export const api = {
 		).sessions,
 	/** The key bindings kept on the server: action id to combo ('' is unbound). */
 	keys: async () => (await call<{ keys: Record<string, string> }>('/api/keys')).keys,
-	setKeys: async (keys: Record<string, string>) =>
+	/** Changes some bindings: a combo sets one, '' leaves it without a key, null puts back its default. */
+	setKeys: async (keys: Record<string, string | null>) =>
 		(
 			await call<{ keys: Record<string, string> }>('/api/keys', {
 				method: 'PUT',
