@@ -411,16 +411,19 @@ was running in its parent when it started, in the same trace, so a delegated tas
 sub-agent that is picked up again while its parent is at rest starts a trace of its own.
 
 The session is not a span. Every span carries its id as `session.id` and `gen_ai.conversation.id`, and a
-backend groups the prompts of a session by that. A span is sent when it ends, so a prompt is whole in the
-backend as soon as it finishes, however long the session goes on. Attribute names follow the
-OpenTelemetry conventions for generative AI (`gen_ai.*`) where one exists. Requests outside a conversation
-(session names, summaries, `/btw`, the advisor) are not traced.
+backend groups the prompts of a session by that.
 
-**What was said is not sent** unless `content = true`: without it a span holds names, counts, sizes, durations
-and the errors of providers, and a failed tool call says only that it failed. With it, a prompt's span carries the
-prompt and the final reply, a request's span the reply and the tool calls it asked for, and a tool call's span its
-input and output. What looks like a secret is replaced by `[redacted:<kind>]` first, and a text longer than
-20,000 characters is cut. A sub-agent's prompt is the input of the tool call that started it.
+A span is sent when it ends, so a prompt is whole in the backend as soon as it finishes, however long the
+session goes on. Attribute names follow the OpenTelemetry conventions for generative AI (`gen_ai.*`) where one
+exists. Requests outside a conversation (session names, summaries, `/btw`, the advisor) are not traced.
+
+**What was said is not sent** unless `content = true`. Without it a span holds names, counts, sizes, durations
+and the errors of providers, and a failed tool call says only that it failed.
+
+With it, a prompt's span carries the prompt and the final reply, a request's span the reply and the tool calls
+it asked for, and a tool call's span its input and output. What looks like a secret is replaced by
+`[redacted:<kind>]` first, and a text longer than 20,000 characters is cut. A sub-agent's prompt is the input of
+the tool call that started it.
 
 | Exporter | Where to | Key |
 |---|---|---|
@@ -428,9 +431,10 @@ input and output. What looks like a secret is replaced by `[redacted:<kind>]` fi
 | `langsmith` | The runs API, `<endpoint>/runs/batch`. Without `endpoint`: `LANGSMITH_ENDPOINT`, else `https://api.smith.langchain.com`. Runs go to the project `project`, else `LANGSMITH_PROJECT`, else `azazel`; the session id is each run's `session_id` and `thread_id` metadata, which the Threads view groups by | The variable `api_key_env` names, else `LANGSMITH_API_KEY`, as `x-api-key` |
 
 Spans are sent beside the session, in batches: every two seconds, or sooner when 64 wait. No turn waits for the
-backend. When azazel exits, it waits up to three seconds for the last batch and then leaves it. A batch the
-backend refuses is dropped; the first failure is written to `~/.azazel/logs/azazel.log` and later ones are not.
-`azazel doctor` says where traces go, whether text goes with them and whether the key is missing.
+backend. When azazel exits, it waits up to three seconds for the last batch and then leaves it.
+
+A batch the backend refuses is dropped; the first failure is written to `~/.azazel/logs/azazel.log` and later
+ones are not. `azazel doctor` says where traces go, whether text goes with them and whether the key is missing.
 
 ## Trust
 
@@ -568,7 +572,7 @@ A bad flag value exits with status 2: an unknown tool, a model name that matches
 | `azazel init` | | Choose the default model and create the project's config file; see [getting started](getting-started.md) |
 | `azazel doctor` | | Check the installation and the project's setup |
 | `azazel remote` | | Follow and steer the background sessions from a browser or a phone: `azazel remote [--port N] [--view] [--json] [--share] [--tunnel] [--tailscale] [--public-url URL]`; see [remote](remote.md) |
-| `azazel serve` | `password`, `sessions` | Serve the background sessions to a browser behind a user name and password, as a server: `azazel serve [--bind ADDRESS] [--port N] [--insecure-http]`; `azazel serve password` reads a new password from standard input and signs every session out; `azazel serve sessions [--revoke-all]` lists or ends the signed-in sessions; see [hosted](hosted.md) |
+| `azazel serve` | `password`, `sessions` | Serve the background sessions to a browser behind a user name and password: `azazel serve [--bind ADDRESS] [--port N] [--insecure-http]`. `password` reads a new password from standard input and signs everyone out; `sessions [--revoke-all]` lists or ends the signed-in sessions. See [hosted](hosted.md) |
 | `azazel update` | | Install the newest release (refused inside a container image, where you pull the new image); see [updating](getting-started.md#updating) |
 | `azazel completions` | | Print a completion script for a shell |
 | `azazel changelog` | | What changed in each release |
@@ -580,7 +584,7 @@ A bad flag value exits with status 2: an unknown tool, a model name that matches
 | `azazel roles` | `set`, `clear`, `preset` | List the model roles with their models, thinking levels and sources, and change them in the home or project config; see [`azazel roles`](models-and-logins.md#azazel-roles) |
 | `azazel roles preset` | `save`, `load` | Save every role as a profile, or write a profile's roles into a config file |
 | `azazel usage` | | What your subscriptions have left; see [usage](models-and-logins.md#usage) |
-| `azazel config` | `get`, `set`, `unset` | Print a setting and the layer that sets it (`azazel config get permissions.mode`), or write one into the home config (`azazel config set retry.max_attempts 5`; a list as comma-separated text or a TOML array: `azazel config set triggers.slack_users '["U0123ABCD"]'`). `azazel config set [--project]` writes the project's config instead, in a trusted project only. `azazel config unset <key> [--project]` takes a setting (or one entry of a table, `lsp.servers.<name>`) out of that file again so it falls back to the next layer or its default; `set` with an empty value writes an empty string and does not do that. The value is checked as the settings screen checks it, and a bad key or value exits with status 2; see [configuration files](#files-and-load-order) |
+| `azazel config` | `get`, `set`, `unset` | `get` prints a setting and the layer that sets it (`azazel config get permissions.mode`). `set` writes one into the home config (`azazel config set retry.max_attempts 5`); give a list as comma-separated text or a TOML array (`azazel config set triggers.slack_users '["U0123ABCD"]'`). `unset <key>` takes a setting, or one entry of a table such as `lsp.servers.<name>`, out of the file so it falls back to the next layer or its default; `set` with an empty value writes an empty string instead. `set` and `unset` take `--project` to use the project's config, in a trusted project only. A bad key or value exits with status 2; see [configuration files](#files-and-load-order) |
 | `azazel secrets` | `add`, `add-site`, `list`, `rm` | Credentials agents use without seeing them; see [stored credentials](web-and-browser.md#credentials-for-services) |
 | `azazel sessions` | `list`, `search`, `delete`, `prune`, `export`, `import` | Manage saved sessions, and bring one in from a file; see [sessions](sessions-and-checkpoints.md#from-the-shell) |
 | `azazel export` | | Write a session to a file; `--sanitize` for sharing |
