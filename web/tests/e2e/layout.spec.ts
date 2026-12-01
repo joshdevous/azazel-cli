@@ -1493,11 +1493,14 @@ for (const view of VIEWS)
 				await expect(page.getByRole('textbox', { name: 'Edit queued message' })).toBeFocused();
 				await capture('queue-edit');
 				await page.getByRole('button', { name: 'Cancel edit', exact: true }).click();
-				for (let left = 2; left > 0; left--)
+				for (let left = 2; left > 0; left--) {
 					await queueDrawer
 						.getByRole('button', { name: /^Remove/ })
 						.first()
 						.click();
+					// The next click must find the row that is left, not the one on its way out.
+					await expect(queueDrawer.locator('[data-queued]')).toHaveCount(left - 1);
+				}
 				await expect(queueDrawer).toHaveCount(0);
 				// Held, the wash is on its way up: that is looked at, not measured. Leaving the button
 				// before the hold is over stops nothing.

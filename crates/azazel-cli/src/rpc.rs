@@ -777,7 +777,24 @@ impl Session {
                 self.say_queue(result)
             }
             Command::QueueSendNow { entry } => {
+                let text = self
+                    .active
+                    .lead
+                    .queued()
+                    .into_iter()
+                    .find(|q| q.id == entry)
+                    .map(|q| q.text);
                 let result = self.active.lead.queue_send_now(&entry);
+                // The entry leaves the queue as a steer, which the page shows as a message.
+                if let (Ok(()), Some(text)) = (&result, text) {
+                    self.out.line(&Frame::UserInput {
+                        kind: "steer".to_string(),
+                        text,
+                        agent: None,
+                        // No name: the page that queued it holds the entry's id as shown already.
+                        request_id: None,
+                    });
+                }
                 self.say_queue(result)
             }
             Command::Abort => {
