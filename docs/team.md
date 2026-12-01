@@ -443,3 +443,5 @@ An agent with a turn limit (`max-turns`, `[team] max_turns`, or `--max-turns` fo
 With `max_depth = 2`, an agent started by the lead may start agents of its own (if its definition lists `spawns`), and those may not start any. An agent revived by a message runs even when every slot is taken.
 
 A `subagent_start` [hook](hooks.md) can refuse a spawn, and [Luau extensions](extensions.md) can start, message and stop agents through `azazel.agent`.
+
+Next: [Goals](goals.md) keep an agent working until a check passes.
