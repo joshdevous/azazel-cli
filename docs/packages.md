@@ -242,3 +242,5 @@ local = true
 | `code_enabled` | Whether its extensions, MCP servers and skill hooks load |
 | `model_invocable` | See above |
 | `local` | `true` when the package is the directory `source` rather than a clone under `~/.azazel/packages/` |
+
+Next: [Skills and commands](skills-and-commands.md) and [Extensions](extensions.md) describe what a package can hold.
