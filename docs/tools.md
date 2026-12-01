@@ -210,11 +210,12 @@ other model `edit` and no `patch`; `on` offers both to every model, `off` never 
 
 ### Format on write
 
-A successful `write`, `edit` or `patch` runs the formatter for the file on the file (`[tools] format_on_write =
+After a successful `write`, `edit` or `patch`, azazel runs the file's formatter on it (`[tools] format_on_write =
 true`, the default). The result then ends with `; formatted with rustfmt`, the diff shown is of the formatted file,
-and the agent is taken to know the formatted content, so its next edit is not refused as stale. A formatter gets 5
-seconds. One that fails, times out or is missing adds a one-line note such as `; rustfmt failed: ...` and never
-fails the edit.
+and the agent is taken to know the formatted content, so its next edit is not refused as stale.
+
+A formatter gets 5 seconds. One that fails, times out or is missing adds a one-line note such as
+`; rustfmt failed: ...`. It never fails the edit.
 
 The formatter for an extension comes from `[tools.format]` when it has an entry:
 
@@ -548,9 +549,9 @@ attended; a person who attaches counts.
 
 ### Stuck
 
-A `shell` command that ends with an exit code other than 0, is killed or times out has failed. When an agent's same
-command fails `stuck_after` times in a row with the same result within one prompt, the result of that call ends
-with:
+A `shell` command has failed when it exits with a code other than 0, is killed or times out. When an agent's
+same command fails `stuck_after` times in a row with the same result within one prompt, the result of that call
+ends with:
 
 ```
 [stuck] this call has failed 3 times in this turn with no success in between. Running it again will fail the same way: form a new hypothesis about the cause and test that before trying this again.
@@ -566,10 +567,10 @@ with:
 ### Runaway
 
 A model can fall into a loop and write the same paragraph over and over until its output limit. While a reply is
-written, azazel looks at its end: when the same block of 200 characters or more stands there three times in a row,
-the reply is stopped like a reply that matched a [stream rule](rules.md#stream-rules): the request is cancelled,
-nothing of the reply is kept or stored, the model is told what it repeated, and the request is sent again. The
-transcript says `rule runaway stopped the reply; retrying`.
+written, azazel looks at its end. When the same block of 200 characters or more stands there three times in a row,
+the reply is stopped like one that matched a [stream rule](rules.md#stream-rules): the request is cancelled,
+nothing of the reply is kept or stored, the model is told what it repeated, and the request is sent again.
+The transcript says `rule runaway stopped the reply; retrying`.
 
 - A short phrase repeated often enough to fill three such blocks counts too. Rulers, blank lines and other runs
   without a letter or a digit do not, and neither do lines that share a shape but differ, such as the rows of a
@@ -1259,11 +1260,14 @@ changed, whether by azazel's tools, `shell` or anything else, comes back in full
 earlier result is still in the context, not elided or summarised away, and only when it is much shorter than the
 result. Errors, images and `scheme://` addresses are never replaced.
 
-**Retries.** A call that only reads (`web_fetch`, `web_search`, `web_grep`, `http` with GET, HEAD or OPTIONS, the
-read actions of `lsp`, and MCP tools that declare `readOnlyHint`) is run again, up to `retries` times (default 2,
-with a wait that doubles from half a second), when it fails with a timeout, a reset or closed connection, HTTP 429
-or HTTP 500, 502, 503 or 504. Any other call is never run again. A result that took retries ends with `[succeeded
-after 1 retry]` or `[still failed after 2 retries]`.
+**Retries.** A call that only reads is run again when it fails for a reason that may pass. Read-only calls are
+`web_fetch`, `web_search`, `web_grep`, `http` with GET, HEAD or OPTIONS, the read actions of `lsp`, and MCP tools
+that declare `readOnlyHint`. The failures are a timeout, a reset or closed connection, HTTP 429 and HTTP 500, 502,
+503 or 504.
+
+It is run up to `retries` times (default 2), with a wait that starts at half a second and doubles. Any other call is
+never run again. A result that took retries ends with `[succeeded after 1 retry]` or
+`[still failed after 2 retries]`.
 
 ### Keeping the machine responsive
 
@@ -1332,7 +1336,7 @@ arrive as they are.
 ## Calls that are mended
 
 A model sometimes calls a tool by the name another harness gives it, or sends its input in a slightly wrong shape.
-Before the permission check, such a call is mended against the tool's input schema:
+Azazel mends such a call against the tool's input schema before the permission check:
 
 | The model sends | The call runs with |
 |---|---|
@@ -1344,8 +1348,8 @@ Before the permission check, such a call is mended against the tool's input sche
 | A field the tool does not have, where its schema allows no others | The field left out |
 
 A value that already fits its schema is never changed: `"20"` stays a string where a string is wanted. What was
-mended is added to the result as one line, so the model learns the real shape, and is kept with the call in the
-session file (the `repairs` of its `tool_started` entry):
+mended is added to the result as one line, so the model learns the real shape. It is also kept with the call in
+the session file (the `repairs` of its `tool_started` entry):
 
 ```text
 note: called as `bash`; the tool is `shell`; `timeout` was a number in a string, read as a number
