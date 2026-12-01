@@ -286,3 +286,5 @@ Hooks run commands on your machine, so where they come from matters:
 
 Headless runs (`-p`, `goal`, `rpc`) use the recorded trust decision; pass `--trust` to trust the project for one
 run.
+
+Next: [Extensions](extensions.md) for logic a command line cannot express.
