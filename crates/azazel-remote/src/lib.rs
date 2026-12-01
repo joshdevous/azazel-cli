@@ -228,6 +228,12 @@ pub trait Sessions: Send + Sync + 'static {
             "key bindings cannot be stored from here".to_string(),
         ))
     }
+    /// The messages of earlier sessions that may be gone on with that contain `query`.
+    async fn search_messages(&self, _query: &str) -> Result<Vec<azazel_protocol::SessionHit>, StartError> {
+        Err(StartError::Refused(
+            "earlier sessions cannot be searched from here".to_string(),
+        ))
+    }
     /// Starts a session and answers with its id.
     async fn start(&self, _new: NewSession) -> Result<String, StartError> {
         Err(StartError::Refused(

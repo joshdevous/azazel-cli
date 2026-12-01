@@ -266,6 +266,13 @@ impl Sessions for BackgroundSessions {
         .map_err(|e| StartError::Failed(e.to_string()))
     }
 
+    async fn search_messages(&self, query: &str) -> Result<Vec<azazel_protocol::SessionHit>, StartError> {
+        let (rules, query, owned) = (self.rules.clone(), query.to_string(), self.owned());
+        tokio::task::spawn_blocking(move || rules.search_messages(&query, &owned, 50))
+            .await
+            .map_err(|e| StartError::Failed(e.to_string()))
+    }
+
     async fn start(&self, mut new: NewSession) -> Result<String, StartError> {
         let home = &self.paths.home;
         let mut resume = None;

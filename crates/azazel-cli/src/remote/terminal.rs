@@ -1209,6 +1209,15 @@ impl Sessions for TerminalSessions {
         }
     }
 
+    async fn search_messages(&self, query: &str) -> Result<Vec<azazel_protocol::SessionHit>, StartError> {
+        match &self.background {
+            Some(background) => background.search_messages(query).await,
+            None => Err(StartError::Refused(
+                "earlier sessions cannot be searched from here".to_string(),
+            )),
+        }
+    }
+
     async fn start(&self, new: NewSession) -> Result<String, StartError> {
         match &self.background {
             Some(background) => background.start(new).await,

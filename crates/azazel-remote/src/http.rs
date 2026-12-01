@@ -277,6 +277,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (Method::POST, "/api/links") => links(shared, req).await,
         (Method::POST, "/api/folders") => folders(shared, req).await,
         (Method::POST, "/api/history") => history(shared, req).await,
+        (Method::POST, "/api/search") => search(shared, req).await,
         (Method::POST, "/api/sessions") => start(shared, req).await,
         (Method::POST, "/api/logout") => match signed_in(shared, &req, true).await {
             Ok((token, device)) => {
@@ -296,7 +297,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (
             _,
             "/api/pair" | "/api/me" | "/api/sessions" | "/api/links" | "/api/logout" | "/api/folders"
-            | "/api/history" | "/api/devices" | "/api/keys",
+            | "/api/history" | "/api/search" | "/api/devices" | "/api/keys",
         ) => error(405, "that route does not take this method"),
         (_, p) if p.starts_with("/api/ws/") => error(405, "that route does not take this method"),
         _ => error(404, "no such route"),
@@ -610,6 +611,27 @@ async fn history(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     let query = wanted.query.filter(|query| !query.trim().is_empty());
     match shared.sessions.history(query.as_deref()).await {
         Ok(sessions) => json_reply(200, json!({ "sessions": sessions })),
+        Err(why) => start_error(why),
+    }
+}
+
+async fn search(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
+    if let Err(res) = controller(shared, &req).await {
+        return *res;
+    }
+    let bytes = match body(req).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    let Ok(wanted) = serde_json::from_slice::<HistoryBody>(&bytes) else {
+        return error(400, "send {\"query\": \"<words>\"}");
+    };
+    let query = wanted.query.unwrap_or_default();
+    if query.trim().is_empty() {
+        return error(400, "`query` is what to look for");
+    }
+    match shared.sessions.search_messages(&query).await {
+        Ok(hits) => json_reply(200, json!({ "hits": hits })),
         Err(why) => start_error(why),
     }
 }

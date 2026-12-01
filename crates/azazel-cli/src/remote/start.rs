@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use azazel_core::session::{SessionStore, SessionSummary};
 use azazel_core::{Paths, TrustStore};
+use azazel_protocol::SessionHit;
 use azazel_remote::{Folder, FolderKind, Folders, NewSession, StartError};
 use tokio::sync::{mpsc, oneshot};
 
@@ -213,6 +214,37 @@ impl Rules {
         self.retain_resumable(&mut found, owned);
         found.truncate(MAX_HISTORY);
         found
+    }
+
+    /// The messages of the earlier sessions a browser may go on with (the same filter as
+    /// [`Rules::saved`]) that contain the words of `query`, newest session first, at most `limit`.
+    pub(crate) fn search_messages(&self, query: &str, owned: &[String], limit: usize) -> Vec<SessionHit> {
+        let paths = Paths::discover(&self.home, Some(&self.home.to_string_lossy()));
+        let mut hits = Vec::new();
+        for dir in crate::sessions::session_dirs(&paths, true) {
+            hits.extend(SessionStore::search_messages(&dir, query, limit, None));
+        }
+        let mut sessions: Vec<SessionSummary> = hits.iter().map(|h| h.summary.clone()).collect();
+        sessions.dedup_by(|a, b| a.id == b.id);
+        sessions.retain(|s| !s.archived && s.messages > 0 && !s.cwd.is_empty());
+        self.retain_resumable(&mut sessions, owned);
+        hits.retain(|h| sessions.iter().any(|s| s.id == h.summary.id));
+        hits.sort_by(|a, b| b.summary.updated.cmp(&a.summary.updated));
+        hits.truncate(limit);
+        hits.into_iter()
+            .map(|hit| SessionHit {
+                session_id: hit.summary.id,
+                path: hit.summary.path.display().to_string(),
+                name: hit.summary.name,
+                cwd: hit.summary.cwd,
+                entry_id: hit.entry_id,
+                role: hit.role.to_string(),
+                snippet: hit.snippet,
+                start: hit.start,
+                end: hit.end,
+                updated: hit.summary.updated,
+            })
+            .collect()
     }
 
     /// The earlier session `id` names, when a browser may go on with it: the whole id, or the
