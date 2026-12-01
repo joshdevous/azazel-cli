@@ -641,5 +641,5 @@ files that are ignored by git, secret files and `.git` are never found, and a vi
 
 The sidebar's Messages search looks through the text of the saved sessions (`search_sessions`). A view link cannot
 use it: `search_sessions` is a control command, like `list_sessions`, so a view link sees neither the list of sessions
-nor what was said in them. It reads the session files directly, so it scales to some thousand sessions; opening a hit
+nor what was said in them. It reads the session files on each search, so it slows down as sessions pile up; opening a hit
 continues the session in the background, which needs a control device that may start sessions.

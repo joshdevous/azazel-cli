@@ -919,8 +919,20 @@ impl Session {
             }
             Command::ForkSession { entry_id } => self.fork_session(entry_id).await.map(Some),
             Command::ListSessions { query } => self.list_sessions(query.as_deref()).map(Some),
+            // Reads every session file: off the session loop, answered when done.
             Command::SearchSessions { query, limit, folder } => {
-                self.search_sessions(&query, limit, folder.as_deref()).map(Some)
+                let dir = self.app.paths.sessions_dir();
+                let (out, id) = (self.out.clone(), id.clone());
+                tokio::spawn(async move {
+                    let found = tokio::task::spawn_blocking(move || {
+                        session::search_sessions(&dir, &query, limit, folder.as_deref())
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
+                    out.respond(id, found)
+                });
+                Ok(None)
             }
             Command::GetMessages { leaf, before, limit } => {
                 self.messages(leaf.as_deref(), before.as_deref(), limit).map(Some)
