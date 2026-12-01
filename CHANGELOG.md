@@ -7,6 +7,7 @@ GitHub are its section here.
 
 ### Added
 
+- The remote page has a command palette (Ctrl/Cmd+K) that runs any action, Ctrl/Cmd+1 to 9 jump to a session, and Settings → Keyboard shortcuts records, removes and resets every key. The choice is kept on the server (`GET` and `PUT /api/keys`).
 - In `azazel remote`, messages queued while the agent works can be edited, moved up or down, removed or sent now from the page, and the terminal sees the same queue. The RPC commands are `queue_edit`, `queue_remove`, `queue_move` and `queue_send_now`; queue entries carry an `id`, and a `queue` frame carries the whole queue after a change.
 
 ### Fixed

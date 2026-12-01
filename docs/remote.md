@@ -217,7 +217,7 @@ page does goes through the routes below.
   origin, port included. When it is taken, the server tries 7421 to 7429 and reports the one it took.
 - Request and response bodies are JSON (`Content-Type: application/json`) unless a route says otherwise.
 - An error is a status code with the body `{"error": "<what happened and what to do>"}`.
-- `POST` requests need the header `X-Azazel: 1`. A plain HTML form cannot send it, which closes the door on
+- `POST` and `PUT` requests need the header `X-Azazel: 1`. A plain HTML form cannot send it, which closes the door on
   cross-site posts.
 - **Authentication.** Every `/api/` route except `POST /api/pair` needs a signed-in device: the cookie
   `azazel_device` (what a browser has after pairing) or the header `Authorization: Bearer <device token>` (scripts
@@ -247,6 +247,8 @@ page does goes through the routes below.
 | `POST /api/logout` | a device | Signs this device out. |
 | `GET /api/devices` | a control device | The paired devices, without their tokens. |
 | `DELETE /api/devices` | a control device | Signs every device out and voids every link. |
+| `GET /api/keys` | a device | The key bindings the person changed on the page: action id to key (`mod+k`; empty is no key). |
+| `PUT /api/keys` | a control device | Changes some of them, one entry at a time: `{"keys": {"new-chat": "mod+j", "stop": "", "sidebar": null}}` sets, unbinds or restores the default. Only keys the page can record are accepted; at most 20 entries. Answers with all of them. They are kept in `web-keys.json` in the home folder. |
 | `GET /api/ws/{id}` | a device | Upgrades to a WebSocket on one session. |
 
 `azazel serve` ([hosted](hosted.md)) has an account instead of pairing links, and the routes below. On it
@@ -386,6 +388,14 @@ and for `remote.link_minutes`. The page shows it as text and as a QR code.
 #### `POST /api/logout`
 
 Signs this device out and clears the cookie. Answer `204`. Its WebSockets close with `4401`.
+
+#### Keys, the palette and the keyboard
+
+`Ctrl+K` (`⌘K` on a Mac) opens the command palette: sessions, and every action of the page (new chat, settings,
+tabs, the server's `/` commands). `Ctrl+1` to `Ctrl+9` jump to the session in that place of the sidebar. Settings →
+Keyboard shortcuts lists every key; a control device can record another one, remove it or put the default back,
+and the choice is kept on the server (`/api/keys`), so every browser has it. Recording a key another action has
+asks first and unbinds the other action.
 
 #### `GET /api/devices`
 

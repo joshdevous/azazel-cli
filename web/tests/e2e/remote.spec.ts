@@ -1697,7 +1697,7 @@ test('a key is rebound in Settings, a clash is shown, and the new key works afte
 }) => {
 	await openSession(page, auto);
 	const win = await openSettings(page);
-	await win.getByRole('tab', { name: 'Keybindings', exact: true }).click();
+	await win.getByRole('tab', { name: 'Keyboard shortcuts', exact: true }).click();
 	const change = (title: string) =>
 		win.getByRole('button', { name: `Change the key of ${title}`, exact: true });
 
@@ -1721,5 +1721,22 @@ test('a key is rebound in Settings, a clash is shown, and the new key works afte
 	await page.keyboard.press('Control+k');
 	await expect(palette).toHaveCount(0);
 	await page.keyboard.press('Control+j');
+	await expect(palette).toBeVisible();
+
+	// Reset puts the default back, and the new key stops working.
+	await page.keyboard.press('Escape');
+	await expect(palette).toHaveCount(0);
+	const again = await openSettings(page);
+	await again.getByRole('tab', { name: 'Keyboard shortcuts', exact: true }).click();
+	await again
+		.getByRole('button', { name: 'Reset the key of Command palette', exact: true })
+		.click();
+	await expect(
+		again.getByRole('button', { name: 'Reset the key of Command palette', exact: true })
+	).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Control+j');
+	await expect(palette).toHaveCount(0);
+	await page.keyboard.press('Control+k');
 	await expect(palette).toBeVisible();
 });
