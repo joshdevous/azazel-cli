@@ -22,11 +22,13 @@ class Resume {
 	 * Continues the saved session `id` in a background session and opens it. When one has it open
 	 * already, the server answers with that one.
 	 */
-	async continueWith(id: string) {
+	async continueWith(id: string, entry?: string) {
 		const host = await api.start({ resume: id, request_id: newId() });
 		this.close();
 		void sessions.refresh();
-		await goto(`/s/${encodeURIComponent(host)}`);
+		await goto(
+			`/s/${encodeURIComponent(host)}${entry ? `?entry=${encodeURIComponent(entry)}` : ''}`
+		);
 	}
 }
 export const resume = new Resume();

@@ -5,6 +5,7 @@
 	import * as InputGroup from '$lib/components/ui/input-group';
 	import { Toggle } from '$lib/components/ui/toggle';
 	import { Spinner } from '$lib/components/ui/spinner';
+	import { SvelteMap } from 'svelte/reactivity';
 	import Search from '@lucide/svelte/icons/search';
 
 	let { session, onopen }: { session: Session; onopen: (path: string, line: number) => void } =
@@ -51,7 +52,7 @@
 		timer = setTimeout(() => void run(), 250);
 	}
 	const groups = $derived.by(() => {
-		const by = new Map<string, TextHit[]>();
+		const by = new SvelteMap<string, TextHit[]>();
 		for (const h of hits) by.set(h.path, [...(by.get(h.path) ?? []), h]);
 		return [...by];
 	});

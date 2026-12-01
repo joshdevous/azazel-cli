@@ -54,6 +54,8 @@ class Ui {
 	/** The settings pane that is open; null when the window is closed, '' for the list on a phone. */
 	settings = $state<Pane | '' | null>(null);
 	search = $state(false);
+	/** The message search: text across the saved sessions. */
+	messages = $state(false);
 	pairing = $state(false);
 	/** A picker of the status bar that something else asked to open. */
 	picker = $state<'model' | 'profile' | 'thinking' | 'mode' | null>(null);

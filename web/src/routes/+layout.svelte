@@ -29,6 +29,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import PairDevice from '$lib/components/PairDevice.svelte';
 	import NewChat from '$lib/components/NewChat.svelte';
+	import MessageSearch from '$lib/components/MessageSearch.svelte';
 	import ResumePicker from '$lib/components/ResumePicker.svelte';
 	import { resume } from '$lib/resume.svelte';
 	import InstallSheet from '$lib/components/InstallSheet.svelte';
@@ -177,6 +178,7 @@
 		<!-- Loaded when first opened: they are not needed to draw the page. -->
 		{#if ui.search || searchSeen}{#await import('$lib/components/SearchPalette.svelte') then m}<m.default
 				/>{/await}{/if}
+		<MessageSearch />
 		{#if ui.settings !== null || settingsSeen}{#await import('$lib/components/settings/SettingsWindow.svelte') then m}<m.default
 				/>{/await}{/if}
 		<!-- Mounted when opened, so it stacks above a Settings window that was loaded later. -->

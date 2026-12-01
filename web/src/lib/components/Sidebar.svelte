@@ -20,6 +20,7 @@
 	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import SquarePen from '@lucide/svelte/icons/square-pen';
 	import Search from '@lucide/svelte/icons/search';
+	import MessagesSquare from '@lucide/svelte/icons/messages-square';
 	import History from '@lucide/svelte/icons/history';
 	import Settings from '@lucide/svelte/icons/settings';
 	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
@@ -106,6 +107,19 @@
 							</Sidebar.MenuButton>
 						</Sidebar.MenuItem>
 					{/if}
+					<Sidebar.MenuItem>
+						<Sidebar.MenuButton
+							tooltipContent="Search the text of all sessions"
+							aria-label="Search messages"
+							onclick={() => {
+								close();
+								ui.messages = true;
+							}}
+						>
+							<MessagesSquare />
+							<span>Messages…</span>
+						</Sidebar.MenuButton>
+					</Sidebar.MenuItem>
 					<Sidebar.MenuItem>
 						<Sidebar.MenuButton
 							tooltipContent="Command palette{hintOf('palette')}"
