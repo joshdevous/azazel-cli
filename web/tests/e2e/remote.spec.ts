@@ -1666,3 +1666,60 @@ test.describe('the queue of messages waiting for the agent', () => {
 		}
 	});
 });
+
+test('the palette runs an action, and Control+2 jumps to the second session', async ({
+	page,
+	auto
+}) => {
+	auto.session('second', { lead: [{ reply: { text: 'Second.' } }] });
+	await page.goto(auto.pair);
+	await expect(page.locator('[data-session-list]:visible').first().getByRole('link')).toHaveCount(
+		2
+	);
+	await page.keyboard.press('Control+1');
+	await page.waitForURL(/\/s\/[^/]+$/);
+	const first = page.url();
+	await page.keyboard.press('Control+2');
+	await page.waitForURL((u) => u.href !== first && /\/s\/[^/]+$/.test(u.pathname));
+	await expect(page.getByRole('combobox', { name: 'Message' })).toBeVisible();
+
+	await page.keyboard.press('Control+k');
+	const palette = page.getByRole('dialog', { name: 'Command palette' });
+	await expect(palette).toBeVisible();
+	await palette.getByRole('combobox').fill('Settings: About');
+	await palette.getByRole('option', { name: /^Settings: About/ }).click();
+	await expect(page.locator('[role=dialog][data-settings] [data-pane="about"]')).toBeVisible();
+});
+
+test('a key is rebound in Settings, a clash is shown, and the new key works after a reload', async ({
+	page,
+	auto
+}) => {
+	await openSession(page, auto);
+	const win = await openSettings(page);
+	await win.getByRole('tab', { name: 'Keybindings', exact: true }).click();
+	const change = (title: string) =>
+		win.getByRole('button', { name: `Change the key of ${title}`, exact: true });
+
+	await change('Settings').click();
+	await page.keyboard.press('Control+k');
+	await expect(win.locator('[data-conflict]')).toContainText('Command palette');
+	await win.locator('[data-conflict]').getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(win.locator('[data-conflict]')).toHaveCount(0);
+
+	await change('Command palette').click();
+	await page.keyboard.press('Control+j');
+	await expect(
+		win.locator('[data-binding="palette"]').getByText('J', { exact: true })
+	).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(win).toBeHidden();
+
+	await page.reload();
+	await expect(page.getByRole('combobox', { name: 'Message' })).toBeVisible();
+	const palette = page.getByRole('dialog', { name: 'Command palette' });
+	await page.keyboard.press('Control+k');
+	await expect(palette).toHaveCount(0);
+	await page.keyboard.press('Control+j');
+	await expect(palette).toBeVisible();
+});
