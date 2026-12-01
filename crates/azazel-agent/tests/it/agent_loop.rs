@@ -2209,48 +2209,119 @@ async fn a_retry_says_how_many_attempts_there_are_how_long_it_waits_and_why() {
     assert_eq!(session.mock.requests_for("a").len(), 2);
 }
 
-#[tokio::test]
-async fn queued_follow_ups_can_be_edited_moved_and_removed_by_id() {
-    let mut session = start(Setup {
-        tools: vec![slow("wait", Access::Exec, 400, 1)],
+/// Holds every `wait` call until released, so a test can act while the agent works.
+struct Hold {
+    entered: mpsc::UnboundedSender<()>,
+    release: Arc<Notify>,
+}
+
+#[async_trait]
+impl Gate for Hold {
+    async fn before(&self, _: &AgentInfo, tool: &dyn Tool, _: &str, _: &Value) -> GateDecision {
+        if tool.name() == "wait" {
+            let _ = self.entered.send(());
+            self.release.notified().await;
+        }
+        GateDecision::Allow { input: None }
+    }
+    async fn after(&self, _: &AgentInfo, _: &dyn Tool, _: &str, _: &mut ToolOutput) {}
+}
+
+fn named(id: &str, text: &str) -> UserInput {
+    UserInput {
+        request_id: Some(id.to_string()),
+        ..UserInput::text(text)
+    }
+}
+
+fn held(texts: &[&str]) -> (Session, mpsc::UnboundedReceiver<()>, Arc<Notify>) {
+    let (entered, entered_rx) = mpsc::unbounded_channel();
+    let release = Arc::new(Notify::new());
+    let session = start(Setup {
+        tools: vec![slow("wait", Access::Exec, 1, 1)],
+        gate: Arc::new(Hold {
+            entered,
+            release: release.clone(),
+        }),
         ..Setup::default()
     });
     session
         .mock
         .push("a", MockStep::tools("", &[("c1", "wait", json!({}))]));
-    for text in ["first done", "x done", "y done"] {
-        session.mock.push("a", MockStep::text(text));
+    for text in texts {
+        session.mock.push("a", MockStep::text(*text));
     }
+    (session, entered_rx, release)
+}
+
+async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(20), future)
+        .await
+        .expect("timed out")
+}
+
+#[tokio::test]
+async fn queued_follow_ups_can_be_edited_moved_and_removed_by_id() {
+    let (mut session, mut entered, release) = held(&["first done", "x done", "y done"]);
     assert!(session.agent.prompt(UserInput::text("first")));
-    session
-        .wait_for(|e| matches!(e, AgentEvent::ToolStart { .. }))
-        .await;
-    let named = |id: &str, text: &str| UserInput {
-        request_id: Some(id.to_string()),
-        ..UserInput::text(text)
-    };
+    within(entered.recv()).await.unwrap();
     for (id, text) in [("a", "one"), ("b", "two"), ("c", "three")] {
         assert!(session.agent.follow_up(named(id, text)));
     }
-    // The commands reach the queue only once the actor read them.
-    while session.agent.queue_remove("c").is_err() {
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    // Accepted while busy: in the queue at once, as follow-ups.
+    let queue = session.agent.queued();
+    assert_eq!(queue.len(), 3);
+    assert!(queue.iter().all(|q| q.follow_up));
+    session.agent.queue_remove("c").unwrap();
     session.agent.queue_edit("b", "two, edited".into()).unwrap();
     session.agent.queue_move("b", 0).unwrap();
     let stale = session.agent.queue_edit("c", "x".into()).unwrap_err();
     assert!(stale.contains("no queued message `c`"), "{stale}");
     assert!(session.agent.queue_move("zzz", 0).is_err());
+    let texts: Vec<_> = session.agent.queued().into_iter().map(|q| q.text).collect();
+    assert_eq!(texts, ["two, edited", "one"]);
+    release.notify_one();
     for _ in 0..3 {
-        session.until_terminal().await;
+        within(session.until_terminal()).await;
     }
-    let texts: Vec<String> = session
+    let seen: Vec<String> = session
         .mock
         .requests_for("a")
         .iter()
         .map(last_user_text)
         .collect();
-    assert_eq!(&texts[2..], ["two, edited", "one"]);
+    assert_eq!(&seen[2..], ["two, edited", "one"]);
+}
+
+#[tokio::test]
+async fn send_now_steers_a_busy_agent_and_a_late_steer_does_not_jump_the_queue() {
+    let (mut session, mut entered, release) = held(&["first done", "urgent done", "one done"]);
+    assert!(session.agent.prompt(UserInput::text("first")));
+    within(entered.recv()).await.unwrap();
+    assert!(session.agent.follow_up(named("a", "one")));
+    assert!(session.agent.follow_up(named("b", "urgent")));
+    session.agent.queue_send_now("b").unwrap();
+    assert_eq!(session.agent.queued().len(), 1);
+    assert!(session.agent.queue_send_now("b").is_err());
+    release.notify_one();
+    // The steer joins the run in progress; the follow-up then runs on its own.
+    for _ in 0..2 {
+        within(session.until_terminal()).await;
+    }
+    let seen: Vec<String> = session
+        .mock
+        .requests_for("a")
+        .iter()
+        .map(last_user_text)
+        .collect();
+    assert_eq!(&seen[seen.len() - 2..], ["urgent", "one"]);
+}
+
+#[tokio::test]
+async fn send_now_of_an_idle_agents_entry_is_a_stale_id() {
+    let session = start(Setup::default());
+    assert!(session.agent.queue_send_now("a").is_err());
+    assert!(session.agent.queued().is_empty());
 }
 
 #[tokio::test]
