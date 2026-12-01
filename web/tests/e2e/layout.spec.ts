@@ -2960,11 +2960,13 @@ test.describe('a long transcript', () => {
 			const turns = page.locator('[data-turn]');
 			// Three pages of five turns, the first of them with the question that opened the session.
 			await expect.poll(() => turns.count()).toBeGreaterThan(8);
-			const count = await turns.count();
 			const visibility = (i: number) =>
 				turns.nth(i).evaluate((el) => getComputedStyle(el).contentVisibility);
-			// The settled turns up front are skipped; the last ones never.
+			// The settled turns up front are skipped; the last ones never. Reaching the top loads
+			// the next page of older turns by itself, so the turns are counted once it has landed.
 			await page.locator('[data-transcript]').evaluate((el) => (el.scrollTop = 0));
+			await expect.poll(() => turns.count()).toBe(20);
+			const count = await turns.count();
 			expect(await visibility(0)).toBe('auto');
 			for (const i of [count - 1, count - 2]) expect(await visibility(i)).toBe('visible');
 			await expect(turns.nth(count - 1)).toHaveAttribute('data-skippable', 'false');
@@ -3019,7 +3021,7 @@ test.describe('loading earlier messages', () => {
 			const probe = mine.locator('[data-steps]');
 			const top = async () => (await probe.boundingBox())?.y ?? NaN;
 			const before = await top();
-			await page.getByRole('button', { name: 'Load earlier messages' }).click();
+			// Reaching the top loads the older turns by itself.
 			await expect(page.getByText('Question number 31', { exact: true })).toBeAttached();
 			await expect(card).toBeVisible();
 			await expect.poll(top).toBeCloseTo(before, 0);

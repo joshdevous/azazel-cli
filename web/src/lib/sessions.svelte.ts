@@ -16,9 +16,9 @@ class Sessions {
 	async refresh() {
 		try {
 			const list = await api.sessions();
+			this.list = list;
 			this.unread = nextUnread(this.states, list, this.unread, ui.session?.id ?? null);
 			this.states = new Map(list.map((s) => [s.id, s.state]));
-			this.list = list;
 			this.error = null;
 		} catch (e) {
 			this.error = e instanceof Error ? e.message : String(e);
