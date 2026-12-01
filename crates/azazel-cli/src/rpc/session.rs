@@ -818,6 +818,33 @@ impl Session {
     }
 }
 
+/// The messages of the saved sessions in `dir` that contain the words of `query`.
+pub(super) fn search_sessions(
+    dir: &std::path::Path,
+    query: &str,
+    limit: Option<u32>,
+    folder: Option<&str>,
+) -> Result<Value, String> {
+    let limit = limit.unwrap_or(50).clamp(1, 200) as usize;
+    let hits: Vec<azazel_protocol::SessionHit> =
+        SessionStore::search_messages(dir, query, limit, folder.map(std::path::Path::new))
+            .into_iter()
+            .map(|hit| azazel_protocol::SessionHit {
+                session_id: hit.summary.id,
+                path: hit.summary.path.display().to_string(),
+                name: hit.summary.name,
+                cwd: hit.summary.cwd,
+                entry_id: hit.entry_id,
+                role: hit.role.to_string(),
+                snippet: hit.snippet,
+                start: hit.start,
+                end: hit.end,
+                updated: hit.summary.updated,
+            })
+            .collect();
+    data(hits)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -880,31 +907,4 @@ mod tests {
             Err("no entry `nope` on the current branch".to_string())
         );
     }
-}
-
-/// The messages of the saved sessions in `dir` that contain the words of `query`.
-pub(super) fn search_sessions(
-    dir: &std::path::Path,
-    query: &str,
-    limit: Option<u32>,
-    folder: Option<&str>,
-) -> Result<Value, String> {
-    let limit = limit.unwrap_or(50).clamp(1, 200) as usize;
-    let hits: Vec<azazel_protocol::SessionHit> =
-        SessionStore::search_messages(dir, query, limit, folder.map(std::path::Path::new))
-            .into_iter()
-            .map(|hit| azazel_protocol::SessionHit {
-                session_id: hit.summary.id,
-                path: hit.summary.path.display().to_string(),
-                name: hit.summary.name,
-                cwd: hit.summary.cwd,
-                entry_id: hit.entry_id,
-                role: hit.role.to_string(),
-                snippet: hit.snippet,
-                start: hit.start,
-                end: hit.end,
-                updated: hit.summary.updated,
-            })
-            .collect();
-    data(hits)
 }
