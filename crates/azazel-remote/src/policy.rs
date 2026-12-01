@@ -86,6 +86,8 @@ const CONTROL: &[&str] = &[
     // The files of the session's folder; a view link reads them only with `Grants::view_files`.
     "list_tree",
     "read_file",
+    "find_files",
+    "search_text",
     "session_diff",
     "git_status",
     "git_log",
@@ -328,7 +330,14 @@ pub fn check(access: Access, command: &Value, grants: Grants) -> Result<(), Stri
         if grants.view_files
             && matches!(
                 kind,
-                "list_tree" | "read_file" | "session_diff" | "git_status" | "git_log" | "git_show"
+                "list_tree"
+                    | "read_file"
+                    | "find_files"
+                    | "search_text"
+                    | "session_diff"
+                    | "git_status"
+                    | "git_log"
+                    | "git_show"
             )
         {
             return Ok(());
@@ -763,6 +772,8 @@ mod tests {
         let files = [
             json!({ "type": "list_tree" }),
             json!({ "type": "read_file", "path": "a.txt" }),
+            json!({ "type": "find_files", "query": "a" }),
+            json!({ "type": "search_text", "query": "a" }),
             json!({ "type": "session_diff" }),
             json!({ "type": "git_status" }),
             json!({ "type": "git_log" }),

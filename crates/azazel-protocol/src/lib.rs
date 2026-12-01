@@ -357,6 +357,37 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<bool>,
     },
+    /// Fuzzy file names of the session's folder for quick open, best match first: `query` is
+    /// matched against the path, `limit` defaults to 50 (at most 200). `.gitignore`d files,
+    /// secret files and `.git` are left out. Answers with [`FoundFiles`].
+    FindFiles {
+        query: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    /// Searches the text of the files of the session's folder: `query` is a plain string, or
+    /// with `regex` a regular expression; `case` makes it case-sensitive. `limit` defaults to
+    /// 200 matches (at most 1000). Same files as `find_files`; binary files are skipped.
+    /// Answers with [`TextHits`].
+    SearchText {
+        query: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        regex: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        case: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    /// Full-text search over the messages of the saved sessions of this project (SQLite FTS5),
+    /// best match first: `limit` defaults to 50 (at most 200); `folder` keeps the sessions
+    /// started in that folder. Answers with a list of [`SessionHit`].
+    SearchSessions {
+        query: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+    },
     /// What the session's folder changed against `HEAD`: the files without `path`, or with it
     /// one file's patch. Secret files are left out. Outside a git repository the list is empty
     /// and `git` is false. Answers with [`SessionChanges`].
@@ -1816,6 +1847,55 @@ pub struct TreeList {
     pub truncated: bool,
 }
 
+/// The data of `find_files`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FoundFiles {
+    /// Paths relative to the session's folder, `/` separated.
+    pub files: Vec<String>,
+    /// More files matched than are listed.
+    pub truncated: bool,
+}
+
+/// One match of [`TextHits`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TextHit {
+    pub path: String,
+    /// 1-based.
+    pub line: u64,
+    /// The line, cut at 300 characters.
+    pub text: String,
+    /// The match in `text`, in characters: `start` up to `end`.
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The data of `search_text`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TextHits {
+    pub hits: Vec<TextHit>,
+    /// The search stopped at `limit` or at the cap on the files looked at.
+    pub truncated: bool,
+}
+
+/// One message found by `search_sessions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionHit {
+    pub session_id: String,
+    /// The session file, as `list_sessions` gives it.
+    pub path: String,
+    pub name: Option<String>,
+    pub cwd: String,
+    /// The entry of the message, for `get_messages` and `set_leaf`.
+    pub entry_id: String,
+    pub role: String,
+    /// An excerpt of the message and the match in it, in characters.
+    pub snippet: String,
+    pub start: u32,
+    pub end: u32,
+    /// When the session was last written, RFC 3339.
+    pub updated: String,
+}
+
 /// The data of `read_file`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FileRange {
@@ -2064,6 +2144,9 @@ pub fn schema() -> Value {
     generator.subschema_for::<Forgotten>();
     generator.subschema_for::<TreeList>();
     generator.subschema_for::<FileRange>();
+    generator.subschema_for::<FoundFiles>();
+    generator.subschema_for::<TextHits>();
+    generator.subschema_for::<SessionHit>();
     generator.subschema_for::<SessionChanges>();
     generator.subschema_for::<GitStatus>();
     generator.subschema_for::<GitDone>();

@@ -6,7 +6,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 
 use azazel_core::paths::canonical;
-use azazel_protocol::{ChangedFile, FileRange, SessionChanges, TreeEntry, TreeKind, TreeList};
+use azazel_protocol::{
+    ChangedFile, FileRange, FoundFiles, SessionChanges, TextHit, TextHits, TreeEntry, TreeKind, TreeList,
+};
 use sha2::{Digest, Sha256};
 
 /// A file larger than this is not opened.
@@ -139,6 +141,122 @@ pub(crate) fn list_tree(root: &Path, relative: &str, is_secret: IsSecret<'_>) ->
         entries,
         truncated,
     })
+}
+
+/// The most files a search looks at.
+const MAX_WALK_FILES: usize = 100_000;
+/// A file larger than this is not searched for text.
+const MAX_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_HIT_CHARS: usize = 300;
+
+/// The files of `root` a search may look at: not ignored, not secret, not below `.git`, no links.
+fn searchable<'a>(root: &Path, is_secret: IsSecret<'a>) -> impl Iterator<Item = (PathBuf, String)> + 'a {
+    let base = canonical(root);
+    ignore::WalkBuilder::new(&base)
+        .hidden(false)
+        .require_git(false)
+        .follow_links(false)
+        .filter_entry(|entry| entry.file_name() != ".git")
+        .build()
+        .flatten()
+        .filter(|entry| entry.file_type().is_some_and(|t| t.is_file()))
+        .filter(move |entry| !is_secret(entry.path()))
+        .take(MAX_WALK_FILES)
+        .map(move |entry| {
+            let shown = show(&base, entry.path());
+            (entry.into_path(), shown)
+        })
+}
+
+/// Paths of `root` that match `query` as a fuzzy name, best first, at most `limit`.
+pub(crate) fn find_files(
+    root: &Path,
+    query: &str,
+    limit: usize,
+    is_secret: IsSecret<'_>,
+) -> Result<FoundFiles, String> {
+    use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
+    use nucleo_matcher::{Config, Matcher, Utf32Str};
+    let query = query.trim();
+    let pattern = Pattern::new(query, CaseMatching::Smart, Normalization::Smart, AtomKind::Fuzzy);
+    let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
+    let mut buf = Vec::new();
+    let mut scored: Vec<(u32, String)> = searchable(root, is_secret)
+        .filter_map(|(_, shown)| {
+            let score = match query.is_empty() {
+                true => 0,
+                false => pattern.score(Utf32Str::new(&shown, &mut buf), &mut matcher)?,
+            };
+            Some((score, shown))
+        })
+        .collect();
+    scored.sort_by(|a, b| (b.0, a.1.len(), &a.1).cmp(&(a.0, b.1.len(), &b.1)));
+    let truncated = scored.len() > limit;
+    scored.truncate(limit);
+    Ok(FoundFiles {
+        files: scored.into_iter().map(|(_, shown)| shown).collect(),
+        truncated,
+    })
+}
+
+/// The lines of the files of `root` that match `query`, at most `limit`.
+pub(crate) fn search_text(
+    root: &Path,
+    query: &str,
+    regex: bool,
+    case: bool,
+    limit: usize,
+    is_secret: IsSecret<'_>,
+) -> Result<TextHits, String> {
+    if query.is_empty() {
+        return Err("the search is empty".to_string());
+    }
+    let source = if regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    let matcher = regex::RegexBuilder::new(&source)
+        .case_insensitive(!case)
+        .size_limit(1 << 20)
+        .build()
+        .map_err(|e| format!("invalid pattern: {e}"))?;
+    let mut hits = Vec::new();
+    let mut truncated = false;
+    'files: for (path, shown) in searchable(root, is_secret) {
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.len() > MAX_SEARCH_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for (n, line) in text.lines().enumerate() {
+            let Some(found) = matcher.find(line) else {
+                continue;
+            };
+            if hits.len() >= limit {
+                truncated = true;
+                break 'files;
+            }
+            let start = line[..found.start()].chars().count();
+            let end = start + line[found.start()..found.end()].chars().count();
+            hits.push(TextHit {
+                path: shown.clone(),
+                line: n as u64 + 1,
+                text: line.chars().take(MAX_HIT_CHARS).collect(),
+                start: start.min(MAX_HIT_CHARS) as u32,
+                end: end.min(MAX_HIT_CHARS) as u32,
+            });
+        }
+    }
+    Ok(TextHits { hits, truncated })
 }
 
 /// A range of the file `relative`, at most [`MAX_RANGE_BYTES`], never the whole file in memory.
@@ -450,6 +568,56 @@ mod tests {
         huge.set_len(MAX_FILE_BYTES + 1).unwrap();
         let refused = read_file(&root, "huge.log", None, None, false, &secret).unwrap_err();
         assert!(refused.starts_with("too_large"), "{refused}");
+    }
+
+    #[test]
+    fn quick_open_finds_by_fuzzy_name_and_leaves_out_secrets_and_ignored() {
+        let (_tmp, root) = folder();
+        std::fs::write(root.join(".gitignore"), "skipme/\n").unwrap();
+        std::fs::create_dir_all(root.join("skipme")).unwrap();
+        std::fs::write(root.join("skipme/a.txt"), "x").unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/a.txt"), "x").unwrap();
+        let found = find_files(&root, "sa.txt", 10, &secret).unwrap();
+        assert_eq!(found.files, ["src/a.txt"]);
+        let all = find_files(&root, "", 10, &secret).unwrap();
+        assert!(
+            all.files
+                .iter()
+                .all(|f| f != ".env" && !f.starts_with("skipme") && !f.starts_with(".git/"))
+        );
+        let one = find_files(&root, "", 1, &secret).unwrap();
+        assert!(one.truncated && one.files.len() == 1);
+    }
+
+    #[test]
+    fn text_search_has_offsets_caps_and_skips_secrets_and_binaries() {
+        let (_tmp, root) = folder();
+        std::fs::write(root.join(".env"), "needle=1").unwrap();
+        std::fs::write(root.join("b.bin"), b"needle\0").unwrap();
+        std::fs::write(root.join("src/n.txt"), "x\nfoo Needle bar\nneedle\nneedle\n").unwrap();
+        let found = search_text(&root, "needle", false, false, 10, &secret).unwrap();
+        assert_eq!(found.hits.len(), 3);
+        assert!(found.hits.iter().all(|h| h.path == "src/n.txt"));
+        assert_eq!(
+            (found.hits[0].line, found.hits[0].start, found.hits[0].end),
+            (2, 4, 10)
+        );
+        let exact = search_text(&root, "needle", false, true, 10, &secret).unwrap();
+        assert_eq!(exact.hits.len(), 2);
+        let capped = search_text(&root, "needle", false, false, 2, &secret).unwrap();
+        assert!(capped.truncated && capped.hits.len() == 2);
+        let re = search_text(&root, "n.edle$", true, false, 10, &secret).unwrap();
+        assert_eq!(re.hits.len(), 2);
+        let bad = search_text(&root, "(", true, false, 10, &secret).unwrap_err();
+        assert!(bad.starts_with("invalid pattern"), "{bad}");
+        assert_eq!(
+            search_text(&root, ".", false, false, 10, &secret)
+                .unwrap()
+                .hits
+                .len(),
+            0
+        );
     }
 
     #[test]

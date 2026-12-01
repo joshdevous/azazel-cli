@@ -816,6 +816,8 @@ impl TerminalSessions {
             Command::GetTree => self.source.tree(),
             Command::ListTree { .. }
             | Command::ReadFile { .. }
+            | Command::FindFiles { .. }
+            | Command::SearchText { .. }
             | Command::SessionDiff { .. }
             | Command::GitStatus
             | Command::GitLog { .. }
@@ -964,6 +966,8 @@ impl TerminalSessions {
                 Ok(
                     command @ (Command::ListTree { .. }
                     | Command::ReadFile { .. }
+                    | Command::FindFiles { .. }
+                    | Command::SearchText { .. }
                     | Command::SessionDiff { .. }
                     | Command::GitStatus
                     | Command::GitLog { .. }

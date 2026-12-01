@@ -12,6 +12,7 @@ pub(crate) mod browser;
 pub(crate) mod files;
 mod gitview;
 pub(crate) mod session;
+pub(crate) mod session_search;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -188,6 +189,36 @@ async fn run_files(app: &Arc<App>, command: Command, busy: Busy) -> Result<Value
                 tokio::task::spawn_blocking(move || files::list_tree(&root, &path, &secret))
                     .await
                     .map_err(|e| e.to_string())??,
+            )
+        }
+        Command::FindFiles { query, limit } => {
+            let limit = limit.unwrap_or(50).clamp(1, 200) as usize;
+            data(
+                tokio::task::spawn_blocking(move || files::find_files(&root, &query, limit, &secret))
+                    .await
+                    .map_err(|e| e.to_string())??,
+            )
+        }
+        Command::SearchText {
+            query,
+            regex,
+            case,
+            limit,
+        } => {
+            let limit = limit.unwrap_or(200).clamp(1, 1000) as usize;
+            data(
+                tokio::task::spawn_blocking(move || {
+                    files::search_text(
+                        &root,
+                        &query,
+                        regex.unwrap_or(false),
+                        case.unwrap_or(false),
+                        limit,
+                        &secret,
+                    )
+                })
+                .await
+                .map_err(|e| e.to_string())??,
             )
         }
         Command::ReadFile {
@@ -889,6 +920,16 @@ impl Session {
             }
             Command::ForkSession { entry_id } => self.fork_session(entry_id).await.map(Some),
             Command::ListSessions { query } => self.list_sessions(query.as_deref()).map(Some),
+            Command::SearchSessions { query, limit, folder } => {
+                let dir = self.app.paths.sessions_dir();
+                let limit = limit.unwrap_or(50).clamp(1, 200) as usize;
+                tokio::task::spawn_blocking(move || {
+                    session_search::search(&dir, &query, limit, folder.as_deref()).and_then(data)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+                .map(Some)
+            }
             Command::GetMessages { leaf, before, limit } => {
                 self.messages(leaf.as_deref(), before.as_deref(), limit).map(Some)
             }
@@ -986,6 +1027,8 @@ impl Session {
             // Off the session loop: reading and hashing files and running git take a while.
             Command::ListTree { .. }
             | Command::ReadFile { .. }
+            | Command::FindFiles { .. }
+            | Command::SearchText { .. }
             | Command::SessionDiff { .. }
             | Command::GitStatus
             | Command::GitLog { .. }
