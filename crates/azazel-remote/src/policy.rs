@@ -797,6 +797,26 @@ mod tests {
     }
 
     #[test]
+    fn a_view_link_cannot_search_files_without_view_files_or_search_sessions_at_all() {
+        let open = Grants {
+            view_files: true,
+            ..Grants::default()
+        };
+        for command in [
+            json!({ "type": "find_files", "query": "a" }),
+            json!({ "type": "search_text", "query": "a" }),
+        ] {
+            assert!(check(Access::View, &command, bypass(false)).is_err(), "{command}");
+            assert!(check(Access::View, &command, open).is_ok(), "{command}");
+        }
+        // Like list_sessions, the search of saved sessions is not opened by view_files.
+        let sessions = json!({ "type": "search_sessions", "query": "a" });
+        assert!(check(Access::View, &sessions, open).is_err());
+        assert!(check(Access::View, &sessions, bypass(false)).is_err());
+        assert!(check(Access::Control, &sessions, bypass(false)).is_ok());
+    }
+
+    #[test]
     fn every_command_of_the_protocol_is_in_exactly_one_list() {
         for kind in every_type() {
             let kind = kind.as_str();
