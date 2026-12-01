@@ -247,6 +247,24 @@ export type Request1 =
 			summary?: boolean | null;
 	  }
 	| {
+			type: 'find_files';
+			query: string;
+			limit?: number | null;
+	  }
+	| {
+			type: 'search_text';
+			query: string;
+			regex?: boolean | null;
+			case?: boolean | null;
+			limit?: number | null;
+	  }
+	| {
+			type: 'search_sessions';
+			query: string;
+			limit?: number | null;
+			folder?: string | null;
+	  }
+	| {
 			type: 'session_diff';
 			path?: string | null;
 	  }
@@ -852,6 +870,10 @@ export interface Rpc {
 	TreeEntry?: TreeEntry;
 	TreeKind?: TreeKind;
 	FileRange?: FileRange;
+	FoundFiles?: FoundFiles;
+	TextHits?: TextHits;
+	TextHit?: TextHit;
+	SessionHit?: SessionHit;
 	SessionChanges?: SessionChanges;
 	ChangedFile?: ChangedFile;
 	GitStatus?: GitStatus;
@@ -2060,6 +2082,75 @@ export interface FileRange {
 	 */
 	lines?: number | null;
 	sha256?: string | null;
+}
+/**
+ * The data of `find_files`.
+ */
+export interface FoundFiles {
+	/**
+	 * Paths relative to the session's folder, `/` separated.
+	 */
+	files: string[];
+	/**
+	 * More files matched than are listed.
+	 */
+	truncated: boolean;
+}
+/**
+ * The data of `search_text`.
+ */
+export interface TextHits {
+	hits: TextHit[];
+	/**
+	 * The search stopped at `limit` or at the cap on the files looked at.
+	 */
+	truncated: boolean;
+}
+/**
+ * One match of [`TextHits`].
+ */
+export interface TextHit {
+	path: string;
+	/**
+	 * 1-based.
+	 */
+	line: number;
+	/**
+	 * The line, cut at 300 characters.
+	 */
+	text: string;
+	/**
+	 * The match in `text`, in characters: `start` up to `end`.
+	 */
+	start: number;
+	end: number;
+}
+/**
+ * One message found by `search_sessions`.
+ */
+export interface SessionHit {
+	session_id: string;
+	/**
+	 * The session file, as `list_sessions` gives it.
+	 */
+	path: string;
+	name?: string | null;
+	cwd: string;
+	/**
+	 * The entry of the message, for `get_messages` and `set_leaf`.
+	 */
+	entry_id: string;
+	role: string;
+	/**
+	 * An excerpt of the message and the match in it, in characters.
+	 */
+	snippet: string;
+	start: number;
+	end: number;
+	/**
+	 * When the session was last written, RFC 3339.
+	 */
+	updated: string;
 }
 /**
  * The data of `session_diff`.
