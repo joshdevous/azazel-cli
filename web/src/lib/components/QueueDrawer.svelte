@@ -39,7 +39,9 @@
 	/** Puts the focus on a button of a row once the page has drawn it. */
 	async function focusRow(id: string, label: string) {
 		await tick();
-		const row = group?.querySelector(`[data-queued="${CSS.escape(id)}"]`);
+		const row = [...(group?.querySelectorAll('[data-queued]') ?? [])].find(
+			(r) => r.getAttribute('data-queued') === id
+		);
 		const target = row?.querySelector<HTMLElement>(`[data-act="${label}"]`);
 		if (target) return target.focus();
 		document.querySelector<HTMLElement>('[aria-label="Message"]')?.focus();

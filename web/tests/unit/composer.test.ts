@@ -17,6 +17,10 @@ function fake(queue: { id?: string; kind: string; text: string }[], busy = true)
 		commands: [{ name: 'cost', description: 'What it cost' }],
 		files: [],
 		prompt,
+		queueMove: vi.fn(async () => {}),
+		queueRemove: vi.fn(async () => {}),
+		queueEdit: vi.fn(async () => {}),
+		queueSendNow: vi.fn(async () => {}),
 		loadCommands: async () => {},
 		loadFiles: async () => {}
 	} as unknown as Session;
@@ -44,6 +48,35 @@ describe('the message box queue', () => {
 			'then run the tests',
 			'use the cache next step'
 		]);
+	});
+
+	it('sends the queue commands for the buttons of a follow-up, and gives a steer none', async () => {
+		const { session } = fake([
+			{ id: 'a', kind: 'follow_up', text: 'one' },
+			{ id: 'b', kind: 'follow_up', text: 'two' },
+			{ id: 's', kind: 'steer', text: 'now' }
+		]);
+		render(Composer, { session, canControl: true });
+		await fireEvent.click(screen.getByRole('button', { name: 'Move up: two' }));
+		expect(session.queueMove).toHaveBeenCalledWith('b', 0);
+		await fireEvent.click(screen.getByRole('button', { name: 'Send now: one' }));
+		expect(session.queueSendNow).toHaveBeenCalledWith('a');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove: two' }));
+		expect(session.queueRemove).toHaveBeenCalledWith('b');
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit: one' }));
+		const edit = screen.getByRole('textbox', { name: 'Edit queued message' });
+		await fireEvent.input(edit, { target: { value: 'uno' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(session.queueEdit).toHaveBeenCalledWith('a', 'uno');
+		expect(screen.queryByRole('button', { name: /: now$/ })).toBeNull();
+	});
+
+	it('shows no controls to a view link', () => {
+		render(Composer, {
+			session: fake([{ id: 'a', kind: 'follow_up', text: 'one' }]).session,
+			canControl: false
+		});
+		expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull();
 	});
 
 	it('shows no list when nothing waits', () => {
