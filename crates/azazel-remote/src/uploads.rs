@@ -99,6 +99,19 @@ pub(crate) fn save(cwd: &Path, name: &str, bytes: &[u8]) -> Result<Saved, String
         dir.push(part);
         plain_folder(&dir)?;
     }
+    // Uploads are the person's files, not the project's: keep git from picking them up. The
+    // project's own .gitignore is left alone; an existing file here is not replaced.
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(".gitignore"))
+    {
+        Ok(mut f) => f
+            .write_all(b"*\n")
+            .map_err(|e| format!("could not write the uploads .gitignore: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("could not write the uploads .gitignore: {e}")),
+    }
     let name = sanitise(name);
     let (stem, ext) = match name.rfind('.') {
         Some(at) if at > 0 => name.split_at(at),
@@ -167,6 +180,20 @@ mod tests {
         let dir = tmp.path().join(".azazel/uploads");
         assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"one");
         assert_eq!(std::fs::read(dir.join("a (2).txt")).unwrap(), b"two");
+    }
+
+    #[test]
+    fn the_uploads_folder_ignores_itself_and_the_projects_gitignore_is_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join(".gitignore"), "target\n").unwrap();
+        save(tmp.path(), "a.txt", b"one").unwrap();
+        save(tmp.path(), ".gitignore", b"mine").unwrap();
+        let dir = tmp.path().join(".azazel/uploads");
+        assert_eq!(std::fs::read_to_string(dir.join(".gitignore")).unwrap(), "*\n");
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join(".gitignore")).unwrap(),
+            "target\n"
+        );
     }
 
     #[test]

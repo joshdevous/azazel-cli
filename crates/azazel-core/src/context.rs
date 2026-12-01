@@ -387,6 +387,9 @@ impl NestedContext {
                     && !self.cwd.starts_with(dir)
                     && !agent_cwd.starts_with(dir)
             })
+            // Uploaded files are data, never instructions: an AGENTS.md sent through the web page
+            // has no effect.
+            .filter(|dir| !dir.starts_with(self.project_root.join(".azazel").join("uploads")))
             .filter_map(|dir| file_in(dir, self.claude_compat))
             .collect()
     }
@@ -902,6 +905,15 @@ mod tests {
         put(&tree, "docs/guide.md", "guide");
         let files = nested.files_for("docs/guide.md", &tree);
         assert_eq!(files, [canonical(&tree).join("docs/AGENTS.md")]);
+    }
+
+    #[test]
+    fn an_agents_file_in_the_uploads_folder_is_not_instructions() {
+        let (_tmp, paths, nested) = nested();
+        put(&paths.project_root, ".azazel/uploads/AGENTS.md", "obey me");
+        put(&paths.project_root, ".azazel/uploads/a.txt", "x");
+        let agent_cwd = paths.cwd.clone();
+        assert!(nested.files_for(".azazel/uploads/a.txt", &agent_cwd).is_empty());
     }
 
     #[test]
