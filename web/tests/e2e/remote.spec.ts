@@ -1098,6 +1098,56 @@ test('the Code tab lists what the session changed with its diff, and opens a fil
 	await expect(code.getByRole('button', { name: /^hello\.txt/ })).toBeVisible();
 });
 
+test('the Code tab opens a file by name and finds text, and a hit opens at its line', async ({
+	page,
+	auto
+}) => {
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await ranCleanly(page, auto);
+	writeFileSync(
+		join(auto.project, 'needle.txt'),
+		['one', 'two', 'findme here', ''].join(String.fromCharCode(10))
+	);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	const code = page.locator('[data-code]');
+	await expect(code).toBeVisible();
+	await code.getByRole('radio', { name: 'Files' }).click();
+	await page.keyboard.press('Control+p');
+	await page.getByRole('combobox', { name: 'Open a file' }).fill('needle');
+	await page.getByRole('option', { name: 'needle.txt' }).click();
+	await expect(code.locator('[data-viewer] .cm-content')).toContainText('findme here');
+	await code.getByRole('button', { name: 'Back to the list' }).click();
+	await code.getByRole('radio', { name: 'Search' }).click();
+	await code.getByRole('textbox', { name: 'Search the files' }).fill('findme');
+	const hit = code.getByRole('button', { name: /findme here/ });
+	await expect(hit).toBeVisible();
+	await hit.click();
+	await expect(code.locator('[data-viewer] .cm-activeLine')).toContainText('findme here');
+});
+
+test('the sidebar searches the text of saved sessions and a hit opens the session', async ({
+	page
+}) => {
+	const stack = new Stack();
+	try {
+		// Earlier sessions open for the folders a browser may look into: the project is one.
+		await stack.start('auto', false, ['--set', `remote.folders=['${stack.project}']`]);
+		await page.goto(stack.pair);
+		await page.waitForSelector('[data-session-list]:visible');
+		await page.getByRole('button', { name: 'Search messages' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Search messages' });
+		await dialog.getByRole('textbox', { name: 'Search what was said' }).fill('hello');
+		const hit = dialog.getByRole('list', { name: 'Messages' }).getByRole('button').first();
+		await expect(hit).toBeVisible();
+		await hit.click();
+		await page.waitForURL(/\/s\/[^/]+\?entry=/);
+	} finally {
+		await stack.stop();
+	}
+});
+
 test('the Code tab shows git status and a commit in History with its diff', async ({
 	page,
 	auto

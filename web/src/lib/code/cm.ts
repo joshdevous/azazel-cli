@@ -1,7 +1,7 @@
 // CodeMirror 6, read-only, on sin-api's --syn-* colours. Imported only by the Code tab, which is
 // itself loaded when the tab is first opened, so none of it is in the boot closure.
 import { EditorState, type Extension } from '@codemirror/state';
-import { EditorView, lineNumbers } from '@codemirror/view';
+import { EditorView, highlightActiveLine, lineNumbers } from '@codemirror/view';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 
@@ -80,6 +80,7 @@ export async function readOnlyView(parent: HTMLElement, doc: string, name: strin
 			doc,
 			extensions: [
 				lineNumbers(),
+				highlightActiveLine(),
 				EditorState.readOnly.of(true),
 				EditorView.editable.of(false),
 				EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': `Contents of ${name}` }),
