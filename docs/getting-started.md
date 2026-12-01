@@ -246,3 +246,5 @@ Windows (PowerShell):
 
 By default `~/.azazel` stays, with your settings, logins and sessions. Add `--purge` (Unix) or `-Purge`
 (Windows) to delete it too.
+
+Next: [Configuration](configuration.md) lists every setting, and [Models and logins](models-and-logins.md) covers providers.
