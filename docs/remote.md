@@ -485,7 +485,7 @@ The server checks every command before it reaches the session; this is the polic
 
 | Access | Commands it may send |
 |---|---|
-| **view** | `attach`, `ping`, `get_state`, `get_messages`, `get_agent_messages`, `get_tree`, `get_usage`, `get_theme`, `get_context`, `get_cost`, `list_models`, `list_roles`, `list_commands`, and with `remote.view_browser` also `browser_watch`, and with `remote.view_files` also `list_tree`, `read_file`, `session_diff`, `git_status`, `git_log` and `git_show`. Frames arrive as for any client; a view client shows requests as "waiting for an answer" and cannot answer them. |
+| **view** | `attach`, `ping`, `get_state`, `get_messages`, `get_agent_messages`, `get_tree`, `get_usage`, `get_theme`, `get_context`, `get_cost`, `list_models`, `list_roles`, `list_commands`, and with `remote.view_browser` also `browser_watch`, and with `remote.view_files` also `list_tree`, `read_file`, `find_files`, `search_text`, `session_diff`, `git_status`, `git_log` and `git_show`. Frames arrive as for any client; a view client shows requests as "waiting for an answer" and cannot answer them. |
 | **control** | Everything, except the commands in the next table. |
 
 A control device may send `handoff` (and the page's `/handoff`), which asks the model for a brief and switches the
@@ -601,7 +601,7 @@ cannot be undone and is off while the agent works), and a commit box that commit
 option. These send `git_stage`, `git_unstage`, `git_discard` and `git_commit` with `confirm: true` after the
 dialog or button press; Commit runs the repository's own hooks and signing, and stage and discard run its clean and smudge filters, as git does in a terminal; a control link can already prompt the agent, so it is trusted with this. They never push, and view links never see them, even with `view_files`.
 
-The rest is read-only. It reads through `list_tree`, `read_file`, `session_diff`, `git_status`, `git_log` and
+The rest is read-only. It reads through `list_tree`, `read_file`, `find_files`, `search_text`, `session_diff`, `git_status`, `git_log` and
 `git_show` (see [rpc.md](rpc.md)).
 
 - **Who may.** A control link. A view link may too with `[remote] view_files = true`; it is off by default because
@@ -632,3 +632,14 @@ view-only. `azazel remote` prints a warning when it starts with it on, and `/api
 `full_access` (and `allow_bypass` as on, since full access allows `bypass`) so the page shows a banner and offers
 the mode. `/remote` in the terminal shows the same warning when it starts sharing. Turn it on only on a machine and
 with links you trust.
+
+## Quick open and search
+
+In the Code tab, `Ctrl+P` (`Cmd+P` on a Mac) opens a file by part of its name, and the Search view finds text in the
+files of the session's folder; a hit opens the file at its line. Both follow the rules of the file commands above:
+files that are ignored by git, secret files and `.git` are never found, and a view link needs `remote.view_files`.
+
+The sidebar's Messages search looks through the text of the saved sessions (`search_sessions`). A view link cannot
+use it: `search_sessions` is a control command, like `list_sessions`, so a view link sees neither the list of sessions
+nor what was said in them. It reads the session files directly, so it scales to some thousand sessions; opening a hit
+continues the session in the background, which needs a control device that may start sessions.
