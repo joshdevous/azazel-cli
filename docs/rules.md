@@ -221,3 +221,5 @@ are settings and stay on.
 azazel rules test .azazel/rules/rust/errors.md --path crates/core/src/lib.rs
 echo "left a TODO here" | azazel rules test .azazel/rules/no-todo.md --text -
 ```
+
+Next: [Hooks](hooks.md) cover running a command on an event instead of guiding the model.
