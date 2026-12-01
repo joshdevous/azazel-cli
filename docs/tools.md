@@ -1483,3 +1483,5 @@ With `shell` empty, the first of these that exists is used:
 POSIX shells run the command with `-c`; PowerShell runs it with `-NoProfile -NonInteractive -Command` (without
 `-NonInteractive` for a [program in a terminal](#programs-in-a-terminal)). The `shell` tool's description tells the
 model which shell and operating system it is writing for. `azazel doctor` shows the resolved shell.
+
+Next: [Permissions](permissions.md) says which of these calls ask before they run.
