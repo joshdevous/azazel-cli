@@ -590,3 +590,58 @@ async fn key_bindings_are_stored_by_a_controller_and_read_by_anyone_signed_in() 
     let bare = request(port, "PUT", "/api/keys", &[("Authorization", &control)], "{}").await;
     assert_eq!(bare.status, 403);
 }
+
+#[tokio::test]
+async fn uploads_are_for_control_links_saved_under_a_clean_name_and_capped() {
+    let (server, fake, _) = server().await;
+    let port = server.port();
+    let dir = tempfile::tempdir().unwrap();
+    *fake.cwd.lock().unwrap() = dir.path().to_string_lossy().into_owned();
+    let control = format!("Bearer {}", pair(&server, Access::Control).await);
+    let view = format!("Bearer {}", pair(&server, Access::View).await);
+    let path = "/api/uploads?session=s1&name=..%2F..%2Fa%20b.txt";
+    let x = ("X-Azazel", "1");
+    let refused = request(port, "POST", path, &[x, ("Authorization", &view)], "hi").await;
+    assert_eq!(refused.status, 403);
+    let no_header = request(port, "POST", path, &[("Authorization", &control)], "hi").await;
+    assert_eq!(no_header.status, 403);
+    let ok = request(port, "POST", path, &[x, ("Authorization", &control)], "one").await;
+    assert_eq!(ok.status, 200, "{}", ok.text());
+    assert_eq!(ok.json()["path"], ".azazel/uploads/a b.txt");
+    let again = request(port, "POST", path, &[x, ("Authorization", &control)], "two").await;
+    assert_eq!(again.json()["name"], "a b (2).txt");
+    let saved = dir.path().join(".azazel/uploads");
+    assert_eq!(std::fs::read(saved.join("a b.txt")).unwrap(), b"one");
+    let gone = request(
+        port,
+        "POST",
+        "/api/uploads?session=nope&name=a",
+        &[x, ("Authorization", &control)],
+        "x",
+    )
+    .await;
+    assert_eq!(gone.status, 404);
+    // A declared size over the cap is refused before any of the body is read.
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let head = format!(
+        "POST {path} HTTP/1.1
+Host: 127.0.0.1:{port}
+Connection: close
+X-Azazel: 1
+Authorization: {control}
+Content-Length: 30000000
+
+"
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut stream, head.as_bytes())
+        .await
+        .unwrap();
+    let mut raw = Vec::new();
+    let _ = tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut raw).await;
+    assert!(
+        String::from_utf8_lossy(&raw).starts_with("HTTP/1.1 413"),
+        "{}",
+        String::from_utf8_lossy(&raw)
+    );
+    assert_eq!(std::fs::read_dir(&saved).unwrap().count(), 2);
+}

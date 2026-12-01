@@ -248,6 +248,7 @@ page does goes through the routes below.
 | `GET /api/devices` | a control device | The paired devices, without their tokens. |
 | `DELETE /api/devices` | a control device | Signs every device out and voids every link. |
 | `POST /api/search` | a control device | Finds the messages of the saved sessions that contain the words: `{"query": "<words>"}`, answer `{"hits": [...]}` (at most 50, newest session first). Only sessions a browser may continue are searched, the same filter as `POST /api/history`. It needs no running session. |
+| `POST /api/uploads?session=<id>&name=<file name>` | a control device | Saves the body (a file, at most 25 MB) as `.azazel/uploads/<name>` in the session's folder and answers `{"path", "name", "size"}`. The name is cleaned to one plain file name (no folders, no `<>:"|?*`, no Windows device names, 100 characters), a name already taken gets ` (2)`, ` (3)`, and nothing is ever replaced. Needs the `X-Azazel: 1` header. The page shrinks phone photos before sending them. |
 | `GET /api/keys` | a device | The key bindings the person changed on the page: action id to key (`mod+k`; empty is no key). |
 | `PUT /api/keys` | a control device | Changes some of them, one entry at a time: `{"keys": {"new-chat": "mod+j", "stop": "", "sidebar": null}}` sets, unbinds or restores the default. Only keys the page can record are accepted; at most 20 entries. Answers with all of them. They are kept in `web-keys.json` in the home folder. |
 | `GET /api/ws/{id}` | a device | Upgrades to a WebSocket on one session. |

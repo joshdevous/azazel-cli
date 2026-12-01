@@ -7,6 +7,7 @@ GitHub are its section here.
 
 ### Added
 
+- `POST /api/uploads` in `azazel remote`: a control device sends a file (up to 25 MB) into `.azazel/uploads/` of the session's folder under a cleaned name that never replaces another file.
 - `write_file` RPC command: control links replace a text file of the session's folder, with a base hash so a file the agent changed is refused (`conflict`), through a temporary file and a rename. Refused to view links and in plan mode.
 - The remote page has a command palette (Ctrl/Cmd+K) that runs any action, Ctrl/Cmd+1 to 9 jump to a session, and Settings → Keyboard shortcuts records, removes and resets every key. The choice is kept on the server (`GET` and `PUT /api/keys`).
 - In `azazel remote`, the Code tab opens a file by name with `Ctrl+P` and has a Search view for text in the session's folder; a hit opens the file at its line. The sidebar's Messages search finds text in every saved session and opens the session at that message. The RPC commands are `find_files`, `search_text` and `search_sessions`.

@@ -18,6 +18,7 @@ mod server;
 mod testing;
 mod tls;
 mod totp;
+mod uploads;
 mod ws;
 
 use std::net::IpAddr;

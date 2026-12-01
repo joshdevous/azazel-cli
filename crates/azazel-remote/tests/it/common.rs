@@ -26,6 +26,8 @@ pub struct Fake {
     pub started: Mutex<Vec<NewSession>>,
     /// The key bindings it keeps.
     pub keys: Mutex<std::collections::BTreeMap<String, String>>,
+    /// The folder `s1` works in.
+    pub cwd: Mutex<String>,
 }
 
 impl Fake {
@@ -36,6 +38,7 @@ impl Fake {
             open: Mutex::new(Vec::new()),
             started: Mutex::new(Vec::new()),
             keys: Mutex::default(),
+            cwd: Mutex::new("/work".into()),
         });
         (fake, received)
     }
@@ -66,7 +69,7 @@ impl Sessions for Fake {
             name: Some("build".into()),
             kind: Kind::Background,
             state: "idle".into(),
-            cwd: "/work".into(),
+            cwd: self.cwd.lock().unwrap().clone(),
             cost_usd: Some(0.5),
             mode: Some("manual".into()),
             started: "2026-11-15T10:00:00Z".into(),

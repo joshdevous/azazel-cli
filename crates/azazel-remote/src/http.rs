@@ -278,6 +278,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (Method::POST, "/api/folders") => folders(shared, req).await,
         (Method::POST, "/api/history") => history(shared, req).await,
         (Method::POST, "/api/search") => search(shared, req).await,
+        (Method::POST, "/api/uploads") => upload(shared, req).await,
         (Method::POST, "/api/sessions") => start(shared, req).await,
         (Method::POST, "/api/logout") => match signed_in(shared, &req, true).await {
             Ok((token, device)) => {
@@ -297,7 +298,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (
             _,
             "/api/pair" | "/api/me" | "/api/sessions" | "/api/links" | "/api/logout" | "/api/folders"
-            | "/api/history" | "/api/search" | "/api/devices" | "/api/keys",
+            | "/api/history" | "/api/search" | "/api/uploads" | "/api/devices" | "/api/keys",
         ) => error(405, "that route does not take this method"),
         (_, p) if p.starts_with("/api/ws/") => error(405, "that route does not take this method"),
         _ => error(404, "no such route"),
@@ -345,7 +346,11 @@ fn page(req: &Request<Incoming>) -> Res {
 const BODY_WAIT: Duration = Duration::from_secs(10);
 
 async fn body(req: Request<Incoming>) -> Result<Bytes, Box<Res>> {
-    let read = tokio::time::timeout(BODY_WAIT, Limited::new(req.into_body(), BODY_LIMIT).collect());
+    body_up_to(req, BODY_LIMIT, BODY_WAIT).await
+}
+
+async fn body_up_to(req: Request<Incoming>, limit: usize, wait: Duration) -> Result<Bytes, Box<Res>> {
+    let read = tokio::time::timeout(wait, Limited::new(req.into_body(), limit).collect());
     match read.await {
         Ok(Ok(collected)) => Ok(collected.to_bytes()),
         Ok(Err(_)) => Err(Box::new(error(413, "the request is too large"))),
@@ -634,6 +639,69 @@ async fn search(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
         Ok(hits) => json_reply(200, json!({ "hits": hits })),
         Err(why) => start_error(why),
     }
+}
+
+/// The most one upload holds. The page shrinks phone photos below this before it sends them.
+pub(crate) const UPLOAD_LIMIT: usize = 25 * 1024 * 1024;
+/// How long an upload may take to arrive: a photo over a phone's connection is slow.
+const UPLOAD_WAIT: Duration = Duration::from_secs(180);
+
+/// `POST /api/uploads?session=<id>&name=<file name>`: the body is the file. Control devices only.
+/// The file goes to `.azazel/uploads/` of the session's folder under a sanitised name that never
+/// replaces another file; the answer is `{"path", "name", "size"}`, the path relative to the folder.
+async fn upload(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
+    if let Err(res) = controller(shared, &req).await {
+        return *res;
+    }
+    let query: std::collections::HashMap<String, String> = url_query(req.uri().query().unwrap_or_default());
+    let (Some(id), Some(name)) = (query.get("session"), query.get("name")) else {
+        return error(400, "send `session` and `name` in the query");
+    };
+    if req
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .is_some_and(|n| n > UPLOAD_LIMIT)
+    {
+        return error(413, "the file is too large");
+    }
+    let Some(cwd) = shared
+        .sessions
+        .list()
+        .await
+        .into_iter()
+        .find(|s| &s.id == id)
+        .map(|s| s.cwd)
+    else {
+        return error(404, "no such session");
+    };
+    let bytes = match body_up_to(req, UPLOAD_LIMIT, UPLOAD_WAIT).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    let name = name.clone();
+    match tokio::task::spawn_blocking(move || crate::uploads::save(std::path::Path::new(&cwd), &name, &bytes))
+        .await
+    {
+        Ok(Ok(saved)) => json_reply(200, json!(saved)),
+        Ok(Err(why)) => error(400, &why),
+        Err(e) => error(500, &e.to_string()),
+    }
+}
+
+/// The `key=value` pairs of a query string, percent-decoded.
+fn url_query(query: &str) -> std::collections::HashMap<String, String> {
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| {
+            (
+                crate::uploads::percent_decode(k),
+                crate::uploads::percent_decode(v),
+            )
+        })
+        .collect()
 }
 
 async fn start(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
