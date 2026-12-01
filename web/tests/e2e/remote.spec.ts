@@ -1792,3 +1792,47 @@ test('a key is rebound in Settings, a clash is shown, and the new key works afte
 	await page.keyboard.press('Control+k');
 	await expect(palette).toBeVisible();
 });
+
+test('the Code tab edits and saves a file, shows a banner when the agent changes it, and uploads a file', async ({
+	page,
+	auto
+}) => {
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible').first().waitFor();
+	await page.locator('[data-session-list]:visible a').first().click();
+	await ranCleanly(page, auto);
+	const file = join(auto.project, 'edit.txt');
+	writeFileSync(file, 'one\r\ntwo\r\n');
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	const code = page.locator('[data-code]');
+	await code.getByRole('radio', { name: 'Files' }).click();
+	await code.getByRole('button', { name: /^edit\.txt/ }).click();
+	await expect(code.locator('[data-viewer] .cm-content')).toContainText('two');
+	await code.locator('[data-edit]').click();
+	await code.locator('[data-viewer] .cm-content').click();
+	await page.keyboard.press('Control+End');
+	await page.keyboard.type('three');
+	await expect(code.locator('[data-dirty]')).toBeVisible();
+	await page.keyboard.press('Control+s');
+	await expect(code.locator('[data-dirty]')).toHaveCount(0);
+	expect(readFileSync(file, 'utf8')).toBe('one\r\ntwo\r\nthree');
+	// Another writer changes the file while it is open: a save is refused and the banner shows.
+	writeFileSync(file, 'agent\r\n');
+	await page.keyboard.type('x');
+	await page.keyboard.press('Control+s');
+	await expect(code.locator('[data-changed]')).toBeVisible();
+	expect(readFileSync(file, 'utf8')).toBe('agent\r\n');
+	await code.locator('[data-reload]').click();
+	await expect(code.locator('[data-viewer] .cm-content')).toContainText('agent');
+	// An upload is attached to the composer as an @ reference.
+	await page.locator('[data-upload-input]').setInputFiles({
+		name: 'note.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('hello')
+	});
+	await expect(page.getByRole('combobox', { name: 'Message' })).toHaveValue(
+		/@\.azazel\/uploads\/note\.txt/
+	);
+	expect(readFileSync(join(auto.project, '.azazel/uploads/note.txt'), 'utf8')).toBe('hello');
+});
