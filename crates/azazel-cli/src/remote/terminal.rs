@@ -1177,6 +1177,22 @@ impl Sessions for TerminalSessions {
         }
     }
 
+    async fn keys(&self) -> Result<std::collections::BTreeMap<String, String>, StartError> {
+        match &self.background {
+            Some(background) => background.keys().await,
+            None => Ok(Default::default()),
+        }
+    }
+
+    async fn set_keys(&self, keys: std::collections::BTreeMap<String, String>) -> Result<(), StartError> {
+        match &self.background {
+            Some(background) => background.set_keys(keys).await,
+            None => Err(StartError::Refused(
+                "key bindings cannot be stored from here".to_string(),
+            )),
+        }
+    }
+
     async fn history(&self, query: Option<&str>) -> Result<Vec<SavedSession>, StartError> {
         match &self.background {
             Some(background) => background.history(query).await,

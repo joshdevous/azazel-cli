@@ -193,6 +193,33 @@ impl Sessions for BackgroundSessions {
             .map_err(|e| StartError::Failed(e.to_string()))?
     }
 
+    async fn keys(&self) -> Result<std::collections::BTreeMap<String, String>, StartError> {
+        let file = self.paths.home.join("web-keys.json");
+        tokio::task::spawn_blocking(move || match std::fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| StartError::Failed(format!("{} is not valid: {e}", file.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+            Err(e) => Err(StartError::Failed(e.to_string())),
+        })
+        .await
+        .map_err(|e| StartError::Failed(e.to_string()))?
+    }
+
+    async fn set_keys(&self, keys: std::collections::BTreeMap<String, String>) -> Result<(), StartError> {
+        let file = self.paths.home.join("web-keys.json");
+        tokio::task::spawn_blocking(move || {
+            // Written beside the file and renamed over it, so a crash leaves the old bindings.
+            let temp = file.with_extension("json.tmp");
+            let text = serde_json::to_vec_pretty(&keys).map_err(|e| e.to_string())?;
+            std::fs::write(&temp, text)
+                .and_then(|()| std::fs::rename(&temp, &file))
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| StartError::Failed(e.to_string()))?
+        .map_err(StartError::Failed)
+    }
+
     async fn history(&self, query: Option<&str>) -> Result<Vec<SavedSession>, StartError> {
         let (rules, query) = (self.rules.clone(), query.map(str::to_string));
         let home = self.paths.home.clone();

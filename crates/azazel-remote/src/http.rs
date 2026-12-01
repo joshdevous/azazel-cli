@@ -198,8 +198,10 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
     {
         return error(403, "that origin is not one of this server's pages");
     }
-    if matches!(*req.method(), Method::POST | Method::DELETE) && header(&req, "x-azazel") != Some("1") {
-        return error(403, "a POST or DELETE needs the header `X-Azazel: 1`");
+    if matches!(*req.method(), Method::POST | Method::DELETE | Method::PUT)
+        && header(&req, "x-azazel") != Some("1")
+    {
+        return error(403, "a POST, PUT or DELETE needs the header `X-Azazel: 1`");
     }
     let accounts = shared.accounts.is_some();
     // With accounts, every request that changes something says where it comes from, cookie or not:
@@ -264,6 +266,14 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             }
             Err(res) => *res,
         },
+        (Method::GET, "/api/keys") => match signed_in(shared, &req, false).await {
+            Ok(_) => match shared.sessions.keys().await {
+                Ok(keys) => json_reply(200, json!({ "keys": keys })),
+                Err(why) => start_error(why),
+            },
+            Err(res) => *res,
+        },
+        (Method::PUT, "/api/keys") => set_keys(shared, req).await,
         (Method::POST, "/api/links") => links(shared, req).await,
         (Method::POST, "/api/folders") => folders(shared, req).await,
         (Method::POST, "/api/history") => history(shared, req).await,
@@ -286,7 +296,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (
             _,
             "/api/pair" | "/api/me" | "/api/sessions" | "/api/links" | "/api/logout" | "/api/folders"
-            | "/api/history" | "/api/devices",
+            | "/api/history" | "/api/devices" | "/api/keys",
         ) => error(405, "that route does not take this method"),
         (_, p) if p.starts_with("/api/ws/") => error(405, "that route does not take this method"),
         _ => error(404, "no such route"),
@@ -516,6 +526,33 @@ async fn folders(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     let under = wanted.under.filter(|under| !under.trim().is_empty());
     match shared.sessions.folders(under.as_deref()).await {
         Ok(folders) => json_reply(200, serde_json::to_value(folders).unwrap_or_default()),
+        Err(why) => start_error(why),
+    }
+}
+
+#[derive(Deserialize)]
+struct KeysBody {
+    keys: std::collections::BTreeMap<String, String>,
+}
+
+/// Keeps the page's key bindings for every device. A control device only; the page checks nothing
+/// it cannot show, so the sizes are held down here.
+async fn set_keys(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
+    if let Err(res) = controller(shared, &req).await {
+        return *res;
+    }
+    let bytes = match body(req).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    let Ok(wanted) = serde_json::from_slice::<KeysBody>(&bytes) else {
+        return error(400, "send {\"keys\": {\"<action>\": \"<combo>\"}}");
+    };
+    if wanted.keys.len() > 200 || wanted.keys.iter().any(|(k, v)| k.len() > 80 || v.len() > 40) {
+        return error(400, "too many key bindings, or one is too long");
+    }
+    match shared.sessions.set_keys(wanted.keys.clone()).await {
+        Ok(()) => json_reply(200, json!({ "keys": wanted.keys })),
         Err(why) => start_error(why),
     }
 }

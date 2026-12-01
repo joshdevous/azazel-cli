@@ -213,6 +213,16 @@ pub trait Sessions: Send + Sync + 'static {
             "earlier sessions cannot be listed from here".to_string(),
         ))
     }
+    /// The key bindings the page keeps for every device (action id to key combo), or none set.
+    async fn keys(&self) -> Result<std::collections::BTreeMap<String, String>, StartError> {
+        Ok(Default::default())
+    }
+    /// Replaces the stored key bindings.
+    async fn set_keys(&self, _keys: std::collections::BTreeMap<String, String>) -> Result<(), StartError> {
+        Err(StartError::Refused(
+            "key bindings cannot be stored from here".to_string(),
+        ))
+    }
     /// Starts a session and answers with its id.
     async fn start(&self, _new: NewSession) -> Result<String, StartError> {
         Err(StartError::Refused(

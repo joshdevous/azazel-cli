@@ -548,3 +548,34 @@ async fn signing_everyone_out_ends_every_device_and_void_links() {
     let again = request(port, "POST", "/api/pair", &[("X-Azazel", "1")], &body).await;
     assert_eq!(again.status, 401);
 }
+
+#[tokio::test]
+async fn key_bindings_are_stored_by_a_controller_and_read_by_anyone_signed_in() {
+    let (server, ..) = server().await;
+    let port = server.port();
+    let control = format!("Bearer {}", pair(&server, Access::Control).await);
+    let view = format!("Bearer {}", pair(&server, Access::View).await);
+    let put = |auth: String, body: &'static str| async move {
+        request(
+            port,
+            "PUT",
+            "/api/keys",
+            &[("Authorization", &auth), ("X-Azazel", "1")],
+            body,
+        )
+        .await
+    };
+    let get = |auth: String| async move {
+        request(port, "GET", "/api/keys", &[("Authorization", &auth)], "").await
+    };
+    assert_eq!(get(view.clone()).await.json()["keys"], serde_json::json!({}));
+    assert_eq!(
+        put(view.clone(), r#"{"keys":{"new-chat":"mod+j"}}"#).await.status,
+        403
+    );
+    // The fake keeps nothing: a controller's write is passed to the session source, which refuses.
+    assert_eq!(put(control.clone(), r#"{"keys":{}}"#).await.status, 403);
+    assert_eq!(put(control.clone(), "nope").await.status, 400);
+    let bare = request(port, "PUT", "/api/keys", &[("Authorization", &control)], "{}").await;
+    assert_eq!(bare.status, 403);
+}
