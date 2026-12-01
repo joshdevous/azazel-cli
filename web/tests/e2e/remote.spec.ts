@@ -2,7 +2,16 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import type { WebSocketRoute } from '@playwright/test';
-import { test, expect, Stack, agentBrowserFound, browses, serve, type Page } from './stack';
+import {
+	test,
+	expect,
+	Stack,
+	agentBrowserFound,
+	browses,
+	resumeEarlier,
+	serve,
+	type Page
+} from './stack';
 
 const FINAL = 'Wrote and verified hello.txt.';
 
@@ -1351,4 +1360,37 @@ test('the transcript is a log and the state is announced politely', async ({ pag
 	await expect(status).toHaveAttribute('aria-live', 'polite');
 	await page.getByRole('button', { name: 'Allow once', exact: true }).click();
 	await expect(status).toHaveText('Idle');
+});
+
+test.use({ viewport: { width: 1440, height: 900 } });
+test('older rows load as the reader nears the top and their place is kept', async ({ page }) => {
+	const stack = new Stack();
+	try {
+		await stack.start('auto', false, ['--set', `remote.folders=['${stack.project}']`]);
+		const last = stack.writeLongSession(40);
+		await resumeEarlier(page, stack);
+		await expect(page.getByRole('paragraph').filter({ hasText: last })).toBeVisible();
+		const scroller = page.locator('[data-transcript]');
+		const turns = page.locator('[data-turn]');
+		const first = await turns.count();
+		await scroller.hover();
+		// A wheel unpins the transcript. Stop above the load margin, note where a turn stands, then
+		// go on into the margin: the page loads older rows by itself.
+		const at = () => scroller.evaluate((el) => el.scrollTop);
+		await page.mouse.wheel(0, -((await at()) - 400));
+		await expect.poll(at).toBeCloseTo(400, -1);
+		expect(await turns.count()).toBe(first);
+		const name = (await turns.nth(Math.floor(first / 2)).innerText()).split(/\n/)[0].trim();
+		// Older turns will stand before it, so it is found again by its text.
+		const mine = turns.filter({ hasText: name }).first();
+		const gap = async () => (await mine.boundingBox())!.y - (await scroller.boundingBox())!.y;
+		const before = await gap();
+		const y = await at();
+		await page.mouse.wheel(0, -(y - 200));
+		await expect.poll(() => turns.count()).toBeGreaterThan(first);
+		// Rows were added above it, yet it stands where the wheel left it.
+		await expect.poll(gap).toBeCloseTo(before + (y - 200), -1);
+	} finally {
+		await stack.stop();
+	}
 });
