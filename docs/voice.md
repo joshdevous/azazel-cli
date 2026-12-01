@@ -165,3 +165,5 @@ itself after `voice.max_secs`, at 10 MiB (a little over five minutes), or when t
 | `spoken replies are not set up: …` | Set `voice.tts` |
 
 Error messages never contain the provider's address or key.
+
+Next: [Configuration](configuration.md#features) lists the `[voice]` keys.
