@@ -3590,7 +3590,7 @@ for (const view of VIEWS)
 				await expect(page.locator('[data-request="approval"]')).toBeVisible();
 				await check('[data-request="approval"]', 'approval');
 				const buttons = page.getByRole('button', {
-					name: /^(Deny|Allow for session|Always|Allow once)$/
+					name: /^(Deny…|Allow for session|Always|Allow once)$/
 				});
 				const heights = await buttons.evaluateAll((els) =>
 					els.map((e) => Math.round(e.getBoundingClientRect().height))
@@ -3600,7 +3600,7 @@ for (const view of VIEWS)
 				await page.keyboard.press('Control+f');
 				if (view.width < 768) {
 					await expect(page.locator('[data-find]')).toHaveCount(0);
-					await page.getByRole('button', { name: 'Deny', exact: true }).first().focus();
+					await page.getByRole('button', { name: 'Deny…', exact: true }).first().focus();
 					await page.getByRole('button', { name: 'Allow once', exact: true }).click();
 					await expect(page.locator('[data-request="approval"]')).toHaveCount(0);
 					await page.locator('[data-transcript]').click({ position: { x: 100, y: 100 } });

@@ -1323,9 +1323,9 @@ test('the approval offers Deny first and Allow once last', async ({ page, manual
 	await page.locator('[data-session-list]:visible a').first().click();
 	const sheet = page.locator('[data-request="approval"]');
 	await expect(sheet).toBeVisible();
-	const row = page.getByRole('button', { name: /^(Deny|Allow for session|Always|Allow once)$/ });
+	const row = page.getByRole('button', { name: /^(Deny…|Allow for session|Always|Allow once)$/ });
 	const names = await row.allTextContents();
-	expect(names[0]).toBe('Deny');
+	expect(names[0]).toBe('Deny…');
 	expect(names[names.length - 1]).toBe('Allow once');
 	await page.getByRole('button', { name: 'Allow once', exact: true }).click();
 	await expect(sheet).toHaveCount(0);

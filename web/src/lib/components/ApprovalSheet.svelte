@@ -1,5 +1,6 @@
 <script lang="ts">
 	// A tool call that waits for a yes or a no: what it is, what it would change, and the answers.
+	import { onDestroy, tick } from 'svelte';
 	import type { OpenRequest } from '$lib/session/reduce';
 	import type { Decision } from '$lib/protocol';
 	import { previewDiff, prettyInput, summarize } from '$lib/tools';
@@ -72,6 +73,14 @@
 		holdTimer = null;
 	}
 	const uid = $props.id();
+	// The answer closed the request: the reader goes on in the composer, unless another one is open.
+	onDestroy(() => {
+		if (chosen === null) return;
+		void tick().then(() => {
+			if (!document.querySelector('[data-request]'))
+				document.querySelector<HTMLElement>('[role=combobox][aria-label=Message]')?.focus();
+		});
+	});
 </script>
 
 <Sheet
@@ -116,7 +125,7 @@
 
 		{#if f.rule && canControl && !denying}
 			<p class="text-xs text-muted-foreground" data-approval-rule>
-				{f.secret ? 'This session' : 'This session and Always'} will allow:
+				{f.secret ? 'Allow for session' : 'Allow for session and Always'} will allow:
 				<span class="font-mono break-all text-foreground">{f.rule}</span>
 			</p>
 		{/if}
@@ -148,31 +157,40 @@
 		{#if !canControl}
 			<p class="mr-auto text-xs text-muted-foreground">View link: you can watch but not answer.</p>
 		{:else if denying}
-			<Button variant="outline" onclick={() => (denying = false)}>Back</Button>
+			<Button variant="outline" disabled={busy} onclick={() => (denying = false)}>Back</Button>
 			<Button
 				variant="destructive"
-				disabled={busy}
+				aria-busy={chosen === 'deny'}
 				onclick={() => answer('deny', feedback.trim() || undefined)}
 				>{#if chosen === 'deny'}<Spinner />{/if}Deny</Button
 			>
 		{:else}
 			<Button class="sm:mr-auto" variant="ghost" disabled={busy} onclick={() => (denying = true)}
-				>Deny</Button
+				>Deny…</Button
 			>
 			{#if f.rule}
 				{#if !f.secret}
-					<Button variant="outline" disabled={busy} onclick={() => answer('always')}
+					<Button
+						variant="outline"
+						disabled={busy && chosen !== 'always'}
+						aria-busy={chosen === 'always'}
+						onclick={() => answer('always')}
 						>{#if chosen === 'always'}<Spinner />{/if}Always</Button
 					>
 				{/if}
-				<Button variant="outline" disabled={busy} onclick={() => answer('session')}
+				<Button
+					variant="outline"
+					disabled={busy && chosen !== 'session'}
+					aria-busy={chosen === 'session'}
+					onclick={() => answer('session')}
 					>{#if chosen === 'session'}<Spinner />{/if}Allow for session</Button
 				>
 			{/if}
 			{#if f.destructive}
 				<Button
 					class="relative touch-none overflow-hidden select-none sm:min-w-36"
-					disabled={busy}
+					disabled={busy && chosen !== 'allow'}
+					aria-busy={chosen === 'allow'}
 					data-holding={holding ? '' : undefined}
 					onpointerdown={holdStart}
 					onpointerup={holdEnd}
@@ -200,7 +218,11 @@
 					>
 				</Button>
 			{:else}
-				<Button class="sm:min-w-36" disabled={busy} onclick={() => answer('allow')}
+				<Button
+					class="sm:min-w-36"
+					disabled={busy && chosen !== 'allow'}
+					aria-busy={chosen === 'allow'}
+					onclick={() => answer('allow')}
 					>{#if chosen === 'allow'}<Spinner />{/if}Allow once</Button
 				>
 			{/if}
