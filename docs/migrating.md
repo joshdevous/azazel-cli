@@ -278,3 +278,5 @@ omp (/home/you/.omp/agent)
 
 Settings, skills, commands and agent definitions written while the UI is open take effect after `/reload`
 or a restart.
+
+Next: [Getting started](getting-started.md) for a first run, and [Configuration](configuration.md) for the settings you just imported.
