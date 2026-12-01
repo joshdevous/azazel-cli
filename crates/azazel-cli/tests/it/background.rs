@@ -1486,3 +1486,54 @@ fn the_browser_cannot_be_taken_before_the_agent_opens_a_page_and_is_never_logged
     late.detach();
     two.detach();
 }
+
+#[test]
+fn queue_commands_change_the_agents_queue_and_every_client_is_told_the_real_one() {
+    let sandbox = Sandbox::new(&json!({ "lead": [{ "reply": { "tool_calls": [
+        { "id": "c2", "name": "test_wait", "input": { "ms": 600_000 } },
+    ] } }] }));
+    let id = sandbox.bg(&["--mode", "auto"], "wait");
+    sandbox.wait_for_state(&id, "working");
+    let (mut one, _) = Bridge::attach(&sandbox, &id, "none");
+    let (mut two, _) = Bridge::attach(&sandbox, &id, "none");
+    for (n, name) in [(1, "a"), (2, "b")] {
+        one.send(json!({ "id": n, "type": "follow_up", "text": name, "request_id": name }));
+        assert_eq!(one.until(|f| f["id"] == n).pop().unwrap()["success"], true);
+    }
+    one.send(json!({ "id": 3, "type": "queue_move", "entry": "b", "to": 0 }));
+    let seen = one.until(|f| f["id"] == 3);
+    assert_eq!(seen.last().unwrap()["success"], true);
+    let queue = seen
+        .iter()
+        .rev()
+        .find(|f| f["type"] == "queue")
+        .expect("a queue frame");
+    let order: Vec<_> = queue["queue"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["id"].clone())
+        .collect();
+    assert_eq!(order, [json!("b"), json!("a")]);
+    // An unknown entry is an error, and the client still gets the true queue.
+    two.send(json!({ "id": 4, "type": "queue_remove", "entry": "gone" }));
+    let seen = two.until(|f| f["id"] == 4);
+    let answer = seen.last().unwrap();
+    assert_eq!(answer["success"], false);
+    assert!(
+        answer["error"]
+            .as_str()
+            .unwrap()
+            .contains("no queued message `gone`"),
+        "{answer}"
+    );
+    let queue = seen
+        .iter()
+        .rev()
+        .find(|f| f["type"] == "queue")
+        .expect("a queue frame after an error");
+    assert_eq!(queue["queue"].as_array().unwrap().len(), 2);
+    one.detach();
+    two.detach();
+    sandbox.ok(&["kill", &id]);
+}
