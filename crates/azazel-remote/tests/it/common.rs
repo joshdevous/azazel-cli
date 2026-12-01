@@ -67,6 +67,8 @@ impl Sessions for Fake {
             cost_usd: Some(0.5),
             mode: Some("manual".into()),
             started: "2026-11-15T10:00:00Z".into(),
+            error: None,
+            agents: 0,
         }]
     }
 

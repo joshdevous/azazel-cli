@@ -22,6 +22,10 @@ describe('the mark of a session', () => {
 		expect(markOf(s('a', 'idle'), { unread: true })).toBe('unread');
 		expect(markOf(s('a', 'idle'))).toBeNull();
 	});
+	it('reads a failed run and sub-agents at work from the list itself', () => {
+		expect(markOf({ ...s('a', 'idle'), error: 'quota exhausted' })).toBe('error');
+		expect(markOf({ ...s('a', 'working'), agents: 2 })).toBe('agents');
+	});
 });
 
 describe('the inbox', () => {

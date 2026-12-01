@@ -2295,6 +2295,8 @@ mod tests {
             mode: None,
             args: Vec::new(),
             interrupted_at: None,
+            last_error: None,
+            agents: 0,
         }
         .write(&home)
         .unwrap();

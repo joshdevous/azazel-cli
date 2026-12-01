@@ -58,6 +58,16 @@ pub struct Entry {
     /// keeps that size, it need not be read again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted_at: Option<u64>,
+    /// Why the last run ended in a failure, until the next run starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    /// How many sub-agents are queued, running or waiting for approval.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub agents: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 pub fn run_dir(home: &Path) -> PathBuf {
@@ -405,7 +415,28 @@ mod tests {
             mode: None,
             args: Vec::new(),
             interrupted_at: None,
+            last_error: None,
+            agents: 0,
         }
+    }
+
+    #[test]
+    fn the_last_error_and_agents_at_work_are_kept_and_older_entries_still_load() {
+        let home = tempfile::tempdir().unwrap();
+        create_run_dir(home.path()).unwrap();
+        let mut e = entry("ab12", "s-1", None);
+        e.last_error = Some("quota exhausted".into());
+        e.agents = 2;
+        e.write(home.path()).unwrap();
+        let back = read_entries(home.path()).pop().unwrap();
+        assert_eq!(
+            (back.last_error.as_deref(), back.agents),
+            (Some("quota exhausted"), 2)
+        );
+        let mut old: serde_json::Value = serde_json::to_value(entry("cd34", "s-2", None)).unwrap();
+        old.as_object_mut().unwrap().remove("agents");
+        let old: Entry = serde_json::from_value(old).unwrap();
+        assert_eq!((old.last_error, old.agents), (None, 0));
     }
 
     #[test]

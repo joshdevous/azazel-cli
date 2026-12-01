@@ -125,6 +125,8 @@ impl Sessions for BackgroundSessions {
                 cost_usd: entry.cost_usd,
                 mode: entry.mode,
                 started: entry.started,
+                error: entry.last_error,
+                agents: entry.agents,
             })
             .collect()
     }

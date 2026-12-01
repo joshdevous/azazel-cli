@@ -1094,6 +1094,8 @@ impl Sessions for TerminalSessions {
             cost_usd: about.cost_usd,
             mode: Some(about.mode),
             started: self.started.clone(),
+            error: None,
+            agents: 0,
         }];
         if let Some(background) = &self.background {
             all.extend(background.list().await);
@@ -1893,6 +1895,8 @@ mod tests {
             mode: None,
             args: Vec::new(),
             interrupted_at: None,
+            last_error: None,
+            agents: 0,
         }
         .write(home)
         .unwrap();

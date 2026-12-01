@@ -166,6 +166,10 @@ export interface SessionInfo {
 	cost_usd: number | null;
 	mode: string | null;
 	started: string;
+	/** Why the last run failed, until the next one starts. */
+	error?: string | null;
+	/** Sub-agents at work. */
+	agents?: number;
 }
 
 export const MODES = ['plan', 'manual', 'accept-edits', 'auto', 'bypass'] as const;

@@ -15,16 +15,20 @@ export const MARK_LABEL: Record<Mark, string> = {
 };
 
 export interface Extra {
-	/** Sub-agents at work, when this page knows (only the session on screen reports its roster). */
+	/** Sub-agents at work, when the page knows better than the list does (the session on screen). */
 	agents?: number;
 	/** The session finished while nobody was looking. */
 	unread?: boolean;
 }
 
-export function markOf(s: Pick<SessionInfo, 'state'>, extra: Extra = {}): Mark | null {
-	if (s.state === 'interrupted' || s.state === 'failed') return 'error';
+export function markOf(
+	s: Pick<SessionInfo, 'state' | 'error' | 'agents'>,
+	extra: Extra = {}
+): Mark | null {
+	if (s.state === 'interrupted' || s.state === 'failed' || (s.state === 'idle' && s.error))
+		return 'error';
 	if (s.state === 'waiting for you') return 'waiting';
-	if (s.state === 'working') return extra.agents ? 'agents' : 'running';
+	if (s.state === 'working') return (extra.agents ?? s.agents) ? 'agents' : 'running';
 	return extra.unread ? 'unread' : null;
 }
 

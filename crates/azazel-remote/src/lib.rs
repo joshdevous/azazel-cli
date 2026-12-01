@@ -80,6 +80,12 @@ pub struct SessionInfo {
     pub mode: Option<String>,
     /// RFC 3339.
     pub started: String,
+    /// Why the last run failed, until the next one starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// How many sub-agents are at work.
+    #[serde(default)]
+    pub agents: u32,
 }
 
 /// A connection to one session: the lines it sends (`hello` first) and a way to send it lines.

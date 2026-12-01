@@ -271,6 +271,8 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
         mode: Some(app.permissions.mode().to_string()),
         args: options.carried,
         interrupted_at: None,
+        last_error: None,
+        agents: 0,
     };
     // A run the last process of this session did not finish is gone on with.
     let resume = options.prompt.is_none()
@@ -752,13 +754,18 @@ impl Host {
             return;
         };
         self.drop_closed();
-        let agents_at_work = state.agents.iter().any(|member| {
-            member.id != LEAD
-                && matches!(
-                    member.state.as_str(),
-                    "queued" | "running" | "waiting for approval"
-                )
-        });
+        let agents = state
+            .agents
+            .iter()
+            .filter(|member| {
+                member.id != LEAD
+                    && matches!(
+                        member.state.as_str(),
+                        "queued" | "running" | "waiting for approval"
+                    )
+            })
+            .count() as u32;
+        let agents_at_work = agents > 0;
         let mut entry = self.entry.clone();
         entry.state = if !self.pending.is_empty() {
             "waiting for you"
@@ -776,6 +783,8 @@ impl Host {
                 .filter_map(|member| member.cost_usd)
                 .reduce(|a, b| a + b),
         };
+        entry.agents = agents;
+        entry.last_error = self.live.last_error.clone();
         entry.name = state.name;
         entry.mode = Some(state.mode);
         entry.session_id = state.session_id;
