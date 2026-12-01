@@ -129,15 +129,15 @@ pub enum Command {
         request_id: Option<String>,
     },
     /// Changes the text of a queued follow-up (`Queued` of the snapshot) the lead has not taken
-    /// up yet. `id` is the `id` of the queue entry; an id that is not in the queue is an error.
-    QueueEdit { id: String, text: String },
+    /// up yet. `entry` is the `id` of the queue entry; an id that is not in the queue is an error.
+    QueueEdit { entry: String, text: String },
     /// Takes a queued follow-up back. A stale `id` is an error.
-    QueueRemove { id: String },
+    QueueRemove { entry: String },
     /// Moves a queued follow-up to place `to` (0 is the next one to go) among the queued follow-ups.
-    QueueMove { id: String, to: usize },
+    QueueMove { entry: String, to: usize },
     /// Hands a queued follow-up to the working lead now, as a `steer`, instead of when it would
     /// go idle. A stale `id` is an error.
-    QueueSendNow { id: String },
+    QueueSendNow { entry: String },
     /// Stops the lead's current work.
     Abort,
     /// Answers with the session's [`State`].

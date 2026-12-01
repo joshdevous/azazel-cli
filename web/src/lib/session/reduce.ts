@@ -106,7 +106,7 @@ export interface Model {
 	roster: Member[];
 	rosterAt: number;
 	requests: OpenRequest[];
-	queue: { kind: string; text: string }[];
+	queue: { id: string; kind: string; text: string }[];
 	toasts: Toast[];
 	/** `at` of the last frame seen; what `attach` sends as `since` after a drop. */
 	lastAt: number | null;
@@ -564,6 +564,9 @@ export function reduce(m: Model, frame: AnyFrame): Model {
 		}
 		case 'request_closed':
 			return { ...base, requests: base.requests.filter((r) => r.id !== f.request_id) };
+		case 'queue':
+			// Someone edited, removed, moved or sent a queued message: this is the whole queue.
+			return { ...base, queue: (f.queue as Model['queue']).map((q) => ({ ...q })) };
 		case 'user_input': {
 			const text = withoutMemory(f.text as string);
 			const via = (['prompt', 'steer', 'follow_up'] as const).find((v) => v === f.kind) ?? 'prompt';
@@ -572,7 +575,8 @@ export function reduce(m: Model, frame: AnyFrame): Model {
 			if (note !== null) return addNotice(base, agentId, 'info', note, true);
 			// A follow-up of another client waits in the queue above the message box until the agent
 			// takes it up; any other input is part of the conversation at once.
-			if (via === 'follow_up' && agentId === 'lead') return addQueued(base, via, text);
+			if (via === 'follow_up' && agentId === 'lead')
+				return addQueued(base, via, text, f.request_id as string | undefined);
 			const [m2, id] = next(base, 'u');
 			return {
 				...m2,
@@ -588,8 +592,13 @@ export function reduce(m: Model, frame: AnyFrame): Model {
 const frame0 = (f: unknown) => f as AnyFrame;
 
 /** Puts input the lead has not taken up yet into the queue shown above the message box. */
-export function addQueued(m: Model, kind: UserItem['via'], text: string): Model {
-	return { ...m, queue: [...m.queue, { kind, text }] };
+export function addQueued(
+	m: Model,
+	kind: UserItem['via'],
+	text: string,
+	id?: string | null
+): Model {
+	return { ...m, queue: [...m.queue, { id: id ?? `q${m.queue.length}:${text}`, kind, text }] };
 }
 
 /**
@@ -768,7 +777,7 @@ export function applySnapshot(m: Model, snap: SnapshotRemote | undefined, tailLi
 		items,
 		open,
 		runs: { ...m.runs, lead: { busy: !!snap?.busy } },
-		queue: (snap?.queue ?? []).map((q) => ({ kind: q.kind, text: q.text })),
+		queue: (snap?.queue ?? []).map((q) => ({ id: q.id, kind: q.kind, text: q.text })),
 		requests: [],
 		history: { earliest: tail[0]?.entry_id ?? null, more: tail.length >= tailLimit }
 	};

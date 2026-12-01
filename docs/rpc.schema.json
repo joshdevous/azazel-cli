@@ -122,7 +122,7 @@
               "type": "string",
               "const": "queue_edit"
             },
-            "id": {
+            "entry": {
               "type": "string"
             },
             "text": {
@@ -131,10 +131,10 @@
           },
           "required": [
             "type",
-            "id",
+            "entry",
             "text"
           ],
-          "description": "Changes the text of a queued follow-up (`Queued` of the snapshot) the lead has not taken\nup yet. `id` is the `id` of the queue entry; an id that is not in the queue is an error."
+          "description": "Changes the text of a queued follow-up (`Queued` of the snapshot) the lead has not taken\nup yet. `entry` is the `id` of the queue entry; an id that is not in the queue is an error."
         },
         {
           "type": "object",
@@ -143,13 +143,13 @@
               "type": "string",
               "const": "queue_remove"
             },
-            "id": {
+            "entry": {
               "type": "string"
             }
           },
           "required": [
             "type",
-            "id"
+            "entry"
           ],
           "description": "Takes a queued follow-up back. A stale `id` is an error."
         },
@@ -160,7 +160,7 @@
               "type": "string",
               "const": "queue_move"
             },
-            "id": {
+            "entry": {
               "type": "string"
             },
             "to": {
@@ -171,7 +171,7 @@
           },
           "required": [
             "type",
-            "id",
+            "entry",
             "to"
           ],
           "description": "Moves a queued follow-up to place `to` (0 is the next one to go) among the queued follow-ups."
@@ -183,13 +183,13 @@
               "type": "string",
               "const": "queue_send_now"
             },
-            "id": {
+            "entry": {
               "type": "string"
             }
           },
           "required": [
             "type",
-            "id"
+            "entry"
           ],
           "description": "Hands a queued follow-up to the working lead now, as a `steer`, instead of when it would\ngo idle. A stale `id` is an error."
         },

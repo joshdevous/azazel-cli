@@ -446,10 +446,10 @@ mod tests {
     #[test]
     fn the_queue_is_for_control_links_only() {
         for command in [
-            json!({ "type": "queue_edit", "id": "a", "text": "t" }),
-            json!({ "type": "queue_remove", "id": "a" }),
-            json!({ "type": "queue_move", "id": "a", "to": 0 }),
-            json!({ "type": "queue_send_now", "id": "a" }),
+            json!({ "type": "queue_edit", "entry": "a", "text": "t" }),
+            json!({ "type": "queue_remove", "entry": "a" }),
+            json!({ "type": "queue_move", "entry": "a", "to": 0 }),
+            json!({ "type": "queue_send_now", "entry": "a" }),
         ] {
             assert!(check(Access::View, &command, bypass(false)).is_err(), "{command}");
             assert!(

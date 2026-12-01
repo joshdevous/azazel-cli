@@ -41,7 +41,7 @@ describe('the message box queue', () => {
 		const list = screen.getByRole('list', { name: 'Queued messages' });
 		const rows = within(list).getAllByRole('listitem');
 		expect(rows.map((r) => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-			'then run the tests when it is done',
+			'then run the tests',
 			'use the cache next step'
 		]);
 	});

@@ -760,20 +760,20 @@ impl Session {
                 }
                 done(Value::Null)
             }
-            Command::QueueEdit { id, text } => {
-                self.active.lead.queue_edit(&id, text)?;
+            Command::QueueEdit { entry, text } => {
+                self.active.lead.queue_edit(&entry, text)?;
                 done(Value::Null)
             }
-            Command::QueueRemove { id } => {
-                self.active.lead.queue_remove(&id)?;
+            Command::QueueRemove { entry } => {
+                self.active.lead.queue_remove(&entry)?;
                 done(Value::Null)
             }
-            Command::QueueMove { id, to } => {
-                self.active.lead.queue_move(&id, to)?;
+            Command::QueueMove { entry, to } => {
+                self.active.lead.queue_move(&entry, to)?;
                 done(Value::Null)
             }
-            Command::QueueSendNow { id } => {
-                self.active.lead.queue_send_now(&id)?;
+            Command::QueueSendNow { entry } => {
+                self.active.lead.queue_send_now(&entry)?;
                 done(Value::Null)
             }
             Command::Abort => {

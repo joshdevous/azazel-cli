@@ -211,7 +211,7 @@ describe('frame reducer over recorded runs', () => {
 			tools: [
 				{ agent: 'lead', call_id: 'c9', name: 'shell', input: { command: 'ls' }, elapsed_ms: 1200 }
 			],
-			queue: [{ kind: 'steer', text: 'wait' }]
+			queue: [{ id: 'w', kind: 'steer', text: 'wait' }]
 		});
 		expect(leadBusy(m)).toBe(true);
 		expect(m.items.map((i) => i.kind)).toEqual(['user', 'assistant', 'tool', 'assistant', 'tool']);
@@ -268,7 +268,7 @@ describe('the queue of follow-ups', () => {
 
 	it('holds a follow-up in the queue, not in the transcript, until the agent takes it up', () => {
 		let m = addQueued(emptyModel(), 'follow_up', 'then run the tests');
-		expect(m.queue).toEqual([{ kind: 'follow_up', text: 'then run the tests' }]);
+		expect(m.queue).toMatchObject([{ kind: 'follow_up', text: 'then run the tests' }]);
 		expect(m.items).toHaveLength(0);
 		m = reduce(m, start);
 		expect(m.queue).toEqual([]);
@@ -297,8 +297,8 @@ describe('the queue of follow-ups', () => {
 			streaming: [],
 			tools: [],
 			queue: [
-				{ kind: 'follow_up', text: 'later' },
-				{ kind: 'steer', text: 'now' }
+				{ id: 'l', kind: 'follow_up', text: 'later' },
+				{ id: 'n', kind: 'steer', text: 'now' }
 			]
 		});
 		expect(snap.queue).toHaveLength(2);
@@ -313,7 +313,7 @@ describe('the queue of follow-ups', () => {
 			agent: 'lead',
 			turn: 2
 		} as unknown as AnyFrame);
-		expect(second.queue).toEqual([{ kind: 'follow_up', text: 'later' }]);
+		expect(second.queue).toEqual([{ id: 'l', kind: 'follow_up', text: 'later' }]);
 		expect(second.items).toMatchObject([{ kind: 'user', text: 'now', via: 'steer' }]);
 	});
 });
@@ -519,5 +519,28 @@ describe('resuming from the last frame seen', () => {
 		expect(live).toHaveLength(2000);
 		expect(live[0]).toBe('line 501');
 		expect(live.at(-1)).toBe('line 2500');
+	});
+});
+
+describe('the queue of messages waiting for the agent', () => {
+	it('keeps the id a follow-up was sent with, and replaces the queue when a client changes it', () => {
+		let m = reduce(emptyModel(), {
+			type: 'user_input',
+			kind: 'follow_up',
+			text: 'one',
+			request_id: 'a',
+			at: 1
+		});
+		m = reduce(m, { type: 'user_input', kind: 'follow_up', text: 'two', request_id: 'b', at: 2 });
+		expect(m.queue.map((q) => q.id)).toEqual(['a', 'b']);
+		m = reduce(m, {
+			type: 'queue',
+			queue: [
+				{ id: 'b', kind: 'follow_up', text: 'two!' },
+				{ id: 'a', kind: 'follow_up', text: 'one' }
+			],
+			at: 3
+		});
+		expect(m.queue.map((q) => q.text)).toEqual(['two!', 'one']);
 	});
 });

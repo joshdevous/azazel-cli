@@ -35,21 +35,21 @@ export type Request1 =
 	  }
 	| {
 			type: 'queue_edit';
-			id: string;
+			entry: string;
 			text: string;
 	  }
 	| {
 			type: 'queue_remove';
-			id: string;
+			entry: string;
 	  }
 	| {
 			type: 'queue_move';
-			id: string;
+			entry: string;
 			to: number;
 	  }
 	| {
 			type: 'queue_send_now';
-			id: string;
+			entry: string;
 	  }
 	| {
 			type: 'abort';

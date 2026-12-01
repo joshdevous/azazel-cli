@@ -30,17 +30,16 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as InputGroup from '$lib/components/ui/input-group';
 	import * as Command from '$lib/components/ui/command';
-	import * as Item from '$lib/components/ui/item';
 	import { Kbd } from '$lib/components/ui/kbd';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Square from '@lucide/svelte/icons/square';
 	import StatusBar from './StatusBar.svelte';
+	import QueueDrawer from './QueueDrawer.svelte';
 	import Segmented from './Segmented.svelte';
 	import Tip from './Tip.svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import X from '@lucide/svelte/icons/x';
 	import Pencil from '@lucide/svelte/icons/pencil';
-	import Clock from '@lucide/svelte/icons/clock';
 
 	let { session, canControl }: { session: Session; canControl: boolean } = $props();
 
@@ -65,7 +64,6 @@
 
 	const busy = $derived(session.busy);
 	const roster = $derived(session.model.roster.filter((m) => m.id !== 'lead'));
-	const queued = $derived(session.model.queue);
 
 	// --- `/`: commands and skills -----------------------------------------------------------
 
@@ -436,21 +434,7 @@
 	data-composer
 >
 	<div class="mx-auto w-full max-w-3xl px-4 md:px-6">
-		{#if queued.length}
-			<Item.Group class="mb-2 gap-1" aria-label="Queued messages" data-queue>
-				{#each queued as q, i (i)}
-					<Item.Root variant="outline" size="xs" class="flex-nowrap" role="listitem">
-						<Item.Media variant="icon" class="text-muted-foreground"><Clock /></Item.Media>
-						<Item.Content class="min-w-0">
-							<Item.Title class="block w-full truncate font-normal">{q.text}</Item.Title>
-						</Item.Content>
-						<Item.Actions class="shrink-0 text-xs text-muted-foreground"
-							>{q.kind === 'steer' ? 'next step' : 'when it is done'}</Item.Actions
-						>
-					</Item.Root>
-				{/each}
-			</Item.Group>
-		{/if}
+		<QueueDrawer {session} {canControl} />
 
 		{#if images.length}
 			<ul class="mb-2 flex gap-3 overflow-x-auto pt-2 pr-2" {@attach overflowFade}>

@@ -593,7 +593,21 @@ export class Session {
 		await this.sendOnce({ type: 'follow_up', text, request_id });
 		if (!this.showLocally(request_id)) return;
 		// It waits in the queue above the message box; the run that takes it up makes it a message.
-		this.model = addQueued(this.model, 'follow_up', text);
+		this.model = addQueued(this.model, 'follow_up', text, request_id);
+	}
+	/** Changes a queued message; the host says the new queue to every client, this one too. */
+	queueEdit(id: string, text: string) {
+		return this.client.send({ type: 'queue_edit', entry: id, text });
+	}
+	queueRemove(id: string) {
+		return this.client.send({ type: 'queue_remove', entry: id });
+	}
+	/** `to` counts the messages that wait for the agent to be done; 0 goes next. */
+	queueMove(id: string, to: number) {
+		return this.client.send({ type: 'queue_move', entry: id, to });
+	}
+	queueSendNow(id: string) {
+		return this.client.send({ type: 'queue_send_now', entry: id });
 	}
 	/** Always a new prompt, whatever the page believes about the run (edit and resend). */
 	async promptNow(text: string) {

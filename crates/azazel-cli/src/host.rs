@@ -110,23 +110,23 @@ impl Live {
     pub(crate) fn queue_command(&mut self, command: &Command) {
         let at = |queue: &VecDeque<Queued>, id: &str| queue.iter().position(|queued| queued.id == id);
         match command {
-            Command::QueueEdit { id, text } => {
-                if let Some(queued) = self.queue.iter_mut().find(|queued| queued.id == *id) {
+            Command::QueueEdit { entry, text } => {
+                if let Some(queued) = self.queue.iter_mut().find(|queued| queued.id == *entry) {
                     queued.text.clone_from(text);
                 }
             }
-            Command::QueueRemove { id } => {
-                if let Some(at) = at(&self.queue, id) {
+            Command::QueueRemove { entry } => {
+                if let Some(at) = at(&self.queue, entry) {
                     self.queue.remove(at);
                 }
             }
-            Command::QueueSendNow { id } => {
-                if let Some(queued) = self.queue.iter_mut().find(|queued| queued.id == *id) {
+            Command::QueueSendNow { entry } => {
+                if let Some(queued) = self.queue.iter_mut().find(|queued| queued.id == *entry) {
                     queued.kind = "steer".to_string();
                 }
             }
-            Command::QueueMove { id, to } => {
-                let Some(from) = at(&self.queue, id) else {
+            Command::QueueMove { entry, to } => {
+                let Some(from) = at(&self.queue, entry) else {
                     return;
                 };
                 let Some(queued) = self.queue.remove(from) else {
@@ -1319,9 +1319,9 @@ mod tests {
             text: "new".into(),
         });
         assert_eq!(live.queue[1].text, "new");
-        live.queue_command(&Command::QueueRemove { id: "b".into() });
+        live.queue_command(&Command::QueueRemove { entry: "b".into() });
         assert_eq!(ids(&live), "cas");
-        live.queue_command(&Command::QueueSendNow { id: "c".into() });
+        live.queue_command(&Command::QueueSendNow { entry: "c".into() });
         assert_eq!(live.queue[0].kind, "steer");
     }
 
