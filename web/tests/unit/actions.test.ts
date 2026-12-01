@@ -38,6 +38,7 @@ const ctx = (o: Partial<Ctx> = {}): Ctx => ({
 	togglePalette() {},
 	stop() {},
 	tab() {},
+	quickOpen() {},
 	picker() {},
 	command() {},
 	...o
