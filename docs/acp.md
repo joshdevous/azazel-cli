@@ -132,3 +132,5 @@ left open, and dismissing any of them declines them all.
 ## Building without it
 
 ACP is the Cargo feature `acp` of `azazel-cli`, on by default.
+
+Next: [RPC mode](rpc.md) is the protocol to use when your program is not an editor.
