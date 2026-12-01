@@ -1,6 +1,6 @@
 //! The session transcript: an append-only JSONL tree with an in-memory leaf pointer.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -1432,7 +1432,17 @@ impl SessionStore {
             let Ok((_, entries)) = read_file(&summary.path) else {
                 continue;
             };
-            for entry in entries {
+            // Only the branch the session continues on: the page can show no other.
+            let by_id: HashMap<&str, &Entry> = entries.iter().map(|e| (e.id.as_str(), e)).collect();
+            let mut on_branch = HashSet::new();
+            let mut cursor = entries.iter().rev().find(|e| !e.kind.is_journal());
+            while let Some(entry) = cursor {
+                if !on_branch.insert(entry.id.clone()) {
+                    break; // a parent cycle in a damaged file
+                }
+                cursor = entry.parent_id.as_deref().and_then(|id| by_id.get(id).copied());
+            }
+            for entry in entries.iter().filter(|e| on_branch.contains(&e.id)) {
                 let EntryKind::Message { message } = &entry.kind else {
                     continue;
                 };
@@ -1449,7 +1459,7 @@ impl SessionStore {
                 let (snippet, start, end) = snippet_around(&text, &words[0]);
                 hits.push(MessageHit {
                     summary: summary.clone(),
-                    entry_id: entry.id,
+                    entry_id: entry.id.clone(),
                     role,
                     snippet,
                     start,
@@ -1840,6 +1850,25 @@ mod tests {
             1
         );
         assert!(SessionStore::search_messages(dir.path(), "  ", 10, None).is_empty());
+    }
+
+    #[test]
+    fn message_search_skips_messages_on_an_abandoned_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::create(dir.path(), Path::new("/work"), None).unwrap();
+        let root = store.append(EntryKind::Message {
+            message: Message::user("root question"),
+        });
+        store.append(EntryKind::Message {
+            message: assistant("abandoned llama answer"),
+        });
+        store.set_leaf(Some(&root));
+        store.append(EntryKind::Message {
+            message: assistant("kept llama answer"),
+        });
+        let hits = SessionStore::search_messages(dir.path(), "llama", 10, None);
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].snippet.contains("kept"));
     }
 
     #[test]
