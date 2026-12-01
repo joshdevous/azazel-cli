@@ -2248,7 +2248,7 @@ async fn queued_follow_ups_can_be_edited_moved_and_removed_by_id() {
         .mock
         .requests_for("a")
         .iter()
-        .map(|request| last_user_text(request))
+        .map(last_user_text)
         .collect();
     assert_eq!(&texts[2..], ["two, edited", "one"]);
 }
