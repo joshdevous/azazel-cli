@@ -1464,6 +1464,8 @@ test('Escape on a find button closes the bar and does not stop the agent', async
 		});
 		await stack.until({ [id]: 'working' });
 		await page.goto(stack.pair);
+		// Pairing finishes on the hub; going on before it lands leaves the device unpaired.
+		await expect(page.locator('[data-session-list]:visible').first()).toBeVisible();
 		await page.goto(`${new URL(stack.pair).origin}/s/${id}`);
 		const stop = page.getByRole('button', { name: 'Stop the agent' });
 		await expect(stop).toBeVisible();
@@ -1562,6 +1564,8 @@ test('a session that finishes while another is open is marked unread in the list
 		});
 		await stack.until({ [other]: 'working' });
 		await page.goto(stack.pair);
+		// Pairing finishes on the hub; going on before it lands leaves the device unpaired.
+		await expect(page.locator('[data-session-list]:visible').first()).toBeVisible();
 		await page.goto(`${new URL(stack.pair).origin}/s/${stack.sessionId}`);
 		await expect(page.getByRole('combobox', { name: 'Message' })).toBeVisible();
 		await stack.until({ [other]: 'idle' });
@@ -1595,6 +1599,8 @@ test.describe('the queue of messages waiting for the agent', () => {
 		});
 		await stack.until({ [id]: 'working' });
 		await page.goto(stack.pair);
+		// Pairing finishes on the hub; going on before it lands leaves the device unpaired.
+		await expect(page.locator('[data-session-list]:visible').first()).toBeVisible();
 		await page.goto(`${new URL(stack.pair).origin}/s/${id}`);
 		const box = page.getByRole('combobox', { name: 'Message' });
 		await expect(page.getByRole('button', { name: 'Stop the agent' })).toBeVisible();
