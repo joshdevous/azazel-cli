@@ -56,6 +56,7 @@ export const makeCtx = (): Ctx => ({
 		ui.rightTab = name;
 		ui.setRight(true);
 	},
+	quickOpen: () => (ui.quick = true),
 	picker: (name) => (ui.picker = name),
 	command: (name) => {
 		ui.session?.runCommand(name).catch((err) => toasts.push(String(err?.message ?? err), 'error'));

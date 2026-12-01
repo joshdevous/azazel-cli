@@ -25,6 +25,7 @@ export interface Ctx {
 	togglePalette(): void;
 	stop(): void;
 	tab(name: 'agents' | 'usage' | 'browser' | 'code'): void;
+	quickOpen(): void;
 	picker(name: 'model'): void;
 	command(name: string): void;
 }
@@ -82,6 +83,17 @@ const STATIC: Action[] = [
 		hidden: true,
 		enabled: (c) => c.inSession,
 		run: () => {}
+	},
+	{
+		id: 'quick-open',
+		title: 'Open a file by name',
+		group: 'Go to',
+		key: 'mod+p',
+		enabled: (c) => c.inSession && c.canReadFiles,
+		run: (c) => {
+			c.tab('code');
+			c.quickOpen();
+		}
 	},
 	{
 		id: 'models',

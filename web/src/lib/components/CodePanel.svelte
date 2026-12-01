@@ -8,13 +8,14 @@
 	import type { FileRange, TextHit, TreeEntry } from '$lib/protocol';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { app } from '$lib/app.svelte';
+	import { ui } from '$lib/ui.svelte';
 	import GitPanel from '$lib/components/GitPanel.svelte';
 	import CodeSearch from '$lib/components/CodeSearch.svelte';
 	import QuickOpen from '$lib/components/QuickOpen.svelte';
-	import { isMac, matches } from '$lib/shortcuts';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import Folder from '@lucide/svelte/icons/folder';
+	import FileSearch from '@lucide/svelte/icons/file-search';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
@@ -37,12 +38,13 @@
 		done: ''
 	});
 	let line = 0;
-	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
-	function onkeydown(e: KeyboardEvent) {
-		if (!active || !matches(e, 'mod+p', mac)) return;
-		e.preventDefault();
-		quick = !quick;
-	}
+	// The action `quick-open` asks through `ui.quick`; the visible panel answers.
+	$effect(() => {
+		if (active && ui.quick) {
+			ui.quick = false;
+			quick = true;
+		}
+	});
 	let error = $state<string | null>(null);
 
 	// Files
@@ -131,7 +133,7 @@
 		if (!c || !el || c.range.binary) return;
 		let gone = false;
 		void import('$lib/code/cm').then(async ({ readOnlyView, revealLine }) => {
-			const v = await readOnlyView(el, c.range.text, c.path);
+			const v = await readOnlyView(el, c.range.text, c.path, line > 0);
 			if (gone) v.destroy();
 			else {
 				cm = v;
@@ -153,7 +155,6 @@
 	const paged = $derived(current !== null && current.range.size > WHOLE && !current.range.binary);
 </script>
 
-<svelte:window {onkeydown} />
 <QuickOpen {session} bind:open={quick} onopen={(p) => show(p)} />
 
 <div data-code class="flex h-full min-h-0 flex-col" aria-label="Code">
@@ -212,6 +213,13 @@
 					{ value: 'search', label: 'Search' }
 				]}
 			/>
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				class="ml-auto"
+				aria-label="Quick open"
+				onclick={() => (quick = true)}><FileSearch /></Button
+			>
 		</div>
 		<div class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
 			{#if error}<p class="p-2 text-sm text-destructive" role="alert">{error}</p>{/if}

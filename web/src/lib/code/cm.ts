@@ -72,7 +72,12 @@ export async function languageFor(name: string): Promise<Extension | null> {
 	}
 }
 
-export async function readOnlyView(parent: HTMLElement, doc: string, name: string) {
+export async function readOnlyView(
+	parent: HTMLElement,
+	doc: string,
+	name: string,
+	revealed = false
+) {
 	const language = await languageFor(name).catch(() => null);
 	return new EditorView({
 		parent,
@@ -80,7 +85,7 @@ export async function readOnlyView(parent: HTMLElement, doc: string, name: strin
 			doc,
 			extensions: [
 				lineNumbers(),
-				highlightActiveLine(),
+				...(revealed ? [highlightActiveLine()] : []),
 				EditorState.readOnly.of(true),
 				EditorView.editable.of(false),
 				EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': `Contents of ${name}` }),

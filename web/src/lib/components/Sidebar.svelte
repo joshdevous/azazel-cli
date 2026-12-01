@@ -108,19 +108,19 @@
 						</Sidebar.MenuItem>
 					{/if}
 					{#if app.canControl}
-					<Sidebar.MenuItem>
-						<Sidebar.MenuButton
-							tooltipContent="Search the text of all sessions"
-							aria-label="Search messages"
-							onclick={() => {
-								close();
-								ui.messages = true;
-							}}
-						>
-							<MessagesSquare />
-							<span>Messages…</span>
-						</Sidebar.MenuButton>
-					</Sidebar.MenuItem>
+						<Sidebar.MenuItem>
+							<Sidebar.MenuButton
+								tooltipContent="Search the text of all sessions"
+								aria-label="Search messages"
+								onclick={() => {
+									close();
+									ui.messages = true;
+								}}
+							>
+								<MessagesSquare />
+								<span>Messages…</span>
+							</Sidebar.MenuButton>
+						</Sidebar.MenuItem>
 					{/if}
 					<Sidebar.MenuItem>
 						<Sidebar.MenuButton

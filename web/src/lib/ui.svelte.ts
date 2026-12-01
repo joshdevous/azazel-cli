@@ -56,6 +56,8 @@ class Ui {
 	search = $state(false);
 	/** The message search: text across the saved sessions. */
 	messages = $state(false);
+	/** Asked to open the Code tab's quick open; the Code panel takes it. */
+	quick = $state(false);
 	pairing = $state(false);
 	/** A picker of the status bar that something else asked to open. */
 	picker = $state<'model' | 'profile' | 'thinking' | 'mode' | null>(null);
