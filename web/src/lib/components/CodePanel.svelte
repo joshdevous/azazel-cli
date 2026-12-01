@@ -9,6 +9,9 @@
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { app } from '$lib/app.svelte';
 	import GitPanel from '$lib/components/GitPanel.svelte';
+	import CodeSearch from '$lib/components/CodeSearch.svelte';
+	import QuickOpen from '$lib/components/QuickOpen.svelte';
+	import { isMac, matches } from '$lib/shortcuts';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import Folder from '@lucide/svelte/icons/folder';
@@ -23,7 +26,15 @@
 	const WHOLE = 4 * 1024 * 1024;
 	const RANGE = 1024 * 1024;
 
-	let view = $state<'changes' | 'history' | 'files'>('changes');
+	let view = $state<'changes' | 'history' | 'files' | 'search'>('changes');
+	let quick = $state(false);
+	let line = 0;
+	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
+	function onkeydown(e: KeyboardEvent) {
+		if (!active || !matches(e, 'mod+p', mac)) return;
+		e.preventDefault();
+		quick = !quick;
+	}
 	let error = $state<string | null>(null);
 
 	// Files
@@ -57,7 +68,8 @@
 	let cm: EditorView | null = null;
 
 	let wanted = '';
-	async function show(path: string) {
+	async function show(path: string, at = 0) {
+		line = at;
 		error = null;
 		note = null;
 		current = null;
@@ -110,10 +122,13 @@
 		cm = null;
 		if (!c || !el || c.range.binary) return;
 		let gone = false;
-		void import('$lib/code/cm').then(async ({ readOnlyView }) => {
+		void import('$lib/code/cm').then(async ({ readOnlyView, revealLine }) => {
 			const v = await readOnlyView(el, c.range.text, c.path);
 			if (gone) v.destroy();
-			else cm = v;
+			else {
+				cm = v;
+				if (line) revealLine(v, line);
+			}
 		});
 		return () => (gone = true);
 	});
@@ -129,6 +144,9 @@
 					: `${(n / 1048576).toFixed(1)} MB`;
 	const paged = $derived(current !== null && current.range.size > WHOLE && !current.range.binary);
 </script>
+
+<svelte:window {onkeydown} />
+<QuickOpen {session} bind:open={quick} onopen={(p) => show(p)} />
 
 <div data-code class="flex h-full min-h-0 flex-col" aria-label="Code">
 	{#if current}
@@ -182,7 +200,8 @@
 				options={[
 					{ value: 'changes', label: 'Changes' },
 					{ value: 'history', label: 'History' },
-					{ value: 'files', label: 'Files' }
+					{ value: 'files', label: 'Files' },
+					{ value: 'search', label: 'Search' }
 				]}
 			/>
 		</div>
@@ -210,6 +229,8 @@
 						</ul>
 					{/snippet}
 				</GitPanel>
+			{:else if view === 'search'}
+				<CodeSearch {session} onopen={show} />
 			{:else}
 				{#if dir}
 					<Button

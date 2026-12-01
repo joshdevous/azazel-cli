@@ -90,3 +90,12 @@ export async function readOnlyView(parent: HTMLElement, doc: string, name: strin
 		})
 	});
 }
+
+/** Puts the cursor on 1-based `line` and scrolls it to the middle of the view. */
+export function revealLine(view: EditorView, line: number) {
+	const at = view.state.doc.line(Math.min(Math.max(line, 1), view.state.doc.lines));
+	view.dispatch({
+		selection: { anchor: at.from },
+		effects: EditorView.scrollIntoView(at.from, { y: 'center' })
+	});
+}

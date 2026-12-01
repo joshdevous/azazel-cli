@@ -32,6 +32,8 @@ import type {
 	GitCommitDetail,
 	State,
 	TerminalTheme,
+	TextHits,
+	FoundFiles,
 	TreeList
 } from '$lib/protocol';
 import type { TreeEntry } from './tree';
@@ -470,6 +472,17 @@ export class Session {
 			path,
 			offset,
 			len: len ?? null
+		});
+	}
+	findFiles(query: string, limit = 50) {
+		return this.client.send<FoundFiles>({ type: 'find_files', query, limit });
+	}
+	searchText(query: string, regex: boolean, caseSensitive: boolean) {
+		return this.client.send<TextHits>({
+			type: 'search_text',
+			query,
+			regex,
+			case: caseSensitive
 		});
 	}
 	sessionDiff(path?: string) {
