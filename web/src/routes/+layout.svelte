@@ -118,8 +118,16 @@
 		if (a.id === 'stop' && modal) return;
 		// Find is the transcript's own: it decides whether the browser's find stays.
 		if (a.id === 'find') return;
-		// The palette closes itself; any other action waits while another dialog is open.
-		if (modal && a.id !== 'palette' && a.id !== 'stop' && !a.id.startsWith('settings')) return;
+		// The palette closes itself; any other action waits while another dialog is open. Saving does
+		// not: on a phone the Code viewer is itself in a sheet, which is a dialog.
+		if (
+			modal &&
+			a.id !== 'palette' &&
+			a.id !== 'stop' &&
+			a.id !== 'save-file' &&
+			!a.id.startsWith('settings')
+		)
+			return;
 		e.preventDefault();
 		a.run(makeCtx());
 	}

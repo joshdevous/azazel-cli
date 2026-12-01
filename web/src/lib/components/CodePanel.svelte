@@ -297,8 +297,8 @@
 		</div>
 		{#if disk}
 			<Alert class="m-2 w-auto shrink-0" data-changed role="alert">
-				<AlertDescription class="flex flex-wrap items-center gap-2">
-					<span class="min-w-0 flex-1">
+				<AlertDescription class="flex min-w-0 flex-wrap items-center gap-2">
+					<span class="min-w-0 flex-1 break-words">
 						{dirty
 							? 'This file changed on disk while you were editing it.'
 							: 'This file changed on disk.'}

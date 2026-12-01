@@ -3464,6 +3464,82 @@ for (const view of VIEWS)
 			}
 		});
 
+// The editor, the changed-on-disk banner and an upload in flight.
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(view, `the editor and uploads hold at ${view.name}, ${theme}`, async ({ page, auto }) => {
+			test.setTimeout(90_000);
+			const dir = join(SHOTS, `${view.name}-${theme}-edit`);
+			mkdirSync(dir, { recursive: true });
+			const file = join(auto.project, 'edit.txt');
+			writeFileSync(file, 'one' + String.fromCharCode(10) + 'two');
+			await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+			// An upload that never finishes keeps its progress row on screen.
+			await page.route('**/api/uploads*', () => {});
+			await page.goto(auto.pair);
+			await page.waitForSelector('[data-session-list]:visible');
+			await page.locator('[data-session-list]:visible a').first().click();
+			await expect(
+				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
+			).toBeVisible();
+			const tab = page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' });
+			if (await tab.isVisible()) await tab.click();
+			else {
+				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
+				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
+			}
+			const code = page.locator('[data-code]');
+			await code.getByRole('radio', { name: 'Files' }).click();
+			await code.getByRole('button', { name: /^edit\.txt/ }).click();
+			await code.locator('[data-edit]').click();
+			await code.locator('[data-viewer] .cm-content').click();
+			await page.keyboard.type('x');
+			await expect(code.locator('[data-dirty]')).toBeVisible();
+			const states: [string, string, () => Promise<void>][] = [
+				['editor', '[data-code]', async () => {}],
+				[
+					'banner',
+					'[data-code]',
+					async () => {
+						writeFileSync(file, 'agent' + String.fromCharCode(10));
+						await page.keyboard.press('Control+s');
+						await expect(code.locator('[data-changed]')).toBeVisible();
+						await code.locator('[data-compare]').click();
+					}
+				],
+				[
+					'upload',
+					'[data-uploads]',
+					async () => {
+						await page.keyboard.press('Escape');
+						await page.locator('[data-upload-input]').setInputFiles({
+							name: 'a-rather-long-photo-name-from-a-phone.txt',
+							mimeType: 'text/plain',
+							buffer: Buffer.from('x')
+						});
+						await expect(page.locator('[data-upload]')).toBeVisible();
+					}
+				]
+			];
+			for (const [name, sel, go] of states) {
+				await go();
+				await settle(page);
+				const all = page.locator(sel);
+				await all
+					.last()
+					.scrollIntoViewIfNeeded()
+					.catch(() => {});
+				await all.last().evaluate((el) => el.setAttribute('data-audit', ''));
+				const m = await page.evaluate(audit, '[data-audit]');
+				await page.screenshot({ path: join(dir, `${name}.png`) });
+				expect(m.rows, `${name}: rows measured`).toBeGreaterThan(0);
+				expect(m.findings.join(String.fromCharCode(10)), `${name}: findings`).toBe('');
+				await page.evaluate(() =>
+					document.querySelectorAll('[data-audit]').forEach((e) => e.removeAttribute('data-audit'))
+				);
+			}
+		});
+
 // Changes with the write buttons and the commit box, and a History with merged lanes and refs.
 for (const view of VIEWS)
 	for (const theme of THEMES)
