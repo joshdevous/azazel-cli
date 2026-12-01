@@ -5,6 +5,7 @@
 	import { sessions } from '$lib/sessions.svelte';
 	import { resume } from '$lib/resume.svelte';
 	import { oneShot } from '$lib/rpc/oneshot';
+	import { around } from '$lib/search';
 	import { ago } from '$lib/format';
 	import { homePath, titleOf } from '$lib/sidebar';
 	import type { SessionHit } from '$lib/protocol';
@@ -75,8 +76,6 @@
 			busy = null;
 		}
 	}
-	const part = (h: SessionHit, from: number, to?: number) =>
-		[...h.snippet].slice(from, to).join('');
 </script>
 
 <Sheet
@@ -134,10 +133,10 @@
 										>
 									</Item.Title>
 									<span class="line-clamp-2 w-full text-xs text-muted-foreground" data-hit-snippet
-										>{h.role}: {part(h, 0, h.start)}<mark
+										>{h.role}: {around(h.snippet, h.start, h.end)[0]}<mark
 											class="rounded-sm bg-warning/30 text-foreground"
-											>{part(h, h.start, h.end)}</mark
-										>{part(h, h.end)}</span
+											>{around(h.snippet, h.start, h.end)[1]}</mark
+										>{around(h.snippet, h.start, h.end)[2]}</span
 									>
 									<span class="w-full truncate font-mono text-xs text-muted-foreground"
 										>{homePath(h.cwd)}</span

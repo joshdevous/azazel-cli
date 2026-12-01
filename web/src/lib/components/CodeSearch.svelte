@@ -5,7 +5,7 @@
 	import * as InputGroup from '$lib/components/ui/input-group';
 	import { Toggle } from '$lib/components/ui/toggle';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { SvelteMap } from 'svelte/reactivity';
+	import { around, byPath } from '$lib/search';
 	import Search from '@lucide/svelte/icons/search';
 
 	let { session, onopen }: { session: Session; onopen: (path: string, line: number) => void } =
@@ -51,11 +51,7 @@
 		clearTimeout(timer);
 		timer = setTimeout(() => void run(), 250);
 	}
-	const groups = $derived.by(() => {
-		const by = new SvelteMap<string, TextHit[]>();
-		for (const h of hits) by.set(h.path, [...(by.get(h.path) ?? []), h]);
-		return [...by];
-	});
+	const groups = $derived(byPath(hits));
 </script>
 
 <div data-code-search class="flex flex-col gap-2">
@@ -113,10 +109,10 @@
 							>
 								<span class="shrink-0 tabular-nums text-muted-foreground">{h.line}</span>
 								<span class="min-w-0 flex-1 truncate" data-hit-text
-									>{[...h.text].slice(0, h.start).join('')}<mark
+									>{around(h.text, h.start, h.end)[0]}<mark
 										class="rounded-sm bg-warning/30 text-foreground"
-										>{[...h.text].slice(h.start, h.end).join('')}</mark
-									>{[...h.text].slice(h.end).join('')}</span
+										>{around(h.text, h.start, h.end)[1]}</mark
+									>{around(h.text, h.start, h.end)[2]}</span
 								>
 							</button>
 						</li>

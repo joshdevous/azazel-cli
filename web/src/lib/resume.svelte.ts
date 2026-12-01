@@ -1,4 +1,5 @@
 // The resume picker: whether it is open, and going on with an earlier session in the background.
+import { entryHref } from '$lib/search';
 import { goto } from '$app/navigation';
 import { api } from '$lib/api';
 import { app } from '$lib/app.svelte';
@@ -26,9 +27,7 @@ class Resume {
 		const host = await api.start({ resume: id, request_id: newId() });
 		this.close();
 		void sessions.refresh();
-		await goto(
-			`/s/${encodeURIComponent(host)}${entry ? `?entry=${encodeURIComponent(entry)}` : ''}`
-		);
+		await goto(entryHref(host, entry));
 	}
 }
 export const resume = new Resume();
