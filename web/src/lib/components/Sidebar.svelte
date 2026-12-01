@@ -107,6 +107,7 @@
 							</Sidebar.MenuButton>
 						</Sidebar.MenuItem>
 					{/if}
+					{#if app.canControl}
 					<Sidebar.MenuItem>
 						<Sidebar.MenuButton
 							tooltipContent="Search the text of all sessions"
@@ -120,6 +121,7 @@
 							<span>Messages…</span>
 						</Sidebar.MenuButton>
 					</Sidebar.MenuItem>
+					{/if}
 					<Sidebar.MenuItem>
 						<Sidebar.MenuButton
 							tooltipContent="Command palette{hintOf('palette')}"

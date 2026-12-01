@@ -1,6 +1,6 @@
 // The HTTP half of the remote API (docs/remote.md): pairing, who am I, the session list, links,
 // starting a session in a folder, and going on with an earlier one.
-import type { Folders, Me, NewSession, SavedSession, SessionInfo } from '$lib/protocol';
+import type { Folders, Me, NewSession, SavedSession, SessionHit, SessionInfo } from '$lib/protocol';
 
 /** A row of `GET /api/devices`: a short label, never a token. */
 export interface DeviceRow {
@@ -146,6 +146,14 @@ export const api = {
 				body: JSON.stringify({ keys })
 			})
 		).keys,
+	/** The messages of the earlier sessions a browser may go on with that contain the words. */
+	searchMessages: async (query: string) =>
+		(
+			await call<{ hits: SessionHit[] }>('/api/search', {
+				method: 'POST',
+				body: JSON.stringify({ query })
+			})
+		).hits,
 	start: async (body: NewSession) =>
 		(await call<{ id: string }>('/api/sessions', { method: 'POST', body: JSON.stringify(body) })).id
 };

@@ -1,10 +1,9 @@
 <script lang="ts">
-	// Search across the text of every saved session. A hit opens its session at the message; going on
+	// Search across the text of the saved sessions this device may open, through the server (no session needed). A hit opens its session at the message; going on
 	// with a saved session needs a device that may start sessions, so others only read the hits.
 	import { ui } from '$lib/ui.svelte';
-	import { sessions } from '$lib/sessions.svelte';
 	import { resume } from '$lib/resume.svelte';
-	import { oneShot } from '$lib/rpc/oneshot';
+	import { api } from '$lib/api';
 	import { around } from '$lib/search';
 	import { ago } from '$lib/format';
 	import { homePath, titleOf } from '$lib/sidebar';
@@ -29,7 +28,6 @@
 		hits = [];
 		done = '';
 		error = null;
-		void sessions.refresh();
 	});
 
 	async function run() {
@@ -38,23 +36,23 @@
 		if (!q) {
 			hits = [];
 			done = '';
-			return;
-		}
-		// The search is a command of a session's socket: any running session carries it.
-		const host = sessions.list[0];
-		if (!host) {
-			error = 'Start a session first: the search runs through one.';
+			error = null;
+			loading = false;
 			return;
 		}
 		loading = true;
 		error = null;
 		try {
-			const r = await oneShot<SessionHit[]>(host.id, { type: 'search_sessions', query: q });
+			const r = await api.searchMessages(q);
 			if (mine !== asked) return;
 			hits = r;
 			done = q;
 		} catch (e) {
-			if (mine === asked) error = e instanceof Error ? e.message : String(e);
+			if (mine === asked) {
+				hits = [];
+				done = '';
+				error = e instanceof Error ? e.message : String(e);
+			}
 		} finally {
 			if (mine === asked) loading = false;
 		}

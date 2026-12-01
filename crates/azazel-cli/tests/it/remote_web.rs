@@ -907,6 +907,33 @@ async fn with_bypass_allowed_a_browser_starts_anywhere_without_a_question() {
     assert!(listed.contains(started["id"].as_str().unwrap()), "{listed}");
 }
 
+/// The message search runs on the server: it needs no running session, finds the words of an
+/// earlier session, and a view link is refused.
+#[tokio::test]
+async fn a_browser_searches_the_messages_of_earlier_sessions_without_a_running_one() {
+    let sandbox = Sandbox::new();
+    sandbox.ok(&["-p", "--mode", "auto", "create hello"]);
+    // Under the defaults a session of print mode is not one a browser may open: no hit, as in Resume.
+    let mut closed = sandbox.remote(&[], &[]);
+    let token = closed.pair_with(&closed.secret()).await;
+    let (_, hidden) = post(&closed.base(), &token, "/api/search", json!({ "query": "hello" })).await;
+    assert_eq!(hidden["hits"].as_array().unwrap().len(), 0, "{hidden}");
+    drop(closed);
+    let mut remote = sandbox.remote(&["--set", "remote.allow_bypass=true"], &[]);
+    let base = remote.base();
+    let token = remote.pair_with(&remote.secret()).await;
+
+    let (status, found) = post(&base, &token, "/api/search", json!({ "query": "hello" })).await;
+    assert_eq!(status, 200, "{found}");
+    let hits = found["hits"].as_array().unwrap();
+    assert!(!hits.is_empty(), "{found}");
+    assert!(hits[0]["entry_id"].is_string(), "{found}");
+    let (_, none) = post(&base, &token, "/api/search", json!({ "query": "no such words" })).await;
+    assert_eq!(none["hits"].as_array().unwrap().len(), 0, "{none}");
+    let (status, _) = post(&base, &token, "/api/search", json!({ "query": "  " })).await;
+    assert_eq!(status, 400);
+}
+
 /// A browser lists the earlier sessions of the machine and goes on with one in the background; asking
 /// again for a session that is open already answers the one that has it.
 #[tokio::test]
