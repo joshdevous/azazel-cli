@@ -1313,6 +1313,7 @@ fn git_write_commands_stage_commit_discard_and_refuse_what_is_unsafe() {
         json!({ "type": "git_stage", "paths": [], "confirm": true }),
         json!({ "type": "git_commit", "message": "  ", "confirm": true }),
         json!({ "type": "git_commit", "message": "m", "confirm": true }),
+        json!({ "type": "write_file", "path": "a.txt", "text": "x", "base_sha256": "0" }),
     ] {
         let r = ask(&mut client, bad.clone());
         assert_eq!(r["success"], false, "{bad}: {r}");
@@ -1662,4 +1663,50 @@ fn git_stage_of_many_files_runs_in_batches() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), 1500);
+}
+
+#[test]
+fn write_file_replaces_a_file_refuses_a_stale_base_and_tells_nobody_else_anything() {
+    let mut client = Client::start("write_read.json");
+    let project = client.project();
+    std::fs::write(
+        project.join("a.txt"),
+        b"one
+two
+",
+    )
+    .unwrap();
+    let (_, read) = client.ask(
+        1,
+        json!({ "type": "read_file", "path": "a.txt", "summary": true }),
+    );
+    let base = read["data"]["sha256"].as_str().unwrap().to_string();
+    let (_, done) = client.ask(
+        2,
+        json!({ "type": "write_file", "path": "a.txt", "text": "one
+2
+", "base_sha256": base }),
+    );
+    assert_eq!(done["success"], true, "{done}");
+    assert_eq!(
+        std::fs::read(project.join("a.txt")).unwrap(),
+        b"one
+2
+"
+    );
+    // The old base is stale now.
+    let (_, stale) = client.ask(
+        3,
+        json!({ "type": "write_file", "path": "a.txt", "text": "x", "base_sha256": base }),
+    );
+    assert_eq!(stale["success"], false, "{stale}");
+    assert!(
+        stale["error"].as_str().unwrap().starts_with("conflict"),
+        "{stale}"
+    );
+    let (_, out) = client.ask(
+        4,
+        json!({ "type": "write_file", "path": "../x.txt", "text": "x", "base_sha256": base }),
+    );
+    assert_eq!(out["success"], false, "{out}");
 }

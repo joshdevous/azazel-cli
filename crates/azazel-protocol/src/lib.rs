@@ -357,6 +357,18 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<bool>,
     },
+    /// Replaces the text of a file of the session's folder, for the Code tab's editor. Control
+    /// links only, and not in plan mode. `base_sha256` is the hash of the file as the editor
+    /// started from it (`read_file` with `summary`); when the file has changed since, nothing is
+    /// written and the error starts with `conflict`. The same path rules as `read_file`; only an
+    /// existing UTF-8 text file is written (a binary file is refused), at most 4 MiB, through a
+    /// temporary file in the same folder and a rename. `text` is written as it is, so a client
+    /// that edits a CRLF file sends CRLF. Answers with [`FileWritten`].
+    WriteFile {
+        path: String,
+        text: String,
+        base_sha256: String,
+    },
     /// Fuzzy file names of the session's folder for quick open, best match first: `query` is
     /// matched against the path, `limit` defaults to 50 (at most 200). `.gitignore`d files,
     /// secret files and `.git` are left out. Answers with [`FoundFiles`].
@@ -1920,6 +1932,15 @@ pub struct FileRange {
     pub sha256: Option<String>,
 }
 
+/// The data of `write_file`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileWritten {
+    pub path: String,
+    pub size: u64,
+    /// The SHA-256 of what is now in the file (lowercase hex): the base of the next write.
+    pub sha256: String,
+}
+
 /// One file of [`SessionChanges`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ChangedFile {
@@ -2144,6 +2165,7 @@ pub fn schema() -> Value {
     generator.subschema_for::<Forgotten>();
     generator.subschema_for::<TreeList>();
     generator.subschema_for::<FileRange>();
+    generator.subschema_for::<FileWritten>();
     generator.subschema_for::<FoundFiles>();
     generator.subschema_for::<TextHits>();
     generator.subschema_for::<SessionHit>();

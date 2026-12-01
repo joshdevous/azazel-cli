@@ -825,7 +825,8 @@ impl TerminalSessions {
             | Command::GitStage { .. }
             | Command::GitUnstage { .. }
             | Command::GitDiscard { .. }
-            | Command::GitCommit { .. } => Err("not available from this session".to_string()),
+            | Command::GitCommit { .. }
+            | Command::WriteFile { .. } => Err("not available from this session".to_string()),
             Command::ListModels { .. }
             | Command::ListProviders
             | Command::ListRoles
@@ -975,7 +976,8 @@ impl TerminalSessions {
                     | Command::GitStage { .. }
                     | Command::GitUnstage { .. }
                     | Command::GitDiscard { .. }
-                    | Command::GitCommit { .. }),
+                    | Command::GitCommit { .. }
+                    | Command::WriteFile { .. }),
                 ) if self.source.app().is_some() => {
                     if let Some(app) = self.source.app() {
                         let (this, out) = (self.clone(), out.clone());

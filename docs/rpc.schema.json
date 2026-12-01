@@ -1042,6 +1042,31 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "write_file"
+            },
+            "path": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "base_sha256": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "text",
+            "base_sha256"
+          ],
+          "description": "Replaces the text of a file of the session's folder, for the Code tab's editor. Control\nlinks only, and not in plan mode. `base_sha256` is the hash of the file as the editor\nstarted from it (`read_file` with `summary`); when the file has changed since, nothing is\nwritten and the error starts with `conflict`. The same path rules as `read_file`; only an\nexisting UTF-8 text file is written (a binary file is refused), at most 4 MiB, through a\ntemporary file in the same folder and a rename. `text` is written as it is, so a client\nthat edits a CRLF file sends CRLF. Answers with [`FileWritten`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "find_files"
             },
             "query": {
@@ -5192,6 +5217,29 @@
         "invalid_utf8"
       ],
       "description": "The data of `read_file`."
+    },
+    "FileWritten": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "description": "The SHA-256 of what is now in the file (lowercase hex): the base of the next write."
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "sha256"
+      ],
+      "description": "The data of `write_file`."
     },
     "FoundFiles": {
       "type": "object",

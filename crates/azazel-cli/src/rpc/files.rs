@@ -7,7 +7,8 @@ use std::path::{Component, Path, PathBuf};
 
 use azazel_core::paths::canonical;
 use azazel_protocol::{
-    ChangedFile, FileRange, FoundFiles, SessionChanges, TextHit, TextHits, TreeEntry, TreeKind, TreeList,
+    ChangedFile, FileRange, FileWritten, FoundFiles, SessionChanges, TextHit, TextHits, TreeEntry, TreeKind,
+    TreeList,
 };
 use sha2::{Digest, Sha256};
 
@@ -396,6 +397,64 @@ pub(crate) fn read_file(
         range.sha256 = Some(sha256);
     }
     Ok(range)
+}
+
+/// The most `write_file` takes: the page opens a file whole only up to this size.
+pub(crate) const MAX_WRITE_BYTES: usize = 4 * 1024 * 1024;
+
+fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Replaces the text of the existing file `relative` with `text`, when it is still the content
+/// whose hash is `base`. Written to a temporary file next to it and renamed over it, so a failure
+/// leaves the old file whole. The bytes of `text` are the file: line endings are the client's.
+pub(crate) fn write_file(
+    root: &Path,
+    relative: &str,
+    text: &str,
+    base: &str,
+    is_secret: IsSecret<'_>,
+) -> Result<FileWritten, String> {
+    use std::io::Write;
+    if text.len() > MAX_WRITE_BYTES {
+        return Err(format!("too_large: the text is over {MAX_WRITE_BYTES} bytes"));
+    }
+    if text.contains('\0') {
+        return Err("the text holds a NUL: this is not a text file".to_string());
+    }
+    let real = resolve(root, relative, is_secret)?;
+    let meta = std::fs::metadata(&real).map_err(|e| format!("`{relative}` could not be read: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("`{relative}` is not a regular file"));
+    }
+    if meta.len() > MAX_WRITE_BYTES as u64 {
+        return Err(format!("too_large: `{relative}` is over {MAX_WRITE_BYTES} bytes"));
+    }
+    let current = std::fs::read(&real).map_err(|e| format!("`{relative}` could not be read: {e}"))?;
+    if current[..current.len().min(SNIFF_BYTES)].contains(&0) {
+        return Err(format!("`{relative}` is binary and is not written"));
+    }
+    if std::str::from_utf8(&current).is_err() {
+        return Err(format!("`{relative}` is not UTF-8 and is not written"));
+    }
+    if !hex(&current).eq_ignore_ascii_case(base) {
+        return Err(format!("conflict: `{relative}` changed since it was opened"));
+    }
+    let parent = real.parent().ok_or("the file has no folder")?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| format!("could not write: {e}"))?;
+    temp.write_all(text.as_bytes())
+        .and_then(|()| temp.as_file().sync_all())
+        .map_err(|e| format!("could not write: {e}"))?;
+    // The file keeps its mode (a script stays executable).
+    std::fs::set_permissions(temp.path(), meta.permissions()).map_err(|e| format!("could not write: {e}"))?;
+    temp.persist(&real)
+        .map_err(|e| format!("could not write: {}", e.error))?;
+    Ok(FileWritten {
+        path: show(root, &real),
+        size: text.len() as u64,
+        sha256: hex(text.as_bytes()),
+    })
 }
 
 fn count_and_hash(file: &mut impl Read) -> std::io::Result<(u64, String)> {

@@ -104,6 +104,7 @@ fn writes_repository(command: &Command) -> bool {
             | Command::GitUnstage { .. }
             | Command::GitDiscard { .. }
             | Command::GitCommit { .. }
+            | Command::WriteFile { .. }
     )
 }
 
@@ -138,6 +139,7 @@ async fn run_files(app: &Arc<App>, command: Command, busy: Busy) -> Result<Value
     let root = app.paths.cwd.clone();
     let mode = app.permissions.mode();
     let team = app.registry.services.get::<Team>();
+    let app_tracker = app.registry.services.get::<azazel_core::FileTracker>();
     let app = app.clone();
     let secret = move |path: &Path| app.permissions.is_secret(path);
     // A page that has not shown its own confirm dialog does not change the repository. The
@@ -157,6 +159,7 @@ async fn run_files(app: &Arc<App>, command: Command, busy: Busy) -> Result<Value
             | Command::GitUnstage { .. }
             | Command::GitDiscard { .. }
             | Command::GitCommit { .. }
+            | Command::WriteFile { .. }
     ) && mode == PermissionMode::Plan
     {
         return Err("the session is in plan mode: it changes nothing".to_string());
@@ -232,6 +235,24 @@ async fn run_files(app: &Arc<App>, command: Command, busy: Busy) -> Result<Value
             .await
             .map_err(|e| e.to_string())??,
         ),
+        Command::WriteFile {
+            path,
+            text,
+            base_sha256,
+        } => {
+            let tracker = app_tracker;
+            let written = tokio::task::spawn_blocking(move || {
+                let written = files::write_file(&root, &path, &text, &base_sha256, &secret)?;
+                if let Some(tracker) = tracker {
+                    // Agents that read the file are told it changed, as for another agent's write.
+                    tracker.record_write("user", &root.join(&written.path), text.as_bytes());
+                }
+                Ok::<_, String>(written)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            data(written)
+        }
         Command::SessionDiff { path } => data(files::session_diff(&root, path.as_deref(), &secret).await?),
         Command::GitStatus => data(gitview::status(&root, secret).await?),
         Command::GitLog { limit, from, skip } => {
@@ -1040,7 +1061,8 @@ impl Session {
             | Command::GitStage { .. }
             | Command::GitUnstage { .. }
             | Command::GitDiscard { .. }
-            | Command::GitCommit { .. } => {
+            | Command::GitCommit { .. }
+            | Command::WriteFile { .. } => {
                 let lead = self.active.lead.clone();
                 let (app, out, id) = (self.app.clone(), self.out.clone(), id.clone());
                 let busy: Busy = Arc::new(move || lead.status().busy);

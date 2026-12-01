@@ -39,6 +39,8 @@ const CONTROL: &[&str] = &[
     "git_unstage",
     "git_discard",
     "git_commit",
+    // Changes a file of the session's folder; never opened to view links.
+    "write_file",
     "prompt",
     "continue_run",
     "steer",
@@ -761,8 +763,14 @@ mod tests {
             view_files: true,
             ..Grants::default()
         };
-        for kind in ["git_stage", "git_unstage", "git_discard", "git_commit"] {
-            let command = json!({ "type": kind, "paths": ["a"], "message": "m", "confirm": true });
+        for kind in [
+            "git_stage",
+            "git_unstage",
+            "git_discard",
+            "git_commit",
+            "write_file",
+        ] {
+            let command = json!({ "type": kind, "paths": ["a"], "message": "m", "confirm": true, "text": "t", "base_sha256": "0" });
             assert!(check(Access::View, &command, open).is_err(), "{kind}");
             assert!(check(Access::Control, &command, bypass(false)).is_ok(), "{kind}");
         }
