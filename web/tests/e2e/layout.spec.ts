@@ -3381,6 +3381,31 @@ for (const view of VIEWS)
 			const code = page.locator('[data-code]');
 			const states: [string, string, () => Promise<void>][] = [
 				[
+					'code-bar',
+					'[data-code]',
+					async () => {
+						// The four views and the Quick open button sit in one row inside the panel.
+						const radios = code.getByRole('radio');
+						await expect(radios).toHaveCount(4, { timeout: 15_000 });
+						const quick = code.getByRole('button', { name: 'Quick open' });
+						await expect(quick).toBeVisible({ timeout: 15_000 });
+						const box = (await code.boundingBox())!;
+						for (const el of [...(await radios.all()), quick]) {
+							const b = (await el.boundingBox())!;
+							expect(b.x, 'left edge inside the panel').toBeGreaterThanOrEqual(box.x - 0.5);
+							expect(b.x + b.width, 'right edge inside the panel').toBeLessThanOrEqual(
+								box.x + box.width + 0.5
+							);
+							expect(b.height, 'a control is tall enough to touch').toBeGreaterThanOrEqual(24);
+						}
+						const last = (await radios.last().boundingBox())!;
+						const q = (await quick.boundingBox())!;
+						expect(q.x, 'the button does not overlap the views').toBeGreaterThanOrEqual(
+							last.x + last.width - 0.5
+						);
+					}
+				],
+				[
 					'quick-open',
 					'[role=dialog]',
 					async () => {
@@ -3388,7 +3413,7 @@ for (const view of VIEWS)
 							timeout: 15_000
 						});
 						await code.getByRole('radio', { name: 'Files' }).click();
-						await page.keyboard.press('Control+p');
+						await code.getByRole('button', { name: 'Quick open' }).click();
 						await page.getByRole('combobox', { name: 'Open a file' }).fill('needle');
 						await expect(page.getByRole('option', { name: 'needle.txt' })).toBeVisible();
 					}
