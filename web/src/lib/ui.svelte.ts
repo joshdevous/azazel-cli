@@ -13,6 +13,7 @@ export const PANES = [
 	['all', 'All settings'],
 	['devices', 'Devices and remote'],
 	['shortcuts', 'Keyboard shortcuts'],
+	['keybindings', 'Keybindings'],
 	['about', 'About']
 ] as const;
 export type Pane = (typeof PANES)[number][0];
