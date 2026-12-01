@@ -445,3 +445,5 @@ reason }` stops the chain. `EventKind` has every event of the Luau table above (
 
 The built-in features (core tools, web, MCP, hooks, the Luau host, memory, media, ...) are extensions registered
 the same way; `/ext` lists their ids.
+
+Next: [Packages](packages.md) shows how to share an extension, and [Hooks](hooks.md) covers running a command on an event without writing one.
