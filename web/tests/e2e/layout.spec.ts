@@ -3537,3 +3537,107 @@ for (const view of VIEWS)
 				}
 			}
 		);
+
+// Find, attention and the session list: the find bar, the status icons, the approval buttons and the
+// Latest button, each inside the window with nothing clipped or crooked.
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(
+			view,
+			`find, status icons and approval hold at ${view.name}, ${theme}`,
+			async ({ page, manual }) => {
+				const dir = join(SHOTS, `${view.name}-${theme}-attention`);
+				mkdirSync(dir, { recursive: true });
+				await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+				await page.setViewportSize({ width: view.width, height: view.height });
+				await page.goto(manual.pair);
+				const inside = async (sel: string, what: string) => {
+					const box = await page.locator(sel).first().boundingBox();
+					expect(box, `${what} drawn`).not.toBeNull();
+					expect(box!.x, `${what} left`).toBeGreaterThanOrEqual(0);
+					expect(box!.x + box!.width, `${what} right`).toBeLessThanOrEqual(view.width + 1);
+				};
+				const check = async (sel: string, name: string) => {
+					await settle(page);
+					await inside(sel, name);
+					await page
+						.locator(sel)
+						.first()
+						.evaluate((el) => el.setAttribute('data-audit', ''));
+					const m = await page.evaluate(audit, '[data-audit]');
+					await page.screenshot({ path: join(dir, `${name}.png`) });
+					await page
+						.locator(sel)
+						.first()
+						.evaluate((el) => el.removeAttribute('data-audit'));
+					expect(m.rows, `${name}: rows`).toBeGreaterThan(0);
+					expect(m.findings.join('\n'), `${name}: findings`).toBe('');
+				};
+				// The status icon of a row that waits for the reader.
+				if (view.width >= 768) {
+					const icon = page.locator('[data-session-list]:visible [data-slot="state-dot"]').first();
+					await expect(icon).toBeVisible();
+					const b = (await icon.boundingBox())!;
+					const row = (await page.locator('[data-session-list]:visible a').first().boundingBox())!;
+					expect(
+						Math.abs(b.y + b.height / 2 - (row.y + row.height / 2)),
+						'icon centred'
+					).toBeLessThan(2);
+				}
+				await page.locator('[data-session-list]:visible a').first().click();
+				await expect(page.locator('[data-request="approval"]')).toBeVisible();
+				await check('[data-request="approval"]', 'approval');
+				const buttons = page.getByRole('button', {
+					name: /^(Deny|Allow for session|Always|Allow once)$/
+				});
+				const heights = await buttons.evaluateAll((els) =>
+					els.map((e) => Math.round(e.getBoundingClientRect().height))
+				);
+				expect(new Set(heights).size, `approval button heights ${heights}`).toBe(1);
+				await page.keyboard.press('Control+f');
+				await expect(page.locator('[data-find]')).toBeVisible();
+				await page.getByLabel('Find in this chat', { exact: true }).fill('a');
+				await check('[data-find]', 'find');
+				const pane = (await page.locator('[data-transcript]').boundingBox())!;
+				const bar = (await page.locator('[data-find]').boundingBox())!;
+				expect(bar.x, 'find bar in the pane').toBeGreaterThanOrEqual(pane.x - 1);
+				expect(bar.x + bar.width, 'find bar in the pane').toBeLessThanOrEqual(
+					pane.x + pane.width + 1
+				);
+			}
+		);
+
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(view, `the Latest button holds at ${view.name}, ${theme}`, async ({ page }) => {
+			const stack = new Stack();
+			try {
+				await stack.start('auto', false, ['--set', `remote.folders=['${stack.project}']`]);
+				stack.writeLongSession(40);
+				const dir = join(SHOTS, `${view.name}-${theme}-latest`);
+				mkdirSync(dir, { recursive: true });
+				await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+				await page.setViewportSize({ width: view.width, height: view.height });
+				await resumeEarlier(page, stack);
+				const box = page.locator('[data-transcript]');
+				await expect
+					.poll(() => box.evaluate((el) => el.scrollHeight - el.clientHeight))
+					.toBeGreaterThan(200);
+				await box.hover();
+				await page.mouse.wheel(0, -1500);
+				const latest = page.locator('[data-to-bottom]');
+				await expect(latest).toBeVisible();
+				await settle(page);
+				const l = (await latest.boundingBox())!;
+				const p = (await box.boundingBox())!;
+				expect(l.x, 'Latest inside the pane').toBeGreaterThanOrEqual(p.x);
+				expect(l.x + l.width, 'Latest inside the pane').toBeLessThanOrEqual(p.x + p.width + 1);
+				expect(l.y + l.height, 'Latest inside the pane').toBeLessThanOrEqual(p.y + p.height + 1);
+				await latest.evaluate((el) => el.setAttribute('data-audit', ''));
+				const m = await page.evaluate(audit, '[data-audit]');
+				await page.screenshot({ path: join(dir, 'latest.png') });
+				expect(m.findings.join('\n'), 'Latest: findings').toBe('');
+			} finally {
+				await stack.stop();
+			}
+		});
