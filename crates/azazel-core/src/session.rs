@@ -182,6 +182,46 @@ pub struct Entry {
     pub kind: EntryKind,
 }
 
+/// One message found by [`SessionStore::search_messages`]; `start` and `end` are in characters
+/// of `snippet`.
+#[derive(Debug, Clone)]
+pub struct MessageHit {
+    pub summary: SessionSummary,
+    pub entry_id: String,
+    pub role: &'static str,
+    pub snippet: String,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// About 160 characters of `text` around the first place `word` (lowercase) occurs in it.
+fn snippet_around(text: &str, word: &str) -> (String, u32, u32) {
+    const BEFORE: usize = 50;
+    const AFTER: usize = 110;
+    let chars: Vec<char> = text.chars().collect();
+    let lower: Vec<char> = text.to_lowercase().chars().collect();
+    let needle: Vec<char> = word.chars().collect();
+    // Lowercasing can change the length of a text; then the offset is a guess, never a panic.
+    let at = if lower.len() == chars.len() {
+        lower.windows(needle.len()).position(|w| w == needle.as_slice())
+    } else {
+        None
+    }
+    .unwrap_or(0);
+    let from = at.saturating_sub(BEFORE);
+    let to = (at + needle.len() + AFTER).min(chars.len());
+    let mut snippet = String::new();
+    if from > 0 {
+        snippet.push('…');
+    }
+    snippet.extend(&chars[from..to]);
+    if to < chars.len() {
+        snippet.push('…');
+    }
+    let start = at - from + usize::from(from > 0);
+    (snippet, start as u32, (start + needle.len()) as u32)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionSummary {
     #[serde(skip)]
@@ -1369,6 +1409,56 @@ impl SessionStore {
             .collect()
     }
 
+    /// The messages of the sessions in `dir` (those started in `folder`, when given) that
+    /// contain every word of `query`, case-insensitively: sessions most recently used first, at
+    /// most `limit` hits in all, one per message, each with a snippet of the message and the
+    /// first word's place in it.
+    // shortcut: reads every session file per search; upgrade to an SQLite FTS5 index when a
+    // search takes over 200 ms on 1000 sessions.
+    pub fn search_messages(dir: &Path, query: &str, limit: usize, folder: Option<&Path>) -> Vec<MessageHit> {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let mut hits = Vec::new();
+        for summary in SessionStore::list(dir) {
+            if folder.is_some_and(|folder| !summary.worked_in(folder)) {
+                continue;
+            }
+            let Ok((_, entries)) = read_file(&summary.path) else {
+                continue;
+            };
+            for entry in entries {
+                let EntryKind::Message { message } = &entry.kind else {
+                    continue;
+                };
+                let role = match message.role {
+                    Role::User => "user",
+                    Role::Assistant => "assistant",
+                    _ => continue,
+                };
+                let text = message.text();
+                let lower = text.to_lowercase();
+                if !words.iter().all(|word| lower.contains(word.as_str())) {
+                    continue;
+                }
+                let (snippet, start, end) = snippet_around(&text, &words[0]);
+                hits.push(MessageHit {
+                    summary: summary.clone(),
+                    entry_id: entry.id,
+                    role,
+                    snippet,
+                    start,
+                    end,
+                });
+                if hits.len() >= limit {
+                    return hits;
+                }
+            }
+        }
+        hits
+    }
+
     /// Sessions in `dir`, most recently used first. Summaries come from the directory's index
     /// where a file is unchanged since it was summarised; the index is rewritten when anything
     /// changed. A session nobody has said anything in has nothing to go back to and is left out
@@ -1717,6 +1807,35 @@ mod tests {
         let mut message = Message::user(text);
         message.role = Role::Assistant;
         message
+    }
+
+    #[test]
+    fn message_search_gives_a_snippet_with_the_match_and_keeps_to_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let store = SessionStore::create(dir.path(), &work, None).unwrap();
+        let long = format!("{} the Zebra parser {}", "x".repeat(200), "y".repeat(200));
+        for text in [long.as_str(), "nothing here"] {
+            store.append(EntryKind::Message {
+                message: Message::user(text),
+            });
+        }
+        let hits = SessionStore::search_messages(dir.path(), "zebra PARSER", 10, None);
+        assert_eq!(hits.len(), 1);
+        let chars: Vec<char> = hits[0].snippet.chars().collect();
+        let found: String = chars[hits[0].start as usize..hits[0].end as usize]
+            .iter()
+            .collect();
+        assert_eq!(found, "Zebra");
+        assert!(chars.len() < 200);
+        let elsewhere = dir.path().join("elsewhere");
+        assert!(SessionStore::search_messages(dir.path(), "zebra", 10, Some(&elsewhere)).is_empty());
+        assert_eq!(
+            SessionStore::search_messages(dir.path(), "zebra", 10, Some(&work)).len(),
+            1
+        );
+        assert!(SessionStore::search_messages(dir.path(), "  ", 10, None).is_empty());
     }
 
     #[test]

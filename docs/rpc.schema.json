@@ -1042,6 +1042,99 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "find_files"
+            },
+            "query": {
+              "type": "string"
+            },
+            "limit": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "type",
+            "query"
+          ],
+          "description": "Fuzzy file names of the session's folder for quick open, best match first: `query` is\nmatched against the path, `limit` defaults to 50 (at most 200). `.gitignore`d files,\nsecret files and `.git` are left out. Answers with [`FoundFiles`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "search_text"
+            },
+            "query": {
+              "type": "string"
+            },
+            "regex": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "case": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "limit": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "type",
+            "query"
+          ],
+          "description": "Searches the text of the files of the session's folder: `query` is a plain string, or\nwith `regex` a regular expression; `case` makes it case-sensitive. `limit` defaults to\n200 matches (at most 1000). Same files as `find_files`; binary files are skipped.\nAnswers with [`TextHits`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "search_sessions"
+            },
+            "query": {
+              "type": "string"
+            },
+            "limit": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "folder": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "query"
+          ],
+          "description": "Full-text search over the messages of the saved sessions of this project (SQLite FTS5),\nbest match first: `limit` defaults to 50 (at most 200); `folder` keeps the sessions\nstarted in that folder. Answers with a list of [`SessionHit`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "session_diff"
             },
             "path": {
@@ -5099,6 +5192,142 @@
         "invalid_utf8"
       ],
       "description": "The data of `read_file`."
+    },
+    "FoundFiles": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Paths relative to the session's folder, `/` separated."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "More files matched than are listed."
+        }
+      },
+      "required": [
+        "files",
+        "truncated"
+      ],
+      "description": "The data of `find_files`."
+    },
+    "TextHits": {
+      "type": "object",
+      "properties": {
+        "hits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextHit"
+          }
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "The search stopped at `limit` or at the cap on the files looked at."
+        }
+      },
+      "required": [
+        "hits",
+        "truncated"
+      ],
+      "description": "The data of `search_text`."
+    },
+    "TextHit": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "1-based."
+        },
+        "text": {
+          "type": "string",
+          "description": "The line, cut at 300 characters."
+        },
+        "start": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The match in `text`, in characters: `start` up to `end`."
+        },
+        "end": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "text",
+        "start",
+        "end"
+      ],
+      "description": "One match of [`TextHits`]."
+    },
+    "SessionHit": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "The session file, as `list_sessions` gives it."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "entry_id": {
+          "type": "string",
+          "description": "The entry of the message, for `get_messages` and `set_leaf`."
+        },
+        "role": {
+          "type": "string"
+        },
+        "snippet": {
+          "type": "string",
+          "description": "An excerpt of the message and the match in it, in characters."
+        },
+        "start": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "updated": {
+          "type": "string",
+          "description": "When the session was last written, RFC 3339."
+        }
+      },
+      "required": [
+        "session_id",
+        "path",
+        "cwd",
+        "entry_id",
+        "role",
+        "snippet",
+        "start",
+        "end",
+        "updated"
+      ],
+      "description": "One message found by `search_sessions`."
     },
     "SessionChanges": {
       "type": "object",

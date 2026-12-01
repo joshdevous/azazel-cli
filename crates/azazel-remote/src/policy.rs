@@ -58,6 +58,7 @@ const CONTROL: &[&str] = &[
     "new_session",
     "fork_session",
     "list_sessions",
+    "search_sessions",
     "set_leaf",
     "set_label",
     "get_session",
