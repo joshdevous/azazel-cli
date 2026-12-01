@@ -7,8 +7,8 @@ GitHub are its section here.
 
 ### Added
 
-- `POST /api/uploads` in `azazel remote`: a control device sends a file (up to 25 MB) into `.azazel/uploads/` of the session's folder under a cleaned name that never replaces another file.
-- `write_file` RPC command: control links replace a text file of the session's folder, with a base hash so a file the agent changed is refused (`conflict`), through a temporary file and a rename. Refused to view links and in plan mode.
+- `POST /api/uploads` in `azazel remote`: a control device sends a file (up to 25 MB) into `.azazel/uploads/` of the session's folder under a cleaned name that never replaces another file. The folder ignores itself in git, and an `AGENTS.md` uploaded into it is not read as instructions. The composer has an upload button with progress and cancel.
+- `write_file` RPC command: control links replace a text file of the session's folder, with a base hash so a file the agent changed is refused (`conflict`), through a temporary file and a rename. Refused to view links and in plan mode. The Code tab edits and saves text files (Ctrl/Cmd+S, also from the phone sheet) and shows a banner when the agent changes the open file; a rewind cannot undo a page edit made between prompts.
 - The remote page has a command palette (Ctrl/Cmd+K) that runs any action, Ctrl/Cmd+1 to 9 jump to a session, and Settings → Keyboard shortcuts records, removes and resets every key. The choice is kept on the server (`GET` and `PUT /api/keys`).
 - In `azazel remote`, the Code tab opens a file by name with `Ctrl+P` and has a Search view for text in the session's folder; a hit opens the file at its line. The sidebar's Messages search finds text in every saved session and opens the session at that message. The RPC commands are `find_files`, `search_text` and `search_sessions`.
 - In `azazel remote`, messages queued while the agent works can be edited, moved up or down, removed or sent now from the page, and the terminal sees the same queue. The RPC commands are `queue_edit`, `queue_remove`, `queue_move` and `queue_send_now`; queue entries carry an `id`, and a `queue` frame carries the whole queue after a change.

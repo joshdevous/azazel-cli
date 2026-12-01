@@ -248,7 +248,7 @@ page does goes through the routes below.
 | `GET /api/devices` | a control device | The paired devices, without their tokens. |
 | `DELETE /api/devices` | a control device | Signs every device out and voids every link. |
 | `POST /api/search` | a control device | Finds the messages of the saved sessions that contain the words: `{"query": "<words>"}`, answer `{"hits": [...]}` (at most 50, newest session first). Only sessions a browser may continue are searched, the same filter as `POST /api/history`. It needs no running session. |
-| `POST /api/uploads?session=<id>&name=<file name>` | a control device | Saves the body (a file, at most 25 MB) as `.azazel/uploads/<name>` in the session's folder and answers `{"path", "name", "size"}`. The name is cleaned to one plain file name (no folders, no `<>:"|?*`, no Windows device names, 100 characters), a name already taken gets ` (2)`, ` (3)`, and nothing is ever replaced. Needs the `X-Azazel: 1` header. The page shrinks phone photos before sending them. |
+| `POST /api/uploads?session=<id>&name=<file name>` | a control device | Saves the body (a file, at most 25 MB) as `.azazel/uploads/<name>` in the session's folder and answers `{"path", "name", "size"}`. The name is cleaned to one plain file name (no folders, no `<>:"|?*`, no Windows device names, 100 characters), a name already taken gets ` (2)`, ` (3)`, and nothing is ever replaced. Needs the `X-Azazel: 1` header. The page shrinks phone photos to 1568 px on the long side before sending them. The first upload creates `.azazel/uploads/` with a `.gitignore` holding `*`, so git does not pick the files up (your own `.gitignore` is not touched). Nothing in that folder is read as configuration, rules, skills, commands or agents: an uploaded `AGENTS.md` or `config.toml` has no effect. |
 | `GET /api/keys` | a device | The key bindings the person changed on the page: action id to key (`mod+k`; empty is no key). |
 | `PUT /api/keys` | a control device | Changes some of them, one entry at a time: `{"keys": {"new-chat": "mod+j", "stop": "", "sidebar": null}}` sets, unbinds or restores the default. Only keys the page can record are accepted; at most 20 entries. Answers with all of them. They are kept in `web-keys.json` in the home folder. |
 | `GET /api/ws/{id}` | a device | Upgrades to a WebSocket on one session. |
@@ -614,6 +614,14 @@ The rest is read-only. It reads through `list_tree`, `read_file`, `find_files`, 
   drive-relative or UNC path, a symlink or junction that leaves the folder), secret files (the same list the tools
   use: `.env`, keys, credentials, `permissions.secret_paths`), anything but a regular file, and a file over 100 MB.
   Entries `.gitignore` leaves out are not listed.
+- **Editing.** On a control link a text file that is UTF-8, not binary and at most 4 MiB opens with an Edit button.
+  Save (the button, or Ctrl/Cmd+S, also in the phone's Code sheet) sends `write_file` with the hash of the file as
+  the editor read it. When the agent changed the file meanwhile, nothing is written: a banner says the file changed
+  on disk and offers Reload, Keep mine (the next save replaces the disk version) and Compare. The same banner
+  appears when the agent writes the open file and you have not edited it.
+- **What a rewind can undo.** A page edit is not a checkpoint. The checkpoint of the next prompt already holds the
+  edited file, so a rewind goes back to that point, not to before an edit made between prompts. Rewinding to
+  before the edit is not possible; copy the text out first if you may want it back.
 - **Large files** are read in ranges of at most 1 MiB, so a large log never travels as one frame. A file with a NUL
   in its first 8 KB is shown as binary; invalid UTF-8 is shown with replacement marks.
 
