@@ -23,6 +23,7 @@
 	import type { EditorView } from '@codemirror/view';
 	import { toasts } from '$lib/toasts.svelte';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
+	import { changedOnDisk } from '$lib/code/disk';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Save from '@lucide/svelte/icons/save';
 
@@ -131,7 +132,7 @@
 				text += next.text;
 				at = next.offset + next.len;
 			}
-			if (now.sha256 !== current.range.sha256) disk = { ...now, text, len: now.size };
+			if (changedOnDisk(current.range.sha256, now.sha256)) disk = { ...now, text, len: now.size };
 			else disk = null;
 		} catch {
 			/* the file is gone or unreadable: nothing to compare */

@@ -15,19 +15,32 @@ export interface Sending {
 /** The `@` mention of an uploaded path; a path with spaces is quoted, as the server reads it. */
 export const mention = (path: string) => (/\s/.test(path) ? `@"${path}"` : `@${path}`);
 
+/**
+ * The size a photo is drawn at, or null when it is sent as it is. `width` and `height` are the
+ * bitmap's after the EXIF orientation was applied (a portrait photo stored sideways is already tall).
+ */
+export function photoFit(width: number, height: number, bytes: number) {
+	const scale = Math.min(1, PHOTO_SIDE / Math.max(width, height));
+	if (scale === 1 && bytes < 1_500_000) return null;
+	return {
+		width: Math.max(1, Math.round(width * scale)),
+		height: Math.max(1, Math.round(height * scale))
+	};
+}
+
 /** A photo shrunk to PHOTO_SIDE on its long side as a JPEG; the EXIF orientation is applied. Other files pass. */
 export async function shrink(file: File): Promise<{ blob: Blob; name: string }> {
 	if (!file.type.startsWith('image/') || file.type === 'image/gif' || file.type === 'image/svg+xml')
 		return { blob: file, name: file.name };
 	const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-	const scale = Math.min(1, PHOTO_SIDE / Math.max(bitmap.width, bitmap.height));
-	if (scale === 1 && file.size < 1_500_000) {
+	const fit = photoFit(bitmap.width, bitmap.height, file.size);
+	if (!fit) {
 		bitmap.close();
 		return { blob: file, name: file.name };
 	}
 	const canvas = document.createElement('canvas');
-	canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-	canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+	canvas.width = fit.width;
+	canvas.height = fit.height;
 	canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 	bitmap.close();
 	const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
