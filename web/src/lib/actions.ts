@@ -2,14 +2,7 @@
 // and Settings rebinds their keys. Pure: what an action does is handed in as a `Ctx`.
 import { matches, type KeyLike } from '$lib/shortcuts';
 
-export const GROUPS = [
-	'Session',
-	'Sessions',
-	'Go to',
-	'Settings',
-	'Commands',
-	'Page'
-] as const;
+export const GROUPS = ['Session', 'Sessions', 'Go to', 'Settings', 'Commands', 'Page'] as const;
 export type Group = (typeof GROUPS)[number];
 
 export interface Ctx {
@@ -128,35 +121,28 @@ const STATIC: Action[] = [
 		key: 'mod+/',
 		run: (c) => c.settings('shortcuts')
 	},
-	...PANES.filter(([p]) => p !== 'shortcuts').map(
-		([pane, title]): Action => ({
-			id: `settings-${pane}`,
-			title: `Settings: ${title}`,
-			group: 'Settings',
-			run: (c) => c.settings(pane)
-		})
-	),
-	...TABS.map(
-		([tab, title]): Action => ({
-			id: `tab-${tab}`,
-			title: `Open ${title}`,
-			group: 'Go to',
-			enabled: (c) => c.inSession,
-			run: (c) => c.tab(tab)
-		})
-	),
-	...Array.from(
-		{ length: 9 },
-		(_, i): Action => ({
-			id: `session-${i + 1}`,
-			title: `Go to session ${i + 1}`,
-			group: 'Go to',
-			key: `mod+${i + 1}`,
-			hidden: true,
-			enabled: (c) => c.sessions.length > i,
-			run: (c) => c.go(`/s/${encodeURIComponent(c.sessions[i].id)}`)
-		})
-	)
+	...PANES.filter(([p]) => p !== 'shortcuts').map(([pane, title]): Action => ({
+		id: `settings-${pane}`,
+		title: `Settings: ${title}`,
+		group: 'Settings',
+		run: (c) => c.settings(pane)
+	})),
+	...TABS.map(([tab, title]): Action => ({
+		id: `tab-${tab}`,
+		title: `Open ${title}`,
+		group: 'Go to',
+		enabled: (c) => c.inSession,
+		run: (c) => c.tab(tab)
+	})),
+	...Array.from({ length: 9 }, (_, i): Action => ({
+		id: `session-${i + 1}`,
+		title: `Go to session ${i + 1}`,
+		group: 'Go to',
+		key: `mod+${i + 1}`,
+		hidden: true,
+		enabled: (c) => c.sessions.length > i,
+		run: (c) => c.go(`/s/${encodeURIComponent(c.sessions[i].id)}`)
+	}))
 ];
 
 /** The actions that never change: what Settings lists and the key handler reads. */
@@ -166,23 +152,19 @@ export const ACTIONS: readonly Action[] = STATIC;
 export function allActions(ctx: Ctx): Action[] {
 	return [
 		...ACTIONS,
-		...ctx.sessions.map(
-			(s): Action => ({
-				id: `open:${s.id}`,
-				title: s.title,
-				group: 'Sessions',
-				run: (c) => c.go(`/s/${encodeURIComponent(s.id)}`)
-			})
-		),
+		...ctx.sessions.map((s): Action => ({
+			id: `open:${s.id}`,
+			title: s.title,
+			group: 'Sessions',
+			run: (c) => c.go(`/s/${encodeURIComponent(s.id)}`)
+		})),
 		...(ctx.control && ctx.inSession
-			? ctx.commands.map(
-					(cmd): Action => ({
-						id: `command:${cmd.name}`,
-						title: `/${cmd.name}`,
-						group: 'Commands',
-						run: (c) => c.command(cmd.name)
-					})
-				)
+			? ctx.commands.map((cmd): Action => ({
+					id: `command:${cmd.name}`,
+					title: `/${cmd.name}`,
+					group: 'Commands',
+					run: (c) => c.command(cmd.name)
+				}))
 			: [])
 	];
 }

@@ -136,6 +136,15 @@ export const api = {
 				body: JSON.stringify(query?.trim() ? { query: query.trim() } : {})
 			})
 		).sessions,
+	/** The key bindings kept on the server: action id to combo ('' is unbound). */
+	keys: async () => (await call<{ keys: Record<string, string> }>('/api/keys')).keys,
+	setKeys: async (keys: Record<string, string>) =>
+		(
+			await call<{ keys: Record<string, string> }>('/api/keys', {
+				method: 'PUT',
+				body: JSON.stringify({ keys })
+			})
+		).keys,
 	start: async (body: NewSession) =>
 		(await call<{ id: string }>('/api/sessions', { method: 'POST', body: JSON.stringify(body) })).id
 };

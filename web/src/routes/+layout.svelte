@@ -17,10 +17,12 @@
 	import { version } from '$app/environment';
 	import { isStaleChunk, reloadHeld, reloadIfBuildChanged, reloadOnce } from '$lib/recover';
 	import ErrorFallback from '$lib/components/ErrorFallback.svelte';
-	import { toasts } from '$lib/toasts.svelte';
 	import { aboveToasts, toastArea } from '$lib/toast-area.svelte';
 	import { newChat } from '$lib/newchat.svelte';
-	import { isMac, shortcutFor } from '$lib/shortcuts';
+	import { isMac } from '$lib/shortcuts';
+	import { ACTIONS, dispatch } from '$lib/actions';
+	import { makeCtx } from '$lib/actionctx.svelte';
+	import { keys } from '$lib/keys.svelte';
 	import Brand from '$lib/components/Brand.svelte';
 	import AppSidebar from '$lib/components/Sidebar.svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
@@ -46,7 +48,9 @@
 		ui.init();
 		viewport.init();
 		const stopKeyboard = watchKeyboard();
-		void app.init();
+		void app.init().then(() => {
+			if (app.auth === 'ok') void keys.load();
+		});
 		// A tab left open across an upgrade asks for files that are gone: load the page again, once.
 		// Only when the server serves another build and a reload may be tried; otherwise the import is
 		// left to reject (no preventDefault), and the fallback says so.
@@ -98,34 +102,21 @@
 
 	function onkeydown(e: KeyboardEvent) {
 		if (app.auth !== 'ok') return;
-		const sc = shortcutFor(e, mac);
-		if (!sc) return;
-		if (sc.id === 'stop') {
-			// Escape belongs first to whatever is open: a menu, a dialog, the `/` list.
-			if (
-				e.defaultPrevented ||
-				document.querySelector('[role=dialog], [role=alertdialog], [role=menu], dialog:modal')
-			)
-				return;
-			const s = ui.session;
-			if (!s?.busy || !app.canControl) return;
-			e.preventDefault();
-			s.abort().catch((err) => toasts.push(String(err?.message ?? err), 'error'));
-			return;
-		}
+		const a = dispatch(e, mac, ACTIONS, keys.map, makeCtx());
+		if (!a) return;
+		const modal = document.querySelector(
+			'[role=dialog], [role=alertdialog], [role=menu], dialog:modal'
+		);
+		// Escape belongs first to whatever is open: a menu, a dialog, the `/` list.
+		if (a.id === 'stop' && (e.defaultPrevented || modal)) return;
 		// Find is the transcript's own: it decides whether the browser's find stays.
-		if (sc.id === 'find') return;
+		if (a.id === 'find') return;
+		// Over the Code viewer the palette key stays the viewer's own, as find does.
+		if (a.id === 'palette' && (e.target as Element | null)?.closest?.('[data-code]')) return;
+		// The palette closes itself; any other action waits while another dialog is open.
+		if (modal && a.id !== 'palette' && a.id !== 'stop' && !a.id.startsWith('settings')) return;
 		e.preventDefault();
-		if (sc.id === 'new-chat') {
-			if (newChat.available) newChat.show();
-		} else if (sc.id === 'search') {
-			ui.settings = null;
-			ui.search = !ui.search;
-		} else if (sc.id === 'settings') {
-			if (ui.settings !== null) ui.settings = null;
-			else ui.openSettings(viewport.wide ? 'general' : '');
-		} else if (sc.id === 'sidebar') ui.toggleSidebar();
-		else if (sc.id === 'shortcuts') ui.openSettings('shortcuts');
+		a.run(makeCtx());
 	}
 </script>
 

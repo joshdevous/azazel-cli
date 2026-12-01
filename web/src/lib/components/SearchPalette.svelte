@@ -4,22 +4,35 @@
 	import { goto } from '$app/navigation';
 	import { ui } from '$lib/ui.svelte';
 	import { sessions, STATE_LABEL } from '$lib/sessions.svelte';
-	import { newChat } from '$lib/newchat.svelte';
+	import { GROUPS, allActions, keyOf, search } from '$lib/actions';
+	import { makeCtx } from '$lib/actionctx.svelte';
+	import { keys } from '$lib/keys.svelte';
+	import { isMac, keysOf } from '$lib/shortcuts';
 	import { homePath, searchSessions, titleOf } from '$lib/sidebar';
 	import * as Command from '$lib/components/ui/command';
 	import StateDot from './StateDot.svelte';
-	import SquarePen from '@lucide/svelte/icons/square-pen';
-	import Settings from '@lucide/svelte/icons/settings';
 
 	let query = $state('');
 	const found = $derived(searchSessions(sessions.list, query).slice(0, 30));
-	const actions = $derived(!query.trim());
+	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
+	// The sessions have their own section; the rest is the registry, for what this page can do now.
+	const shown = $derived.by(() => {
+		const c = makeCtx();
+		const hits = search(
+			allActions(c).filter((a) => !a.id.startsWith('open:') && (a.enabled?.(c) ?? true)),
+			query
+		);
+		return GROUPS.map((group) => ({ group, items: hits.filter((a) => a.group === group) })).filter(
+			(g) => g.items.length
+		);
+	});
 
 	// Opening resets the query and reloads the list.
 	$effect(() => {
 		if (!ui.search) return;
 		query = '';
 		void sessions.refresh();
+		void ui.session?.loadCommands().catch(() => {});
 	});
 
 	function run(fn: () => void) {
@@ -32,11 +45,15 @@
 <Command.Dialog
 	bind:open={ui.search}
 	shouldFilter={false}
-	title="Search sessions"
-	description="Find a session by its name or folder"
+	title="Command palette"
+	description="Find a session or run an action"
 	class="top-[calc(var(--shell-h)*0.12)] sm:max-w-xl"
 >
-	<Command.Input placeholder="Search sessions…" aria-label="Search sessions" bind:value={query} />
+	<Command.Input
+		placeholder="Search sessions and actions…"
+		aria-label="Search sessions"
+		bind:value={query}
+	/>
 	<Command.List
 		class="scroll-thin max-h-[min(24rem,calc(var(--shell-h)*0.56))]"
 		aria-label="Results"
@@ -57,24 +74,26 @@
 					</Command.Item>
 				{/each}
 			</Command.Group>
-		{:else if !actions}
+		{:else if !query.trim() ? false : !shown.length}
 			<!-- Not Command.Empty: the list is filtered here, so the component cannot tell. -->
 			<p class="px-3 py-6 text-center text-sm text-muted-foreground" role="status">
-				No session matches “{query.trim()}”.
+				Nothing matches “{query.trim()}”.
 			</p>
 		{/if}
-		{#if actions}
-			{#if found.length}<Command.Separator />{/if}
-			<Command.Group heading="Actions">
-				{#if newChat.available}
-					<Command.Item value="action:new" onSelect={() => run(() => newChat.show())}>
-						<SquarePen /><span data-row-text>New chat</span>
+		{#each shown as g (g.group)}
+			{#if g.group !== 'Sessions' || !found.length}<Command.Separator />{/if}
+			<Command.Group heading={g.group}>
+				{#each g.items as a (a.id)}
+					<Command.Item value="action:{a.id}" onSelect={() => run(() => a.run(makeCtx()))}>
+						<span class="min-w-0 flex-1 truncate" data-row-text>{a.title}</span>
+						{#if keyOf(a, keys.map)}
+							<Command.Shortcut class="tracking-normal"
+								>{keysOf(keyOf(a, keys.map)!, mac).join(mac ? '' : '+')}</Command.Shortcut
+							>
+						{/if}
 					</Command.Item>
-				{/if}
-				<Command.Item value="action:settings" onSelect={() => run(() => ui.openSettings())}>
-					<Settings /><span data-row-text>Settings</span>
-				</Command.Item>
+				{/each}
 			</Command.Group>
-		{/if}
+		{/each}
 	</Command.List>
 </Command.Dialog>
