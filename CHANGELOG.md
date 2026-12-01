@@ -12,6 +12,11 @@ GitHub are its section here.
 
 ### Added
 
+- The remote page can find text in the conversation: Ctrl/Cmd+F opens a find bar with the number of hits, Enter and Shift+Enter step through them, and Esc closes it. Turns the page has not drawn yet are searched too.
+- The remote page has a Needs you list that gathers the sessions waiting for an approval, a question or a plan, and every session shows one status icon (working, waiting for you, failed, idle).
+- Approvals on the remote page have three buttons, Deny, Allow for session and Allow once; the one you pressed shows a spinner until the answer arrives.
+- The conversation on the remote page stays at the bottom while the agent writes and stops following when you scroll up; a Latest button takes you back. Older messages load as you near the top and keep your place.
+- The conversation on the remote page is a log for screen readers, and a change of state (working, waiting for approval, idle) is announced politely.
 - The Git view of the remote page can stage, unstage, discard and commit (`git_stage`, `git_unstage`, `git_discard`, `git_commit`): buttons per file or folder, a confirm dialog for discard and a commit box with amend. Control links only; nothing is pushed.
 - A sign-in page for `azazel serve` (`/login`, with a code step for authenticator apps and a `next` link back to where you were) and a security page (`/settings/security`): change the password, see and revoke signed-in sessions, read recent sign-in attempts. See docs/hosted.md.
 - The Code tab of the remote page has a read-only Git view: the branch with ahead and behind, the changed files as a tree with staged, partly staged, unstaged, new and conflicted state and +/- (a folder shows the strongest state below it), and a History view with a commit graph where a commit opens its files and diffs. View links need `[remote] view_files = true`.

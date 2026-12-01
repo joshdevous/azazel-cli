@@ -50,6 +50,12 @@ The row opens in place, on a phone as on a desktop, into one card per call: its 
 made with line numbers, and its output in a block that scrolls by itself once it is longer than about twenty lines,
 with a button that copies each. A call that failed says `Failed` on its row.
 
+**Find.** Ctrl+F (Cmd+F on a Mac) opens a find bar over the conversation instead of the browser's own. It counts the hits; Enter goes to the next, Shift+Enter to the previous, Esc closes it. It searches the messages and tool rows, including turns the page has not drawn. In the Code tab's viewer Ctrl/Cmd+F keeps its own find.
+
+**Staying in place.** The conversation follows the stream while you are at the bottom. Scrolling up with the wheel, a touch or the scroll bar stops it, and a Latest button appears that takes you back. When you scroll near the top, older messages load by themselves and the message you were reading stays where it was. The conversation is a log for screen readers, and changes of state (working, waiting for your approval, idle) are announced politely.
+
+**Approvals and attention.** A request for approval has three buttons: Deny, Allow for session and Allow once; the one you pressed shows a spinner until the answer arrives. Each session in the list has one status icon (working, waiting for you, failed or idle), and a Needs you list at the top gathers the sessions that wait for an approval, a question or a plan.
+
 ## The model picker
 
 The model chip of a session names the role the lead follows and the model it answers with,
