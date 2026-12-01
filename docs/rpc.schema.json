@@ -120,6 +120,84 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "queue_edit"
+            },
+            "id": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "text"
+          ],
+          "description": "Changes the text of a queued follow-up (`Queued` of the snapshot) the lead has not taken\nup yet. `id` is the `id` of the queue entry; an id that is not in the queue is an error."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "queue_remove"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "description": "Takes a queued follow-up back. A stale `id` is an error."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "queue_move"
+            },
+            "id": {
+              "type": "string"
+            },
+            "to": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "to"
+          ],
+          "description": "Moves a queued follow-up to place `to` (0 is the next one to go) among the queued follow-ups."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "queue_send_now"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "description": "Hands a queued follow-up to the working lead now, as a `steer`, instead of when it would\ngo idle. A stale `id` is an error."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "abort"
             }
           },
@@ -2623,6 +2701,26 @@
           "description": "What an agent was handed from outside its own work. Without `agent` (background\nsessions only) it is what a client sent the lead: `kind` is `prompt`, `steer` or\n`follow_up`; it is in the log, in what a later client is replayed and in what the other\nclients read, never in what the sender itself reads. With `agent` it is what a sub-agent\nwas given: `kind` is `prompt`, for the task it started with and for every message sent\nto it since."
         },
         {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "queue"
+            },
+            "queue": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Queued"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "queue"
+          ],
+          "description": "The queue of input the lead has not taken up changed (an entry was edited, removed, moved\nor sent now): this is the whole queue, oldest first. It replaces what the client had."
+        },
+        {
           "$ref": "#/$defs/ThemeColors",
           "type": "object",
           "properties": {
@@ -3066,6 +3164,27 @@
         "question"
       ],
       "description": "A question from an agent: an `ask` request, or one of the questions of a `form`."
+    },
+    "Queued": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Names the entry for `queue_edit`, `queue_remove` and `queue_move`: the `request_id` it\nwas sent with, or one the session made up for a follow-up that had none."
+        },
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "text"
+      ],
+      "description": "Input the lead has not taken up yet. `kind` is `prompt`, `steer` or `follow_up`."
     },
     "ThemeColors": {
       "type": "object",
@@ -4318,22 +4437,6 @@
         "elapsed_ms"
       ],
       "description": "A tool call that has started and not ended."
-    },
-    "Queued": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string"
-        },
-        "text": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind",
-        "text"
-      ],
-      "description": "Input the lead has not taken up yet. `kind` is `prompt`, `steer` or `follow_up`."
     },
     "RunState": {
       "type": "object",

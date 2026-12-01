@@ -752,10 +752,28 @@ impl Session {
                     return done(Value::Null);
                 }
                 self.not_handing_off()?;
-                self.active.lead.send(AgentCmd::FollowUp(UserInput::text(text)));
+                let mut input = UserInput::text(text);
+                input.request_id = request_id.clone();
+                self.active.lead.send(AgentCmd::FollowUp(input));
                 if let Some(request_id) = request_id {
                     self.remember(request_id);
                 }
+                done(Value::Null)
+            }
+            Command::QueueEdit { id, text } => {
+                self.active.lead.queue_edit(&id, text)?;
+                done(Value::Null)
+            }
+            Command::QueueRemove { id } => {
+                self.active.lead.queue_remove(&id)?;
+                done(Value::Null)
+            }
+            Command::QueueMove { id, to } => {
+                self.active.lead.queue_move(&id, to)?;
+                done(Value::Null)
+            }
+            Command::QueueSendNow { id } => {
+                self.active.lead.queue_send_now(&id)?;
                 done(Value::Null)
             }
             Command::Abort => {

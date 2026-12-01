@@ -128,6 +128,16 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
     },
+    /// Changes the text of a queued follow-up (`Queued` of the snapshot) the lead has not taken
+    /// up yet. `id` is the `id` of the queue entry; an id that is not in the queue is an error.
+    QueueEdit { id: String, text: String },
+    /// Takes a queued follow-up back. A stale `id` is an error.
+    QueueRemove { id: String },
+    /// Moves a queued follow-up to place `to` (0 is the next one to go) among the queued follow-ups.
+    QueueMove { id: String, to: usize },
+    /// Hands a queued follow-up to the working lead now, as a `steer`, instead of when it would
+    /// go idle. A stale `id` is an error.
+    QueueSendNow { id: String },
     /// Stops the lead's current work.
     Abort,
     /// Answers with the session's [`State`].
@@ -983,6 +993,11 @@ pub enum Frame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
     },
+    /// The queue of input the lead has not taken up changed (an entry was edited, removed, moved
+    /// or sent now): this is the whole queue, oldest first. It replaces what the client had.
+    Queue {
+        queue: Vec<Queued>,
+    },
     /// The colours of the terminal theme changed: the theme setting was changed with
     /// `set_setting`, or in the terminal UI a browser shares.
     Theme(ThemeColors),
@@ -1585,6 +1600,9 @@ pub struct RunningTool {
 /// Input the lead has not taken up yet. `kind` is `prompt`, `steer` or `follow_up`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Queued {
+    /// Names the entry for `queue_edit`, `queue_remove` and `queue_move`: the `request_id` it
+    /// was sent with, or one the session made up for a follow-up that had none.
+    pub id: String,
     pub kind: String,
     pub text: String,
 }

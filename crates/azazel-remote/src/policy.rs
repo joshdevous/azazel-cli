@@ -43,6 +43,10 @@ const CONTROL: &[&str] = &[
     "continue_run",
     "steer",
     "follow_up",
+    "queue_edit",
+    "queue_remove",
+    "queue_move",
+    "queue_send_now",
     "abort",
     "set_model",
     "set_agent",
@@ -437,6 +441,22 @@ mod tests {
                     .to_string()
             })
             .collect()
+    }
+
+    #[test]
+    fn the_queue_is_for_control_links_only() {
+        for command in [
+            json!({ "type": "queue_edit", "id": "a", "text": "t" }),
+            json!({ "type": "queue_remove", "id": "a" }),
+            json!({ "type": "queue_move", "id": "a", "to": 0 }),
+            json!({ "type": "queue_send_now", "id": "a" }),
+        ] {
+            assert!(check(Access::View, &command, bypass(false)).is_err(), "{command}");
+            assert!(
+                check(Access::Control, &command, bypass(false)).is_ok(),
+                "{command}"
+            );
+        }
     }
 
     #[test]

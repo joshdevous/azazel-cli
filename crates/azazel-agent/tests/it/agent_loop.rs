@@ -2210,6 +2210,50 @@ async fn a_retry_says_how_many_attempts_there_are_how_long_it_waits_and_why() {
 }
 
 #[tokio::test]
+async fn queued_follow_ups_can_be_edited_moved_and_removed_by_id() {
+    let mut session = start(Setup {
+        tools: vec![slow("wait", Access::Exec, 400, 1)],
+        ..Setup::default()
+    });
+    session
+        .mock
+        .push("a", MockStep::tools("", &[("c1", "wait", json!({}))]));
+    for text in ["first done", "x done", "y done"] {
+        session.mock.push("a", MockStep::text(text));
+    }
+    assert!(session.agent.prompt(UserInput::text("first")));
+    session
+        .wait_for(|e| matches!(e, AgentEvent::ToolStart { .. }))
+        .await;
+    let named = |id: &str, text: &str| UserInput {
+        request_id: Some(id.to_string()),
+        ..UserInput::text(text)
+    };
+    for (id, text) in [("a", "one"), ("b", "two"), ("c", "three")] {
+        assert!(session.agent.follow_up(named(id, text)));
+    }
+    // The commands reach the queue only once the actor read them.
+    while session.agent.queue_remove("c").is_err() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    session.agent.queue_edit("b", "two, edited".into()).unwrap();
+    session.agent.queue_move("b", 0).unwrap();
+    let stale = session.agent.queue_edit("c", "x".into()).unwrap_err();
+    assert!(stale.contains("no queued message `c`"), "{stale}");
+    assert!(session.agent.queue_move("zzz", 0).is_err());
+    for _ in 0..3 {
+        session.until_terminal().await;
+    }
+    let texts: Vec<String> = session
+        .mock
+        .requests_for("a")
+        .iter()
+        .map(|request| last_user_text(request))
+        .collect();
+    assert_eq!(&texts[2..], ["two, edited", "one"]);
+}
+
+#[tokio::test]
 async fn follow_ups_run_after_idle_and_model_changes_apply_to_the_next_request() {
     let mut session = start(Setup {
         tools: vec![slow("wait", Access::Exec, 150, 1)],

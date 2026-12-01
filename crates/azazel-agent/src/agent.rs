@@ -185,6 +185,20 @@ fn is_transient(text: &str) -> bool {
             .any(|token| matches!(token, "429" | "500" | "502" | "503" | "504"))
 }
 
+fn waiting_at(waiting: &VecDeque<UserInput>, id: &str) -> Result<usize, String> {
+    waiting
+        .iter()
+        .position(|input| input.request_id.as_deref() == Some(id))
+        .ok_or_else(|| format!("no queued message `{id}`: it was taken up, or never queued"))
+}
+
+fn waiting_input<'a>(waiting: &'a mut VecDeque<UserInput>, id: &str) -> Result<&'a mut UserInput, String> {
+    let at = waiting_at(waiting, id)?;
+    waiting
+        .get_mut(at)
+        .ok_or_else(|| format!("no queued message `{id}`"))
+}
+
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -242,11 +256,61 @@ pub struct AgentHandle {
     last_request: Arc<Mutex<Option<Arc<RequestRecord>>>>,
     task: Arc<Mutex<Option<JoinHandle<()>>>>,
     steering: watch::Receiver<u64>,
+    /// The inputs that wait for the agent to go idle; the agent takes them in order.
+    waiting: Waiting,
     /// Counts a steer from the moment it is sent, not when the actor reads it.
     steering_tx: Arc<watch::Sender<u64>>,
 }
 
+/// Inputs that wait for the agent to go idle, shared by the handle so that a client can change
+/// them while the agent works.
+type Waiting = Arc<Mutex<VecDeque<UserInput>>>;
+
 impl AgentHandle {
+    /// Replaces the text of the waiting input named `id` (its `request_id`), keeping its images.
+    pub fn queue_edit(&self, id: &str, text: String) -> Result<(), String> {
+        let mut waiting = locked(&self.waiting);
+        let input = waiting_input(&mut waiting, id)?;
+        input.content.retain(|block| !matches!(block, Block::Text { .. }));
+        input.content.insert(0, Block::text(text));
+        Ok(())
+    }
+
+    /// Drops the waiting input named `id`.
+    pub fn queue_remove(&self, id: &str) -> Result<(), String> {
+        let mut waiting = locked(&self.waiting);
+        let at = waiting_at(&waiting, id)?;
+        waiting.remove(at);
+        Ok(())
+    }
+
+    /// Moves the waiting input named `id` to place `to` (0 is next), or to the end when `to`
+    /// is past it.
+    pub fn queue_move(&self, id: &str, to: usize) -> Result<(), String> {
+        let mut waiting = locked(&self.waiting);
+        let at = waiting_at(&waiting, id)?;
+        if let Some(input) = waiting.remove(at) {
+            let to = to.min(waiting.len());
+            waiting.insert(to, input);
+        }
+        Ok(())
+    }
+
+    /// Takes the waiting input named `id` out of the queue and steers the agent with it.
+    pub fn queue_send_now(&self, id: &str) -> Result<(), String> {
+        let input = {
+            let mut waiting = locked(&self.waiting);
+            let at = waiting_at(&waiting, id)?;
+            waiting.remove(at)
+        };
+        let input = input.ok_or_else(|| format!("no queued message `{id}`"))?;
+        if self.steer(input) {
+            Ok(())
+        } else {
+            Err("the agent has shut down".to_string())
+        }
+    }
+
     pub fn info(&self) -> &AgentInfo {
         &self.info
     }
@@ -354,14 +418,15 @@ impl Agent {
         let last_request = Arc::new(Mutex::new(None));
         let (steering_tx, steering) = watch::channel(0);
         let steering_tx = Arc::new(steering_tx);
+        let waiting: Waiting = Arc::default();
         let actor = Actor {
             inbox: Inbox {
                 rx,
+                follow_up: waiting.clone(),
                 closed: false,
                 steer: VecDeque::new(),
                 steering: steering_tx.clone(),
                 counted: 0,
-                follow_up: VecDeque::new(),
                 chain: config.chain,
                 thinking: config.thinking,
                 compact: None,
@@ -403,6 +468,7 @@ impl Agent {
             last_request,
             task: Arc::new(Mutex::new(Some(task))),
             steering,
+            waiting,
             steering_tx,
         }
     }
@@ -418,7 +484,7 @@ struct Inbox {
     steering: Arc<watch::Sender<u64>>,
     /// How many `Steer` commands `steer` holds, of the ones `steering` counts.
     counted: u64,
-    follow_up: VecDeque<UserInput>,
+    follow_up: Waiting,
     chain: Vec<ModelSpec>,
     thinking: Option<ThinkingLevel>,
     /// A compaction requested while busy; runs when the prompt ends.
@@ -430,7 +496,7 @@ struct Inbox {
 impl Inbox {
     fn while_busy(&mut self, command: AgentCmd) {
         match command {
-            AgentCmd::Prompt(input) | AgentCmd::FollowUp(input) => self.follow_up.push_back(input),
+            AgentCmd::Prompt(input) | AgentCmd::FollowUp(input) => locked(&self.follow_up).push_back(input),
             AgentCmd::Steer(input) => {
                 self.steer.push_back(input);
                 self.counted += 1;
@@ -552,7 +618,8 @@ type Call = (String, String, Value);
 impl Actor {
     async fn run(mut self) {
         loop {
-            let command = match self.inbox.follow_up.pop_front() {
+            let next = locked(&self.inbox.follow_up).pop_front();
+            let command = match next {
                 Some(input) => AgentCmd::Prompt(input),
                 None => match self.inbox.rx.recv().await {
                     Some(command) => command,
@@ -583,7 +650,7 @@ impl Actor {
             if *self.inbox.steering.borrow() > 0
                 && let Some(steer) = self.inbox.take_steer()
             {
-                self.inbox.follow_up.push_front(UserInput::blocks(steer.content));
+                locked(&self.inbox.follow_up).push_front(UserInput::blocks(steer.content));
             }
             {
                 let mut status = locked(&self.core.status);

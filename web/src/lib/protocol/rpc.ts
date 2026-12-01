@@ -34,6 +34,24 @@ export type Request1 =
 			request_id?: string | null;
 	  }
 	| {
+			type: 'queue_edit';
+			id: string;
+			text: string;
+	  }
+	| {
+			type: 'queue_remove';
+			id: string;
+	  }
+	| {
+			type: 'queue_move';
+			id: string;
+			to: number;
+	  }
+	| {
+			type: 'queue_send_now';
+			id: string;
+	  }
+	| {
 			type: 'abort';
 	  }
 	| {
@@ -677,6 +695,10 @@ export type Frame =
 			 */
 			request_id?: string | null;
 	  }
+	| {
+			type: 'queue';
+			queue: Queued[];
+	  }
 	| (ThemeColors & {
 			type: 'theme';
 	  })
@@ -781,6 +803,7 @@ export interface Rpc {
 	Member?: Member;
 	AskKind?: AskKind;
 	Question?: Question;
+	Queued?: Queued;
 	ThemeColors?: ThemeColors;
 	BrowserState?: BrowserState;
 	State?: State;
@@ -810,7 +833,6 @@ export interface Rpc {
 	Snapshot?: Snapshot1;
 	Streaming?: Streaming;
 	RunningTool?: RunningTool;
-	Queued?: Queued;
 	RunState?: RunState;
 	Mentioned?: Mentioned;
 	SessionCopy?: SessionCopy;
@@ -945,6 +967,18 @@ export interface Question {
 	 */
 	recommended?: string | null;
 	allow_freeform?: boolean;
+}
+/**
+ * Input the lead has not taken up yet. `kind` is `prompt`, `steer` or `follow_up`.
+ */
+export interface Queued {
+	/**
+	 * Names the entry for `queue_edit`, `queue_remove` and `queue_move`: the `request_id` it
+	 * was sent with, or one the session made up for a follow-up that had none.
+	 */
+	id: string;
+	kind: string;
+	text: string;
 }
 /**
  * The data of `get_theme` and the `theme` frame.
@@ -1592,13 +1626,6 @@ export interface RunningTool {
 	 * For how long it has run.
 	 */
 	elapsed_ms: number;
-}
-/**
- * Input the lead has not taken up yet. `kind` is `prompt`, `steer` or `follow_up`.
- */
-export interface Queued {
-	kind: string;
-	text: string;
 }
 /**
  * A background session at the moment a client attaches: what a client needs to show the work

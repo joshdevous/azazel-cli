@@ -105,6 +105,43 @@ pub(crate) struct Live {
 }
 
 impl Live {
+    /// Applies a `queue_*` command that the session accepted to the queue clients see. `to` of a
+    /// move counts the entries that wait for the lead to go idle, as the session does.
+    pub(crate) fn queue_command(&mut self, command: &Command) {
+        let at = |queue: &VecDeque<Queued>, id: &str| queue.iter().position(|queued| queued.id == id);
+        match command {
+            Command::QueueEdit { id, text } => {
+                if let Some(queued) = self.queue.iter_mut().find(|queued| queued.id == *id) {
+                    queued.text.clone_from(text);
+                }
+            }
+            Command::QueueRemove { id } => {
+                if let Some(at) = at(&self.queue, id) {
+                    self.queue.remove(at);
+                }
+            }
+            Command::QueueSendNow { id } => {
+                if let Some(queued) = self.queue.iter_mut().find(|queued| queued.id == *id) {
+                    queued.kind = "steer".to_string();
+                }
+            }
+            Command::QueueMove { id, to } => {
+                let Some(from) = at(&self.queue, id) else {
+                    return;
+                };
+                let Some(queued) = self.queue.remove(from) else {
+                    return;
+                };
+                let waiting: Vec<usize> = (0..self.queue.len())
+                    .filter(|&i| self.queue[i].kind != "steer")
+                    .collect();
+                let place = waiting.get(*to).copied().unwrap_or(self.queue.len());
+                self.queue.insert(place, queued);
+            }
+            _ => {}
+        }
+    }
+
     /// Takes in an event frame.
     pub(crate) fn on_frame(&mut self, kind: &str, frame: &Value) {
         let agent = frame["agent"].as_str().unwrap_or_default();
@@ -210,6 +247,9 @@ struct Host {
     /// Input sent to the session whose answer is not in yet, by connection and id: it is said to
     /// the others only when the session takes it.
     echoes: Vec<(u64, String, Echo)>,
+    /// `queue_*` commands sent to the session whose answer is not in yet: applied to the queue
+    /// clients see, and said to all of them, when the session accepts them.
+    queue_ops: Vec<(u64, String, Command)>,
     /// The `at` the last frame was stamped with; see [`next_at`].
     last_stamp: Option<u64>,
     /// A `get_state` of the host's own has not been answered yet.
@@ -311,6 +351,7 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
         input_at: None,
         named: VecDeque::new(),
         echoes: Vec::new(),
+        queue_ops: Vec::new(),
         last_stamp: None,
         state_asked: false,
         stale: false,
@@ -508,6 +549,7 @@ impl Host {
             self.input_at.get_or_insert(self.log_len);
         }
         self.live.queue.push_back(Queued {
+            id: request_id.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_string),
             kind: kind.to_string(),
             text: text.to_string(),
         });
@@ -696,6 +738,24 @@ impl Host {
             return;
         };
         let key = response["id"]["id"].to_string();
+        if let Some(at) = self
+            .queue_ops
+            .iter()
+            .position(|(from, id, _)| *from == conn && *id == key)
+        {
+            let (_, _, command) = self.queue_ops.remove(at);
+            if response["success"] == true {
+                self.live.queue_command(&command);
+                let frame = Frame::Queue {
+                    queue: self.live.queue.iter().cloned().collect(),
+                };
+                if let Ok(line) = serde_json::to_value(&frame).map(|frame| self.stamped(frame).to_string()) {
+                    self.log(&line);
+                    self.to_clients(&line, None);
+                }
+            }
+            return;
+        }
         let Some(at) = self
             .echoes
             .iter()
@@ -912,7 +972,17 @@ impl Host {
             }
             // The session would say the same; it could not say it to this connection.
             Err(error) => return self.respond(conn, id, Err(error)),
-            Ok(command) => command,
+            Ok(mut command) => {
+                // The queue names its entries by `request_id`, so a follow-up gets one.
+                if let Command::FollowUp {
+                    request_id: request_id @ None,
+                    ..
+                } = &mut command
+                {
+                    *request_id = Some(uuid::Uuid::now_v7().to_string());
+                }
+                command
+            }
         };
         if browser::is_browser(&command) {
             return self.browser_command(conn, id, command);
@@ -963,6 +1033,12 @@ impl Host {
                         },
                     ));
                 }
+            }
+            Command::QueueEdit { .. }
+            | Command::QueueRemove { .. }
+            | Command::QueueMove { .. }
+            | Command::QueueSendNow { .. } => {
+                self.queue_ops.push((conn, id.to_string(), command.clone()));
             }
             // An answered request no longer waits, on any client.
             Command::ApprovalResponse { request_id, .. } | Command::UiResponse { request_id, .. } => {
@@ -1212,6 +1288,44 @@ mod tests {
     }
 
     #[test]
+    fn queue_commands_change_the_queue_clients_see() {
+        let mut live = Live::default();
+        for (id, kind) in [
+            ("a", "follow_up"),
+            ("b", "follow_up"),
+            ("c", "follow_up"),
+            ("s", "steer"),
+        ] {
+            live.queue.push_back(Queued {
+                id: id.to_string(),
+                kind: kind.to_string(),
+                text: id.to_string(),
+            });
+        }
+        let ids = |live: &Live| {
+            live.queue
+                .iter()
+                .map(|q| q.id.clone())
+                .collect::<Vec<_>>()
+                .join("")
+        };
+        live.queue_command(&Command::QueueMove {
+            id: "c".into(),
+            to: 0,
+        });
+        assert_eq!(ids(&live), "cabs");
+        live.queue_command(&Command::QueueEdit {
+            id: "a".into(),
+            text: "new".into(),
+        });
+        assert_eq!(live.queue[1].text, "new");
+        live.queue_command(&Command::QueueRemove { id: "b".into() });
+        assert_eq!(ids(&live), "cas");
+        live.queue_command(&Command::QueueSendNow { id: "c".into() });
+        assert_eq!(live.queue[0].kind, "steer");
+    }
+
+    #[test]
     fn what_is_in_flight_follows_the_frames() {
         let mut live = Live::default();
         let frame = |live: &mut Live, frame: Value| {
@@ -1220,6 +1334,7 @@ mod tests {
         };
         let input = |live: &mut Live, kind: &str, text: &str| {
             live.queue.push_back(Queued {
+                id: text.to_string(),
                 kind: kind.to_string(),
                 text: text.to_string(),
             });
