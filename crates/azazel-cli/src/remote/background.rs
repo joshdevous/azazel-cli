@@ -1,5 +1,6 @@
 //! The background sessions of this machine, as the sessions a remote server can reach.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::sync::Arc;
 
@@ -35,6 +36,8 @@ pub struct BackgroundSessions {
     owned: std::sync::Mutex<Vec<String>>,
     /// Held while a session is gone on with, so that two requests for one session start one host.
     resuming: tokio::sync::Mutex<()>,
+    /// Held while the key bindings are read, changed and written.
+    keys_file: tokio::sync::Mutex<()>,
 }
 
 impl BackgroundSessions {
@@ -54,6 +57,7 @@ impl BackgroundSessions {
             started: std::sync::Mutex::default(),
             owned: std::sync::Mutex::default(),
             resuming: tokio::sync::Mutex::new(()),
+            keys_file: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -193,10 +197,16 @@ impl Sessions for BackgroundSessions {
             .map_err(|e| StartError::Failed(e.to_string()))?
     }
 
-    async fn keys(&self) -> Result<std::collections::BTreeMap<String, String>, StartError> {
+    async fn keys(&self) -> Result<BTreeMap<String, String>, StartError> {
         let file = self.paths.home.join("web-keys.json");
         tokio::task::spawn_blocking(move || match std::fs::read(&file) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+            Ok(bytes) => serde_json::from_slice::<BTreeMap<String, String>>(&bytes)
+                .map(|all| {
+                    // What a hand edit left that the page could not have recorded is dropped.
+                    all.into_iter()
+                        .filter(|(id, combo)| azazel_remote::valid_key(id, combo))
+                        .collect()
+                })
                 .map_err(|e| StartError::Failed(format!("{} is not valid: {e}", file.display()))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
             Err(e) => Err(StartError::Failed(e.to_string())),
@@ -205,19 +215,26 @@ impl Sessions for BackgroundSessions {
         .map_err(|e| StartError::Failed(e.to_string()))?
     }
 
-    async fn set_keys(&self, keys: std::collections::BTreeMap<String, String>) -> Result<(), StartError> {
+    async fn set_keys(
+        &self,
+        patch: BTreeMap<String, Option<String>>,
+    ) -> Result<BTreeMap<String, String>, StartError> {
+        // One write at a time: each reads the file, applies its entries and replaces it.
+        let _one = self.keys_file.lock().await;
+        let mut all = self.keys().await?;
+        for (id, combo) in patch {
+            match combo {
+                Some(combo) => all.insert(id, combo),
+                None => all.remove(&id),
+            };
+        }
         let file = self.paths.home.join("web-keys.json");
-        tokio::task::spawn_blocking(move || {
-            // Written beside the file and renamed over it, so a crash leaves the old bindings.
-            let temp = file.with_extension("json.tmp");
-            let text = serde_json::to_vec_pretty(&keys).map_err(|e| e.to_string())?;
-            std::fs::write(&temp, text)
-                .and_then(|()| std::fs::rename(&temp, &file))
-                .map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| StartError::Failed(e.to_string()))?
-        .map_err(StartError::Failed)
+        let text = serde_json::to_vec_pretty(&all).map_err(|e| StartError::Failed(e.to_string()))?;
+        tokio::task::spawn_blocking(move || azazel_tools::util::write_atomic(&file, &text))
+            .await
+            .map_err(|e| StartError::Failed(e.to_string()))?
+            .map_err(|e| StartError::Failed(e.to_string()))?;
+        Ok(all)
     }
 
     async fn history(&self, query: Option<&str>) -> Result<Vec<SavedSession>, StartError> {
@@ -385,5 +402,39 @@ mod tests {
         assert!(!hidden.contains(key) && hidden.contains("redacted"), "{hidden}");
         let frame: Value = serde_json::from_str(&hidden).unwrap();
         assert_eq!(frame["running"], true);
+    }
+
+    fn sessions(home: &std::path::Path) -> Arc<BackgroundSessions> {
+        let paths = Paths::discover(home, Some(&home.display().to_string()));
+        let rules = Rules::of(
+            home.to_path_buf(),
+            None,
+            &azazel_core::config::RemoteConfig::default(),
+        );
+        BackgroundSessions::new(paths, false, Vec::new(), rules, None)
+    }
+
+    #[tokio::test]
+    async fn key_bindings_round_trip_by_entry_and_survive_a_bad_file() {
+        let home = tempfile::tempdir().unwrap();
+        let s = sessions(home.path());
+        assert!(s.keys().await.unwrap().is_empty());
+        let set = |id: &str, v: Option<&str>| BTreeMap::from([(id.to_string(), v.map(String::from))]);
+        s.set_keys(set("sidebar", Some("mod+j"))).await.unwrap();
+        let all = s.set_keys(set("settings", Some(""))).await.unwrap();
+        assert_eq!(all.len(), 2);
+        // Another instance reads what was written; a reset removes the entry only.
+        let again = sessions(home.path());
+        assert_eq!(again.keys().await.unwrap()["sidebar"], "mod+j");
+        assert_eq!(again.set_keys(set("sidebar", None)).await.unwrap().len(), 1);
+        // An entry the page could not have recorded is not served.
+        std::fs::write(
+            home.path().join("web-keys.json"),
+            r#"{"a":"a","ok":"mod+k","mod":"mod+mod"}"#,
+        )
+        .unwrap();
+        assert_eq!(s.keys().await.unwrap().keys().collect::<Vec<_>>(), ["ok"]);
+        std::fs::write(home.path().join("web-keys.json"), "nope").unwrap();
+        assert!(s.keys().await.is_err());
     }
 }

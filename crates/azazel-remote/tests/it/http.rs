@@ -569,12 +569,23 @@ async fn key_bindings_are_stored_by_a_controller_and_read_by_anyone_signed_in() 
         request(port, "GET", "/api/keys", &[("Authorization", &auth)], "").await
     };
     assert_eq!(get(view.clone()).await.json()["keys"], serde_json::json!({}));
-    assert_eq!(
-        put(view.clone(), r#"{"keys":{"new-chat":"mod+j"}}"#).await.status,
-        403
-    );
-    // The fake keeps nothing: a controller's write is passed to the session source, which refuses.
-    assert_eq!(put(control.clone(), r#"{"keys":{}}"#).await.status, 403);
+    let denied = put(view.clone(), r#"{"keys":{"new-chat":"mod+j"}}"#).await;
+    assert_eq!(denied.status, 403);
+    assert!(denied.json()["error"].as_str().unwrap().contains("key bindings"));
+    let stored = put(control.clone(), r#"{"keys":{"new-chat":"mod+j","stop":""}}"#).await;
+    assert_eq!(stored.status, 200);
+    assert_eq!(get(view.clone()).await.json()["keys"]["new-chat"], "mod+j");
+    // One entry at a time: null puts back the default and leaves the others.
+    let reset = put(control.clone(), r#"{"keys":{"new-chat":null}}"#).await;
+    assert_eq!(reset.json()["keys"], serde_json::json!({ "stop": "" }));
+    // Only what the page can record, and only so many at once.
+    for bad in [
+        r#"{"keys":{"sidebar":"a"}}"#,
+        r#"{"keys":{"sidebar":"mod++"}}"#,
+        r#"{"keys":{"Side bar":"mod+j"}}"#,
+    ] {
+        assert_eq!(put(control.clone(), bad).await.status, 400, "{bad}");
+    }
     assert_eq!(put(control.clone(), "nope").await.status, 400);
     let bare = request(port, "PUT", "/api/keys", &[("Authorization", &control)], "{}").await;
     assert_eq!(bare.status, 403);

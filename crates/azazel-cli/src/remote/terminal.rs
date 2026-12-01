@@ -1184,7 +1184,10 @@ impl Sessions for TerminalSessions {
         }
     }
 
-    async fn set_keys(&self, keys: std::collections::BTreeMap<String, String>) -> Result<(), StartError> {
+    async fn set_keys(
+        &self,
+        keys: std::collections::BTreeMap<String, Option<String>>,
+    ) -> Result<std::collections::BTreeMap<String, String>, StartError> {
         match &self.background {
             Some(background) => background.set_keys(keys).await,
             None => Err(StartError::Refused(

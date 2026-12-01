@@ -24,6 +24,8 @@ pub struct Fake {
     open: Mutex<Vec<mpsc::Sender<String>>>,
     /// The sessions it was asked to start.
     pub started: Mutex<Vec<NewSession>>,
+    /// The key bindings it keeps.
+    pub keys: Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 impl Fake {
@@ -33,6 +35,7 @@ impl Fake {
             sent,
             open: Mutex::new(Vec::new()),
             started: Mutex::new(Vec::new()),
+            keys: Mutex::default(),
         });
         (fake, received)
     }
@@ -118,6 +121,24 @@ impl Sessions for Fake {
             }),
             Some(other) => Err(StartError::Refused(format!("{other} is not open to browsers"))),
         }
+    }
+
+    async fn keys(&self) -> Result<std::collections::BTreeMap<String, String>, StartError> {
+        Ok(self.keys.lock().unwrap().clone())
+    }
+
+    async fn set_keys(
+        &self,
+        patch: std::collections::BTreeMap<String, Option<String>>,
+    ) -> Result<std::collections::BTreeMap<String, String>, StartError> {
+        let mut all = self.keys.lock().unwrap();
+        for (id, combo) in patch {
+            match combo {
+                Some(combo) => all.insert(id, combo),
+                None => all.remove(&id),
+            };
+        }
+        Ok(all.clone())
     }
 
     /// Two earlier sessions; a query keeps the one that mentions it.

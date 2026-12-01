@@ -31,6 +31,7 @@ use tokio::sync::mpsc;
 pub use account::{
     AccountError, Accounts, MAX_PASSWORD, MIN_PASSWORD, SessionRecord, SignIn, SignInError, SignInRecord,
 };
+pub use http::valid_key;
 pub use limits::{Clock, SystemClock};
 pub use policy::{Grants, check, command_decided, confine, policy};
 pub use qr::{qr_matrix, qr_svg};
@@ -217,8 +218,12 @@ pub trait Sessions: Send + Sync + 'static {
     async fn keys(&self) -> Result<std::collections::BTreeMap<String, String>, StartError> {
         Ok(Default::default())
     }
-    /// Replaces the stored key bindings.
-    async fn set_keys(&self, _keys: std::collections::BTreeMap<String, String>) -> Result<(), StartError> {
+    /// Changes the stored key bindings: a string sets one ('' is no key), `None` puts back the
+    /// default. Answers with every binding now stored.
+    async fn set_keys(
+        &self,
+        _patch: std::collections::BTreeMap<String, Option<String>>,
+    ) -> Result<std::collections::BTreeMap<String, String>, StartError> {
         Err(StartError::Refused(
             "key bindings cannot be stored from here".to_string(),
         ))

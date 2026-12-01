@@ -532,27 +532,60 @@ async fn folders(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
 
 #[derive(Deserialize)]
 struct KeysBody {
-    keys: std::collections::BTreeMap<String, String>,
+    keys: std::collections::BTreeMap<String, Option<String>>,
 }
 
-/// Keeps the page's key bindings for every device. A control device only; the page checks nothing
-/// it cannot show, so the sizes are held down here.
+/// Whether `id` and `combo` are a binding the page could have recorded: an action id of
+/// `[a-z0-9-]`, and no key (empty) or `mod+`/`shift+` and one plain key. Anything else would make
+/// every device swallow a letter or fail to show the pane.
+pub fn valid_key(id: &str, combo: &str) -> bool {
+    let id_ok = !id.is_empty()
+        && id.len() <= 80
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let modded = combo.starts_with("mod+");
+    let key = combo.strip_prefix("mod+").unwrap_or(combo);
+    let key = key.strip_prefix("shift+").unwrap_or(key);
+    let function = key
+        .strip_prefix('f')
+        .is_some_and(|n| (1..=2).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()));
+    // A plain character needs mod: alone it would be swallowed while typing.
+    let plain = key.len() == 1
+        && modded
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"./,;'[]\\=-".contains(&b));
+    let combo_ok = combo.is_empty() || key == "escape" || key == "enter" || function || plain;
+    id_ok && combo_ok
+}
+
+/// Changes some of the page's key bindings for every device, one entry at a time, so a page that
+/// holds an old copy cannot erase what another device set. A control device only.
 async fn set_keys(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
-    if let Err(res) = controller(shared, &req).await {
-        return *res;
+    match signed_in(shared, &req, true).await {
+        Ok((_, device)) if device.access == Access::Control => {}
+        // A view link is told about keys, not about starting a session.
+        Ok(_) => return error(403, "this is a view link: key bindings need a control link"),
+        Err(res) => return *res,
     }
     let bytes = match body(req).await {
         Ok(bytes) => bytes,
         Err(res) => return *res,
     };
     let Ok(wanted) = serde_json::from_slice::<KeysBody>(&bytes) else {
-        return error(400, "send {\"keys\": {\"<action>\": \"<combo>\"}}");
+        return error(400, "send {\"keys\": {\"<action>\": \"<combo>\" or null}}");
     };
-    if wanted.keys.len() > 200 || wanted.keys.iter().any(|(k, v)| k.len() > 80 || v.len() > 40) {
-        return error(400, "too many key bindings, or one is too long");
+    if wanted.keys.len() > 20
+        || wanted
+            .keys
+            .iter()
+            .any(|(k, v)| !valid_key(k, v.as_deref().unwrap_or("")))
+    {
+        return error(400, "a key binding is not one the page can record");
     }
-    match shared.sessions.set_keys(wanted.keys.clone()).await {
-        Ok(()) => json_reply(200, json!({ "keys": wanted.keys })),
+    match shared.sessions.set_keys(wanted.keys).await {
+        Ok(all) => json_reply(200, json!({ "keys": all })),
         Err(why) => start_error(why),
     }
 }
