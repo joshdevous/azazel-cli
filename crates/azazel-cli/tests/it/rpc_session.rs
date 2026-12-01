@@ -947,6 +947,41 @@ fn what_a_ui_elsewhere_needs_is_answered() {
 }
 
 #[test]
+fn files_are_found_text_is_searched_and_earlier_sessions_are_searched() {
+    let mut client = Client::start(&replies(&["one"]), &[]);
+    std::fs::create_dir_all(client.project().join("src")).unwrap();
+    std::fs::write(
+        client.project().join("src/lib.rs"),
+        "fn alpha() {}
+let Needle = 1;
+",
+    )
+    .unwrap();
+    std::fs::write(
+        client.project().join(".env"),
+        "Needle=secret
+",
+    )
+    .unwrap();
+    client.prompt("first needle question");
+
+    let found = client.ok(json!({ "type": "find_files", "query": "lib" }));
+    assert_eq!(found["files"], json!(["src/lib.rs"]), "{found}");
+    let hits = client.ok(json!({ "type": "search_text", "query": "needle" }));
+    let hits = hits["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(
+        (hits[0]["path"].as_str(), hits[0]["line"].as_u64()),
+        (Some("src/lib.rs"), Some(2))
+    );
+    let cased = client.ok(json!({ "type": "search_text", "query": "needle", "case": true }));
+    assert!(cased["hits"].as_array().unwrap().is_empty(), "{cased}");
+    let said = client.ok(json!({ "type": "search_sessions", "query": "needle question" }));
+    assert_eq!(said.as_array().unwrap().len(), 1, "{said}");
+    assert!(said[0]["entry_id"].is_string());
+}
+
+#[test]
 fn a_command_says_where_it_comes_from_and_a_confined_run_refuses_the_project_s() {
     let mut client = Client::start_in(&json!({ "lead": [] }), &["--no-memory"], |home| {
         let commands = home.join("commands");

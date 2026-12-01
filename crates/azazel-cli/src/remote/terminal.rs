@@ -1942,6 +1942,7 @@ mod tests {
             json!({ "type": "trust_project", "trusted": true }),
             json!({ "type": "add_dir", "path": "." }),
             json!({ "type": "forget_approvals" }),
+            json!({ "type": "search_sessions", "query": "anything" }),
         ];
         for (n, mut command) in commands.into_iter().enumerate() {
             command["id"] = json!(n + 1);
