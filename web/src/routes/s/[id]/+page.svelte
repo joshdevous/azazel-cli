@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { tick } from 'svelte';
 	import { getSession } from '$lib/context';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
@@ -29,24 +28,6 @@
 				: 'Idle'
 	);
 
-	// `?entry=` (from the message search): bring that message into the transcript and scroll to it,
-	// reading earlier pages while it is not there. Ten pages is as far back as it looks.
-	$effect(() => {
-		const entry = page.url.searchParams.get('entry');
-		if (!entry) return;
-		let gone = false;
-		void (async () => {
-			for (let i = 0; i < 10 && !gone; i++) {
-				await tick();
-				const row = document.querySelector(`[data-id="h${CSS.escape(entry)}"]`);
-				if (row) return row.scrollIntoView({ block: 'center' });
-				if (!session.model.history.more) return;
-				await session.loadEarlier().catch(() => {});
-			}
-		})();
-		return () => (gone = true);
-	});
-
 	/** What a message's buttons ask for. The entry of the session file is looked up first. */
 	async function act(action: 'retry' | 'fork' | 'rewind' | 'edit', item: Item) {
 		try {
@@ -74,6 +55,8 @@
 <Transcript
 	items={lead}
 	busy={session.busy}
+	jumpTo={page.url.searchParams.get('entry')}
+	ready={!!session.attached}
 	canLoadEarlier={session.model.history.more}
 	loadingEarlier={session.loadingEarlier}
 	onEarlier={() => session.loadEarlier().catch(() => {})}

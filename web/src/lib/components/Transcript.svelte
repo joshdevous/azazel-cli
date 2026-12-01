@@ -53,6 +53,8 @@
 		onEarlier,
 		showAgent = false,
 		empty = 'Nothing has been said in this session yet.',
+		jumpTo = null,
+		ready = true,
 		onaction
 	}: {
 		items: Item[];
@@ -62,6 +64,9 @@
 		onEarlier?: () => void | Promise<void>;
 		showAgent?: boolean;
 		empty?: string;
+		/** An entry to bring into view (from the message search), once `ready` says the snapshot is in. */
+		jumpTo?: string | null;
+		ready?: boolean;
 		/** Given when the reader may act on a message: retry, fork, rewind, edit. Copy needs nothing. */
 		onaction?: (action: 'retry' | 'fork' | 'rewind' | 'edit', item: Item) => void;
 	} = $props();
@@ -307,6 +312,33 @@
 
 	let pinned = $state(true);
 	let announce = $state('');
+
+	// Reads earlier pages until the entry's row is drawn (history rows are `h…`, paged ones `p…`);
+	// ten pages is as far back as it looks, and then it says so.
+	let jumpNote = $state('');
+	$effect(() => {
+		const entry = jumpTo;
+		if (!entry || !ready) return;
+		let gone = false;
+		jumpNote = '';
+		void (async () => {
+			const id = CSS.escape(entry);
+			for (let i = 0; i <= 10 && !gone; i++) {
+				await tick();
+				const row = scroller?.querySelector(`[data-id="h${id}"], [data-id="p${id}"]`);
+				if (row) {
+					// A jump is the reader's own move: the stream must not pull them back down.
+					pinned = false;
+					row.scrollIntoView({ block: 'center', behavior: 'instant' });
+					return;
+				}
+				if (!canLoadEarlier) break;
+				await onEarlier?.();
+			}
+			if (!gone) jumpNote = 'That message could not be found in this chat.';
+		})();
+		return () => (gone = true);
+	});
 
 	const nearBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
 	// Only the reader's own scroll unpins: a wheel, a touch, a key or a pointer dragging the bar within 350 ms.
@@ -727,4 +759,13 @@
 		</Button>
 	{/if}
 	<div class="sr-only" aria-live="polite" aria-atomic="true">{announce}</div>
+	{#if jumpNote}
+		<p
+			class="absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-md bg-secondary px-3 py-1.5 text-sm"
+			role="status"
+			data-jump-note
+		>
+			{jumpNote}
+		</p>
+	{/if}
 </div>

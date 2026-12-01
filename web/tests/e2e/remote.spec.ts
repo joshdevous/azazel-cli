@@ -1143,6 +1143,8 @@ test('the sidebar searches the text of saved sessions and a hit opens the sessio
 		await expect(hit).toBeVisible();
 		await hit.click();
 		await page.waitForURL(/\/s\/[^/]+\?entry=/);
+		// The message is drawn inside the transcript's viewport, not only named in the URL.
+		await expect(page.locator('[data-id]').filter({ hasText: 'hello' }).first()).toBeInViewport();
 	} finally {
 		await stack.stop();
 	}
