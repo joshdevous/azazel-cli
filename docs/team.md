@@ -163,7 +163,9 @@ color: green
 You are azazel, and you write documentation. Change files under docs/ only.
 ```
 
-Switch with `tab`, with `/agent` (a picker) or `/agent <name>`; start a run as one with `--agent <name>`; set the agent sessions start as with `[agents] default` (`build` unless set). A client of [RPC](rpc.md) switches with `set_agent`, an [ACP](acp.md) client with the session option `agent`. The switch is written to the session, and resuming it comes back on the same agent. A primary agent is never started by `task`; one with `mode: all` is both.
+Switch with `tab`, with `/agent` (a picker) or `/agent <name>`. Start a run as one with `--agent <name>`, and set the agent new sessions start as with `[agents] default` (`build` unless set). A client of [RPC](rpc.md) switches with `set_agent`, an [ACP](acp.md) client with the session option `agent`.
+
+The switch is written to the session, so resuming it comes back on the same agent. `task` never starts a primary agent; one with `mode: all` is both.
 
 ```toml
 [agents]
@@ -174,8 +176,8 @@ default = "plan"
 
 | Tool | Input | Behaviour |
 |---|---|---|
-| `task` | `agents: [{agent, prompt, name?, model?, isolation?, schema?}]`, `wait?` (default `true`) | Starts every listed agent; they run in parallel. With `wait` it returns all reports (each cut at 8000 characters, with a pointer to `agent://<id>`). With `wait: false` it returns at once, listing the agents that `started` and those `queued` for a slot apart, and each result arrives later as an `<agent-result>` message. When an agent of a `wait` call has to wait for a free `team.max_parallel` slot, the call does not wait either: it returns at once like `wait: false`, with `queued: x (3 of 3 slots busy; it starts when one frees)`, the agents that got a slot keep running, and every result arrives as a message. A queued agent that gets its slot sends the caller a short `<agent-started id="x" queued="12s">` message; `agent_wait` blocks for the next result, `agent_stop` cancels a queued agent before it starts, and `agent_list` and `agent_status` show it as `queued`. If one agent cannot be started, none are. Cancelling a waiting call stops the agents it started. A call that has waited `team.wait_secs` (default 300; `0` waits for all) returns the reports that are in and names the agents still running, which go on in the background and report later as messages. A sub-agent that waits for agents of its own (`task`, `agent_wait`) gives its `team.max_parallel` slot back meanwhile, so the agents queued behind it can run. When you type while it waits, the wait ends at once: the result names the agents still running, which go on in the background and report later as messages. |
-| `agent_send` | `to` (an id, `parent`, or `all`), `message`, `ask?` (default `false`) | Returns at once with how the message arrived, one line per agent: `delivered at its next step` (it is working), `woke it` (it was finished, and is revived with the message, keeping its context) or `queued` (it is still waiting to start; the message goes with its prompt). With `ask: true` the message is a question answered on the side: see [Asking an agent](#asking-an-agent). |
+| `task` | `agents: [{agent, prompt, name?, model?, isolation?, schema?}]`, `wait?` (default `true`) | Starts every listed agent; they run in parallel. With `wait` it returns all reports, each cut at 8000 characters with a pointer to `agent://<id>`. With `wait: false` it returns at once and each result arrives later as an `<agent-result>` message. See [How `task` waits](#how-task-waits). |
+| `agent_send` | `to` (an id, `parent`, or `all`), `message`, `ask?` (default `false`) | Returns at once, one line per agent, saying how the message arrived: `delivered at its next step`, `woke it` or `queued`. With `ask: true` the message is a question answered on the side: see [Asking an agent](#asking-an-agent). |
 | `agent_stop` | `id`, `reason?` | Stops the agent and every agent it started. |
 | `agent_wait` | `ids?`, `timeout_secs?` (default 600) | Returns when one of the caller's agents has a new result, or a message for the caller arrives, or the user types something for the caller. The agents keep running. |
 | `agent_list` | none | Id, definition, state (`queued` while it waits for a slot), activity, time, tokens and cost of every agent. |
@@ -184,6 +186,17 @@ default = "plan"
 | `worktree_discard` | `agent` | Removes an isolated agent's worktree, and its branch unless it holds commits no other branch has. Refuses a worktree with uncommitted changes that no saved patch holds. |
 
 The lead has all of them. A sub-agent always has `agent_send`, restricted to `to: "parent"`. It gets `task`, `agent_stop`, `agent_wait`, `agent_list` and `agent_status` only when its definition lists `spawns` and it is above the depth limit, and may then start only the listed definitions. `worktree_apply` and `worktree_discard` are the lead's alone.
+
+### How `task` waits
+
+- If one agent cannot be started, none are. Cancelling a waiting call stops the agents it started.
+- A call that has waited `team.wait_secs` (default 300; `0` waits for all) returns the reports that are in and names the agents still running. Those go on in the background and report later as messages.
+- When you type while a call waits, the wait ends at once, with the same result.
+- When an agent of a `wait` call has to wait for a free `team.max_parallel` slot, the call returns at once like `wait: false`, with `queued: x (3 of 3 slots busy; it starts when one frees)`. The agents that got a slot keep running, and every result arrives as a message.
+- A queued agent that gets its slot sends the caller a short `<agent-started id="x" queued="12s">` message. `agent_list` and `agent_status` show it as `queued`, `agent_wait` blocks for the next result, and `agent_stop` cancels it before it starts.
+- A sub-agent that waits for agents of its own (`task`, `agent_wait`) gives its `team.max_parallel` slot back meanwhile, so the agents queued behind it can run.
+
+`agent_send` reports `delivered at its next step` for an agent that is working, `woke it` for one that was finished (it is revived with the message and keeps its context) and `queued` for one still waiting to start (the message goes with its prompt).
 
 ### Reading an agent's work
 
@@ -306,7 +319,9 @@ What the advisor costs is counted in the run's spend (so `--max-cost` covers it)
 
 ## Model routing
 
-With `[team] model_routing = "auto"`, the `smol` role reads the prompt of each sub-agent before it starts and rates it as JSON: `tier` (`fast`, `balanced` or `deep`), `confidence` and `risky`, each 0 to 1. The tier describes the shape of the work, not its size: `fast` is mechanical, local and well specified; `balanced` is ordinary engineering; `deep` means an unknown cause, an open design or an action that cannot be undone. The task is cut to about 12,000 characters and sent as data, in one request with no cache marks, and the agent's first request waits for it for at most 8 seconds.
+With `[team] model_routing = "auto"`, the `smol` role reads the prompt of each sub-agent before it starts and rates it as JSON: `tier` (`fast`, `balanced` or `deep`), `confidence` and `risky`, each 0 to 1. The tier describes the shape of the work, not its size: `fast` is mechanical, local and well specified; `balanced` is ordinary engineering; `deep` means an unknown cause, an open design or an action that cannot be undone.
+
+The task is cut to about 12,000 characters and sent as data, in one request with no cache marks, and the agent's first request waits for it for at most 8 seconds.
 
 Each tier has a model: `routing_fast` (`@smol`), `routing_balanced` (`@default`) and `routing_deep` (`@slow`). The rating moves the agent only under these rules:
 
@@ -317,7 +332,9 @@ Each tier has a model: `routing_fast` (`@smol`), `routing_balanced` (`@default`)
 
 Routing never changes the lead, an agent whose `task` call names a `model`, or an agent whose definition's model was set by you (a `model` in its file or `[agents.<name>]`, other than its own role or `@default`).
 
-`"suggest"` rates every task but changes nothing: the line it would have written appears under the agent in `/agents` and in its status. Both modes append a `routing` entry to the session with the tier, confidence, the models and the reason. When the agent ends, its real tokens are priced on both models from the model catalogue, and `/cost` shows the saving of moved agents (and, for `suggest`, what it would have been). The rating itself is counted under `routing` in the side-request costs. With no price known for a model there is no saving figure.
+`"suggest"` rates every task but changes nothing: the line it would have written appears under the agent in `/agents` and in its status.
+
+Both modes append a `routing` entry to the session with the tier, confidence, the models and the reason. When the agent ends, its real tokens are priced on both models from the model catalogue, and `/cost` shows the saving of moved agents (and, for `suggest`, what it would have been). The rating itself is counted under `routing` in the side-request costs. With no price known for a model there is no saving figure.
 
 ## Worktree isolation
 
@@ -346,7 +363,9 @@ other's changes touched.
 
 `cargo clean` and `cargo xtask prune` in the main checkout act on the shared directory.
 
-Worktrees still present when the session ends are removed, except those whose branch has commits that are on no other branch or whose directory has uncommitted changes: those are kept, and a `worktree_kept` note in the session says where, with the `git worktree remove --force "<path>"` and `git branch -D <branch>` commands that clean it up. A kept worktree is never pruned automatically; apply or discard it later, or run those commands. Add `.azazel/worktrees/` to your `.gitignore`.
+Worktrees still present when the session ends are removed, except those whose branch has commits that are on no other branch or whose directory has uncommitted changes. Those are kept, and a `worktree_kept` note in the session says where, with the `git worktree remove --force "<path>"` and `git branch -D <branch>` commands that clean it up.
+
+A kept worktree is never pruned automatically; apply or discard it later, or run those commands. Add `.azazel/worktrees/` to your `.gitignore`.
 
 ## Controlling agents from the TUI
 
