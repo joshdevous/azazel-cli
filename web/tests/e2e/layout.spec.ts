@@ -3690,3 +3690,101 @@ for (const view of VIEWS)
 				await stack.stop();
 			}
 		});
+
+// The command palette and the Keyboard shortcuts pane (which records, resets and removes keys):
+// every state measured, each step waiting at most 30 s.
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(view, `keys hold at ${view.name}, ${theme}`, async ({ page }) => {
+			const { width, height } = view;
+			const dir = join(SHOTS, `${view.name}-${theme}-keys`);
+			mkdirSync(dir, { recursive: true });
+			const measured: Record<string, Measured> = {};
+			const where = new Map<string, string[]>();
+			let shot = 0;
+			const capture = async (state: string) => {
+				await settle(page);
+				const m = await page.evaluate(audit, 'body');
+				const file = `${String(++shot).padStart(2, '0')}-${state}`;
+				await page.screenshot({ path: join(dir, `${file}.png`) });
+				measured[file] = m;
+				for (const f of m.findings) where.set(f, [...(where.get(f) ?? []), state]);
+				expect(m.rows, `${state}: rows measured`).toBeGreaterThan(0);
+				expect(m.texts, `${state}: texts measured`).toBeGreaterThan(0);
+				return m;
+			};
+			const within = { timeout: 30_000 };
+
+			const stack = new Stack();
+			try {
+				await stack.start('auto', false);
+				await page.setViewportSize({ width, height });
+				await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+				await page.goto(stack.pair);
+				await page.locator('[data-session-list]:visible a').first().click(within);
+				await page.waitForURL(/\/s\/[^/]+$/, within);
+				await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`), within);
+				await expect(page.getByRole('combobox', { name: 'Message' })).toBeVisible(within);
+
+				// The palette: empty, and with a search that finds actions.
+				await page.keyboard.press('Control+k');
+				const palette = page.getByRole('dialog', { name: 'Command palette' });
+				await expect(palette).toBeVisible(within);
+				await expect(palette.getByRole('option').first()).toBeVisible(within);
+				await page.mouse.move(width - 2, 2);
+				await capture('palette');
+				await palette.getByRole('combobox').fill('settings');
+				await expect(palette.getByRole('option', { name: /^Settings/ }).first()).toBeVisible(
+					within
+				);
+				await page.mouse.move(width - 2, 2);
+				await capture('palette-search');
+				await palette.getByRole('combobox').fill('zzzzzz');
+				await expect(palette.getByRole('status')).toBeVisible(within);
+				await page.mouse.move(width - 2, 2);
+				await capture('palette-empty');
+				await page.keyboard.press('Escape');
+				await expect(palette).toHaveCount(0, within);
+
+				// The pane: its rows, a key being recorded, a clash, and a key removed.
+				await page.keyboard.press('Control+.');
+				const win = page.locator('[role=dialog][data-settings]');
+				await expect(win).toBeVisible(within);
+				await win.getByRole('tab', { name: 'Keyboard shortcuts', exact: true }).click(within);
+				const pane = win.locator('[data-pane="shortcuts"]');
+				await expect(pane).toBeVisible(within);
+				await page.mouse.move(width - 2, 2);
+				await capture('keys');
+				const change = (t: string) =>
+					win.getByRole('button', { name: `Change the key of ${t}`, exact: true });
+				await change('Settings').scrollIntoViewIfNeeded(within);
+				await change('Settings').click(within);
+				await expect(win.getByRole('button', { name: /^Press the new key/ })).toBeVisible(within);
+				await page.mouse.move(width - 2, 2);
+				await capture('keys-recording');
+				await page.keyboard.press('Control+k');
+				const clash = win.locator('[data-conflict]');
+				await expect(clash).toBeVisible(within);
+				await clash.scrollIntoViewIfNeeded(within);
+				await page.mouse.move(width - 2, 2);
+				await capture('keys-conflict');
+				await clash.getByRole('button', { name: 'Cancel', exact: true }).click(within);
+				await expect(clash).toHaveCount(0, within);
+				const none = win.getByRole('button', { name: 'Remove the key of Settings', exact: true });
+				await none.click(within);
+				await expect(
+					win.getByRole('button', { name: 'Reset the key of Settings', exact: true })
+				).toBeVisible(within);
+				await page.mouse.move(width - 2, 2);
+				await capture('keys-removed');
+				await win
+					.getByRole('button', { name: 'Reset the key of Settings', exact: true })
+					.click(within);
+			} finally {
+				writeFileSync(join(dir, 'measured.json'), JSON.stringify(measured, null, '\t'));
+				await stack.stop();
+			}
+
+			const report = [...where].map(([f, states]) => `${f}  [${states.join(', ')}]`).sort();
+			expect(report.join('\n'), `${basename(dir)}: ${report.length} findings`).toBe('');
+		});
