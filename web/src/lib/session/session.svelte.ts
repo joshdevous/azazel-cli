@@ -19,6 +19,7 @@ import type {
 	CommandRow,
 	Decision,
 	FileRange,
+	FileWritten,
 	Image,
 	BrowserState,
 	ModelRow,
@@ -466,13 +467,18 @@ export class Session {
 	listTree(path?: string) {
 		return this.client.send<TreeList>({ type: 'list_tree', path: path || null });
 	}
-	readFile(path: string, offset: number, len?: number) {
+	readFile(path: string, offset: number, len?: number, summary = false) {
 		return this.client.send<FileRange>({
 			type: 'read_file',
 			path,
 			offset,
-			len: len ?? null
+			len: len ?? null,
+			summary: summary || null
 		});
+	}
+	/** Replaces a file's text; refused with `conflict` when it changed since `base` (its sha256). */
+	writeFile(path: string, text: string, base: string) {
+		return this.client.send<FileWritten>({ type: 'write_file', path, text, base_sha256: base });
 	}
 	findFiles(query: string, limit = 50) {
 		return this.client.send<FoundFiles>({ type: 'find_files', query, limit });

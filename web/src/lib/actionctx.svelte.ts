@@ -57,6 +57,7 @@ export const makeCtx = (): Ctx => ({
 		ui.setRight(true);
 	},
 	quickOpen: () => (ui.quick = true),
+	save: () => (ui.save = true),
 	picker: (name) => (ui.picker = name),
 	command: (name) => {
 		ui.session?.runCommand(name).catch((err) => toasts.push(String(err?.message ?? err), 'error'));

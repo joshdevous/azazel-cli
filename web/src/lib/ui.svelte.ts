@@ -58,6 +58,8 @@ class Ui {
 	messages = $state(false);
 	/** Asked to open the Code tab's quick open; the Code panel takes it. */
 	quick = $state(false);
+	/** Asked to save the file open in the Code tab's editor; the visible panel takes it. */
+	save = $state(false);
 	pairing = $state(false);
 	/** A picker of the status bar that something else asked to open. */
 	picker = $state<'model' | 'profile' | 'thinking' | 'mode' | null>(null);

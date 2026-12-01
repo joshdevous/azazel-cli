@@ -21,6 +21,10 @@
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import type { EditorView } from '@codemirror/view';
+	import { toasts } from '$lib/toasts.svelte';
+	import { Alert, AlertDescription } from '$lib/components/ui/alert';
+	import Pencil from '@lucide/svelte/icons/pencil';
+	import Save from '@lucide/svelte/icons/save';
 
 	let { session, active = true }: { session: Session; active?: boolean } = $props();
 
@@ -77,6 +81,92 @@
 	let host = $state<HTMLElement | null>(null);
 	let cm: EditorView | null = null;
 
+	// Editing: the file is opened whole, with its hash as the base of the write. `disk` is the file as
+	// it is now when it is not what the editor started from (the agent changed it, or a save conflicted).
+	let edit = $state(false);
+	let dirty = $state(false);
+	let saving = $state(false);
+	let disk = $state<FileRange | null>(null);
+	let comparing = $state(false);
+	const editable = $derived(
+		app.canControl &&
+			current !== null &&
+			!current.range.binary &&
+			!current.range.invalid_utf8 &&
+			current.range.size <= WHOLE &&
+			!!current.range.sha256
+	);
+	async function save() {
+		if (!edit || !cm || !current || saving || !dirty) return;
+		const { path, range } = current;
+		saving = true;
+		try {
+			const done = await session.writeFile(path, cm.state.sliceDoc(), range.sha256 ?? '');
+			const text = cm.state.sliceDoc();
+			current = {
+				path,
+				range: { ...range, text, size: done.size, len: done.size, sha256: done.sha256 }
+			};
+			dirty = false;
+			disk = null;
+			toasts.push(`Saved ${path}`, 'info');
+		} catch (e) {
+			const why = e instanceof Error ? e.message : String(e);
+			if (why.startsWith('conflict')) await checkDisk();
+			else toasts.push(why, 'error');
+		} finally {
+			saving = false;
+		}
+	}
+	async function checkDisk() {
+		if (!current) return;
+		const path = current.path;
+		try {
+			const now = await session.readFile(path, 0, undefined, true);
+			if (current?.path !== path || now.binary || now.size > WHOLE) return;
+			let text = now.text;
+			for (let at = now.offset + now.len; at < now.size;) {
+				const next = await session.readFile(path, at);
+				if (next.len === 0) break;
+				text += next.text;
+				at = next.offset + next.len;
+			}
+			if (now.sha256 !== current.range.sha256) disk = { ...now, text, len: now.size };
+			else disk = null;
+		} catch {
+			/* the file is gone or unreadable: nothing to compare */
+		}
+	}
+	// The agent finished a write while a file is open: look at the disk again.
+	let seenWrites = untrack(() => session.writes);
+	$effect(() => {
+		const n = session.writes;
+		if (n === seenWrites) return;
+		seenWrites = n;
+		if (current && !current.range.binary) untrack(() => void checkDisk());
+	});
+	function reload() {
+		if (!current || !disk) return;
+		const path = current.path;
+		edit = false;
+		dirty = false;
+		current = { path, range: disk };
+		disk = null;
+		comparing = false;
+	}
+	function keepMine() {
+		// The editor's text stays; the next save is based on what is on disk now, so it replaces it.
+		if (!current || !disk) return;
+		current = { ...current, range: { ...current.range, sha256: disk.sha256 } };
+		disk = null;
+		comparing = false;
+	}
+	$effect(() => {
+		if (!ui.save) return;
+		ui.save = false;
+		if (active) void save();
+	});
+
 	let wanted = '';
 	async function show(path: string, at = 0) {
 		line = at;
@@ -85,7 +175,10 @@
 		current = null;
 		wanted = path;
 		try {
-			const first = await session.readFile(path, 0);
+			edit = false;
+			dirty = false;
+			disk = null;
+			const first = await session.readFile(path, 0, undefined, true);
 			if (wanted !== path) return;
 			if (first.binary) {
 				current = { path, range: first };
@@ -128,18 +221,31 @@
 	$effect(() => {
 		const c = current;
 		const el = host;
+		const editing = edit;
 		cm?.destroy();
 		cm = null;
 		if (!c || !el || c.range.binary) return;
 		let gone = false;
-		void import('$lib/code/cm').then(async ({ readOnlyView, revealLine }) => {
-			const v = await readOnlyView(el, c.range.text, c.path, line > 0);
-			if (gone) v.destroy();
-			else {
-				cm = v;
-				if (line) revealLine(v, line);
+		void import('$lib/code/cm').then(
+			async ({ readOnlyView, revealLine, editView, lineBreakOf }) => {
+				const lb = editing ? lineBreakOf(c.range.text) : null;
+				if (editing && !lb) {
+					edit = false;
+					toasts.push('This file mixes line endings and is not edited here.', 'warn');
+					return;
+				}
+				const v =
+					editing && lb
+						? await editView(el, c.range.text, c.path, lb, () => (dirty = true))
+						: await readOnlyView(el, c.range.text, c.path, line > 0);
+				if (gone) v.destroy();
+				else {
+					cm = v;
+					if (line && !editing) revealLine(v, line);
+					if (editing) v.focus();
+				}
 			}
-		});
+		);
 		return () => (gone = true);
 	});
 	onDestroy(() => cm?.destroy());
@@ -170,7 +276,48 @@
 				>{current.path}</span
 			>
 			{#if current.range.invalid_utf8}<Badge variant="outline">Not UTF-8</Badge>{/if}
+			{#if dirty}<Badge variant="secondary" data-dirty>Unsaved</Badge>{/if}
+			{#if editable && !edit}
+				<Button variant="outline" size="sm" data-edit onclick={() => (edit = true)}
+					><Pencil /> Edit</Button
+				>
+			{:else if edit}
+				<Button size="sm" data-save disabled={!dirty || saving} onclick={save}><Save /> Save</Button
+				>
+				<Button
+					variant="ghost"
+					size="sm"
+					data-done
+					onclick={() => {
+						edit = false;
+						dirty = false;
+					}}>{dirty ? 'Discard' : 'Done'}</Button
+				>
+			{/if}
 		</div>
+		{#if disk}
+			<Alert class="m-2 w-auto shrink-0" data-changed role="alert">
+				<AlertDescription class="flex flex-wrap items-center gap-2">
+					<span class="min-w-0 flex-1">
+						{dirty
+							? 'This file changed on disk while you were editing it.'
+							: 'This file changed on disk.'}
+					</span>
+					<Button size="sm" variant="outline" data-reload onclick={reload}>Reload</Button>
+					{#if dirty}<Button size="sm" variant="outline" data-keep onclick={keepMine}
+							>Keep mine</Button
+						>{/if}
+					<Button size="sm" variant="ghost" data-compare onclick={() => (comparing = !comparing)}
+						>{comparing ? 'Hide' : 'Compare'}</Button
+					>
+				</AlertDescription>
+			</Alert>
+			{#if comparing}
+				<pre
+					class="scroll-thin mx-2 mb-2 max-h-48 shrink-0 overflow-auto rounded-md border p-2 font-mono text-xs"
+					data-disk>{disk.text}</pre>
+			{/if}
+		{/if}
 		{#if paged}
 			<div
 				class="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs text-muted-foreground"

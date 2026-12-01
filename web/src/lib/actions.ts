@@ -26,6 +26,7 @@ export interface Ctx {
 	stop(): void;
 	tab(name: 'agents' | 'usage' | 'browser' | 'code'): void;
 	quickOpen(): void;
+	save(): void;
 	picker(name: 'model'): void;
 	command(name: string): void;
 }
@@ -94,6 +95,15 @@ const STATIC: Action[] = [
 			c.tab('code');
 			c.quickOpen();
 		}
+	},
+	{
+		id: 'save-file',
+		title: 'Save the file being edited',
+		group: 'Go to',
+		key: 'mod+s',
+		hidden: true,
+		enabled: (c) => c.control && c.inSession,
+		run: (c) => c.save()
 	},
 	{
 		id: 'models',

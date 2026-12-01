@@ -1,0 +1,76 @@
+// Files sent to the session's folder (`POST /api/uploads`): shrunk first when a photo, with
+// progress and a way to cancel. A finished one hands back the `@path` the agent reads it by.
+import { upload, type Upload } from '$lib/api';
+
+export const PHOTO_SIDE = 1568;
+
+export interface Sending {
+	id: number;
+	name: string;
+	progress: number;
+	error: string | null;
+	cancel(): void;
+}
+
+/** The `@` mention of an uploaded path; a path with spaces is quoted, as the server reads it. */
+export const mention = (path: string) => (/\s/.test(path) ? `@"${path}"` : `@${path}`);
+
+/** A photo shrunk to PHOTO_SIDE on its long side as a JPEG; the EXIF orientation is applied. Other files pass. */
+export async function shrink(file: File): Promise<{ blob: Blob; name: string }> {
+	if (!file.type.startsWith('image/') || file.type === 'image/gif' || file.type === 'image/svg+xml')
+		return { blob: file, name: file.name };
+	const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+	const scale = Math.min(1, PHOTO_SIDE / Math.max(bitmap.width, bitmap.height));
+	if (scale === 1 && file.size < 1_500_000) {
+		bitmap.close();
+		return { blob: file, name: file.name };
+	}
+	const canvas = document.createElement('canvas');
+	canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+	canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+	canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+	bitmap.close();
+	const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
+	if (!blob) return { blob: file, name: file.name };
+	return { blob, name: file.name.replace(/\.[^.]*$/, '') + '.jpg' };
+}
+
+let next = 1;
+
+/** The uploads of one composer. */
+export class Uploads {
+	list = $state<Sending[]>([]);
+
+	/** Sends `file`; resolves with the path it was saved at, or null when it failed or was cancelled. */
+	async send(session: string, file: File): Promise<string | null> {
+		const entry: Sending = $state({
+			id: next++,
+			name: file.name,
+			progress: 0,
+			error: null,
+			cancel() {}
+		});
+		this.list = [...this.list, entry];
+		const drop = () => (this.list = this.list.filter((e) => e.id !== entry.id));
+		let running: Upload | null = null;
+		let cancelled = false;
+		entry.cancel = () => {
+			cancelled = true;
+			running?.cancel();
+			drop();
+		};
+		try {
+			const { blob, name } = await shrink(file);
+			if (cancelled) return null;
+			running = upload(session, blob, name, (f) => (entry.progress = f));
+			const saved = await running.done;
+			drop();
+			return saved.path;
+		} catch (e) {
+			if (cancelled) return null;
+			entry.error = e instanceof Error ? e.message : String(e);
+			setTimeout(drop, 6000);
+			return null;
+		}
+	}
+}

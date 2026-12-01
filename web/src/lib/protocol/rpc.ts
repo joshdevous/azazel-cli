@@ -247,6 +247,12 @@ export type Request1 =
 			summary?: boolean | null;
 	  }
 	| {
+			type: 'write_file';
+			path: string;
+			text: string;
+			base_sha256: string;
+	  }
+	| {
 			type: 'find_files';
 			query: string;
 			limit?: number | null;
@@ -870,6 +876,7 @@ export interface Rpc {
 	TreeEntry?: TreeEntry;
 	TreeKind?: TreeKind;
 	FileRange?: FileRange;
+	FileWritten?: FileWritten;
 	FoundFiles?: FoundFiles;
 	TextHits?: TextHits;
 	TextHit?: TextHit;
@@ -2082,6 +2089,17 @@ export interface FileRange {
 	 */
 	lines?: number | null;
 	sha256?: string | null;
+}
+/**
+ * The data of `write_file`.
+ */
+export interface FileWritten {
+	path: string;
+	size: number;
+	/**
+	 * The SHA-256 of what is now in the file (lowercase hex): the base of the next write.
+	 */
+	sha256: string;
 }
 /**
  * The data of `find_files`.

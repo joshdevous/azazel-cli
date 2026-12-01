@@ -39,6 +39,7 @@ const ctx = (o: Partial<Ctx> = {}): Ctx => ({
 	stop() {},
 	tab() {},
 	quickOpen() {},
+	save() {},
 	picker() {},
 	command() {},
 	...o

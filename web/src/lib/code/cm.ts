@@ -1,7 +1,8 @@
 // CodeMirror 6, read-only, on sin-api's --syn-* colours. Imported only by the Code tab, which is
 // itself loaded when the tab is first opened, so none of it is in the boot closure.
 import { EditorState, type Extension } from '@codemirror/state';
-import { EditorView, highlightActiveLine, lineNumbers } from '@codemirror/view';
+import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 
@@ -70,6 +71,44 @@ export async function languageFor(name: string): Promise<Extension | null> {
 		default:
 			return null;
 	}
+}
+
+/** The line break a document uses when every break in it is the same, else null (mixed endings are not edited). */
+export function lineBreakOf(text: string): '\n' | '\r\n' | null {
+	const crlf = (text.match(/\r\n/g) ?? []).length;
+	const lf = (text.match(/\n/g) ?? []).length - crlf;
+	if (/\r(?!\n)/.test(text)) return null;
+	if (crlf && lf) return null;
+	return crlf ? '\r\n' : '\n';
+}
+
+/** An editable view; `onChange` fires on every edit. The document keeps the file's own line breaks. */
+export async function editView(
+	parent: HTMLElement,
+	doc: string,
+	name: string,
+	lineBreak: '\n' | '\r\n',
+	onChange: () => void
+) {
+	const language = await languageFor(name).catch(() => null);
+	return new EditorView({
+		parent,
+		state: EditorState.create({
+			doc,
+			extensions: [
+				lineNumbers(),
+				highlightActiveLine(),
+				history(),
+				keymap.of([...defaultKeymap, ...historyKeymap]),
+				EditorState.lineSeparator.of(lineBreak),
+				EditorView.contentAttributes.of({ 'aria-label': `Editing ${name}` }),
+				EditorView.updateListener.of((u) => u.docChanged && onChange()),
+				syntaxHighlighting(style),
+				theme,
+				...(language ? [language] : [])
+			]
+		})
+	});
 }
 
 export async function readOnlyView(

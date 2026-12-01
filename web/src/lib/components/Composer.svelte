@@ -8,6 +8,9 @@
 	import type { Image } from '$lib/protocol';
 	import { MODES, THINKING_LEVELS } from '$lib/protocol';
 	import { toImage } from '$lib/images';
+	import { Uploads, mention as mentionOf } from '$lib/uploads.svelte';
+	import { Progress } from '$lib/components/ui/progress';
+	import Paperclip from '@lucide/svelte/icons/paperclip';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
 	import { viewport } from '$lib/media.svelte';
@@ -60,6 +63,8 @@
 	let sending = $state(false);
 	let ta = $state<HTMLTextAreaElement | null>(null);
 	let fileInput = $state<HTMLInputElement>();
+	let uploadInput = $state<HTMLInputElement>();
+	const uploads = new Uploads();
 	let mentionIdx = $state(0);
 
 	const busy = $derived(session.busy);
@@ -261,6 +266,17 @@
 		}
 	}
 
+	// A file goes into the session's folder; the message then names it with an `@` the agent reads.
+	async function uploadFiles(files: Iterable<File>) {
+		for (const f of files) {
+			const path = await uploads.send(session.id, f);
+			if (path) {
+				text = `${text}${text && !/\s$/.test(text) ? ' ' : ''}${mentionOf(path)} `;
+				ta?.focus();
+			}
+		}
+	}
+
 	// --- edit and resend ----------------------------------------------------------------------
 
 	let editing = $state<{ entryId: string | null } | null>(null);
@@ -436,6 +452,31 @@
 	<div class="mx-auto w-full max-w-3xl px-4 md:px-6">
 		<QueueDrawer {session} {canControl} />
 
+		{#if uploads.list.length}
+			<ul class="mb-2 flex flex-col gap-2 pt-2" data-uploads aria-label="Uploads">
+				{#each uploads.list as u (u.id)}
+					<li class="flex items-center gap-2 text-xs" data-upload>
+						<span class="min-w-0 flex-1 truncate" title={u.name}>{u.name}</span>
+						{#if u.error}
+							<span class="text-destructive" role="alert">{u.error}</span>
+						{:else}
+							<Progress
+								value={Math.round(u.progress * 100)}
+								class="w-24 shrink-0"
+								aria-label="Uploading {u.name}"
+							/>
+						{/if}
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label={u.error ? `Dismiss ${u.name}` : `Cancel the upload of ${u.name}`}
+							onclick={() => u.cancel()}><X /></Button
+						>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+
 		{#if images.length}
 			<ul class="mb-2 flex gap-3 overflow-x-auto pt-2 pr-2" {@attach overflowFade}>
 				{#each images as im, i (i)}
@@ -584,6 +625,24 @@
 							e.currentTarget.value = '';
 						}}
 					/>
+					<input
+						bind:this={uploadInput}
+						type="file"
+						multiple
+						hidden
+						data-upload-input
+						onchange={(e) => {
+							void uploadFiles([...(e.currentTarget.files ?? [])]);
+							e.currentTarget.value = '';
+						}}
+					/>
+					<Tip
+						text="Upload a file"
+						class="shrink-0"
+						aria-label="Upload a file"
+						disabled={!canControl}
+						onclick={() => uploadInput?.click()}><Paperclip /></Tip
+					>
 					<Tip
 						text="Attach an image"
 						class="-ml-1 shrink-0"

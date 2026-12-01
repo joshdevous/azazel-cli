@@ -38,6 +38,46 @@ export interface SignInRecord {
 	why: string;
 }
 
+/** An upload in flight: `done` settles with the saved file, `cancel` stops it. */
+export interface Upload {
+	done: Promise<{ path: string; name: string; size: number }>;
+	cancel(): void;
+}
+
+/** `POST /api/uploads`: the body is the file; progress is 0 to 1. XHR, because fetch cannot report it. */
+export function upload(
+	session: string,
+	file: Blob,
+	name: string,
+	onProgress: (fraction: number) => void
+): Upload {
+	const xhr = new XMLHttpRequest();
+	const done = new Promise<{ path: string; name: string; size: number }>((resolve, reject) => {
+		xhr.open(
+			'POST',
+			`/api/uploads?session=${encodeURIComponent(session)}&name=${encodeURIComponent(name)}`
+		);
+		xhr.setRequestHeader('X-Azazel', '1');
+		xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+		xhr.onload = () => {
+			let body: { error?: string; path?: string; name?: string; size?: number } = {};
+			try {
+				body = JSON.parse(xhr.responseText);
+			} catch {
+				/* no body */
+			}
+			if (xhr.status === 200 && body.path)
+				resolve({ path: body.path, name: body.name ?? name, size: body.size ?? 0 });
+			else reject(new ApiError(xhr.status, body.error ?? `${xhr.status} ${xhr.statusText}`));
+		};
+		xhr.onerror = () =>
+			reject(new ApiError(0, 'Cannot reach the azazel server. Is it still running?'));
+		xhr.onabort = () => reject(new ApiError(0, 'Upload cancelled.'));
+		xhr.send(file);
+	});
+	return { done, cancel: () => xhr.abort() };
+}
+
 export class ApiError extends Error {
 	constructor(
 		readonly status: number,
