@@ -76,6 +76,15 @@ fn ask(terminal: &Terminal, prompt: &str, asked: &Path, count: usize) {
     enter(terminal, prompt);
     until(terminal, "the request", || requests(asked).len() == count);
     shows(terminal, "noted");
+    idle(terminal);
+}
+
+/// The reply shows a moment before the run ends; a command typed in between is refused
+/// ("the agent is working") and is not run again.
+fn idle(terminal: &Terminal) {
+    until(terminal, "the agent to be idle", || {
+        !terminal.snapshot().text().contains("esc to interrupt")
+    });
 }
 
 fn quoted(text: &str) -> String {
@@ -216,6 +225,7 @@ fn cd_and_worktree_carry_the_session_along_and_move_its_file() {
     until(&terminal, "the first request", || {
         requests(&setup.asked()).len() == 1
     });
+    idle(&terminal);
 
     // Within the project: the session goes on where it is, working in `sub`.
     enter(&terminal, "/cd sub");
