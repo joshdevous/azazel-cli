@@ -207,6 +207,8 @@
 	$effect(() => {
 		const id = hitId;
 		if (!id || !scroller) return;
+		// A jump is the reader's own move: the stream must not pull them back down.
+		pinned = false;
 		scroller
 			.querySelector(`[data-id="${CSS.escape(id)}"]`)
 			?.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -233,13 +235,30 @@
 	let announce = $state('');
 
 	const nearBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-	// Only the reader's own scroll unpins: a wheel, a touch or a pointer on the bar within 350 ms.
+	// Only the reader's own scroll unpins: a wheel, a touch, a key or a pointer dragging the bar within 350 ms.
 	let inputAt = -Infinity;
 	const intent = () => (inputAt = performance.now());
 	function reading(node: HTMLElement) {
 		const events = ['wheel', 'touchmove', 'pointerdown'] as const;
 		for (const e of events) node.addEventListener(e, intent, { passive: true });
-		return { destroy: () => events.forEach((e) => node.removeEventListener(e, intent)) };
+		const drag = (e: PointerEvent) => e.buttons && intent();
+		node.addEventListener('pointermove', drag, { passive: true });
+		// A key that scrolls goes to whatever has focus, often the page: it is heard on the window.
+		const key = (e: KeyboardEvent) => {
+			if (
+				['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(e.key) &&
+				!(e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]')
+			)
+				intent();
+		};
+		window.addEventListener('keydown', key, { passive: true });
+		return {
+			destroy: () => {
+				window.removeEventListener('keydown', key);
+				events.forEach((e) => node.removeEventListener(e, intent));
+				node.removeEventListener('pointermove', drag);
+			}
+		};
 	}
 	function onscroll() {
 		if (!scroller) return;
@@ -552,11 +571,19 @@
 	</div>
 
 	{#if finding}
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
 			class="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
 			role="search"
 			aria-label="Find"
 			data-find
+			onkeydown={(e) => {
+				// Escape closes the bar; it must not reach the page's stop-the-agent shortcut.
+				if (e.key === 'Escape') {
+					e.stopPropagation();
+					closeFind();
+				}
+			}}
 		>
 			<Input
 				bind:ref={findInput}
@@ -569,9 +596,6 @@
 					if (e.key === 'Enter') {
 						e.preventDefault();
 						go(e.shiftKey ? -1 : 1);
-					} else if (e.key === 'Escape') {
-						e.stopPropagation();
-						closeFind();
 					}
 				}}
 			/>

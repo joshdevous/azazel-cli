@@ -1394,3 +1394,88 @@ test('older rows load as the reader nears the top and their place is kept', asyn
 		await stack.stop();
 	}
 });
+
+test.describe('the reader moves on a long session', () => {
+	test.use({ viewport: { width: 1440, height: 900 } });
+	const open = async (page: Page, stack: Stack) => {
+		await stack.start('auto', false, ['--set', `remote.folders=['${stack.project}']`]);
+		const last = stack.writeLongSession(40);
+		await resumeEarlier(page, stack);
+		await expect(page.getByRole('paragraph').filter({ hasText: last })).toBeVisible();
+	};
+	const latest = (page: Page) => page.getByRole('button', { name: 'Scroll to the latest message' });
+
+	test('a find jump leaves the bottom and keeps the hit in view', async ({ page }) => {
+		const stack = new Stack();
+		try {
+			await open(page, stack);
+			await page.locator('[data-transcript]').click({ position: { x: 400, y: 300 } });
+			// Find looks at loaded rows only: bring the older ones in first.
+			await page.getByRole('button', { name: 'Load earlier messages' }).click();
+			await expect(
+				page.getByRole('paragraph').filter({ hasText: 'Question number 31' })
+			).toBeAttached();
+			await page.keyboard.press('Control+f');
+			await page.getByLabel('Find in this chat', { exact: true }).fill('Question number 31');
+			await expect(latest(page)).toBeVisible();
+			const hit = page.locator('[data-found]');
+			const pane = (await page.locator('[data-transcript]').boundingBox())!;
+			await expect
+				.poll(async () => {
+					const b = await hit.boundingBox();
+					return !!b && b.y >= pane.y - 1 && b.y + b.height <= pane.y + pane.height + 1;
+				})
+				.toBe(true);
+		} finally {
+			await stack.stop();
+		}
+	});
+
+	test('a key that scrolls unpins the transcript', async ({ page }) => {
+		const stack = new Stack();
+		try {
+			await open(page, stack);
+			await page.locator('[data-transcript]').click({ position: { x: 400, y: 300 } });
+			await expect(latest(page)).toHaveCount(0);
+			// Past the 350 ms in which the click itself counts as the reader's move.
+			await page.waitForTimeout(500);
+			await page.keyboard.press('PageUp');
+			await expect(latest(page)).toBeVisible();
+		} finally {
+			await stack.stop();
+		}
+	});
+});
+
+test('Escape on a find button closes the bar and does not stop the agent', async ({ page }) => {
+	const stack = new Stack();
+	try {
+		await stack.start('auto', false);
+		stack.mockTools = true;
+		const id = stack.session('wait for it', {
+			lead: [
+				{
+					reply: {
+						text: 'Waiting for the file.',
+						tool_calls: [{ id: 'c2', name: 'test_wait', input: { ms: 600_000 } }]
+					}
+				}
+			]
+		});
+		await stack.until({ [id]: 'working' });
+		await page.goto(stack.pair);
+		await page.goto(`${new URL(stack.pair).origin}/s/${id}`);
+		const stop = page.getByRole('button', { name: 'Stop the agent' });
+		await expect(stop).toBeVisible();
+		await page.locator('[data-transcript]').click({ position: { x: 400, y: 300 } });
+		await page.keyboard.press('Control+f');
+		await page.getByLabel('Find in this chat', { exact: true }).fill('file');
+		await page.getByRole('button', { name: 'Next match', exact: true }).click();
+		await page.keyboard.press('Escape');
+		await expect(page.locator('[data-find]')).toHaveCount(0);
+		await page.waitForTimeout(500);
+		await expect(stop).toBeVisible();
+	} finally {
+		await stack.stop();
+	}
+});
