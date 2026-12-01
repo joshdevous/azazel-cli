@@ -103,9 +103,7 @@
 					<Sidebar.MenuItem>
 						<Sidebar.MenuButton
 							tooltipContent="Search sessions ({keys('mod+k')})"
-							aria-label={waiting
-								? `Search sessions, ${waiting} waiting for you`
-								: 'Search sessions'}
+							aria-label={waiting ? `Search sessions, ${waiting} need you` : 'Search sessions'}
 							onclick={() => {
 								close();
 								ui.search = true;
@@ -116,7 +114,7 @@
 						</Sidebar.MenuButton>
 						<Sidebar.MenuBadge class={hint} aria-hidden="true">{keys('mod+k')}</Sidebar.MenuBadge>
 						{#if waiting}
-							<!-- On the rail the list is folded away: this mark says a session waits for you. -->
+							<!-- On the rail the list is folded away: this mark says a session needs you. -->
 							<span
 								class="pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-warning ring-2 ring-sidebar group-data-[collapsible=icon]:block"
 								aria-hidden="true"

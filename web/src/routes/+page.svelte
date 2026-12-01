@@ -10,6 +10,7 @@
 	import { viewport } from '$lib/media.svelte';
 	import { aboveToasts } from '$lib/toast-area.svelte';
 	import { sessions } from '$lib/sessions.svelte';
+	import { inbox } from '$lib/attention';
 	import { newChat } from '$lib/newchat.svelte';
 	import { app } from '$lib/app.svelte';
 	import { api } from '$lib/api';
@@ -38,7 +39,7 @@
 		};
 	});
 
-	const waiting = $derived(sessions.list.filter((s) => s.state === 'waiting for you').length);
+	const waiting = $derived(inbox(sessions.list, sessions.unread).length);
 	const summary = $derived(
 		!sessions.loaded
 			? 'Looking for sessions…'

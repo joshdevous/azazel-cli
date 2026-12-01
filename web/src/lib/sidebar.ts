@@ -9,12 +9,9 @@ export interface ProjectGroup {
 	sessions: SessionInfo[];
 }
 export interface Arranged {
-	/** Waiting for an answer: always on top, never folded away. */
-	needs: SessionInfo[];
 	running: SessionInfo[];
 	/** Everything else, by project folder; the folder touched last comes first. */
 	recent: ProjectGroup[];
-	total: number;
 }
 
 const newest = (a: SessionInfo, b: SessionInfo) => Date.parse(b.started) - Date.parse(a.started);
@@ -29,7 +26,6 @@ export function homePath(p: string): string {
 }
 
 export function arrange(list: SessionInfo[]): Arranged {
-	const needs = list.filter((s) => s.state === 'waiting for you').sort(newest);
 	const running = list.filter((s) => s.state === 'working').sort(newest);
 	const groups = new Map<string, ProjectGroup>();
 	for (const s of list
@@ -39,7 +35,7 @@ export function arrange(list: SessionInfo[]): Arranged {
 		if (!g) groups.set(s.cwd, (g = { cwd: s.cwd, name: basename(s.cwd) || s.cwd, sessions: [] }));
 		g.sessions.push(s);
 	}
-	return { needs, running, recent: [...groups.values()], total: list.length };
+	return { running, recent: [...groups.values()] };
 }
 
 /**
