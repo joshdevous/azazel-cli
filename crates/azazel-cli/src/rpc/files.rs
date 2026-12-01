@@ -149,10 +149,20 @@ const MAX_WALK_FILES: usize = 100_000;
 const MAX_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_HIT_CHARS: usize = 300;
 
+/// How long one search may walk and read before it answers with what it has.
+const SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The files of `root` a search may look at: not ignored, not secret, not below `.git`, no links.
-fn searchable<'a>(root: &Path, is_secret: IsSecret<'a>) -> impl Iterator<Item = (PathBuf, String)> + 'a {
+/// The second value is true when the walk stopped early (too many files, or out of time).
+/// Names are checked as written below the canonical `root`, so no file is canonicalised.
+fn searchable(
+    root: &Path,
+    is_secret: IsSecret<'_>,
+    deadline: std::time::Instant,
+) -> (Vec<(PathBuf, String)>, bool) {
     let base = canonical(root);
-    ignore::WalkBuilder::new(&base)
+    let mut files = Vec::new();
+    let walk = ignore::WalkBuilder::new(&base)
         .hidden(false)
         .require_git(false)
         .follow_links(false)
@@ -160,12 +170,42 @@ fn searchable<'a>(root: &Path, is_secret: IsSecret<'a>) -> impl Iterator<Item = 
         .build()
         .flatten()
         .filter(|entry| entry.file_type().is_some_and(|t| t.is_file()))
-        .filter(move |entry| !is_secret(entry.path()))
-        .take(MAX_WALK_FILES)
-        .map(move |entry| {
-            let shown = show(&base, entry.path());
-            (entry.into_path(), shown)
-        })
+        .filter(|entry| !is_secret(entry.path()));
+    for entry in walk {
+        if files.len() >= MAX_WALK_FILES || std::time::Instant::now() >= deadline {
+            return (files, true);
+        }
+        let shown = entry
+            .path()
+            .strip_prefix(&base)
+            .unwrap_or(entry.path())
+            .to_string_lossy()
+            .replace('\\', "/");
+        files.push((entry.into_path(), shown));
+    }
+    (files, false)
+}
+
+/// The list `find_files` ranks, kept for a moment: quick open asks again on every keystroke.
+type FileList = (PathBuf, std::time::Instant, std::sync::Arc<(Vec<String>, bool)>);
+static LISTED: std::sync::Mutex<Option<FileList>> = std::sync::Mutex::new(None);
+const LIST_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn listed(root: &Path, is_secret: IsSecret<'_>) -> std::sync::Arc<(Vec<String>, bool)> {
+    let key = canonical(root);
+    if let Ok(cache) = LISTED.lock()
+        && let Some((at, when, list)) = cache.as_ref()
+        && *at == key
+        && when.elapsed() < LIST_TTL
+    {
+        return list.clone();
+    }
+    let (files, cut) = searchable(root, is_secret, std::time::Instant::now() + SEARCH_BUDGET);
+    let list = std::sync::Arc::new((files.into_iter().map(|(_, shown)| shown).collect(), cut));
+    if let Ok(mut cache) = LISTED.lock() {
+        *cache = Some((key, std::time::Instant::now(), list.clone()));
+    }
+    list
 }
 
 /// Paths of `root` that match `query` as a fuzzy name, best first, at most `limit`.
@@ -181,22 +221,36 @@ pub(crate) fn find_files(
     let pattern = Pattern::new(query, CaseMatching::Smart, Normalization::Smart, AtomKind::Fuzzy);
     let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
     let mut buf = Vec::new();
-    let mut scored: Vec<(u32, String)> = searchable(root, is_secret)
-        .filter_map(|(_, shown)| {
+    let list = listed(root, is_secret);
+    let mut scored: Vec<(u32, String)> = list
+        .0
+        .iter()
+        .filter_map(|shown| {
             let score = match query.is_empty() {
                 true => 0,
-                false => pattern.score(Utf32Str::new(&shown, &mut buf), &mut matcher)?,
+                false => pattern.score(Utf32Str::new(shown, &mut buf), &mut matcher)?,
             };
-            Some((score, shown))
+            Some((score, shown.clone()))
         })
         .collect();
     scored.sort_by(|a, b| (b.0, a.1.len(), &a.1).cmp(&(a.0, b.1.len(), &b.1)));
-    let truncated = scored.len() > limit;
+    let truncated = scored.len() > limit || list.1;
     scored.truncate(limit);
     Ok(FoundFiles {
         files: scored.into_iter().map(|(_, shown)| shown).collect(),
         truncated,
     })
+}
+
+/// At most [`MAX_HIT_CHARS`] characters of `line` around the match at bytes `from..to`, with the
+/// match's place in them in characters.
+fn window(line: &str, from: usize, to: usize) -> (String, u32, u32) {
+    let before = line[..from].chars().count();
+    let len = line[from..to].chars().count().min(MAX_HIT_CHARS);
+    let first = before.saturating_sub(MAX_HIT_CHARS.saturating_sub(len) / 2);
+    let text: String = line.chars().skip(first).take(MAX_HIT_CHARS).collect();
+    let start = before - first;
+    (text, start as u32, (start + len) as u32)
 }
 
 /// The lines of the files of `root` that match `query`, at most `limit`.
@@ -222,8 +276,13 @@ pub(crate) fn search_text(
         .build()
         .map_err(|e| format!("invalid pattern: {e}"))?;
     let mut hits = Vec::new();
-    let mut truncated = false;
-    'files: for (path, shown) in searchable(root, is_secret) {
+    let deadline = std::time::Instant::now() + SEARCH_BUDGET;
+    let (files, mut truncated) = searchable(root, is_secret, deadline);
+    'files: for (path, shown) in files {
+        if std::time::Instant::now() >= deadline {
+            truncated = true;
+            break;
+        }
         let Ok(meta) = std::fs::metadata(&path) else {
             continue;
         };
@@ -238,21 +297,21 @@ pub(crate) fn search_text(
         }
         let text = String::from_utf8_lossy(&bytes);
         for (n, line) in text.lines().enumerate() {
-            let Some(found) = matcher.find(line) else {
+            // An empty match (`^` or `a*`) marks nothing, so it is not a hit.
+            let Some(found) = matcher.find(line).filter(|m| !m.is_empty()) else {
                 continue;
             };
             if hits.len() >= limit {
                 truncated = true;
                 break 'files;
             }
-            let start = line[..found.start()].chars().count();
-            let end = start + line[found.start()..found.end()].chars().count();
+            let (text, start, end) = window(line, found.start(), found.end());
             hits.push(TextHit {
                 path: shown.clone(),
                 line: n as u64 + 1,
-                text: line.chars().take(MAX_HIT_CHARS).collect(),
-                start: start.min(MAX_HIT_CHARS) as u32,
-                end: end.min(MAX_HIT_CHARS) as u32,
+                text,
+                start,
+                end,
             });
         }
     }
@@ -618,6 +677,72 @@ mod tests {
                 .len(),
             0
         );
+    }
+
+    #[test]
+    fn text_hits_count_characters_cut_a_window_and_skip_empty_matches_and_big_files() {
+        let (_tmp, root) = folder();
+        std::fs::write(
+            root.join("src/m.txt"),
+            "é😀 needle
+second needle
+",
+        )
+        .unwrap();
+        let long = format!("{}needle{}", "a".repeat(500), "b".repeat(500));
+        std::fs::write(root.join("src/long.txt"), long).unwrap();
+        std::fs::write(
+            root.join("big.txt"),
+            format!("needle{}", "x".repeat(3 * 1024 * 1024)),
+        )
+        .unwrap();
+        let found = search_text(&root, "needle", false, false, 10, &secret).unwrap();
+        let multi = found
+            .hits
+            .iter()
+            .find(|h| h.path == "src/m.txt" && h.line == 1)
+            .unwrap();
+        assert_eq!((multi.start, multi.end), (3, 9));
+        let crlf = found
+            .hits
+            .iter()
+            .find(|h| h.path == "src/m.txt" && h.line == 2)
+            .unwrap();
+        assert_eq!(crlf.text, "second needle");
+        let wide = found.hits.iter().find(|h| h.path == "src/long.txt").unwrap();
+        assert!(wide.text.chars().count() <= MAX_HIT_CHARS);
+        let marked: String = wide.text.chars().skip(wide.start as usize).take(6).collect();
+        assert_eq!(marked, "needle");
+        assert!(found.hits.iter().all(|h| h.path != "big.txt"));
+        assert!(
+            search_text(&root, "^", true, false, 10, &secret)
+                .unwrap()
+                .hits
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_link_out_of_the_folder_is_not_searched_and_a_negated_secret_stays_hidden() {
+        let (tmp, root) = folder();
+        std::fs::write(
+            root.join(".gitignore"),
+            "!.env
+",
+        )
+        .unwrap();
+        std::fs::write(root.join(".env"), "needle").unwrap();
+        std::fs::write(tmp.path().join("outside.txt"), "needle").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(tmp.path().join("outside.txt"), root.join("link.txt")).unwrap();
+        let found = search_text(&root, "needle", false, false, 10, &secret).unwrap();
+        assert!(
+            found.hits.is_empty(),
+            "{:?}",
+            found.hits.iter().map(|h| &h.path).collect::<Vec<_>>()
+        );
+        let files = find_files(&root, "", 50, &secret).unwrap();
+        assert!(files.files.iter().all(|f| f != ".env" && f != "link.txt"));
     }
 
     #[test]
