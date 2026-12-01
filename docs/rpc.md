@@ -47,7 +47,11 @@ Every command has a `type` and should carry an `id` of your choosing; the respon
 | `prompt` | `text`, `images?`, `request_id?` | Starts work on the input. While the lead is busy it is queued. With a `request_id` the prompt can be sent again safely: see [named prompts](#named-prompts) | `null`; with a `request_id`, the run's state |
 | `continue_run` | | Goes on with the run that the end of the session's process cut short: tool calls without a result get one, and the request the model never answered is sent again. Refused when no run was interrupted or the lead works | The run's state: `{"run_id", "state": "running", "request_id?"}` |
 | `steer` | `text`, `images?`, `request_id?` | Hands the working lead input before its next model request. Input sent again with the same `request_id` is taken once | `null` |
-| `follow_up` | `text`, `request_id?` | Queues input for when the lead would go idle. A `request_id` works as on `steer` | `null` |
+| `follow_up` | `text`, `request_id?` | Queues input for when the lead would go idle. A `request_id` works as on `steer`, and names the entry in the `queue` of the snapshot (the session makes one up when it is missing) | `null` |
+| `queue_edit` | `entry`, `text` | Changes the text of a queued follow-up. `entry` is the `id` of an entry of `queue`; an entry the lead has already taken up is an error | `null` |
+| `queue_remove` | `entry` | Takes a queued follow-up back. A stale `entry` is an error | `null` |
+| `queue_move` | `entry`, `to` | Moves a queued follow-up to place `to` among the follow-ups (0 goes next) | `null` |
+| `queue_send_now` | `entry` | Hands a queued follow-up to the working lead as a `steer` | `null` |
 | `abort` | | Stops the lead's current work | `null` |
 | `get_state` | | Reports the session's state | See below |
 | `ping` | | Does nothing: a client uses it to find out that the connection still carries commands | `null` |
@@ -420,6 +424,12 @@ Sent when the terminal theme changed because `set_setting` changed `tui.theme`:
 the members of the `get_theme` response, made for a dark background. It comes before the response to the
 `set_setting` that caused it. A client that follows the terminal's background should ask `get_theme` again with its
 own `light`.
+
+### `queue`
+
+Sent to every client when a `queue_edit`, `queue_remove`, `queue_move` or `queue_send_now` succeeded:
+`{"type": "queue", "queue": [{"id": "q1", "kind": "follow_up", "text": "..."}]}`. It is the whole queue of input the
+lead has not taken up yet, oldest first, and replaces what the client had.
 
 ## Background sessions
 

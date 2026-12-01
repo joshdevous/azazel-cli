@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- In `azazel remote`, messages queued while the agent works can be edited, moved up or down, removed or sent now from the page, and the terminal sees the same queue. The RPC commands are `queue_edit`, `queue_remove`, `queue_move` and `queue_send_now`; queue entries carry an `id`, and a `queue` frame carries the whole queue after a change.
+
 ### Fixed
 
 - Print mode no longer ends before the lead has read the result of a background script that finished just as the lead's turn ended; the lead gets its turn with the result.
