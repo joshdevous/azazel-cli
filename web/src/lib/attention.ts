@@ -72,3 +72,25 @@ export function nextUnread(
 	}
 	return out;
 }
+
+const UNREAD_KEY = 'azazel.unread';
+
+/** The unread ids kept by this browser, so a reload or another tab sees the same marks. */
+export function loadUnread(store: Pick<Storage, 'getItem'>): Set<string> {
+	try {
+		const ids: unknown = JSON.parse(store.getItem(UNREAD_KEY) ?? '[]');
+		return new Set(Array.isArray(ids) ? ids.filter((i) => typeof i === 'string') : []);
+	} catch {
+		return new Set();
+	}
+}
+
+export function saveUnread(store: Pick<Storage, 'setItem'>, unread: ReadonlySet<string>) {
+	try {
+		store.setItem(UNREAD_KEY, JSON.stringify([...unread]));
+	} catch {
+		// Storage is full or blocked: the marks then last until the page is reloaded.
+	}
+}
+
+export const UNREAD_STORAGE_KEY = UNREAD_KEY;

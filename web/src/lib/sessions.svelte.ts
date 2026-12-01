@@ -1,6 +1,6 @@
 import { api } from '$lib/api';
 import type { SessionInfo } from '$lib/protocol';
-import { nextUnread } from '$lib/attention';
+import { loadUnread, nextUnread, saveUnread, UNREAD_STORAGE_KEY } from '$lib/attention';
 import { ui } from '$lib/ui.svelte';
 
 class Sessions {
@@ -8,7 +8,9 @@ class Sessions {
 	loaded = $state(false);
 	error = $state<string | null>(null);
 	/** Sessions that finished while the reader was elsewhere; opening one clears it. */
-	unread = $state.raw<ReadonlySet<string>>(new Set());
+	unread = $state.raw<ReadonlySet<string>>(
+		typeof localStorage === 'undefined' ? new Set() : loadUnread(localStorage)
+	);
 	private states = new Map<string, string>();
 	private timer: ReturnType<typeof setInterval> | null = null;
 	private users = 0;
@@ -17,7 +19,11 @@ class Sessions {
 		try {
 			const list = await api.sessions();
 			this.list = list;
-			this.unread = nextUnread(this.states, list, this.unread, ui.session?.id ?? null);
+			const unread = nextUnread(this.states, list, this.unread, ui.session?.id ?? null);
+			if (unread.size !== this.unread.size || [...unread].some((i) => !this.unread.has(i))) {
+				this.unread = unread;
+				saveUnread(localStorage, unread);
+			}
 			this.states = new Map(list.map((s) => [s.id, s.state]));
 			this.error = null;
 		} catch (e) {
@@ -42,6 +48,12 @@ class Sessions {
 	}
 }
 export const sessions = new Sessions();
+
+// Another tab opened a session or saw one finish: follow its marks.
+if (typeof window !== 'undefined')
+	window.addEventListener('storage', (e) => {
+		if (e.key === UNREAD_STORAGE_KEY) sessions.unread = loadUnread(localStorage);
+	});
 
 /** The states the list shows, in the words of the page. */
 export const STATE_LABEL: Record<string, string> = {

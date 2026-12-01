@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionInfo } from '$lib/protocol';
-import { inbox, markOf, nextUnread } from '$lib/attention';
+import { inbox, loadUnread, markOf, nextUnread, saveUnread } from '$lib/attention';
 
 const s = (id: string, state: string, started = '2026-01-01T00:00:00Z'): SessionInfo => ({
 	id,
@@ -61,5 +61,19 @@ describe('finished and not read', () => {
 			'a'
 		]);
 		expect([...nextUnread(new Map([['a', 'idle']]), list, new Set(['a']), 'a')]).toEqual([]);
+	});
+});
+
+describe('unread kept in the browser', () => {
+	it('comes back after a reload, and a broken value gives none', () => {
+		const data = new Map<string, string>();
+		const store = {
+			getItem: (k: string) => data.get(k) ?? null,
+			setItem: (k: string, v: string) => void data.set(k, v)
+		};
+		saveUnread(store, new Set(['a', 'b']));
+		expect([...loadUnread(store)]).toEqual(['a', 'b']);
+		data.set([...data.keys()][0], '{nope');
+		expect(loadUnread(store).size).toBe(0);
 	});
 });
