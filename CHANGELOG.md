@@ -12,6 +12,7 @@ GitHub are its section here.
 
 ### Added
 
+- The remote page marks the current find match, offers Load earlier when a search may need older messages, lists Find in Settings → Keyboard shortcuts, and keeps unread marks in the browser across reloads and tabs. The session list now reports the last run's error and how many sub-agents are at work, so every row can show those marks.
 - The remote page can find text in the conversation: Ctrl/Cmd+F opens a find bar with the number of hits, Enter and Shift+Enter step through them, and Esc closes it. Turns the page has not drawn yet are searched too.
 - The remote page has a Needs you list that gathers the sessions waiting for an approval, a question or a plan, and every session shows one status icon (working, waiting for you, failed, idle).
 - Approvals on the remote page have three buttons, Deny, Allow for session and Allow once; the one you pressed shows a spinner until the answer arrives.

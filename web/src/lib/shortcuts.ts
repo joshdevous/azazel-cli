@@ -9,6 +9,7 @@ export interface Shortcut {
 export const SHORTCUTS: Shortcut[] = [
 	{ id: 'new-chat', combo: 'mod+shift+o', label: 'New chat' },
 	{ id: 'search', combo: 'mod+k', label: 'Search sessions' },
+	{ id: 'find', combo: 'mod+f', label: 'Find in the conversation' },
 	{ id: 'sidebar', combo: 'mod+shift+s', label: 'Show or hide the sidebar' },
 	{ id: 'settings', combo: 'mod+.', label: 'Settings' },
 	{ id: 'shortcuts', combo: 'mod+/', label: 'Keyboard shortcuts' },
