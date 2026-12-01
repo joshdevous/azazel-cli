@@ -598,7 +598,9 @@ export function addQueued(
 	text: string,
 	id?: string | null
 ): Model {
-	return { ...m, queue: [...m.queue, { id: id ?? `q${m.queue.length}:${text}`, kind, text }] };
+	// A local id (no name from the host) carries no controls: the drawer needs the host's id.
+	const [m2, local] = id ? [m, id] : next(m, 'q');
+	return { ...m2, queue: [...m2.queue, { id: local, kind, text }] };
 }
 
 /**
@@ -777,7 +779,7 @@ export function applySnapshot(m: Model, snap: SnapshotRemote | undefined, tailLi
 		items,
 		open,
 		runs: { ...m.runs, lead: { busy: !!snap?.busy } },
-		queue: (snap?.queue ?? []).map((q) => ({ id: q.id, kind: q.kind, text: q.text })),
+		queue: (snap?.queue ?? []).map((q, i) => ({ id: q.id || `q${i}`, kind: q.kind, text: q.text })),
 		requests: [],
 		history: { earliest: tail[0]?.entry_id ?? null, more: tail.length >= tailLimit }
 	};

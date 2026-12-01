@@ -1486,12 +1486,18 @@ for (const view of VIEWS)
 				const queueDrawer = page.locator('[data-queue]');
 				await expect(queueDrawer.locator('[data-queued]')).toHaveCount(2);
 				await capture('queue');
-				await queueDrawer.getByRole('button', { name: 'Edit', exact: true }).first().click();
+				await queueDrawer
+					.getByRole('button', { name: /^Edit:/ })
+					.first()
+					.click();
 				await expect(page.getByRole('textbox', { name: 'Edit queued message' })).toBeFocused();
 				await capture('queue-edit');
 				await page.getByRole('button', { name: 'Cancel edit', exact: true }).click();
-				for (const n of [0, 1])
-					await queueDrawer.getByRole('button', { name: 'Remove', exact: true }).first().click();
+				for (let left = 2; left > 0; left--)
+					await queueDrawer
+						.getByRole('button', { name: /^Remove/ })
+						.first()
+						.click();
 				await expect(queueDrawer).toHaveCount(0);
 				// Held, the wash is on its way up: that is looked at, not measured. Leaving the button
 				// before the hold is over stops nothing.

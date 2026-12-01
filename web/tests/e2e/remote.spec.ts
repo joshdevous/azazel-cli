@@ -1617,18 +1617,18 @@ test.describe('the queue of messages waiting for the agent', () => {
 			await queue('charlie');
 			await rows()
 				.filter({ hasText: 'alpha' })
-				.getByRole('button', { name: 'Remove', exact: true })
+				.getByRole('button', { name: /^Remove:/ })
 				.click();
 			await rows()
 				.filter({ hasText: 'bravo' })
-				.getByRole('button', { name: 'Edit', exact: true })
+				.getByRole('button', { name: /^Edit:/ })
 				.click();
 			const edit = page.getByRole('textbox', { name: 'Edit queued message', exact: true });
 			await edit.fill('bravo edited');
 			await page.getByRole('button', { name: 'Save', exact: true }).click();
 			await rows()
 				.filter({ hasText: 'charlie' })
-				.getByRole('button', { name: 'Move up', exact: true })
+				.getByRole('button', { name: /^Move up:/ })
 				.click();
 			await expect(rows()).toHaveText([/charlie/, /bravo edited/]);
 			const users = page.locator('[data-transcript]').getByText(/^(charlie|bravo edited)$/);
@@ -1645,7 +1645,9 @@ test.describe('the queue of messages waiting for the agent', () => {
 		try {
 			const { queue, rows } = await working(page, stack, 8000);
 			await queue('urgent');
-			await rows().getByRole('button', { name: 'Send now', exact: true }).click();
+			await rows()
+				.getByRole('button', { name: /^Send now:/ })
+				.click();
 			await expect(rows()).toHaveCount(0);
 			await expect(
 				page.locator('[data-transcript]').getByText('urgent', { exact: true })

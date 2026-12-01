@@ -1,9 +1,10 @@
 <script lang="ts">
 	// The messages waiting for the agent, above the message box. Only follow-ups can be changed;
 	// a steer is taken at the agent's next step.
+	import { tick } from 'svelte';
+	import Tip from './Tip.svelte';
 	import type { Session } from '$lib/session/session.svelte';
 	import { toasts } from '$lib/toasts.svelte';
-	import { Button } from '$lib/components/ui/button';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import * as Item from '$lib/components/ui/item';
 	import Clock from '@lucide/svelte/icons/clock';
@@ -22,13 +23,26 @@
 	const waiting = $derived(queued.filter((q) => q.kind !== 'steer'));
 	let editing = $state<string | null>(null);
 	let draft = $state('');
+	let group = $state<HTMLElement | null>(null);
+	// Ids the page made up for a message the host has not named have no controls.
+	const named = (id: string) => id !== '' && !/^q\d+$/.test(id);
 
 	async function run(job: Promise<unknown>) {
 		try {
 			await job;
+			return true;
 		} catch (e) {
 			toasts.push(e instanceof Error ? e.message : String(e), 'error');
+			return false;
 		}
+	}
+	/** Puts the focus on a button of a row once the page has drawn it. */
+	async function focusRow(id: string, label: string) {
+		await tick();
+		const row = group?.querySelector(`[data-queued="${CSS.escape(id)}"]`);
+		const target = row?.querySelector<HTMLElement>(`[data-act="${label}"]`);
+		if (target) return target.focus();
+		document.querySelector<HTMLElement>('[aria-label="Message"]')?.focus();
 	}
 	function edit(id: string, text: string) {
 		editing = id;
@@ -36,13 +50,32 @@
 	}
 	async function save(id: string) {
 		const text = draft.trim();
+		if (!text) return;
+		// The agent may have taken the message up while it was edited: the draft stays then.
+		if (!queued.some((q) => q.id === id)) {
+			toasts.push('That message was already taken up by the agent.', 'error');
+			return;
+		}
+		if (await run(session.queueEdit(id, text))) {
+			editing = null;
+			await focusRow(id, 'edit');
+		}
+	}
+	async function cancel(id: string) {
 		editing = null;
-		if (text) await run(session.queueEdit(id, text));
+		await focusRow(id, 'edit');
+	}
+	async function remove(id: string) {
+		const at = queued.findIndex((q) => q.id === id);
+		const neighbour = (queued[at + 1] ?? queued[at - 1])?.id;
+		await run(session.queueRemove(id));
+		if (neighbour) await focusRow(neighbour, 'edit');
+		else document.querySelector<HTMLElement>('[aria-label="Message"]')?.focus();
 	}
 	function onKey(e: KeyboardEvent, id: string) {
 		if (e.key === 'Escape') {
 			e.stopPropagation();
-			editing = null;
+			void cancel(id);
 		} else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 			e.preventDefault();
 			void save(id);
@@ -51,10 +84,11 @@
 </script>
 
 {#if queued.length}
-	<Item.Group class="mb-2 gap-1" aria-label="Queued messages" data-queue>
+	<Item.Group class="mb-2 gap-1" aria-label="Queued messages" data-queue bind:ref={group}>
 		{#each queued as q (q.id)}
 			{@const at = waiting.findIndex((w) => w.id === q.id)}
-			{@const own = canControl && q.kind !== 'steer'}
+			{@const own = canControl && q.kind === 'follow_up' && named(q.id)}
+			{@const what = q.text.length > 40 ? `${q.text.slice(0, 40)}…` : q.text}
 			<Item.Root variant="outline" size="xs" class="flex-nowrap" role="listitem" data-queued={q.id}>
 				<Item.Media variant="icon" class="text-muted-foreground"><Clock /></Item.Media>
 				<Item.Content class="min-w-0">
@@ -72,47 +106,57 @@
 				</Item.Content>
 				<Item.Actions class="shrink-0 gap-1 text-xs text-muted-foreground">
 					{#if editing === q.id}
-						<Button size="icon-xs" variant="ghost" aria-label="Save" onclick={() => save(q.id)}
-							><Check /></Button
-						>
-						<Button
+						<Tip
+							text="Save"
 							size="icon-xs"
-							variant="ghost"
+							aria-label="Save"
+							data-act="save"
+							onclick={() => save(q.id)}><Check /></Tip
+						>
+						<Tip
+							text="Cancel edit"
+							size="icon-xs"
 							aria-label="Cancel edit"
-							onclick={() => (editing = null)}><X /></Button
+							data-act="cancel"
+							onclick={() => cancel(q.id)}><X /></Tip
 						>
 					{:else if own}
-						<Button
+						<Tip
+							text="Move up"
 							size="icon-xs"
-							variant="ghost"
-							aria-label="Move up"
+							aria-label="Move up: {what}"
+							data-act="up"
 							disabled={at <= 0}
-							onclick={() => run(session.queueMove(q.id, at - 1))}><ArrowUp /></Button
+							onclick={() => run(session.queueMove(q.id, at - 1))}><ArrowUp /></Tip
 						>
-						<Button
+						<Tip
+							text="Move down"
 							size="icon-xs"
-							variant="ghost"
-							aria-label="Move down"
+							aria-label="Move down: {what}"
+							data-act="down"
 							disabled={at >= waiting.length - 1}
-							onclick={() => run(session.queueMove(q.id, at + 1))}><ArrowDown /></Button
+							onclick={() => run(session.queueMove(q.id, at + 1))}><ArrowDown /></Tip
 						>
-						<Button
+						<Tip
+							text="Edit"
 							size="icon-xs"
-							variant="ghost"
-							aria-label="Edit"
-							onclick={() => edit(q.id, q.text)}><Pencil /></Button
+							aria-label="Edit: {what}"
+							data-act="edit"
+							onclick={() => edit(q.id, q.text)}><Pencil /></Tip
 						>
-						<Button
+						<Tip
+							text="Send now"
 							size="icon-xs"
-							variant="ghost"
-							aria-label="Send now"
-							onclick={() => run(session.queueSendNow(q.id))}><Zap /></Button
+							aria-label="Send now: {what}"
+							data-act="send"
+							onclick={() => run(session.queueSendNow(q.id))}><Zap /></Tip
 						>
-						<Button
+						<Tip
+							text="Remove"
 							size="icon-xs"
-							variant="ghost"
-							aria-label="Remove"
-							onclick={() => run(session.queueRemove(q.id))}><Trash2 /></Button
+							aria-label="Remove: {what}"
+							data-act="remove"
+							onclick={() => remove(q.id)}><Trash2 /></Tip
 						>
 					{:else}
 						<span>{q.kind === 'steer' ? 'next step' : 'when it is done'}</span>

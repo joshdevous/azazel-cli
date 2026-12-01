@@ -592,6 +592,8 @@ export class Session {
 		const request_id = newId();
 		await this.sendOnce({ type: 'follow_up', text, request_id });
 		if (!this.showLocally(request_id)) return;
+		// Frames that arrived while it was sent are applied first, so that a queue frame among them does not drop it.
+		this.flush();
 		// It waits in the queue above the message box; the run that takes it up makes it a message.
 		this.model = addQueued(this.model, 'follow_up', text, request_id);
 	}

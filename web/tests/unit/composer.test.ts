@@ -6,9 +6,9 @@ import { addQueued, emptyModel } from '$lib/session/reduce';
 import type { Session } from '$lib/session/session.svelte';
 
 /** Just what the message box reads of a session. */
-function fake(queue: { kind: string; text: string }[], busy = true) {
+function fake(queue: { id?: string; kind: string; text: string }[], busy = true) {
 	let model = emptyModel();
-	for (const q of queue) model = addQueued(model, q.kind as 'follow_up', q.text);
+	for (const q of queue) model = addQueued(model, q.kind as 'follow_up', q.text, q.id);
 	const prompt = vi.fn(async () => {});
 	const session = {
 		id: 's1',
@@ -33,8 +33,8 @@ describe('the message box queue', () => {
 	it('lists the follow-ups that wait for the agent, oldest first, with when each is delivered', () => {
 		render(Composer, {
 			session: fake([
-				{ kind: 'follow_up', text: 'then run the tests' },
-				{ kind: 'steer', text: 'use the cache' }
+				{ id: 'a', kind: 'follow_up', text: 'then run the tests' },
+				{ id: 'b', kind: 'steer', text: 'use the cache' }
 			]).session,
 			canControl: true
 		});
