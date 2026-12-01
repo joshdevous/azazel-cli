@@ -247,6 +247,7 @@ page does goes through the routes below.
 | `POST /api/logout` | a device | Signs this device out. |
 | `GET /api/devices` | a control device | The paired devices, without their tokens. |
 | `DELETE /api/devices` | a control device | Signs every device out and voids every link. |
+| `POST /api/search` | a control device | Finds the messages of the saved sessions that contain the words: `{"query": "<words>"}`, answer `{"hits": [...]}` (at most 50, newest session first). Only sessions a browser may continue are searched, the same filter as `POST /api/history`. It needs no running session. |
 | `GET /api/keys` | a device | The key bindings the person changed on the page: action id to key (`mod+k`; empty is no key). |
 | `PUT /api/keys` | a control device | Changes some of them, one entry at a time: `{"keys": {"new-chat": "mod+j", "stop": "", "sidebar": null}}` sets, unbinds or restores the default. Only keys the page can record are accepted; at most 20 entries. Answers with all of them. They are kept in `web-keys.json` in the home folder. |
 | `GET /api/ws/{id}` | a device | Upgrades to a WebSocket on one session. |
@@ -639,7 +640,7 @@ In the Code tab, `Ctrl+P` (`Cmd+P` on a Mac) opens a file by part of its name, a
 files of the session's folder; a hit opens the file at its line. Both follow the rules of the file commands above:
 files that are ignored by git, secret files and `.git` are never found, and a view link needs `remote.view_files`.
 
-The sidebar's Messages search looks through the text of the saved sessions (`search_sessions`). A view link cannot
-use it: `search_sessions` is a control command, like `list_sessions`, so a view link sees neither the list of sessions
+The sidebar's Messages search looks through the text of the saved sessions (`POST /api/search`). It works with no session running and finds only the sessions Resume lists. A view link cannot
+use it: the route is for control devices, like `list_sessions`, so a view link sees neither the list of sessions
 nor what was said in them. It reads the session files on each search, so it slows down as sessions pile up; opening a hit
 continues the session in the background, which needs a control device that may start sessions.
