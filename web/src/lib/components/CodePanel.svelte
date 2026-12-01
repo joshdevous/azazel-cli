@@ -5,7 +5,7 @@
 	// 100 MB log never sits in the browser.
 	import { onDestroy, untrack } from 'svelte';
 	import type { Session } from '$lib/session/session.svelte';
-	import type { FileRange, TreeEntry } from '$lib/protocol';
+	import type { FileRange, TextHit, TreeEntry } from '$lib/protocol';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { app } from '$lib/app.svelte';
 	import GitPanel from '$lib/components/GitPanel.svelte';
@@ -28,6 +28,14 @@
 
 	let view = $state<'changes' | 'history' | 'files' | 'search'>('changes');
 	let quick = $state(false);
+	let search = $state({
+		query: '',
+		regex: false,
+		exact: false,
+		hits: [] as TextHit[],
+		truncated: false,
+		done: ''
+	});
 	let line = 0;
 	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
 	function onkeydown(e: KeyboardEvent) {
@@ -230,7 +238,7 @@
 					{/snippet}
 				</GitPanel>
 			{:else if view === 'search'}
-				<CodeSearch {session} onopen={show} />
+				<CodeSearch {session} onopen={show} kept={search} />
 			{:else}
 				{#if dir}
 					<Button

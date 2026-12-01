@@ -8,39 +8,52 @@
 	import { around, byPath } from '$lib/search';
 	import Search from '@lucide/svelte/icons/search';
 
-	let { session, onopen }: { session: Session; onopen: (path: string, line: number) => void } =
-		$props();
+	// The panel owns the query and the hits, so they survive opening a hit and coming back.
+	let {
+		session,
+		onopen,
+		kept
+	}: {
+		session: Session;
+		onopen: (path: string, line: number) => void;
+		kept: {
+			query: string;
+			regex: boolean;
+			exact: boolean;
+			hits: TextHit[];
+			truncated: boolean;
+			done: string;
+		};
+	} = $props();
 
-	let query = $state('');
-	let regex = $state(false);
-	let exact = $state(false);
-	let hits = $state.raw<TextHit[]>([]);
-	let truncated = $state(false);
 	let error = $state<string | null>(null);
 	let busy = $state(false);
-	let done = $state('');
 	let asked = 0;
 
 	async function run() {
-		const q = query;
+		const q = kept.query;
 		const mine = ++asked;
 		if (!q.trim()) {
-			hits = [];
-			done = '';
+			kept.hits = [];
+			kept.truncated = false;
+			kept.done = '';
 			error = null;
+			busy = false;
 			return;
 		}
 		busy = true;
 		try {
-			const r = await session.searchText(q, regex, exact);
+			const r = await session.searchText(q, kept.regex, kept.exact);
 			if (mine !== asked) return;
-			hits = r.hits;
-			truncated = r.truncated;
+			kept.hits = r.hits;
+			kept.truncated = r.truncated;
 			error = null;
-			done = q;
+			kept.done = q;
 		} catch (e) {
 			if (mine !== asked) return;
-			hits = [];
+			kept.hits = [];
+			kept.truncated = false;
+			kept.done = '';
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
 			if (mine === asked) busy = false;
@@ -51,7 +64,7 @@
 		clearTimeout(timer);
 		timer = setTimeout(() => void run(), 250);
 	}
-	const groups = $derived(byPath(hits));
+	const groups = $derived(byPath(kept.hits));
 </script>
 
 <div data-code-search class="flex flex-col gap-2">
@@ -63,7 +76,7 @@
 				aria-label="Search the files"
 				autocomplete="off"
 				spellcheck="false"
-				bind:value={query}
+				bind:value={kept.query}
 				oninput={typed}
 				onkeydown={(e) => {
 					if (e.key === 'Enter') {
@@ -77,14 +90,14 @@
 			size="sm"
 			variant="outline"
 			aria-label="Regular expression"
-			bind:pressed={regex}
+			bind:pressed={kept.regex}
 			onPressedChange={() => void run()}>.*</Toggle
 		>
 		<Toggle
 			size="sm"
 			variant="outline"
 			aria-label="Match case"
-			bind:pressed={exact}
+			bind:pressed={kept.exact}
 			onPressedChange={() => void run()}>Aa</Toggle
 		>
 	</div>
@@ -92,8 +105,8 @@
 			<Spinner /> Searching…
 		</p>{/if}
 	{#if error}<p class="px-1 text-sm text-destructive" role="alert">{error}</p>{/if}
-	{#if done && !busy && !error && !hits.length}
-		<p class="px-1 text-sm text-muted-foreground" role="status">Nothing matches “{done}”.</p>
+	{#if kept.done && !busy && !error && !kept.hits.length}
+		<p class="px-1 text-sm text-muted-foreground" role="status">Nothing matches “{kept.done}”.</p>
 	{/if}
 	<ul class="flex flex-col gap-2" aria-label="Results">
 		{#each groups as [path, list] (path)}
@@ -121,7 +134,7 @@
 			</li>
 		{/each}
 	</ul>
-	{#if truncated}<p class="px-1 text-xs text-muted-foreground">
+	{#if kept.truncated}<p class="px-1 text-xs text-muted-foreground">
 			More matches exist than are shown. Narrow the search.
 		</p>{/if}
 </div>
