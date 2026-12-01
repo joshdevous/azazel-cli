@@ -512,3 +512,15 @@
 		scroll-behavior: auto !important;
 	}
 }
+
+/* Find: the current match is drawn with the Custom Highlight API; without it the row is marked. */
+::highlight(find-current) {
+	background-color: var(--warning);
+	color: var(--canvas);
+}
+@supports not selector(::highlight(x)) {
+	[data-found] {
+		outline: 2px solid var(--warning);
+		outline-offset: 2px;
+	}
+}

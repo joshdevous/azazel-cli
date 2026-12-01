@@ -1479,3 +1479,36 @@ test('Escape on a find button closes the bar and does not stop the agent', async
 		await stack.stop();
 	}
 });
+
+test.describe('find shows the current match', () => {
+	test.use({ viewport: { width: 1440, height: 900 } });
+	test('stepping between two hits in one message moves the highlight', async ({ page }) => {
+		const stack = new Stack();
+		try {
+			await stack.start('auto', false, ['--set', `remote.folders=['${stack.project}']`]);
+			const last = stack.writeLongSession(40);
+			await resumeEarlier(page, stack);
+			await expect(page.getByRole('paragraph').filter({ hasText: last })).toBeVisible();
+			await page.locator('[data-transcript]').click({ position: { x: 400, y: 300 } });
+			await page.keyboard.press('Control+f');
+			// Every question and answer has "number" in it, so each message has one hit; step to the next.
+			await page.getByLabel('Find in this chat', { exact: true }).fill('number');
+			await expect(page.getByText(/^\d+ of \d+$/)).toBeVisible();
+			const at = () =>
+				page.evaluate(() => {
+					const r = [...(CSS.highlights.get('find-current') ?? [])][0] as Range | undefined;
+					return r ? r.getBoundingClientRect().top : null;
+				});
+			const first = await at();
+			expect(first).not.toBeNull();
+			await page.getByRole('button', { name: 'Next match', exact: true }).click();
+			await expect.poll(at).not.toBe(first);
+			const pane = (await page.locator('[data-transcript]').boundingBox())!;
+			const y = (await at())!;
+			expect(y).toBeGreaterThanOrEqual(pane.y);
+			expect(y).toBeLessThanOrEqual(pane.y + pane.height);
+		} finally {
+			await stack.stop();
+		}
+	});
+});

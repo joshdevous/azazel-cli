@@ -37,7 +37,7 @@
 	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { Input } from '$lib/components/ui/input';
-	import { findHits, step } from '$lib/find';
+	import { findHits, step, type Hit } from '$lib/find';
 	import { isMac, matches } from '$lib/shortcuts';
 	import { tokens } from '$lib/format';
 	import { onMount, tick, untrack } from 'svelte';
@@ -193,32 +193,86 @@
 	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
 	let finding = $state(false);
 	let query = $state('');
-	let cur = $state(-1);
 	let findInput = $state<HTMLInputElement | null>(null);
 	const hits = $derived(finding ? findHits(items, query) : []);
-	const hitId = $derived(cur >= 0 ? hits[cur]?.id : undefined);
+	// The current hit is kept by where it is, not by its place in the list: older rows prepended
+	// above it do not change which one it is.
+	let curHit = $state<Hit | undefined>();
+	const cur = $derived(
+		curHit ? hits.findIndex((h) => h.id === curHit!.id && h.at === curHit!.at) : -1
+	);
+	const hitId = $derived(cur >= 0 ? hits[cur].id : undefined);
+	const hitAt = $derived(cur >= 0 ? hits[cur].at : -1);
 	$effect(() => {
-		void query;
-		cur = untrack(() => (hits.length ? 0 : -1));
+		if (cur < 0 && hits.length) curHit = hits[0];
+		else if (!hits.length) curHit = undefined;
 	});
-	$effect(() => {
-		if (cur >= hits.length) cur = hits.length - 1;
-	});
+	const highlights = typeof CSS !== 'undefined' && 'highlights' in CSS;
+	// The match itself is marked and scrolled to, not just its message: the n-th occurrence of the
+	// query in what the row shows is the n-th hit of that item.
+	function rangeOf(row: Element, n: number, q: string): Range | undefined {
+		const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+		const nodes: Text[] = [];
+		let all = '';
+		for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+			nodes.push(t as Text);
+			all += (t as Text).data;
+		}
+		const text = all.toLowerCase();
+		let at = -1;
+		for (let i = 0; i <= n; i++) {
+			at = text.indexOf(q, at < 0 ? 0 : at + q.length);
+			if (at < 0) return undefined;
+		}
+		const range = document.createRange();
+		let pos = 0;
+		let set = 0;
+		for (const node of nodes) {
+			const end = pos + node.data.length;
+			if (!set && at < end) {
+				range.setStart(node, at - pos);
+				set = 1;
+			}
+			if (set && at + q.length <= end) {
+				range.setEnd(node, at + q.length - pos);
+				return range;
+			}
+			pos = end;
+		}
+	}
 	$effect(() => {
 		const id = hitId;
+		const q = query.trim().toLowerCase();
+		void hitAt;
+		if (highlights) CSS.highlights.delete('find-current');
 		if (!id || !scroller) return;
+		const n = untrack(() => hits.filter((h) => h.id === id && h.at < hitAt).length);
+		const box = scroller;
 		// A jump is the reader's own move: the stream must not pull them back down.
 		pinned = false;
-		scroller
-			.querySelector(`[data-id="${CSS.escape(id)}"]`)
-			?.scrollIntoView({ block: 'center', behavior: 'instant' });
+		const row = box.querySelector(`[data-id="${CSS.escape(id)}"]`);
+		row?.scrollIntoView({ block: 'center', behavior: 'instant' });
+		if (!row) return;
+		void tick().then(() => {
+			const range = rangeOf(row, n, q);
+			if (!range) return;
+			if (highlights) CSS.highlights.set('find-current', new Highlight(range));
+			const r = range.getBoundingClientRect();
+			const b = box.getBoundingClientRect();
+			if (r.top < b.top || r.bottom > b.bottom)
+				box.scrollTop += r.top + r.height / 2 - (b.top + b.height / 2);
+		});
+		return () => {
+			if (highlights) CSS.highlights.delete('find-current');
+		};
 	});
 	function go(dir: 1 | -1) {
-		cur = step(cur, hits.length, dir);
+		curHit = hits[step(cur, hits.length, dir)];
 	}
 	function closeFind() {
 		finding = false;
 		query = '';
+		curHit = undefined;
 	}
 	function onwindowkey(e: KeyboardEvent) {
 		if (!matches(e, 'mod+f', mac) || e.defaultPrevented) return;
@@ -541,6 +595,8 @@
 								class="border-l-2 py-1 pl-3 text-xs leading-relaxed text-muted-foreground"
 								aria-label="Summary of the branch you left"
 								data-item="branch-summary"
+								data-id={item.id}
+								data-found={hitId === item.id || undefined}
 							>
 								<p class="mb-0.5 font-medium">
 									The agent was told what happened on the branch you left
