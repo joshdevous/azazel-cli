@@ -25,6 +25,8 @@ pub struct UserInput {
     pub content: Vec<Block>,
     /// The name whoever sent the input gave it; recorded with the run it starts.
     pub request_id: Option<String>,
+    /// Sent as a follow-up: only these can be edited, moved or taken back while they wait.
+    pub follow_up: bool,
 }
 
 impl UserInput {
@@ -32,6 +34,7 @@ impl UserInput {
         UserInput {
             content: vec![Block::text(text)],
             request_id: None,
+            follow_up: false,
         }
     }
 
@@ -40,6 +43,7 @@ impl UserInput {
         UserInput {
             content,
             request_id: None,
+            follow_up: false,
         }
     }
 

@@ -1602,6 +1602,7 @@ pub struct RunningTool {
 pub struct Queued {
     /// Names the entry for `queue_edit`, `queue_remove` and `queue_move`: the `request_id` it
     /// was sent with, or one the session made up for a follow-up that had none.
+    #[serde(default)]
     pub id: String,
     pub kind: String,
     pub text: String,

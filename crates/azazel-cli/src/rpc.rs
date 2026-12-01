@@ -753,28 +753,32 @@ impl Session {
                 }
                 self.not_handing_off()?;
                 let mut input = UserInput::text(text);
-                input.request_id = request_id.clone();
-                self.active.lead.send(AgentCmd::FollowUp(input));
+                // The queue names its entries by `request_id`, so a follow-up always has one.
+                let name = request_id
+                    .clone()
+                    .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+                input.request_id = Some(name);
+                self.active.lead.follow_up(input);
                 if let Some(request_id) = request_id {
                     self.remember(request_id);
                 }
                 done(Value::Null)
             }
             Command::QueueEdit { entry, text } => {
-                self.active.lead.queue_edit(&entry, text)?;
-                done(Value::Null)
+                let result = self.active.lead.queue_edit(&entry, text);
+                self.say_queue(result)
             }
             Command::QueueRemove { entry } => {
-                self.active.lead.queue_remove(&entry)?;
-                done(Value::Null)
+                let result = self.active.lead.queue_remove(&entry);
+                self.say_queue(result)
             }
             Command::QueueMove { entry, to } => {
-                self.active.lead.queue_move(&entry, to)?;
-                done(Value::Null)
+                let result = self.active.lead.queue_move(&entry, to);
+                self.say_queue(result)
             }
             Command::QueueSendNow { entry } => {
-                self.active.lead.queue_send_now(&entry)?;
-                done(Value::Null)
+                let result = self.active.lead.queue_send_now(&entry);
+                self.say_queue(result)
             }
             Command::Abort => {
                 if let Some((_, cancel)) = self.handing_off.take() {
@@ -1294,6 +1298,24 @@ impl Session {
                 self.out.respond(id, result.and_then(data));
             }
         }
+    }
+
+    /// Says the queue as it really is (after a queue command, whether it worked or not, so that
+    /// a client that held a stale view gets the true one) and answers the command.
+    fn say_queue(&self, result: Result<(), String>) -> Result<Option<Value>, String> {
+        let queue = self
+            .active
+            .lead
+            .queued()
+            .into_iter()
+            .map(|q| azazel_protocol::Queued {
+                id: q.id,
+                kind: if q.follow_up { "follow_up" } else { "prompt" }.to_string(),
+                text: q.text,
+            })
+            .collect();
+        self.out.line(&Frame::Queue { queue });
+        result.map(|()| Some(Value::Null))
     }
 
     /// Handles one input line and answers it.

@@ -2075,7 +2075,11 @@ impl App {
         }
         let mut content = vec![Block::text(text)];
         content.append(&mut images);
-        active.lead.prompt(UserInput { content, request_id });
+        active.lead.prompt(UserInput {
+            content,
+            request_id,
+            ..UserInput::default()
+        });
         Ok(())
     }
 

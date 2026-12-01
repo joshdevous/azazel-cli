@@ -10,7 +10,7 @@ pub mod inspect;
 mod repair;
 pub mod tool;
 
-pub use agent::{Agent, AgentConfig, AgentHandle, AgentStatus, Limits};
+pub use agent::{Agent, AgentConfig, AgentHandle, AgentStatus, Limits, QueuedInput};
 pub use compaction::{CompactionSettings, ContextEntry};
 pub use event::{AgentCmd, AgentEvent, AgentId, AgentInfo, Resume, UserInput};
 pub use gate::{AllowAll, Gate, GateDecision};

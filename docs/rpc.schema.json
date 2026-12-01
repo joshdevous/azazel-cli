@@ -3170,7 +3170,8 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "Names the entry for `queue_edit`, `queue_remove` and `queue_move`: the `request_id` it\nwas sent with, or one the session made up for a follow-up that had none."
+          "description": "Names the entry for `queue_edit`, `queue_remove` and `queue_move`: the `request_id` it\nwas sent with, or one the session made up for a follow-up that had none.",
+          "default": ""
         },
         "kind": {
           "type": "string"
@@ -3180,7 +3181,6 @@
         }
       },
       "required": [
-        "id",
         "kind",
         "text"
       ],

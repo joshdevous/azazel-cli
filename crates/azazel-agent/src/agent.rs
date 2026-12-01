@@ -266,6 +266,14 @@ pub struct AgentHandle {
 /// them while the agent works.
 type Waiting = Arc<Mutex<VecDeque<UserInput>>>;
 
+/// An input in the queue, as clients see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedInput {
+    pub id: String,
+    pub follow_up: bool,
+    pub text: String,
+}
+
 impl AgentHandle {
     /// Replaces the text of the waiting input named `id` (its `request_id`), keeping its images.
     pub fn queue_edit(&self, id: &str, text: String) -> Result<(), String> {
@@ -349,8 +357,40 @@ impl AgentHandle {
         sent
     }
 
-    pub fn follow_up(&self, input: UserInput) -> bool {
+    pub fn follow_up(&self, mut input: UserInput) -> bool {
+        input.follow_up = true;
+        // While the agent works the input is in the queue at once, so that a command naming it
+        // right after finds it; the actor takes it from there when the run ends.
+        if locked(&self.status).busy {
+            locked(&self.waiting).push_back(input);
+            return !self.commands.is_closed();
+        }
         self.send(AgentCmd::FollowUp(input))
+    }
+
+    /// What waits for the agent to go idle, next first. An input sent without a name gets one
+    /// that stands for its place.
+    pub fn queued(&self) -> Vec<QueuedInput> {
+        locked(&self.waiting)
+            .iter()
+            .enumerate()
+            .map(|(at, input)| QueuedInput {
+                id: input.request_id.clone().unwrap_or_else(|| format!("q{at}")),
+                follow_up: input.follow_up,
+                text: input
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        Block::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(
+                        "
+",
+                    ),
+            })
+            .collect()
     }
 
     pub fn abort(&self) -> bool {
@@ -496,7 +536,11 @@ struct Inbox {
 impl Inbox {
     fn while_busy(&mut self, command: AgentCmd) {
         match command {
-            AgentCmd::Prompt(input) | AgentCmd::FollowUp(input) => locked(&self.follow_up).push_back(input),
+            AgentCmd::Prompt(input) => locked(&self.follow_up).push_back(input),
+            AgentCmd::FollowUp(mut input) => {
+                input.follow_up = true;
+                locked(&self.follow_up).push_back(input);
+            }
             AgentCmd::Steer(input) => {
                 self.steer.push_back(input);
                 self.counted += 1;
