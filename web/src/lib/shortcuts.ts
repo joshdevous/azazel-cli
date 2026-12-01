@@ -1,7 +1,7 @@
 // The keyboard shortcuts of the page, in one table: the handler and the list in Settings read it.
 
 export interface Shortcut {
-	id: 'stop' | 'new-chat' | 'search' | 'settings' | 'sidebar' | 'shortcuts';
+	id: 'stop' | 'new-chat' | 'search' | 'settings' | 'sidebar' | 'shortcuts' | 'find';
 	/** `mod` is Command on a Mac and Control elsewhere. */
 	combo: string;
 	label: string;
@@ -12,6 +12,7 @@ export const SHORTCUTS: Shortcut[] = [
 	{ id: 'sidebar', combo: 'mod+shift+s', label: 'Show or hide the sidebar' },
 	{ id: 'settings', combo: 'mod+.', label: 'Settings' },
 	{ id: 'shortcuts', combo: 'mod+/', label: 'Keyboard shortcuts' },
+	{ id: 'find', combo: 'mod+f', label: 'Find in the chat' },
 	{ id: 'stop', combo: 'escape', label: 'Stop the agent' }
 ];
 /** What the message box answers to; listed, not handled here. */

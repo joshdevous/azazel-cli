@@ -134,10 +134,6 @@
 					>{@render footer()}</Card.Footer
 				>
 			{/if}
-			<!-- The focus move names the request; this line says it waits for an answer. -->
-			<p class="sr-only" role="status">
-				{attention ? `${title}. Waiting for your answer.` : title}
-			</p>
 		</Card.Root>
 	{/if}
 {:else if viewport.wide}

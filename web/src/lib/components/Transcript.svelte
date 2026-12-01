@@ -167,6 +167,7 @@
 	// Older messages are added above the reader: the turn at the top of their view stays where it
 	// is, however the browser anchors (Safari does not). Turns that were skipped are drawn at their
 	// real height a frame later, so the place is put right again over two frames.
+	let stalled = false;
 	async function earlier() {
 		if (!scroller) return;
 		const top = scroller.getBoundingClientRect().top;
@@ -174,8 +175,11 @@
 			(t) => t.getBoundingClientRect().bottom > top
 		);
 		const offset = at ? at.getBoundingClientRect().top - top : 0;
+		const had = items.length;
 		await onEarlier?.();
 		await tick();
+		// A load that added nothing failed: scrolling at the top must not ask again until it leaves.
+		if (items.length === had) stalled = true;
 		const put = () => {
 			if (scroller && at?.isConnected)
 				scroller.scrollTop +=
@@ -269,7 +273,14 @@
 	function go(dir: 1 | -1) {
 		curHit = hits[step(cur, hits.length, dir)];
 	}
+	let before: Element | null = null;
 	function closeFind() {
+		const back = before;
+		before = null;
+		void tick().then(() => {
+			if (back instanceof HTMLElement && back.isConnected && back !== document.body) back.focus();
+			else scroller?.focus({ preventScroll: true });
+		});
 		finding = false;
 		query = '';
 		curHit = undefined;
@@ -286,6 +297,7 @@
 		if (target && target !== document.body && column && !column.contains(target)) return;
 		if (finding && document.activeElement === findInput) return;
 		e.preventDefault();
+		if (!finding) before = document.activeElement;
 		finding = true;
 		void tick().then(() => {
 			findInput?.focus();
@@ -326,12 +338,14 @@
 		if (!scroller) return;
 		pinned = pinAfterScroll(pinned, nearBottom(scroller), performance.now() - inputAt);
 		// Older rows load as the reader nears the top, with their place kept.
-		if (scroller.scrollTop < 240 && canLoadEarlier && !loadingEarlier && !pinned) void earlier();
+		if (scroller.scrollTop >= 240) stalled = false;
+		else if (canLoadEarlier && !loadingEarlier && !pinned && !stalled) void earlier();
 	}
 	async function toBottom(smooth = false) {
 		await tick();
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'instant' });
 		pinned = true;
+		scroller?.focus({ preventScroll: true });
 	}
 
 	// Follow the stream while the reader is at the bottom; leave them alone when they scrolled up.
@@ -393,6 +407,7 @@
 		class="scroll-thin absolute inset-0 overflow-y-auto overscroll-contain"
 		style:overflow-anchor={anchors ? undefined : 'none'}
 		data-transcript
+		tabindex="-1"
 		role="log"
 		aria-label="Conversation"
 		aria-live="off"
@@ -663,9 +678,23 @@
 					}
 				}}
 			/>
-			<span class="num min-w-12 text-center text-xs text-muted-foreground" data-find-count
-				>{query.trim() ? (hits.length ? `${cur + 1} of ${hits.length}` : 'No matches') : ''}</span
+			<span
+				class="num min-w-12 text-center text-xs text-muted-foreground"
+				role="status"
+				data-find-count
+				>{query.trim()
+					? hits.length
+						? `${Math.max(cur, 0) + 1} of ${hits.length}`
+						: canLoadEarlier
+							? 'No matches in the loaded messages'
+							: 'No matches'
+					: ''}</span
 			>
+			{#if query.trim() && !hits.length && canLoadEarlier}
+				<Button variant="ghost" size="sm" disabled={loadingEarlier} onclick={earlier}
+					>Load earlier</Button
+				>
+			{/if}
 			<Button
 				variant="ghost"
 				size="icon-sm"

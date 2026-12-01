@@ -26,13 +26,21 @@ export function textOf(item: Item): string {
 	}
 }
 
+// Items are replaced, not edited, so their lowered text is kept while the item lives.
+const lowerCache = new WeakMap<Item, string>();
+function lowered(item: Item): string {
+	let t = lowerCache.get(item);
+	if (t === undefined) lowerCache.set(item, (t = textOf(item).toLowerCase()));
+	return t;
+}
+
 /** Every match of `query` (case does not matter) in time order: the order of the items. */
 export function findHits(items: Item[], query: string): Hit[] {
 	const q = query.trim().toLowerCase();
 	if (!q) return [];
 	const hits: Hit[] = [];
 	for (const item of items) {
-		const text = textOf(item).toLowerCase();
+		const text = lowered(item);
 		for (let at = text.indexOf(q); at !== -1; at = text.indexOf(q, at + q.length))
 			hits.push({ id: item.id, at });
 	}

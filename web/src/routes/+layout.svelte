@@ -113,6 +113,8 @@
 			s.abort().catch((err) => toasts.push(String(err?.message ?? err), 'error'));
 			return;
 		}
+		// Find is the transcript's own: it decides whether the browser's find stays.
+		if (sc.id === 'find') return;
 		e.preventDefault();
 		if (sc.id === 'new-chat') {
 			if (newChat.available) newChat.show();
