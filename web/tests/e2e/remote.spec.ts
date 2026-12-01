@@ -1573,3 +1573,87 @@ test('a session that finishes while another is open is marked unread in the list
 		await stack.stop();
 	}
 });
+
+test.describe('the queue of messages waiting for the agent', () => {
+	test.use({ viewport: { width: 1440, height: 900 } });
+
+	async function working(page: Page, stack: Stack, ms: number) {
+		await stack.start('auto', false);
+		stack.mockTools = true;
+		const id = stack.session('wait for it', {
+			lead: [
+				{
+					reply: {
+						text: 'Waiting.',
+						tool_calls: [{ id: 'c2', name: 'test_wait', input: { ms } }]
+					}
+				},
+				{ reply: { text: 'first answer' } },
+				{ reply: { text: 'second answer' } },
+				{ reply: { text: 'third answer' } }
+			]
+		});
+		await stack.until({ [id]: 'working' });
+		await page.goto(stack.pair);
+		await page.goto(`${new URL(stack.pair).origin}/s/${id}`);
+		const box = page.getByRole('combobox', { name: 'Message' });
+		await expect(page.getByRole('button', { name: 'Stop the agent' })).toBeVisible();
+		const queue = async (text: string) => {
+			await box.fill(text);
+			await box.press('Control+Enter');
+			await expect(page.locator('[data-queued]').filter({ hasText: text })).toBeVisible();
+		};
+		return { queue, rows: () => page.locator('[data-queued]') };
+	}
+
+	test('queued messages can be edited, reordered and removed, and the agent gets them in that order', async ({
+		page
+	}) => {
+		const stack = new Stack();
+		try {
+			const { queue, rows } = await working(page, stack, 8000);
+			await queue('alpha');
+			await queue('bravo');
+			await queue('charlie');
+			await rows()
+				.filter({ hasText: 'alpha' })
+				.getByRole('button', { name: 'Remove', exact: true })
+				.click();
+			await rows()
+				.filter({ hasText: 'bravo' })
+				.getByRole('button', { name: 'Edit', exact: true })
+				.click();
+			const edit = page.getByRole('textbox', { name: 'Edit queued message', exact: true });
+			await edit.fill('bravo edited');
+			await page.getByRole('button', { name: 'Save', exact: true }).click();
+			await rows()
+				.filter({ hasText: 'charlie' })
+				.getByRole('button', { name: 'Move up', exact: true })
+				.click();
+			await expect(rows()).toHaveText([/charlie/, /bravo edited/]);
+			const users = page.locator('[data-transcript]').getByText(/^(charlie|bravo edited)$/);
+			await expect(users).toHaveText(['charlie', 'bravo edited'], { timeout: 30_000 });
+			await expect(page.getByText('alpha', { exact: true })).toHaveCount(0);
+			await expect(rows()).toHaveCount(0);
+		} finally {
+			await stack.stop();
+		}
+	});
+
+	test('send now takes a queued message out of the drawer', async ({ page }) => {
+		const stack = new Stack();
+		try {
+			const { queue, rows } = await working(page, stack, 8000);
+			await queue('urgent');
+			await rows().getByRole('button', { name: 'Send now', exact: true }).click();
+			await expect(rows()).toHaveCount(0);
+			await expect(
+				page.locator('[data-transcript]').getByText('urgent', { exact: true })
+			).toBeVisible({
+				timeout: 30_000
+			});
+		} finally {
+			await stack.stop();
+		}
+	});
+});
