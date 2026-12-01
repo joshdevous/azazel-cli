@@ -179,7 +179,8 @@
 				/>{/await}{/if}
 		{#if ui.settings !== null || settingsSeen}{#await import('$lib/components/settings/SettingsWindow.svelte') then m}<m.default
 				/>{/await}{/if}
-		<PairDevice open={ui.pairing} onclose={() => (ui.pairing = false)} />
+		<!-- Mounted when opened, so it stacks above a Settings window that was loaded later. -->
+		{#if ui.pairing}<PairDevice open onclose={() => (ui.pairing = false)} />{/if}
 		{#if newChat.available}<NewChat />{/if}
 		{#if resume.available}<ResumePicker />{/if}
 		<InstallSheet />
