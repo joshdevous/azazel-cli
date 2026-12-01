@@ -1512,3 +1512,64 @@ test.describe('find shows the current match', () => {
 		}
 	});
 });
+
+test('the transcript stays pinned to the bottom while a reply streams in', async ({
+	page,
+	auto
+}) => {
+	await page.setViewportSize({ width: 1024, height: 240 });
+	await page.goto(auto.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await ranCleanly(page, auto);
+	const box = page.locator('[data-transcript]');
+	await expect
+		.poll(() => box.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+		.toBeLessThanOrEqual(1);
+	await expect(page.locator('[data-to-bottom]')).toHaveCount(0);
+});
+
+test('a double press on Allow once sends one answer', async ({ page, manual }) => {
+	await page.goto(manual.pair);
+	await page.locator('[data-session-list]:visible a').first().click();
+	await expect(page.locator('[data-request="approval"]')).toBeVisible();
+	await page.getByRole('button', { name: 'Allow once', exact: true }).dblclick();
+	await ranCleanly(page, manual);
+	await expect(page.locator('[data-request="approval"]')).toHaveCount(0);
+	await expect(
+		page
+			.getByRole('textbox', { name: 'Message' })
+			.or(page.getByRole('combobox', { name: 'Message' }))
+	).toBeFocused();
+});
+
+test('a session that finishes while another is open is marked unread in the list and the badge', async ({
+	page
+}) => {
+	const stack = new Stack();
+	try {
+		await stack.start('auto', false);
+		stack.mockTools = true;
+		const other = stack.session('short job', {
+			lead: [
+				{
+					reply: {
+						text: 'Waiting.',
+						tool_calls: [{ id: 'c2', name: 'test_wait', input: { ms: 4000 } }]
+					}
+				},
+				{ reply: { text: 'Done.' } }
+			]
+		});
+		await stack.until({ [other]: 'working' });
+		await page.goto(stack.pair);
+		await page.goto(`${new URL(stack.pair).origin}/s/${stack.sessionId}`);
+		await expect(page.getByRole('combobox', { name: 'Message' })).toBeVisible();
+		await stack.until({ [other]: 'idle' });
+		await expect(
+			page.locator('[data-row-status]', { hasText: 'Finished, not read yet' })
+		).toHaveCount(1, { timeout: 15_000 });
+		await expect(page.getByRole('button', { name: 'Search sessions, 1 need you' })).toBeAttached();
+	} finally {
+		await stack.stop();
+	}
+});

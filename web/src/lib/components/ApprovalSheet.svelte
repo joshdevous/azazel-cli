@@ -1,6 +1,6 @@
 <script lang="ts">
 	// A tool call that waits for a yes or a no: what it is, what it would change, and the answers.
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy } from 'svelte';
 	import type { OpenRequest } from '$lib/session/reduce';
 	import type { Decision } from '$lib/protocol';
 	import { previewDiff, prettyInput, summarize } from '$lib/tools';
@@ -76,10 +76,11 @@
 	// The answer closed the request: the reader goes on in the composer, unless another one is open.
 	onDestroy(() => {
 		if (chosen === null) return;
-		void tick().then(() => {
+		// After the sheet's own focus return, which would otherwise put it back on the page.
+		setTimeout(() => {
 			if (!document.querySelector('[data-request]'))
 				document.querySelector<HTMLElement>('[role=combobox][aria-label=Message]')?.focus();
-		});
+		}, 100);
 	});
 </script>
 
