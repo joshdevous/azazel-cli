@@ -643,5 +643,6 @@ Content-Length: 30000000
         "{}",
         String::from_utf8_lossy(&raw)
     );
-    assert_eq!(std::fs::read_dir(&saved).unwrap().count(), 2);
+    // Two uploads and the folder's own .gitignore.
+    assert_eq!(std::fs::read_dir(&saved).unwrap().count(), 3);
 }
