@@ -60,6 +60,7 @@ impl Queue {
         self.waiting.pop_back().map(|(_, text, images)| (text, images))
     }
 
+    #[cfg(feature = "remote")]
     fn at(&self, id: &str) -> Result<usize, String> {
         self.waiting
             .iter()
@@ -67,18 +68,21 @@ impl Queue {
             .ok_or_else(|| format!("no queued message `{id}`: it was taken up, or never queued"))
     }
 
+    #[cfg(feature = "remote")]
     pub(crate) fn edit(&mut self, id: &str, text: String) -> Result<(), String> {
         let at = self.at(id)?;
         self.waiting[at].1 = text;
         Ok(())
     }
 
+    #[cfg(feature = "remote")]
     pub(crate) fn remove(&mut self, id: &str) -> Result<(), String> {
         let at = self.at(id)?;
         self.waiting.remove(at);
         Ok(())
     }
 
+    #[cfg(feature = "remote")]
     /// Moves a message to place `to` (0 goes next), or to the end when `to` is past it.
     pub(crate) fn move_to(&mut self, id: &str, to: usize) -> Result<(), String> {
         let at = self.at(id)?;
@@ -89,6 +93,7 @@ impl Queue {
     }
 
     /// Takes the message out of the queue, to be sent now.
+    #[cfg(feature = "remote")]
     pub(crate) fn take(&mut self, id: &str) -> Result<(String, Vec<Block>), String> {
         let at = self.at(id)?;
         let (_, text, images) = self.waiting.remove(at).ok_or("no such message")?;
