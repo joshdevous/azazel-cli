@@ -179,14 +179,38 @@ impl Tui {
                 }
                 Ok(Value::Null)
             }
-            Asked::FollowUp { text } => {
+            Asked::FollowUp { text, request_id } => {
                 let lines = view::user_prompt(&text, self.width(), &self.theme);
                 self.say(lines);
                 if self.busy {
-                    self.queue_message(text, Vec::new());
+                    match request_id {
+                        Some(id) => self.queued.push_named(id, text, Vec::new()),
+                        None => self.queued.push(text, Vec::new()),
+                    }
                 } else {
                     self.backend.prompt(text, Vec::new()).await?;
                 }
+                Ok(Value::Null)
+            }
+            Asked::QueueEdit { entry, text } => {
+                self.queued.edit(&entry, text)?;
+                self.share_queue();
+                Ok(Value::Null)
+            }
+            Asked::QueueRemove { entry } => {
+                self.queued.remove(&entry)?;
+                self.share_queue();
+                Ok(Value::Null)
+            }
+            Asked::QueueMove { entry, to } => {
+                self.queued.move_to(&entry, to)?;
+                self.share_queue();
+                Ok(Value::Null)
+            }
+            Asked::QueueSendNow { entry } => {
+                let (text, images) = self.queued.take(&entry)?;
+                self.share_queue();
+                self.backend.steer(text, images);
                 Ok(Value::Null)
             }
             Asked::Abort => {
@@ -207,6 +231,15 @@ impl Tui {
                 self.backend.set_thinking(level).await?;
                 Ok(Value::Null)
             }
+        }
+    }
+
+    /// Tells every browser the queue as it is now.
+    pub(super) fn share_queue(&self) {
+        if let Some(sharing) = &self.sharing {
+            sharing
+                .feed
+                .publish(json!({ "type": "queue", "queue": self.queued.rows() }), None);
         }
     }
 

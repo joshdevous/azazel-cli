@@ -41,17 +41,71 @@ pub(super) const NO_EDITOR: &str = "no editor found: set $VISUAL or $EDITOR, or 
 /// and can still be taken back.
 #[derive(Default)]
 pub(crate) struct Queue {
-    waiting: VecDeque<(String, Vec<Block>)>,
+    /// Id (what `queue_edit` and the others name it by), text and images of each message.
+    waiting: VecDeque<(String, String, Vec<Block>)>,
 }
 
 impl Queue {
     pub(crate) fn push(&mut self, text: String, images: Vec<Block>) {
-        self.waiting.push_back((text, images));
+        self.push_named(uuid::Uuid::now_v7().to_string(), text, images);
+    }
+
+    /// Queues a message under the id a browser sent it with.
+    pub(crate) fn push_named(&mut self, id: String, text: String, images: Vec<Block>) {
+        self.waiting.push_back((id, text, images));
     }
 
     /// Takes back the message queued last.
     pub(crate) fn pop_last(&mut self) -> Option<(String, Vec<Block>)> {
-        self.waiting.pop_back()
+        self.waiting.pop_back().map(|(_, text, images)| (text, images))
+    }
+
+    fn at(&self, id: &str) -> Result<usize, String> {
+        self.waiting
+            .iter()
+            .position(|(known, ..)| known == id)
+            .ok_or_else(|| format!("no queued message `{id}`: it was taken up, or never queued"))
+    }
+
+    pub(crate) fn edit(&mut self, id: &str, text: String) -> Result<(), String> {
+        let at = self.at(id)?;
+        self.waiting[at].1 = text;
+        Ok(())
+    }
+
+    pub(crate) fn remove(&mut self, id: &str) -> Result<(), String> {
+        let at = self.at(id)?;
+        self.waiting.remove(at);
+        Ok(())
+    }
+
+    /// Moves a message to place `to` (0 goes next), or to the end when `to` is past it.
+    pub(crate) fn move_to(&mut self, id: &str, to: usize) -> Result<(), String> {
+        let at = self.at(id)?;
+        if let Some(entry) = self.waiting.remove(at) {
+            self.waiting.insert(to.min(self.waiting.len()), entry);
+        }
+        Ok(())
+    }
+
+    /// Takes the message out of the queue, to be sent now.
+    pub(crate) fn take(&mut self, id: &str) -> Result<(String, Vec<Block>), String> {
+        let at = self.at(id)?;
+        let (_, text, images) = self.waiting.remove(at).ok_or("no such message")?;
+        Ok((text, images))
+    }
+
+    /// The queue as the protocol states it.
+    #[cfg(feature = "remote")]
+    pub(crate) fn rows(&self) -> Vec<azazel_protocol::Queued> {
+        self.waiting
+            .iter()
+            .map(|(id, text, _)| azazel_protocol::Queued {
+                id: id.clone(),
+                kind: "follow_up".to_string(),
+                text: text.clone(),
+            })
+            .collect()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -63,16 +117,16 @@ impl Queue {
     }
 
     fn texts(&self) -> impl Iterator<Item = &str> {
-        self.waiting.iter().map(|(text, _)| text.as_str())
+        self.waiting.iter().map(|(_, text, _)| text.as_str())
     }
 
     /// Takes what goes out as the next prompt: the oldest message, or with [`QueueMode::All`]
     /// every message as one prompt, a blank line between them. The images of the later messages
     /// are numbered on from those of the earlier ones, so that each label still names one image.
     pub(crate) fn next(&mut self, mode: QueueMode) -> Option<(String, Vec<Block>)> {
-        let (mut text, mut images) = self.waiting.pop_front()?;
+        let (_, mut text, mut images) = self.waiting.pop_front()?;
         if mode == QueueMode::All {
-            for (more, pictures) in self.waiting.drain(..) {
+            for (_, more, pictures) in self.waiting.drain(..) {
                 text.push_str("\n\n");
                 text.push_str(&renumbered(&more, pictures.len(), images.len()));
                 images.extend(pictures);
@@ -608,6 +662,8 @@ impl Tui {
     /// Holds a message typed while the agent works until it finishes.
     pub(super) fn queue_message(&mut self, text: String, images: Vec<Block>) {
         self.queued.push(text, images);
+        #[cfg(feature = "remote")]
+        self.share_queue();
         self.notice = Some(format!(
             "queued until the agent finishes ({} waiting){}alt+up takes it back",
             self.queued.len(),
@@ -624,6 +680,8 @@ impl Tui {
         let Some((text, images)) = self.queued.next(self.env.config.tui.queue_mode) else {
             return;
         };
+        #[cfg(feature = "remote")]
+        self.share_queue();
         let sent = self.backend.prompt(text.clone(), images).await;
         self.notice = None;
         self.prompts.push(text.clone());
@@ -645,6 +703,8 @@ impl Tui {
             let draft = self.editor.take_draft();
             self.stashed.push((draft, std::mem::take(&mut self.images)));
         }
+        #[cfg(feature = "remote")]
+        self.share_queue();
         self.set_draft(&text, images);
         self.completion = None;
     }

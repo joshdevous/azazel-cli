@@ -532,9 +532,32 @@ pub(crate) struct Web {
 }
 
 pub(crate) enum Asked {
-    Prompt { text: String, images: Vec<Block> },
-    Steer { text: String, images: Vec<Block> },
-    FollowUp { text: String },
+    Prompt {
+        text: String,
+        images: Vec<Block>,
+    },
+    Steer {
+        text: String,
+        images: Vec<Block>,
+    },
+    FollowUp {
+        text: String,
+        request_id: Option<String>,
+    },
+    QueueEdit {
+        entry: String,
+        text: String,
+    },
+    QueueRemove {
+        entry: String,
+    },
+    QueueMove {
+        entry: String,
+        to: usize,
+    },
+    QueueSendNow {
+        entry: String,
+    },
     Abort,
     SetMode(String),
     SetModel(Vec<String>),
@@ -858,7 +881,13 @@ impl TerminalSessions {
                 })
                 .await
             }
-            Command::FollowUp { text, .. } => self.ask_terminal(Asked::FollowUp { text }).await,
+            Command::FollowUp { text, request_id } => {
+                self.ask_terminal(Asked::FollowUp { text, request_id }).await
+            }
+            Command::QueueEdit { entry, text } => self.ask_terminal(Asked::QueueEdit { entry, text }).await,
+            Command::QueueRemove { entry } => self.ask_terminal(Asked::QueueRemove { entry }).await,
+            Command::QueueMove { entry, to } => self.ask_terminal(Asked::QueueMove { entry, to }).await,
+            Command::QueueSendNow { entry } => self.ask_terminal(Asked::QueueSendNow { entry }).await,
             Command::Ping => Ok(Value::Null),
             Command::Abort => self.ask_terminal(Asked::Abort).await,
             Command::SetMode { mode } => self.ask_terminal(Asked::SetMode(mode)).await,
@@ -1819,6 +1848,47 @@ mod tests {
         let refused = frame(&mut one).await;
         assert_eq!(refused["id"], 3);
         assert_eq!(refused["success"], false);
+    }
+
+    #[tokio::test]
+    async fn queue_commands_from_a_browser_reach_the_terminals_queue_and_a_stale_id_is_an_error() {
+        let (web, mut loop_rx) = mpsc::unbounded_channel();
+        let sessions = TerminalSessions::new(
+            Arc::new(Stub),
+            Arc::default(),
+            Arc::default(),
+            web,
+            false,
+            None,
+            None,
+        );
+        let mut one = sessions.open(ID).await.unwrap();
+        assert_eq!(frame(&mut one).await["type"], "hello");
+        one.commands
+            .send(json!({ "id": 1, "type": "attach" }).to_string())
+            .await
+            .unwrap();
+        frame(&mut one).await;
+        one.commands
+            .send(json!({ "id": 2, "type": "queue_edit", "entry": "gone", "text": "x" }).to_string())
+            .await
+            .unwrap();
+        let web = loop_rx.recv().await.unwrap();
+        let Asked::QueueEdit { entry, text } = web.what else {
+            panic!("the edit reaches the loop");
+        };
+        assert_eq!((entry.as_str(), text.as_str()), ("gone", "x"));
+        let mut queue = crate::tui::Queue::default();
+        let stale = queue.edit(&entry, text).unwrap_err();
+        web.reply.send(Err(stale)).unwrap();
+        let refused = frame(&mut one).await;
+        assert_eq!(refused["success"], false);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap()
+                .contains("no queued message `gone`")
+        );
     }
 
     #[tokio::test]

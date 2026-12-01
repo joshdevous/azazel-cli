@@ -177,6 +177,10 @@ impl Live {
                     _ => {}
                 }
             }
+            // The whole queue, after a client changed it (or the terminal did).
+            "queue" => {
+                self.queue = serde_json::from_value(frame["queue"].clone()).unwrap_or_default();
+            }
             "message_end" | "rule" | "retry" => self.streaming.retain(|reply| reply.agent != agent),
             "tool_start" => self.tools.push((
                 RunningTool {
@@ -1310,12 +1314,12 @@ mod tests {
                 .join("")
         };
         live.queue_command(&Command::QueueMove {
-            id: "c".into(),
+            entry: "c".into(),
             to: 0,
         });
         assert_eq!(ids(&live), "cabs");
         live.queue_command(&Command::QueueEdit {
-            id: "a".into(),
+            entry: "a".into(),
             text: "new".into(),
         });
         assert_eq!(live.queue[1].text, "new");
