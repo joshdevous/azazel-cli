@@ -394,7 +394,9 @@ async fn pair(shared: &Arc<Shared>, peer: IpAddr, req: Request<Incoming>) -> Res
                 "expires": rfc3339(device.expires),
                 "allow_bypass": shared.grants.allow_bypass || shared.grants.full_access,
                 "full_access": shared.grants.full_access,
-                    "view_files": shared.grants.view_files,
+                "view_files": shared.grants.view_files,
+                "terminal": crate::policy::terminal_allowed(device.access, shared.grants).is_ok()
+                    && shared.sessions.can_terminal(),
                 "can_start": device.access == Access::Control && shared.sessions.can_start(),
                 "protocol": azazel_protocol::PROTOCOL,
                 "version": env!("CARGO_PKG_VERSION"),
