@@ -607,21 +607,29 @@ shortcut ``Ctrl+` `` (action `tab-terminal`) opens it.
 - **Route.** `GET /api/term/{session}?rows=&cols=` is a WebSocket of its own, with the same `Origin`, `Host` and
   sign-in checks as `/api/ws/{id}`. Output and input are binary messages; text messages are JSON: the server sends
   `ready` and `reset` (`rows`, `cols`) and `exit`; the page sends `resize` (`rows`, `cols`) and `close`.
-  Close codes: `4401` signed out, `4403` not allowed, `4404` no such session, `4409` too many connections,
-  `4429` too many terminals or too much input, `4500` the shell could not start.
+  Close codes: `1000` the shell ended, `1009` a message was too large, `4401` signed out or the sign-in expired
+  (the page stops retrying and asks you to sign in again), `4403` not allowed, `4404` no such session, `4409`
+  too many connections (the page says the server's limit of shells is reached and does not retry), `4429` too
+  many terminals or too much input, `4500` the shell could not start. A dropped network connection is retried.
 - **Reconnect.** The shell belongs to one device and one session and survives the socket. The server keeps the
   last 256 KiB of its output, restarted from the redrawn screen at each resize, and replays it on reconnect so the
   screen is drawn again at the shell's width. A shell with no page attached for 10 minutes is ended.
-- **Limits.** 3 shells per device, 8 per server; 200 input messages a second (64 KiB each); a page that reads
-  too slowly is sent the screen again instead of the output it missed.
-- **Ends.** The shell ends when the device signs out, expires or is revoked, when the session ends, when the
-  server stops, or on Close shell.
+- **Limits.** 3 shells per device, 8 per server; 200 messages a second from the page, every frame counted, the
+  `resize` and `close` text frames as well as input (64 KiB each; a larger one closes the socket with `1009`); a
+  page that reads too slowly is sent the screen again instead of the output it missed.
+- **Ends.** The shell ends when the device's sign-in expires, when it signs out or is revoked, when the session
+  ends, when the server stops, when you press Close shell or leave the shell with `exit` (the page then says
+  "The shell ended" and offers New shell), and after 10 minutes with no page attached. Only the shell is ended:
+  a process it started and detached from it (`nohup`, `setsid`, a daemon) keeps running after sign-out.
 - **What it can see.** It is a normal shell with the environment of the `azazel remote` process, plus
-  `TERM=xterm-256color`: everything that process has, API keys in its environment included, and every file your
+  `TERM=xterm-256color`: everything that process has, provider API keys in its environment included, and every file your
   user can read. Treat a control link with full access as a login on this machine.
 - **Record.** Settings → Devices shows, for each device, when it last opened a terminal and how many it has
-  opened since the server started (`terminal_opened` and `terminals_opened` in `GET /api/devices`). The server
-  also logs each opening (`device <id> opened a terminal in <folder>`) in its tracing output.
+  opened since the server started (`terminal_opened` and `terminals_opened` in `GET /api/devices`); the count
+  stays after the device signs out. Every open, attach and close is also written, with the client's address, to
+  `<home>/logs/azazel.log`, and the terminal of `azazel remote` prints a notice when a shell opens. A server with
+  accounts (`azazel serve`) has no devices page, so there the log is the only record.
+- **Transcript log.** TODO(lead): describe what the server writes of a shell's output, as term-b decides.
 
 ## The Code tab
 
