@@ -1763,7 +1763,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shell = Shell::resolve("");
         let terminals = Terminals::new(dir.path().to_path_buf());
-        let command = if shell.is_posix() { "sleep 600" } else { "Start-Sleep 600" };
+        let command = if shell.is_posix() {
+            "sleep 600"
+        } else {
+            "Start-Sleep 600"
+        };
         let terminal = terminals
             .start(&shell, command, dir.path(), &[], "lead", ProcessPriority::Normal)
             .unwrap();
@@ -1787,7 +1791,11 @@ mod tests {
     async fn a_browsers_terminal_is_the_only_one_to_answer_queries() {
         let dir = tempfile::tempdir().unwrap();
         let shell = Shell::resolve("");
-        let command = if shell.is_posix() { "sleep 600" } else { "Start-Sleep 600" };
+        let command = if shell.is_posix() {
+            "sleep 600"
+        } else {
+            "Start-Sleep 600"
+        };
         for (terminals, answered) in [
             (Terminals::new(dir.path().to_path_buf()), true),
             (Terminals::new(dir.path().to_path_buf()).for_browser(), false),
@@ -1810,9 +1818,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shell = Shell::resolve("");
         let terminals = Terminals::new(dir.path().join("logs")).for_browser();
-        let command = if shell.is_posix() { "echo hi" } else { "Write-Output hi" };
+        let command = if shell.is_posix() {
+            "echo hi"
+        } else {
+            "Write-Output hi"
+        };
         let terminal = terminals
-            .start(&shell, command, dir.path(), &[], "browser", ProcessPriority::Normal)
+            .start(
+                &shell,
+                command,
+                dir.path(),
+                &[],
+                "browser",
+                ProcessPriority::Normal,
+            )
             .unwrap();
         let id = terminal.id.clone();
         tokio::time::timeout(Duration::from_secs(20), terminal.wait_exit())
