@@ -1666,7 +1666,7 @@ fn git_stage_of_many_files_runs_in_batches() {
 }
 
 #[test]
-fn write_file_replaces_a_file_refuses_a_stale_base_and_tells_nobody_else_anything() {
+fn write_file_replaces_a_file_and_refuses_a_stale_base_and_a_path_outside() {
     let mut client = Client::start("write_read.json");
     let project = client.project();
     std::fs::write(
@@ -1730,4 +1730,19 @@ fn write_file_refuses_protected_paths_without_full_access() {
     assert_eq!(r["success"], false, "{r}");
     assert!(r["error"].as_str().unwrap().contains("protected"), "{r}");
     assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "one\n");
+}
+
+#[test]
+fn write_file_is_refused_in_plan_mode() {
+    let mut client = Client::start("write_read.json");
+    let project = client.project();
+    std::fs::write(project.join("a.txt"), "one").unwrap();
+    client.ask(1, json!({ "type": "set_mode", "mode": "plan" }));
+    let (_, r) = client.ask(
+        2,
+        json!({ "type": "write_file", "path": "a.txt", "text": "two", "base_sha256": "0" }),
+    );
+    assert_eq!(r["success"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("plan mode"), "{r}");
+    assert_eq!(std::fs::read_to_string(project.join("a.txt")).unwrap(), "one");
 }

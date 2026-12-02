@@ -1,5 +1,5 @@
-//! The files of the session's folder, read-only, for the Code tab of the page: one level of the
-//! tree, a file in ranges, and what git says changed. Every path comes from a browser, so every
+//! The files of the session's folder for the Code tab of the page: one level of the tree, a file
+//! in ranges, what git says changed, and the replacing of a file's text. Every path comes from a browser, so every
 //! one is resolved against the folder here and refused when it leaves it or names a secret.
 
 use std::io::{Read, Seek, SeekFrom};
@@ -636,6 +636,64 @@ mod tests {
             &|_| false,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn write_file_refuses_what_it_must_not_touch() {
+        let (tmp, root) = folder();
+        let w = |rel: &str, text: &str| {
+            let base = std::fs::read(root.join(rel)).map(|b| hex(&b)).unwrap_or_default();
+            write_file(&root, rel, text, &base, &secret, &|p: &Path| {
+                p.file_name().is_some_and(|n| n == "AGENTS.md")
+            })
+        };
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/config"), "x").unwrap();
+        std::fs::write(root.join("bin.dat"), b"a\0b").unwrap();
+        std::fs::write(root.join("latin.txt"), [0xff, 0xfe, b'a']).unwrap();
+        std::fs::write(root.join("AGENTS.md"), "rules").unwrap();
+        std::fs::write(root.join("big.txt"), vec![b'a'; MAX_WRITE_BYTES + 1]).unwrap();
+        for (rel, text, why) in [
+            (".env", "KEY=2", "secret"),
+            (".git/config", "y", "not inside"),
+            ("bin.dat", "text", "binary"),
+            ("latin.txt", "text", "UTF-8"),
+            ("AGENTS.md", "mine", "protected"),
+            ("big.txt", "small", "too_large"),
+            ("src/a.txt", "a\0b", "NUL"),
+        ] {
+            let err = w(rel, text).unwrap_err();
+            assert!(err.contains(why), "{rel}: {err}");
+        }
+        let huge = "a".repeat(MAX_WRITE_BYTES + 1);
+        assert!(w("src/a.txt", &huge).unwrap_err().starts_with("too_large"));
+        assert_eq!(std::fs::read_to_string(root.join(".env")).unwrap(), "KEY=1");
+        assert_eq!(std::fs::read_to_string(root.join("AGENTS.md")).unwrap(), "rules");
+        // A link that leads out of the folder is refused and the target is left alone.
+        if link(&tmp.path().join("outside.txt"), &root.join("out.txt")) {
+            let err = w("out.txt", "x").unwrap_err();
+            assert!(err.contains("not inside"), "{err}");
+            assert_eq!(
+                std::fs::read_to_string(tmp.path().join("outside.txt")).unwrap(),
+                "no"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_file_keeps_the_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, root) = folder();
+        let file = root.join("run.sh");
+        std::fs::write(&file, "a").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750)).unwrap();
+        let base = hex(b"a");
+        write_file(&root, "run.sh", "b", &base, &secret, &|_| false).unwrap();
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o750
+        );
     }
 
     #[test]
