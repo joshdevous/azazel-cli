@@ -236,3 +236,14 @@ async fn a_terminal_client_that_stops_answering_pings_is_let_go() {
     .expect("the server lets the silent client go");
     drop(socket);
 }
+
+#[tokio::test]
+async fn the_page_is_told_when_the_shell_exits() {
+    let (server, fake) = full().await;
+    let token = pair(&server, Access::Control).await;
+    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    next_json(&mut socket).await;
+    azazel_remote::TermHandle::close(&*fake.shells.lock().unwrap()[0]);
+    assert_eq!(next_json(&mut socket).await["type"], "exit");
+    assert_eq!(close_code(&mut socket).await, 1000);
+}

@@ -246,6 +246,9 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
     // A browser answers pings by itself; a peer that vanished never does, and would keep the
     // shell attached for ever.
     let mut answer_by: Option<tokio::time::Instant> = None;
+    // The shell's own end is polled: the trait offers no signal for it.
+    let mut alive = tokio::time::interval(Duration::from_millis(500));
+    alive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let silent = async {
             match answer_by {
@@ -257,6 +260,13 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
             _ = silent => {
                 close(socket, 4410, "no answer to a ping").await;
                 return false;
+            }
+            _ = alive.tick() => {
+                if !entry.handle.running() {
+                    let _ = socket.send(control(json!({ "type": "exit" }))).await;
+                    close(socket, 1000, "the shell ended").await;
+                    return true;
+                }
             }
             _ = ping.tick() => {
                 match tokio::time::timeout(SEND_LIMIT, socket.send(Message::Ping(Vec::new().into()))).await {
