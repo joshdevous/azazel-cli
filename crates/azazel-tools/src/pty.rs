@@ -649,7 +649,9 @@ impl Terminal {
                 std::mem::take(&mut events.scrolled),
             )
         };
-        if self.answers && !replies.is_empty() {
+        // ConPTY waits for an answer to its first query before it runs anything, so a browser's
+        // shell is answered here until a page is attached to answer for itself.
+        if (self.answers || self.raw.receiver_count() == 0) && !replies.is_empty() {
             let _ = locked(&self.input).send(replies);
         }
         drop(scrollback);
@@ -794,13 +796,15 @@ pub struct TerminalEntry {
 /// The terminals of one session. Dropping it ends every program in them.
 pub struct Terminals {
     next: AtomicU64,
-    terminals: Mutex<BTreeMap<String, Arc<Terminal>>>,
+    terminals: Arc<Mutex<BTreeMap<String, Arc<Terminal>>>>,
     /// Where logs are saved: the artifact directory, so that `artifact://` reads them.
     log_dir: PathBuf,
     /// Sets this session's logs apart from those of others in the same directory.
     stamp: u64,
     any: watch::Sender<u64>,
-    answers: bool,
+    /// Terminals of a browser's page: not answered by the emulator, not logged to disk, and
+    /// forgotten once they have ended.
+    browser: bool,
 }
 
 impl Terminals {
@@ -810,18 +814,21 @@ impl Terminals {
             .map_or(0, |since| since.as_millis() as u64);
         Terminals {
             next: AtomicU64::new(0),
-            terminals: Mutex::default(),
+            terminals: Arc::default(),
             log_dir,
             stamp,
             any: watch::Sender::new(0),
-            answers: true,
+            browser: false,
         }
     }
 
-    /// For terminals a browser draws: its own terminal answers what programs ask (cursor
-    /// position, device attributes), so the programs here are not answered a second time.
-    pub fn without_answers(mut self) -> Self {
-        self.answers = false;
+    /// For terminals a browser draws. Its own terminal answers what programs ask (cursor
+    /// position, device attributes), so the emulator here does not answer a second time. What
+    /// they print is not written to a log (it may hold secrets, and nothing would prune it). A
+    /// terminal that has ended is removed from [`Terminals::get`] and [`Terminals::all`];
+    /// [`Terminal::wait_exit`] is how a holder of one learns of the end.
+    pub fn for_browser(mut self) -> Self {
+        self.browser = true;
         self
     }
 
@@ -925,10 +932,14 @@ impl Terminals {
         let number = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let id = format!("pty-{number}");
         let log_path = self.log_dir.join(format!("pty-{}-{number}.log", self.stamp));
-        let log = std::fs::create_dir_all(&self.log_dir)
-            .and_then(|()| File::create(&log_path))
-            .map_err(|e| tracing::warn!("no log for {id}: {}: {e}", log_path.display()))
-            .ok();
+        let log = if self.browser {
+            None
+        } else {
+            std::fs::create_dir_all(&self.log_dir)
+                .and_then(|()| File::create(&log_path))
+                .map_err(|e| tracing::warn!("no log for {id}: {}: {e}", log_path.display()))
+                .ok()
+        };
         let (input, typed) = thread_channel::channel::<Vec<u8>>();
         let terminal = Arc::new(Terminal {
             id: id.clone(),
@@ -953,12 +964,14 @@ impl Terminals {
             user_typed: AtomicBool::new(false),
             scrollback: Mutex::default(),
             raw: broadcast::channel(RAW_QUEUE).0,
-            answers: self.answers,
+            answers: !self.browser,
             log_path,
             log: Mutex::new(log),
             logged: AtomicBool::new(false),
         });
 
+        // Before the threads run: one that ends at once removes the entry, which must be there.
+        locked(&self.terminals).insert(id.clone(), terminal.clone());
         // What is typed, in order, without ever making the caller wait for the program.
         std::thread::spawn(move || {
             while let Ok(bytes) = typed.recv() {
@@ -980,6 +993,8 @@ impl Terminals {
             let _ = drained.send(());
         });
         let ending = terminal.clone();
+        let (forget, forgotten) = (self.browser, self.terminals.clone());
+        let ended_id = id.clone();
         std::thread::spawn(move || {
             let code = child.wait().map_or(1, |status| status.exit_code());
             // Closing our end makes the system deliver what is left of the output and then
@@ -987,9 +1002,11 @@ impl Terminals {
             drop(locked(&ending.master).take());
             let _ = reading.recv_timeout(DRAIN_LIMIT);
             ending.ended(code);
+            if forget {
+                locked(&forgotten).remove(&ended_id);
+            }
         });
 
-        locked(&self.terminals).insert(id, terminal.clone());
         terminal.changed();
         Ok(terminal)
     }
@@ -1773,16 +1790,41 @@ mod tests {
         let command = if shell.is_posix() { "sleep 600" } else { "Start-Sleep 600" };
         for (terminals, answered) in [
             (Terminals::new(dir.path().to_path_buf()), true),
-            (Terminals::new(dir.path().to_path_buf()).without_answers(), false),
+            (Terminals::new(dir.path().to_path_buf()).for_browser(), false),
         ] {
             let terminal = terminals
                 .start(&shell, command, dir.path(), &[], "lead", ProcessPriority::Normal)
                 .unwrap();
+            // Attached first: until a page is, the shell's own start-up queries are answered.
+            let _attached = terminal.attach();
             let (tx, rx) = thread_channel::channel();
             *locked(&terminal.input) = tx;
             terminal.feed(b"\x1b[5n\x1b[6n\x1b[c");
             assert_eq!(rx.try_recv().is_ok(), answered);
             terminal.stop();
         }
+    }
+
+    #[tokio::test]
+    async fn an_ended_browser_shell_is_forgotten_and_leaves_no_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = Shell::resolve("");
+        let terminals = Terminals::new(dir.path().join("logs")).for_browser();
+        let command = if shell.is_posix() { "echo hi" } else { "Write-Output hi" };
+        let terminal = terminals
+            .start(&shell, command, dir.path(), &[], "browser", ProcessPriority::Normal)
+            .unwrap();
+        let id = terminal.id.clone();
+        tokio::time::timeout(Duration::from_secs(20), terminal.wait_exit())
+            .await
+            .unwrap_or_else(|_| panic!("never ended: {}", terminal.snapshot().text()));
+        for _ in 0..100 {
+            if terminals.get(&id).is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(terminals.get(&id).is_none());
+        assert!(!dir.path().join("logs").exists());
     }
 }
