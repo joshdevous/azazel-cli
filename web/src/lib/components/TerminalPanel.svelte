@@ -126,9 +126,11 @@
 			import('@xterm/xterm'),
 			import('@xterm/addon-fit')
 		]);
+		// xterm measures its cells once, so the page's mono font has to be there first.
+		await document.fonts.load("13px 'Geist Mono Variable'").catch(() => {});
 		if (!host || gone) return;
 		term = new Terminal({
-			fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+			fontFamily: "'Geist Mono Variable', ui-monospace, monospace",
 			fontSize: 13,
 			cursorBlink: true,
 			scrollback: 2000,
@@ -190,7 +192,7 @@
 
 <section aria-label="Terminal" class="flex h-full min-h-0 flex-col" data-terminal>
 	<div class="min-h-0 flex-1 bg-background p-1">
-		<div bind:this={host} class="h-full w-full" data-terminal-screen></div>
+		<div bind:this={host} class="h-full w-full font-mono" data-terminal-screen></div>
 	</div>
 	{#if note || status !== 'open'}
 		<p
