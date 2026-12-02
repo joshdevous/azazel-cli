@@ -88,6 +88,8 @@ pub(crate) struct Shared {
     pub starts: Mutex<HashMap<String, Window>>,
     /// The shells browsers have open.
     pub terms: crate::term::Terms,
+    /// Web push, when the server was given a place for its key.
+    pub push: Option<Arc<crate::push::Push>>,
     pub cancel: CancellationToken,
     pub keepalive: Keepalive,
     /// How long a write may make no progress before the connection is dropped.
@@ -364,10 +366,23 @@ impl Server {
             peers: Arc::new(Mutex::new(Peers::default())),
             starts: Mutex::new(HashMap::new()),
             terms: crate::term::Terms::default(),
+            push: options
+                .push_dir
+                .as_deref()
+                .and_then(|dir| match crate::push::Push::open(dir) {
+                    Ok(push) => Some(Arc::new(push)),
+                    Err(e) => {
+                        tracing::warn!("web push is off: {e}");
+                        None
+                    }
+                }),
             cancel: CancellationToken::new(),
             keepalive,
             write_stall,
         });
+        if let Some(push) = shared.push.clone() {
+            crate::push::watch(shared.clone(), push);
+        }
         let acceptor = options.tls.map(tokio_rustls::TlsAcceptor::from);
         let task = tokio::spawn(accept(listener, shared.clone(), acceptor));
         if let Some(accounts) = shared.accounts.clone() {
@@ -421,6 +436,15 @@ impl Server {
     /// Signs every device out and voids every link.
     pub fn revoke_all(&self) {
         self.shared.auth.revoke_all();
+        if let Some(push) = &self.shared.push {
+            push.clear();
+        }
+    }
+
+    /// How many devices are subscribed to web push. For tests.
+    #[doc(hidden)]
+    pub fn push_subscriptions(&self) -> usize {
+        self.shared.push.as_ref().map_or(0, |push| push.count())
     }
 
     /// Stops accepting, closes every socket and waits until that is done.

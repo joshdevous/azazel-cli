@@ -248,6 +248,7 @@ pub fn options() -> Options {
         bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port: 0,
         public_url: None,
+        push_dir: None,
         link_ttl: Duration::from_secs(900),
         device_ttl: Duration::from_secs(3600),
         redact: true,

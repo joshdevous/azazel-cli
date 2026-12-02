@@ -1383,7 +1383,7 @@ impl Sharing {
             Browser::of(&services),
             Some(background),
         );
-        let server = Server::start(options(&app.config), sessions)
+        let server = Server::start(options(&app.config, app.paths.home.clone()), sessions)
             .await
             .map_err(|e| format!("could not start the server: {e}"))?;
         let (lines, requests) = mpsc::unbounded_channel();
@@ -1449,7 +1449,7 @@ impl Sharing {
     }
 }
 
-fn options(config: &Config) -> Options {
+fn options(config: &Config, home: std::path::PathBuf) -> Options {
     let remote = &config.remote;
     Options {
         login: azazel_remote::Login::Pairing,
@@ -1458,6 +1458,7 @@ fn options(config: &Config) -> Options {
         bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
         port: remote.port,
         public_url: Some(remote.public_url.clone()).filter(|url| !url.trim().is_empty()),
+        push_dir: Some(home),
         link_ttl: Duration::from_secs(remote.link_minutes.max(1) * 60),
         device_ttl: Duration::from_secs(remote.device_hours.max(1) * 3600),
         redact: remote.redact,

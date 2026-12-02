@@ -97,6 +97,7 @@ pub async fn run(cli: &Cli, paths: &Paths, config: &Config, args: &RemoteArgs) -
         bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port: args.port.unwrap_or(remote.port),
         public_url,
+        push_dir: Some(paths.home.clone()),
         link_ttl: Duration::from_secs(remote.link_minutes.max(1) * 60),
         device_ttl: Duration::from_secs(remote.device_hours.max(1) * 3600),
         redact: remote.redact,

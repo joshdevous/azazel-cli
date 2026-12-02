@@ -23,6 +23,7 @@ hyper-util.workspace = true
 jiff.workspace = true
 qrcodegen.workspace = true
 rand.workspace = true
+reqwest.workspace = true
 ring.workspace = true
 rustls.workspace = true
 serde.workspace = true

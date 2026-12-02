@@ -167,6 +167,10 @@ export const api = {
 			body: JSON.stringify({ access })
 		}),
 	logout: () => call<void>('/api/logout', { method: 'POST', body: '{}' }),
+	pushState: () => call<{ key: string; subscribed: boolean }>('/api/push'),
+	pushSubscribe: (endpoint: string) =>
+		call<void>('/api/push', { method: 'POST', body: JSON.stringify({ endpoint }) }),
+	pushUnsubscribe: () => call<void>('/api/push', { method: 'DELETE' }),
 	/** The folders a session may start in, or the folders inside `under`. */
 	folders: (under?: string) =>
 		call<Folders>('/api/folders', { method: 'POST', body: JSON.stringify(under ? { under } : {}) }),

@@ -282,8 +282,14 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (Method::POST, "/api/search") => search(shared, req).await,
         (Method::POST, "/api/uploads") => upload(shared, req).await,
         (Method::POST, "/api/sessions") => start(shared, req).await,
+        (Method::GET, "/api/push") => push_state(shared, &req).await,
+        (Method::POST, "/api/push") => push_subscribe(shared, req).await,
+        (Method::DELETE, "/api/push") => push_unsubscribe(shared, &req).await,
         (Method::POST, "/api/logout") => match signed_in(shared, &req, true).await {
             Ok((token, device)) => {
+                if let Some(push) = &shared.push {
+                    push.unsubscribe(&device.id);
+                }
                 match shared.accounts.clone() {
                     Some(accounts) => {
                         let _ = tokio::task::spawn_blocking(move || accounts.revoke(&device.id)).await;
@@ -303,7 +309,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (
             _,
             "/api/pair" | "/api/me" | "/api/sessions" | "/api/links" | "/api/logout" | "/api/folders"
-            | "/api/history" | "/api/search" | "/api/uploads" | "/api/devices" | "/api/keys",
+            | "/api/history" | "/api/search" | "/api/uploads" | "/api/devices" | "/api/keys" | "/api/push",
         ) => error(405, "that route does not take this method"),
         (_, p) if p.starts_with("/api/ws/") || p.starts_with("/api/term/") => {
             error(405, "that route does not take this method")
@@ -503,7 +509,66 @@ async fn sign_out_all(shared: &Shared, req: &Request<Incoming>) -> Res {
         );
     }
     shared.auth.revoke_all();
+    if let Some(push) = &shared.push {
+        push.clear();
+    }
     cleared(shared)
+}
+
+/// The key the page subscribes with, and whether this device is subscribed.
+async fn push_state(shared: &Shared, req: &Request<Incoming>) -> Res {
+    let (_, device) = match signed_in(shared, req, false).await {
+        Ok(found) => found,
+        Err(res) => return *res,
+    };
+    let Some(push) = &shared.push else {
+        return error(404, "this server does not send push notifications");
+    };
+    json_reply(
+        200,
+        json!({ "key": push.public(), "subscribed": push.subscribed(&device.id) }),
+    )
+}
+
+#[derive(Deserialize)]
+struct PushBody {
+    endpoint: String,
+}
+
+/// Keeps the push endpoint of this device, the one subscription it may have.
+async fn push_subscribe(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
+    let (_, device) = match signed_in(shared, &req, true).await {
+        Ok(found) => found,
+        Err(res) => return *res,
+    };
+    let Some(push) = &shared.push else {
+        return error(404, "this server does not send push notifications");
+    };
+    let bytes = match body(req).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    let Ok(PushBody { endpoint }) = serde_json::from_slice(&bytes) else {
+        return error(400, "expected {\"endpoint\": \"https://…\"}");
+    };
+    if !crate::push::valid_endpoint(&endpoint) {
+        return error(400, "that is not the https address of a push service");
+    }
+    if !push.subscribe(&device.id, &endpoint) {
+        return error(429, "this server has as many push subscriptions as it keeps");
+    }
+    reply(204, "application/json", Bytes::new())
+}
+
+async fn push_unsubscribe(shared: &Shared, req: &Request<Incoming>) -> Res {
+    let (_, device) = match signed_in(shared, req, true).await {
+        Ok(found) => found,
+        Err(res) => return *res,
+    };
+    if let Some(push) = &shared.push {
+        push.unsubscribe(&device.id);
+    }
+    reply(204, "application/json", Bytes::new())
 }
 
 /// A device that may start sessions: signed in with control access.
@@ -1110,6 +1175,12 @@ async fn revoke_sessions(shared: &Shared, req: &Request<Incoming>, id: Option<&s
     };
     if let Err(res) = signed_in(shared, req, true).await {
         return *res;
+    }
+    if let Some(push) = &shared.push {
+        match id {
+            Some(id) => push.unsubscribe(id),
+            None => push.clear(),
+        }
     }
     let id = id.map(str::to_string);
     let done = tokio::task::spawn_blocking(move || match id {

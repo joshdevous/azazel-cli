@@ -10,6 +10,8 @@
 	import { app, THEMES, type EnterKey, type TextSize, type ThemeChoice } from '$lib/app.svelte';
 	import { ACCENTS, accentColor, mapTheme, preview, type Accent, type Preview } from '$lib/theme';
 	import { toasts } from '$lib/toasts.svelte';
+	import { onMount } from 'svelte';
+	import { disablePush, enablePush, pushState, pushSupported } from '$lib/push';
 	import Section from './Section.svelte';
 	import Row from './Row.svelte';
 
@@ -35,6 +37,26 @@
 	});
 	// A matched terminal theme brings its own accent, so the choice waits for the dark or light theme.
 	const ownAccent = $derived(app.theme === 'terminal' && !!app.mapped);
+
+	// null: this server sends no push (or the browser cannot receive it).
+	let pushed = $state<boolean | null>(null);
+	onMount(async () => {
+		if (pushSupported()) pushed = await pushState();
+	});
+	async function pushToggle(on: boolean) {
+		try {
+			if (on) {
+				if (!(await enablePush()))
+					return void toasts.push('The browser blocks notifications for this page.', 'warn');
+				pushed = true;
+			} else {
+				await disablePush();
+				pushed = false;
+			}
+		} catch {
+			toasts.push('Could not change push notifications on this device.', 'warn');
+		}
+	}
 
 	async function notify(on: boolean) {
 		if (!(await app.setNotify(on)) && on)
@@ -212,4 +234,13 @@
 			onCheckedChange={(v) => notify(v)}
 		/>
 	</Row>
+	{#if pushed !== null}
+		<Row
+			label="Push notifications"
+			hint="Reach this device when the page is closed: a session needs you or has finished. The push says only that, never what it is about."
+			id="set-push"
+		>
+			<Switch aria-labelledby="set-push" checked={pushed} onCheckedChange={(v) => pushToggle(v)} />
+		</Row>
+	{/if}
 </Section>

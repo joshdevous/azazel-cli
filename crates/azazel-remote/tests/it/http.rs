@@ -686,3 +686,64 @@ async fn a_chunked_upload_over_the_cap_is_refused_and_leaves_no_file() {
     let saved = dir.path().join(".azazel/uploads");
     assert!(!saved.join("big.bin").exists());
 }
+
+#[tokio::test]
+async fn a_device_has_one_push_subscription_that_leaves_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, _received) = Fake::new();
+    let mut opts = options();
+    opts.push_dir = Some(dir.path().to_path_buf());
+    let server = azazel_remote::Server::start(opts, fake).await.unwrap();
+    let port = server.port();
+    let token = pair(&server, Access::View).await;
+    let bearer = format!("Bearer {token}");
+    let auth = &[("Authorization", bearer.as_str()), ("X-Azazel", "1")];
+    let endpoint = r#"{"endpoint":"https://push.example.com/abc"}"#;
+
+    // Nobody signed in gets nothing; a cookie without an origin is refused; no header is refused.
+    assert_eq!(request(port, "GET", "/api/push", &[], "").await.status, 401);
+    assert_eq!(
+        request(port, "POST", "/api/push", &[("X-Azazel", "1")], endpoint)
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        request(
+            port,
+            "POST",
+            "/api/push",
+            &[("Authorization", bearer.as_str())],
+            endpoint
+        )
+        .await
+        .status,
+        403
+    );
+    let state = request(port, "GET", "/api/push", auth, "").await.json();
+    assert_eq!(state["subscribed"], false);
+    assert_eq!(state["key"].as_str().unwrap().len(), 87);
+    assert!(dir.path().join("web-push-key").exists());
+
+    // An address that is not a public https host is refused; the sent address is never echoed.
+    let bad = r#"{"endpoint":"https://127.0.0.1/x"}"#;
+    assert_eq!(request(port, "POST", "/api/push", auth, bad).await.status, 400);
+    assert_eq!(
+        request(port, "POST", "/api/push", auth, endpoint).await.status,
+        204
+    );
+    assert_eq!(
+        request(port, "POST", "/api/push", auth, endpoint).await.status,
+        204
+    );
+    assert_eq!(server.push_subscriptions(), 1);
+    let state = request(port, "GET", "/api/push", auth, "").await.json();
+    assert_eq!(state["subscribed"], true);
+    assert!(!state.to_string().contains("example.com"));
+
+    assert_eq!(request(port, "DELETE", "/api/push", auth, "").await.status, 204);
+    assert_eq!(server.push_subscriptions(), 0);
+    request(port, "POST", "/api/push", auth, endpoint).await;
+    assert_eq!(request(port, "POST", "/api/logout", auth, "").await.status, 204);
+    assert_eq!(server.push_subscriptions(), 0);
+}

@@ -210,6 +210,17 @@ azazel never installs Tailscale. When it is missing or not signed in, the run sa
 <https://tailscale.com/download>, sign in with `tailscale up`, and install the app on the phone. Turn on MagicDNS
 and HTTPS certificates in the Tailscale admin console if the machine has no name.
 
+## Install and push notifications
+
+The page has a web manifest and a service worker (`/sw.js`), so a phone can install it to the home screen. The
+worker caches nothing. In Settings, Notifications, **Push notifications** reaches a device whose page is closed.
+The server pings the device when a session starts waiting for you (an approval or a question), fails, or
+finishes a run, the same rule as the attention inbox. The push carries no text, only the fixed line "A session
+needs you", so no session name or message reaches the push service; the worker stays quiet while a tab of the
+page is visible. Tapping it opens the page; push links are never view links. The VAPID key is made once and kept in
+`web-push-key` in the home folder (`serve/` for `azazel serve`), for the owner alone on Unix. Subscriptions are held in
+memory per device and go when it signs out, is revoked or the server restarts (open Settings to subscribe again).
+
 ## The HTTP and WebSocket API
 
 This section is the contract between the server (`crates/azazel-remote`) and the web page (`web/`). Everything the
@@ -249,6 +260,9 @@ page does goes through the routes below.
 | `POST /api/folders` | a control device | The folders a session may be started in, or those inside one. |
 | `POST /api/links` | a device | Makes a new pairing link. |
 | `POST /api/logout` | a device | Signs this device out. |
+| `GET /api/push` | a device | The key the page subscribes to push with (`key`) and whether this device is subscribed (`subscribed`). `404` when the server keeps no push key. |
+| `POST /api/push` | a device | Keeps the push endpoint of this device, `{"endpoint": "https://…"}`: one per device, and only an https address of a named host (no IP address, no `.local`). Needs `X-Azazel: 1`. |
+| `DELETE /api/push` | a device | Forgets this device's push subscription. |
 | `GET /api/devices` | a control device | The paired devices, without their tokens. |
 | `DELETE /api/devices` | a control device | Signs every device out and voids every link. |
 | `POST /api/search` | a control device | Finds the messages of the saved sessions that contain the words: `{"query": "<words>"}`, answer `{"hits": [...]}` (at most 50, newest session first). Only sessions a browser may continue are searched, the same filter as `POST /api/history`. It needs no running session. |

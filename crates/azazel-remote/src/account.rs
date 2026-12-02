@@ -299,7 +299,7 @@ fn check_password(password: &str) -> Result<(), AccountError> {
 /// Writes `bytes` to `path` through a file beside it that is renamed over it, so that a reader
 /// sees the old content or the new and never half of it. The file is the owner's alone. `durable`
 /// waits for the disk before the rename; a write that can be redone leaves that out.
-fn write_atomic(path: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
     let temp = path.with_extension(format!("tmp{:x}", rand::random::<u32>()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

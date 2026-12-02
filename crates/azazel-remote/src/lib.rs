@@ -12,6 +12,7 @@ mod http;
 mod limits;
 mod policy;
 mod proxy;
+mod push;
 mod qr;
 mod server;
 mod term;
@@ -300,6 +301,8 @@ pub struct Options {
     /// The address of a tunnel or proxy in front of the server: the origin of links, and an
     /// origin and host the server accepts.
     pub public_url: Option<String>,
+    /// Where the key that signs web pushes is kept; without it the server offers no push.
+    pub push_dir: Option<std::path::PathBuf>,
     pub link_ttl: Duration,
     pub device_ttl: Duration,
     pub redact: bool,

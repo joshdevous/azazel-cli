@@ -29,6 +29,7 @@ GitHub are its section here.
 
 ### Added
 
+- The `azazel remote` page can be installed (manifest and service worker) and sends push notifications when a session needs you, fails or finishes, with a fixed line and no session text; turn it on in Settings, Notifications. New routes `GET`, `POST` and `DELETE /api/push`. See [remote.md](docs/remote.md#install-and-push-notifications).
 - A `failed` frame carries a `kind` (auth, rate limit, network, context too long, provider, compaction). The remote page offers Retry, Switch model or Compact to match, says how to sign in again, and notes when a running turn has produced nothing for two minutes.
 - `azazel remote` has a Terminal tab: a shell in the session's folder drawn with xterm.js (loaded on first use), with an on-screen row for Esc, Tab, Ctrl and the arrows, copy and paste, and a redraw at the same width after a reconnect. It is only for a control link on a server with `remote.full_access`; shells are capped at 3 per device and 8 per server, end when the device signs out or expires or the session ends, and each opening is logged with its address. The page stops retrying on an expired sign-in or a full server, and shows when the shell ended. See [remote.md](docs/remote.md#the-terminal-tab).
 - `azazel remote` cuts the text of a tool result sent to the page at 64 KiB and marks it `truncated_bytes`; the tool card shows Show all, which fetches the rest with the new `get_tool_output` command (view links too; secrets stay hidden).

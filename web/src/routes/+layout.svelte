@@ -11,6 +11,7 @@
 	import { loginUrl } from '$lib/login';
 	import { loadBar } from '$lib/load-bar.svelte';
 	import { app } from '$lib/app.svelte';
+	import { registerWorker } from '$lib/push';
 	import { ui } from '$lib/ui.svelte';
 	import { viewport } from '$lib/media.svelte';
 	import { watchKeyboard } from '$lib/keyboard.svelte';
@@ -44,6 +45,7 @@
 	onMount(() => {
 		mac = isMac(navigator.platform);
 		app.applyTheme();
+		void registerWorker();
 		app.guard();
 		ui.init();
 		viewport.init();

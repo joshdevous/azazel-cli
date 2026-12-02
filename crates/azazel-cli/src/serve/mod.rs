@@ -253,6 +253,7 @@ async fn start(
         bind,
         port: args.port.unwrap_or(serve.port),
         public_url: Some(serve.public_url.clone()).filter(|url| !url.trim().is_empty()),
+        push_dir: Some(paths.home.join("serve")),
         link_ttl: Duration::from_secs(60),
         device_ttl: Duration::from_secs(3600),
         redact: serve.redact,

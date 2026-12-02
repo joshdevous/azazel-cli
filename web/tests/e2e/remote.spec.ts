@@ -1997,3 +1997,11 @@ test('two tabs share the draft of a session, and signing out in one signs out th
 	await expect(two.locator('[data-welcome="needs-link"]')).toBeVisible();
 	await context.close();
 });
+
+test('the manifest is served and the service worker registers', async ({ page, auto }) => {
+	await page.goto(auto.pair);
+	const manifest = await page.request.get('/manifest.webmanifest');
+	expect((await manifest.json()).display).toBe('standalone');
+	const scope = await page.evaluate(async () => (await navigator.serviceWorker.ready).scope);
+	expect(scope).toMatch(/\/$/);
+});
