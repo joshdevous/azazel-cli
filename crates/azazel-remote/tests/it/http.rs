@@ -628,9 +628,13 @@ Content-Length: {}
 ",
         10 * 1024 * 1024 + 1
     );
-    tokio::io::AsyncWriteExt::write_all(&mut stream, head.as_bytes()).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut stream, head.as_bytes())
+        .await
+        .unwrap();
     let mut raw = vec![0u8; 12];
-    tokio::io::AsyncReadExt::read_exact(&mut stream, &mut raw).await.unwrap();
+    tokio::io::AsyncReadExt::read_exact(&mut stream, &mut raw)
+        .await
+        .unwrap();
     assert_eq!(&raw, b"HTTP/1.1 413");
     let anon = request(port, "POST", path, &[x], "RIFF").await;
     assert_eq!(anon.status, 401);
@@ -661,14 +665,22 @@ Transfer-Encoding: chunked
         let _ = tokio::io::AsyncReadExt::read_to_end(&mut rd, &mut raw).await;
         raw
     });
-    tokio::io::AsyncWriteExt::write_all(&mut wr, head.as_bytes()).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut wr, head.as_bytes())
+        .await
+        .unwrap();
     let chunk = vec![b'x'; 1024 * 1024];
     for _ in 0..11 {
-        let mut part = format!("{:x}
-", chunk.len()).into_bytes();
+        let mut part = format!(
+            "{:x}
+",
+            chunk.len()
+        )
+        .into_bytes();
         part.extend_from_slice(&chunk);
-        part.extend_from_slice(b"
-");
+        part.extend_from_slice(
+            b"
+",
+        );
         if tokio::io::AsyncWriteExt::write_all(&mut wr, &part).await.is_err() {
             break;
         }

@@ -1189,7 +1189,9 @@ impl Sessions for TerminalSessions {
                     UploadError::Failed(why) => StartError::Failed(why),
                 }),
             (None, Some(background)) => background.transcribe(wav).await,
-            _ => Err(StartError::Refused("voice input is not set up on this machine".into())),
+            _ => Err(StartError::Refused(
+                "voice input is not set up on this machine".into(),
+            )),
         }
     }
 

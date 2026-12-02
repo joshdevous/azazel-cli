@@ -239,14 +239,18 @@ impl Sessions for BackgroundSessions {
 
     #[cfg(feature = "voice")]
     fn can_transcribe(&self) -> bool {
-        self.speech.as_ref().is_some_and(|(config, _)| crate::voice::stt::configured(&config.voice))
+        self.speech
+            .as_ref()
+            .is_some_and(|(config, _)| crate::voice::stt::configured(&config.voice))
     }
 
     #[cfg(feature = "voice")]
     async fn transcribe(&self, wav: bytes::Bytes) -> Result<String, StartError> {
         match &self.speech {
             Some((config, credentials)) => transcribe(config, credentials, wav).await,
-            None => Err(StartError::Refused("voice input is not set up on this machine".into())),
+            None => Err(StartError::Refused(
+                "voice input is not set up on this machine".into(),
+            )),
         }
     }
 

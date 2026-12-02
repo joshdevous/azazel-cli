@@ -311,8 +311,8 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (
             _,
             "/api/pair" | "/api/me" | "/api/sessions" | "/api/links" | "/api/logout" | "/api/folders"
-            | "/api/history" | "/api/search" | "/api/uploads" | "/api/devices" | "/api/keys" | "/api/push",
-            | "/api/history" | "/api/search" | "/api/uploads" | "/api/transcribe" | "/api/devices" | "/api/keys",
+            | "/api/history" | "/api/search" | "/api/uploads" | "/api/transcribe" | "/api/devices"
+            | "/api/keys" | "/api/push",
         ) => error(405, "that route does not take this method"),
         (_, p) if p.starts_with("/api/ws/") || p.starts_with("/api/term/") => {
             error(405, "that route does not take this method")

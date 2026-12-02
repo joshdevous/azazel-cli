@@ -60,7 +60,8 @@ pub async fn transcribe_upload(
     credentials: &Credentials,
     wav: &[u8],
 ) -> Result<String, UploadError> {
-    let pcm = wav::decode(wav).map_err(|why| UploadError::Invalid(format!("the recording is not usable: {why}")))?;
+    let pcm = wav::decode(wav)
+        .map_err(|why| UploadError::Invalid(format!("the recording is not usable: {why}")))?;
     if !(8_000..=48_000).contains(&pcm.rate) || !(1..=2).contains(&pcm.channels) {
         return Err(UploadError::Invalid(
             "the recording must be mono or stereo at 8 to 48 kHz".to_string(),
