@@ -19,7 +19,8 @@ describe('editing', () => {
 		expect(mention('.azazel/uploads/a@b.txt')).toBe('@".azazel/uploads/a@b.txt"');
 		expect(mention('.azazel/uploads/photo(1).jpg')).toBe('@".azazel/uploads/photo(1).jpg"');
 		expect(mention('notes.')).toBe('@"notes."');
-		expect(mention('C:\Users\me\My Docs\a.png')).toBe('@"C:\Users\me\My Docs\a.png"');
+		const win = String.raw`C:\Users\me\My Docs\a.png`;
+		expect(mention(win)).toBe(`@"${win}"`);
 		expect(mention('/home/me/project/.azazel/uploads/a-b_1.png')).toBe(
 			'@/home/me/project/.azazel/uploads/a-b_1.png'
 		);
