@@ -6,7 +6,6 @@
 //! says who may push to those endpoints, is kept on disk.
 
 use std::collections::{HashMap, HashSet};
-use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -133,9 +132,10 @@ impl Push {
             let Some(request) = self.request(client, &endpoint) else {
                 return;
             };
-            // 404 and 410: the browser dropped the subscription.
+            // The client's own timeout bounds a hung endpoint; the others go at the same time.
+            // 403 (the key changed), 404 and 410: the subscription is of no use any more.
             if let Ok(res) = client.execute(request).await
-                && matches!(res.status().as_u16(), 404 | 410)
+                && matches!(res.status().as_u16(), 403 | 404 | 410)
             {
                 self.unsubscribe(&device);
             }
@@ -144,28 +144,31 @@ impl Push {
     }
 }
 
-/// Whether `endpoint` is one the server may send a request to: an HTTPS address of a named host,
-/// never an address a device on the network could be reached at.
+/// Whether `endpoint` is the https address of a known push service. A list, not a rule about
+/// addresses: the server sends a request to whatever a signed-in device names here.
 pub(crate) fn valid_endpoint(endpoint: &str) -> bool {
+    const HOSTS: [&str; 2] = ["fcm.googleapis.com", "web.push.apple.com"];
+    const SUFFIXES: [&str; 3] = [
+        ".push.services.mozilla.com",
+        ".notify.windows.com",
+        ".push.apple.com",
+    ];
     if endpoint.len() > 2048 {
         return false;
     }
-    let Some(rest) = endpoint.strip_prefix("https://") else {
+    let Ok(url) = reqwest::Url::parse(endpoint) else {
         return false;
     };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = match authority.rsplit_once(':') {
-        Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => host,
-        _ => authority,
+    // The allow-list below is the check; the parser has turned forms such as 127.1 into addresses,
+    // which no entry matches.
+    let Some(host) = url.host_str() else {
+        return false;
     };
-    host.contains('.')
-        && host.parse::<IpAddr>().is_err()
-        && host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
-        && ![".local", ".internal", ".localhost"]
-            .iter()
-            .any(|end| host.ends_with(end))
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && (HOSTS.contains(&host.as_str()) || SUFFIXES.iter().any(|s| host.ends_with(s)))
 }
 
 /// What a session asks of the person; the rule of `web/src/lib/attention.ts`.
@@ -286,6 +289,12 @@ mod tests {
         for bad in [
             "http://fcm.googleapis.com/x",
             "https://127.0.0.1/x",
+            "https://127.1/x",
+            "https://0x7f.1/x",
+            "https://2130706433/x",
+            "https://push.example.com/x",
+            "https://evil.com/.push.apple.com",
+            "https://fcm.googleapis.com.evil.com/x",
             "https://[::1]/x",
             "https://localhost/x",
             "https://printer.local/x",

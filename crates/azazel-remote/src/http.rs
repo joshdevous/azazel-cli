@@ -537,8 +537,8 @@ struct PushBody {
 
 /// Keeps the push endpoint of this device, the one subscription it may have.
 async fn push_subscribe(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
-    let (_, device) = match signed_in(shared, &req, true).await {
-        Ok(found) => found,
+    let device = match controller(shared, &req).await {
+        Ok(device) => device,
         Err(res) => return *res,
     };
     let Some(push) = &shared.push else {
