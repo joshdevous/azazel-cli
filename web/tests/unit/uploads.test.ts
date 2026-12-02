@@ -77,3 +77,25 @@ describe('photo shrinking', () => {
 		expect(photoFit(100000, 10, 1)).toEqual({ width: 1568, height: 1 });
 	});
 });
+
+describe('what is sent', () => {
+	it('refuses a file over 25 MB with a plain message and sends nothing', async () => {
+		vi.useFakeTimers();
+		const u = new Uploads();
+		const big = new File([new Uint8Array(25 * 1024 * 1024 + 1)], 'big.bin');
+		const p = u.send('s', big);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(await p).toBeNull();
+		expect(u.list[0].error).toBe('big.bin is larger than 25 MB and was not sent.');
+		vi.useRealTimers();
+	});
+	it('sends a picture the browser cannot decode as it is', async () => {
+		vi.stubGlobal('createImageBitmap', () => Promise.reject(new Error('bad')));
+		const u = new Uploads();
+		const p = u.send('s', new File(['x'], 'a.heic', { type: 'image/heic' }));
+		await tick();
+		finish({ path: 'a.heic', name: 'a.heic', size: 1 });
+		expect(await p).toBe('a.heic');
+		vi.unstubAllGlobals();
+	});
+});

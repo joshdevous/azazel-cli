@@ -3,6 +3,7 @@
 import { upload, type Upload } from '$lib/api';
 
 export const PHOTO_SIDE = 1568;
+export const MAX_UPLOAD = 25 * 1024 * 1024;
 
 export interface Sending {
 	id: number;
@@ -33,7 +34,11 @@ export function photoFit(width: number, height: number, bytes: number) {
 export async function shrink(file: File): Promise<{ blob: Blob; name: string }> {
 	if (!file.type.startsWith('image/') || file.type === 'image/gif' || file.type === 'image/svg+xml')
 		return { blob: file, name: file.name };
-	const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+	// HEIC outside Safari, TIFF or a damaged picture cannot be decoded here: send the file as it is.
+	const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(
+		() => null
+	);
+	if (!bitmap) return { blob: file, name: file.name };
 	const fit = photoFit(bitmap.width, bitmap.height, file.size);
 	if (!fit) {
 		bitmap.close();
@@ -44,9 +49,13 @@ export async function shrink(file: File): Promise<{ blob: Blob; name: string }> 
 	canvas.height = fit.height;
 	canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 	bitmap.close();
-	const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
-	if (!blob) return { blob: file, name: file.name };
-	return { blob, name: file.name.replace(/\.[^.]*$/, '') + '.jpg' };
+	// A PNG stays a PNG: a JPEG would turn its transparency black and blur text.
+	const png = file.type === 'image/png';
+	const blob = await new Promise<Blob | null>((r) =>
+		png ? canvas.toBlob(r, 'image/png') : canvas.toBlob(r, 'image/jpeg', 0.85)
+	);
+	if (!blob || blob.size >= file.size) return { blob: file, name: file.name };
+	return { blob, name: file.name.replace(/\.[^.]*$/, '') + (png ? '.png' : '.jpg') };
 }
 
 let next = 1;
@@ -76,6 +85,7 @@ export class Uploads {
 		try {
 			const { blob, name } = await shrink(file);
 			if (cancelled) return null;
+			if (blob.size > MAX_UPLOAD) throw new Error(`${name} is larger than 25 MB and was not sent.`);
 			running = upload(session, blob, name, (f) => (entry.progress = f));
 			const saved = await running.done;
 			drop();
