@@ -124,12 +124,18 @@ jobs:
           shared-key: release-${{ matrix.target }}
           cache-targets: true
           save-if: ${{ github.ref_type != 'tag' }}
-      # Screen capture (the `screen` feature) links against these on Linux.
+      # Linux builds in a Debian bookworm container (glibc 2.36), so the binary starts on every
+      # distribution from Ubuntu 22.04 and Debian 12 on; the runner's own glibc is newer than
+      # that of the LTS releases. The container is started by hand, not with `container:`, so the
+      # later steps (gh, upload) run on the runner. `cargo xtask dist` leaves out `screen` there.
       - if: runner.os == 'Linux'
-        run: >
-          sudo apt-get update && sudo apt-get install -y pkg-config libclang-dev libxcb1-dev
-          libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libegl-dev libgbm-dev
-      - run: cargo xtask dist --target ${{ matrix.target }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src \
+            -e HOME=/tmp -e CARGO_HOME=/src/target/cargo-home -e RUSTUP_TOOLCHAIN=1.99.1 \
+            rust:1.99.1-bookworm cargo xtask dist --target ${{ matrix.target }}
+          sh .github/scripts/check-linux-binary.sh target/${{ matrix.target }}/dist/azazel 2.36
+      - if: runner.os != 'Linux'
+        run: cargo xtask dist --target ${{ matrix.target }}
       - name: Upload to the release
         if: ${{ github.ref_type == 'tag' }}
         env:
