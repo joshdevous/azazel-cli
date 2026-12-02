@@ -658,14 +658,7 @@ async fn a_chunked_upload_over_the_cap_is_refused_and_leaves_no_file() {
     let control = format!("Bearer {}", pair(&server, Access::Control).await);
     let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let head = format!(
-        "POST /api/uploads?session=s1&name=big.bin HTTP/1.1
-Host: 127.0.0.1:{port}
-Connection: close
-X-Azazel: 1
-Authorization: {control}
-Transfer-Encoding: chunked
-
-"
+        "POST /api/uploads?session=s1&name=big.bin HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nX-Azazel: 1\r\nAuthorization: {control}\r\nTransfer-Encoding: chunked\r\n\r\n"
     );
     let (mut rd, mut wr) = stream.into_split();
     let reader = tokio::spawn(async move {
@@ -678,17 +671,9 @@ Transfer-Encoding: chunked
         .unwrap();
     let chunk = vec![b'x'; 1024 * 1024];
     for _ in 0..26 {
-        let mut part = format!(
-            "{:x}
-",
-            chunk.len()
-        )
-        .into_bytes();
+        let mut part = format!("{:x}\r\n", chunk.len()).into_bytes();
         part.extend_from_slice(&chunk);
-        part.extend_from_slice(
-            b"
-",
-        );
+        part.extend_from_slice(b"\r\n");
         if tokio::io::AsyncWriteExt::write_all(&mut wr, &part).await.is_err() {
             break;
         }
