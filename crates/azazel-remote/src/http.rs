@@ -295,10 +295,10 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             Err(res) => *res,
         },
         (Method::GET, p) if p.starts_with("/api/term/") => {
-            socket(shared, place, &mut req, &p["/api/term/".len()..], true).await
+            socket(shared, place, peer, &mut req, &p["/api/term/".len()..], true).await
         }
         (Method::GET, p) if p.starts_with("/api/ws/") => {
-            socket(shared, place, &mut req, &p["/api/ws/".len()..], false).await
+            socket(shared, place, peer, &mut req, &p["/api/ws/".len()..], false).await
         }
         (
             _,
@@ -804,6 +804,7 @@ async fn start(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
 async fn socket(
     shared: &Arc<Shared>,
     place: Arc<Place>,
+    peer: IpAddr,
     req: &mut Request<Incoming>,
     id: &str,
     terminal: bool,
@@ -861,7 +862,7 @@ async fn socket(
         let socket =
             WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config)).await;
         if terminal {
-            crate::term::run(shared, socket, device, id, size).await;
+            crate::term::run(shared, socket, device, id, size, peer).await;
         } else {
             ws::run(shared, socket, device, id).await;
         }

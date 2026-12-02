@@ -226,7 +226,7 @@ async fn a_terminal_client_that_stops_answering_pings_is_let_go() {
         .unwrap();
     let token = pair(&server, Access::Control).await;
     // Not read, so nothing answers the pings.
-    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    let socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
     tokio::time::timeout(WAIT, async {
         while fake.open_connections() > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;

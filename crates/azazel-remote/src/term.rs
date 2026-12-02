@@ -143,6 +143,7 @@ pub(crate) async fn run<S>(
     device: Option<Device>,
     id: String,
     size: (u16, u16),
+    peer: std::net::IpAddr,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -183,6 +184,12 @@ pub(crate) async fn run<S>(
                 Err(why) => return close(&mut socket, 4500, &why).await,
             };
             shared.terms.note_opened(&device.id, shared.auth.now());
+            tracing::info!("terminal opened: device {} session {id} from {peer}", device.id);
+            // The owner at the server's own terminal sees it, as with pairing.
+            eprintln!(
+                "A terminal was opened in session {id} by device {} from {peer}.",
+                device.id
+            );
             let entry = Arc::new(Entry {
                 handle,
                 state: Mutex::new((0, None)),
@@ -222,6 +229,7 @@ pub(crate) async fn run<S>(
         state.1 = None;
     }
     drop(spawning);
+    tracing::info!("terminal attached: device {} session {id} from {peer}", device.id);
     let ended = attached(&shared, &mut socket, &device, &entry, &mut conn).await;
     {
         let mut state = entry.state();
@@ -230,6 +238,10 @@ pub(crate) async fn run<S>(
             state.1 = Some(Instant::now());
         }
     }
+    tracing::info!(
+        "terminal detached: device {} session {id} from {peer}, shell ended: {ended}",
+        device.id
+    );
     if ended {
         shared.terms.remove(&key, &entry);
     }
