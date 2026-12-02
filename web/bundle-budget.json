@@ -5,6 +5,8 @@
 		"dompurify",
 		"marked",
 		"paneforge",
+		"@xterm/xterm",
+		"@xterm/addon-fit",
 		"@codemirror/state",
 		"@codemirror/view",
 		"@codemirror/language",

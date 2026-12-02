@@ -204,6 +204,14 @@ export function pairSecret(hash: string): string | null {
 	return m ? m[1] : null;
 }
 
+export function termUrl(
+	id: string,
+	size: { rows: number; cols: number },
+	loc: Pick<Location, 'protocol' | 'host'> = location
+): string {
+	return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}/api/term/${encodeURIComponent(id)}?rows=${size.rows}&cols=${size.cols}`;
+}
+
 export function wsUrl(id: string, loc: Pick<Location, 'protocol' | 'host'> = location): string {
 	return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}/api/ws/${encodeURIComponent(id)}`;
 }

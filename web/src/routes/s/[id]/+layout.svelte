@@ -32,6 +32,7 @@
 	import AgentHub from '$lib/components/AgentHub.svelte';
 	import UsagePanel from '$lib/components/UsagePanel.svelte';
 	import Code from '@lucide/svelte/icons/code-xml';
+	import SquareTerminal from '@lucide/svelte/icons/square-terminal';
 	import BrowserPanel from '$lib/components/BrowserPanel.svelte';
 	import StateDot from '$lib/components/StateDot.svelte';
 	import Sheet from '$lib/components/Sheet.svelte';
@@ -87,8 +88,10 @@
 	const agentId = $derived(page.params.agent ?? null);
 	// The Code tab loads when it is first chosen.
 	let codeSeen = $state(false);
+	let termSeen = $state(false);
 	$effect(() => {
 		if (ui.rightTab === 'code' || ui.sheet === 'code') codeSeen = true;
+		if (ui.rightTab === 'terminal' || ui.sheet === 'terminal') termSeen = true;
 	});
 
 	const SIDE = 'Agents, usage and browser';
@@ -357,6 +360,11 @@
 						</Tooltip.Root>
 					</Tooltip.Provider>
 				{/if}
+				{#if app.canTerminal}
+					<Tabs.Trigger value="terminal" class="px-1.5 after:bg-brand" aria-label="Terminal">
+						<SquareTerminal />
+					</Tabs.Trigger>
+				{/if}
 			</Tabs.List>
 		</div>
 		<!-- The padding is each tab's own: the Browser tab has none, its picture reaches the edges. -->
@@ -378,6 +386,12 @@
 				{#if codeSeen}{#await import('$lib/components/CodePanel.svelte') then m}<m.default
 							{session}
 							active={ui.rightTab === 'code' && ui.rightOpen}
+						/>{/await}{/if}
+			</Tabs.Content>
+			<Tabs.Content value="terminal" class="h-full">
+				{#if termSeen && app.canTerminal}{#await import('$lib/components/TerminalPanel.svelte') then m}<m.default
+							{session}
+							active={ui.rightTab === 'terminal' && ui.rightOpen}
 						/>{/await}{/if}
 			</Tabs.Content>
 		</div>
@@ -442,7 +456,9 @@
 			? 'Browser'
 			: ui.sheet === 'code'
 				? 'Code'
-				: 'Agents'}
+				: ui.sheet === 'terminal'
+					? 'Terminal'
+					: 'Agents'}
 	onclose={() => ui.guard?.(() => (ui.sheet = null)) || (ui.sheet = null)}
 >
 	<Segmented
@@ -454,7 +470,8 @@
 			{ value: 'agents', label: 'Agents' },
 			{ value: 'usage', label: 'Usage' },
 			{ value: 'browser', label: 'Browser' },
-			...(app.canReadFiles ? [{ value: 'code' as const, label: 'Code' }] : [])
+			...(app.canReadFiles ? [{ value: 'code' as const, label: 'Code' }] : []),
+			...(app.canTerminal ? [{ value: 'terminal' as const, label: 'Terminal' }] : [])
 		]}
 	/>
 	<!-- In the sheet the Browser panel reaches the edges too, past the padding of the sheet's body. -->
@@ -462,6 +479,13 @@
 			class="-mx-4 -mb-4 h-[calc(var(--shell-h)*0.6)] border-t"
 		>
 			{#await import('$lib/components/CodePanel.svelte') then m}<m.default {session} />{/await}
+		</div>{:else if ui.sheet === 'terminal'}<div
+			class="-mx-4 -mb-4 h-[calc(var(--shell-h)*0.6)] border-t"
+		>
+			{#await import('$lib/components/TerminalPanel.svelte') then m}<m.default
+					{session}
+					active
+				/>{/await}
 		</div>{:else if ui.sheet === 'browser'}<BrowserPanel
 			{session}
 			canControl={app.canControl}

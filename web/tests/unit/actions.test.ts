@@ -25,6 +25,7 @@ const ctx = (o: Partial<Ctx> = {}): Ctx => ({
 	inSession: true,
 	busy: false,
 	canReadFiles: true,
+	canTerminal: true,
 	sessions: [
 		{ id: 'a', title: 'build', cwd: '/w' },
 		{ id: 'b', title: 'docs', cwd: '/w' }

@@ -14,6 +14,7 @@ export interface Ctx {
 	busy: boolean;
 	/** Whether this device may read the session's files (the Code tab). */
 	canReadFiles: boolean;
+	canTerminal: boolean;
 	sessions: { id: string; title: string; cwd: string }[];
 	/** Commands and skills the server offers, not the ones the page runs itself. */
 	commands: { name: string; description: string }[];
@@ -24,7 +25,7 @@ export interface Ctx {
 	toggleSidebar(): void;
 	togglePalette(): void;
 	stop(): void;
-	tab(name: 'agents' | 'usage' | 'browser' | 'code'): void;
+	tab(name: 'agents' | 'usage' | 'browser' | 'code' | 'terminal'): void;
 	quickOpen(): void;
 	save(): void;
 	picker(name: 'model'): void;
@@ -47,7 +48,8 @@ const TABS = [
 	['agents', 'Agents'],
 	['usage', 'Usage'],
 	['browser', 'Browser'],
-	['code', 'Code']
+	['code', 'Code'],
+	['terminal', 'Terminal']
 ] as const;
 
 const STATIC: Action[] = [
@@ -143,7 +145,9 @@ const STATIC: Action[] = [
 		id: `tab-${tab}`,
 		title: `Open ${title}`,
 		group: 'Go to',
-		enabled: (c) => c.inSession && (tab !== 'code' || c.canReadFiles),
+		enabled: (c) =>
+			c.inSession && (tab !== 'code' || c.canReadFiles) && (tab !== 'terminal' || c.canTerminal),
+		key: tab === 'terminal' ? 'mod+`' : undefined,
 		run: (c) => c.tab(tab)
 	})),
 	...Array.from({ length: 9 }, (_, i): Action => ({

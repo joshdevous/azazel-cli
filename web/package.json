@@ -69,5 +69,9 @@
 		"vaul-svelte": "^1.0.0-next.7",
 		"vite": "^7",
 		"vitest": "^3"
+	},
+	"dependencies": {
+		"@xterm/addon-fit": "^0.11.0",
+		"@xterm/xterm": "^6.0.0"
 	}
 }

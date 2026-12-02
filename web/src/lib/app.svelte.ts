@@ -268,6 +268,10 @@ class App {
 	get canControl() {
 		return this.me?.access === 'control';
 	}
+	/** This browser may open a shell on the computer (the Terminal tab). */
+	get canTerminal() {
+		return this.me?.terminal === true;
+	}
 	/** This browser may read the session's files (the Code tab). */
 	get canReadFiles() {
 		return this.canControl || this.me?.view_files === true;

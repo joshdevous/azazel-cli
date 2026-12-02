@@ -1,0 +1,213 @@
+<script lang="ts">
+	// A shell on the computer the session works on. xterm.js draws it and is loaded with this
+	// panel, never with the page. The server keeps the shell and a bounded scrollback, so a
+	// reconnect is drawn again at the width the shell has. Below the screen a row of keys sends
+	// what a phone keyboard has none of: Esc, Tab, Ctrl, the arrows.
+	import { onDestroy, onMount } from 'svelte';
+	import type { Session } from '$lib/session/session.svelte';
+	import { termUrl } from '$lib/api';
+	import { Button } from '$lib/components/ui/button';
+	import type { Terminal } from '@xterm/xterm';
+	import type { FitAddon } from '@xterm/addon-fit';
+	import '@xterm/xterm/css/xterm.css';
+
+	let { session, active = true }: { session: Session; active?: boolean } = $props();
+	let host = $state<HTMLDivElement>();
+	let status = $state<'connecting' | 'open' | 'ended' | 'failed'>('connecting');
+	let note = $state('');
+	let ctrl = $state(false);
+	let term: Terminal | undefined;
+	let fit: FitAddon | undefined;
+	let socket: WebSocket | undefined;
+	let observer: ResizeObserver | undefined;
+	let gone = false;
+	const encoder = new TextEncoder();
+
+	const KEYS: [string, string, string][] = [
+		['Esc', '\x1b', 'Escape'],
+		['Tab', '\t', 'Tab'],
+		['↑', '\x1b[A', 'Up'],
+		['↓', '\x1b[B', 'Down'],
+		['←', '\x1b[D', 'Left'],
+		['→', '\x1b[C', 'Right']
+	];
+
+	const css = (name: string, fallback: string) =>
+		getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+	function colours() {
+		return {
+			background: css('--background', '#000'),
+			foreground: css('--foreground', '#ccc'),
+			cursor: css('--brand', '#3c9'),
+			selectionBackground: css('--muted', '#555')
+		};
+	}
+
+	function send(data: string) {
+		if (socket?.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+	}
+	function press(data: string) {
+		term?.focus();
+		send(data);
+	}
+	/** Ctrl and a letter is the control character; a key row button for Ctrl arms it for one key. */
+	function withCtrl(data: string) {
+		if (!ctrl || data.length !== 1) return data;
+		ctrl = false;
+		const c = data.toUpperCase().charCodeAt(0);
+		return c >= 64 && c <= 95 ? String.fromCharCode(c - 64) : data;
+	}
+
+	function connect() {
+		if (!term || gone) return;
+		status = 'connecting';
+		const url = termUrl(session.id, { rows: term.rows, cols: term.cols });
+		const ws = new WebSocket(url);
+		ws.binaryType = 'arraybuffer';
+		socket = ws;
+		ws.onmessage = (e) => {
+			if (!term) return;
+			if (typeof e.data === 'string') {
+				const m = JSON.parse(e.data);
+				if (m.type === 'ready' || m.type === 'reset') {
+					// Draw again from the start at the width the shell has.
+					term.reset();
+					term.resize(m.cols, m.rows);
+					status = 'open';
+				} else if (m.type === 'exit') {
+					status = 'ended';
+				}
+			} else {
+				term.write(new Uint8Array(e.data));
+			}
+		};
+		ws.onopen = () => {
+			status = 'open';
+			sendSize();
+		};
+		ws.onclose = (e) => {
+			if (socket !== ws) return;
+			if (status === 'ended' || e.code === 1000) {
+				status = 'ended';
+				note = 'The shell ended.';
+			} else if (e.code === 4403 || e.code === 4429 || e.code === 4404 || e.code === 4500) {
+				status = 'failed';
+				note = e.reason || 'The terminal could not be opened.';
+			} else if (!gone) {
+				status = 'connecting';
+				setTimeout(connect, 1500);
+			}
+		};
+	}
+	function sendSize() {
+		if (term && socket?.readyState === WebSocket.OPEN)
+			socket.send(JSON.stringify({ type: 'resize', rows: term.rows, cols: term.cols }));
+	}
+	function refit() {
+		if (!fit || !host || host.clientWidth === 0) return;
+		fit.fit();
+		sendSize();
+	}
+
+	onMount(async () => {
+		const [{ Terminal }, { FitAddon }] = await Promise.all([
+			import('@xterm/xterm'),
+			import('@xterm/addon-fit')
+		]);
+		if (!host || gone) return;
+		term = new Terminal({
+			fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+			fontSize: 13,
+			cursorBlink: true,
+			scrollback: 2000,
+			theme: colours()
+		});
+		fit = new FitAddon();
+		term.loadAddon(fit);
+		term.open(host);
+		fit.fit();
+		term.onData((d) => send(withCtrl(d)));
+		// Copy is the selection; paste goes in as typed (xterm marks it when the shell asked).
+		term.attachCustomKeyEventHandler((e) => {
+			if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'C') {
+				const text = term?.getSelection();
+				if (text) void navigator.clipboard.writeText(text);
+				return false;
+			}
+			return true;
+		});
+		observer = new ResizeObserver(() => refit());
+		observer.observe(host);
+		connect();
+	});
+	onDestroy(() => {
+		gone = true;
+		observer?.disconnect();
+		socket?.close();
+		term?.dispose();
+	});
+	$effect(() => {
+		if (active) {
+			refit();
+			term?.focus();
+		}
+	});
+	async function paste() {
+		try {
+			const text = await navigator.clipboard.readText();
+			if (text) term?.paste(text);
+		} catch {
+			note = 'The browser did not allow reading the clipboard; paste with the keyboard.';
+		}
+	}
+	async function copy() {
+		const text = term?.getSelection();
+		if (text) await navigator.clipboard.writeText(text);
+	}
+	function again() {
+		note = '';
+		term?.reset();
+		connect();
+	}
+	function closeShell() {
+		if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'close' }));
+	}
+</script>
+
+<section aria-label="Terminal" class="flex h-full min-h-0 flex-col" data-terminal>
+	<div class="min-h-0 flex-1 bg-background p-1">
+		<div bind:this={host} class="h-full w-full" data-terminal-screen></div>
+	</div>
+	{#if note || status !== 'open'}
+		<p
+			class="shrink-0 border-t px-3 py-1 text-xs text-muted-foreground"
+			role="status"
+			data-terminal-state={status}
+		>
+			{note || (status === 'connecting' ? 'Connecting…' : '')}
+		</p>
+	{/if}
+	<div class="flex shrink-0 flex-wrap gap-1 border-t p-1" role="group" aria-label="Terminal keys">
+		{#each KEYS as [label, data, name] (name)}
+			<Button variant="outline" size="sm" aria-label={name} onclick={() => press(data)}
+				>{label}</Button
+			>
+		{/each}
+		<Button
+			variant={ctrl ? 'default' : 'outline'}
+			size="sm"
+			aria-pressed={ctrl}
+			onclick={() => {
+				ctrl = !ctrl;
+				term?.focus();
+			}}>Ctrl</Button
+		>
+		<Button variant="outline" size="sm" onclick={copy}>Copy</Button>
+		<Button variant="outline" size="sm" onclick={paste}>Paste</Button>
+		{#if status === 'ended' || status === 'failed'}
+			<Button variant="outline" size="sm" onclick={again}>New shell</Button>
+		{:else}
+			<Button variant="outline" size="sm" onclick={closeShell}>Close shell</Button>
+		{/if}
+	</div>
+</section>

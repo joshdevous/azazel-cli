@@ -113,6 +113,8 @@ export interface Me {
 	full_access: boolean;
 	/** `[remote] view_files`: a view device may read the session's files. */
 	view_files?: boolean;
+	/** This device may open a terminal (control link, `[remote] full_access`). */
+	terminal?: boolean;
 	/** Whether this device may start sessions (`POST /api/sessions`). */
 	can_start?: boolean;
 	protocol: number;

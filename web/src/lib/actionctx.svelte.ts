@@ -25,6 +25,7 @@ export const makeCtx = (): Ctx => ({
 	inSession: ui.session !== null,
 	busy: ui.session?.busy ?? false,
 	canReadFiles: app.canReadFiles,
+	canTerminal: app.canTerminal,
 	sessions: sidebarOrder().map((s) => ({ id: s.id, title: titleOf(s), cwd: s.cwd })),
 	commands: (ui.session?.commands ?? [])
 		.filter(
