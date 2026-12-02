@@ -48,6 +48,7 @@ pub(crate) fn sanitise(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let cleaned: String = last
         .chars()
+        .filter(|c| !is_format(*c))
         .map(|c| {
             if c.is_control() || "<>:\"|?*".contains(c) {
                 '_'
@@ -65,16 +66,34 @@ pub(crate) fn sanitise(name: &str) -> String {
         .chars()
         .take(MAX_NAME.saturating_sub(ext.chars().count()))
         .collect();
-    let upper = stem.to_ascii_uppercase();
+    // Windows opens the device for `nul.tar.gz` and `COM1.a.txt`: the part before the first dot decides.
+    let upper = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_uppercase();
     let numbered = |p: &str| upper.len() == 4 && upper.starts_with(p) && upper.as_bytes()[3].is_ascii_digit();
     let reserved =
         ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str()) || numbered("COM") || numbered("LPT");
+    let context = ["AGENTS.md", "CLAUDE.md"]
+        .iter()
+        .any(|n| format!("{stem}{ext}").eq_ignore_ascii_case(n));
     if stem.is_empty() {
         stem = "upload".to_string();
     } else if reserved {
         stem = format!("upload-{stem}");
+    } else if context {
+        // Nested context loading would take it for instructions.
+        stem = format!("{stem} (upload)");
     }
     format!("{stem}{ext}")
+}
+
+/// Unicode format characters (bidi overrides, zero-width): invisible, so they hide what a name says.
+fn is_format(c: char) -> bool {
+    matches!(c, '\u{AD}' | '\u{61C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}')
 }
 
 /// A real folder, not a link: uploads never follow one out of the session's folder.
@@ -157,6 +176,12 @@ mod tests {
         assert_eq!(sanitise(".."), "upload");
         assert_eq!(sanitise("nul.txt"), "upload-nul.txt");
         assert_eq!(sanitise("COM1"), "upload-COM1");
+        assert_eq!(sanitise("nul.tar.gz"), "upload-nul.tar.gz");
+        assert_eq!(sanitise("COM1.a.txt"), "upload-COM1.a.txt");
+        assert_eq!(sanitise("nul .txt"), "upload-nul .txt");
+        assert_eq!(sanitise("a\u{202E}b\u{200B}.txt"), "ab.txt");
+        assert_eq!(sanitise("AGENTS.md"), "AGENTS (upload).md");
+        assert_eq!(sanitise("claude.MD"), "claude (upload).MD");
         assert_eq!(sanitise("a\u{0}\nb"), "a__b");
         let long = format!("{}.jpeg", "x".repeat(300));
         assert_eq!(sanitise(&long).chars().count(), MAX_NAME);
