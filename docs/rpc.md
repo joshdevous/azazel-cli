@@ -508,7 +508,7 @@ session's state rather than replaying frames:
 |---|---|
 | `cursor` | The `at` of the next frame: where live frames begin |
 | `gap` | Present and `true` when `since` named no frame of the log, or an `epoch` that is not this session's |
-| `epoch` | What numbers this session's frames; a client sends it back with `since`, and `at`s of another epoch are a gap. A client that sends none is held to `since` alone |
+| `epoch` | What numbers this session's frames; a client sends it back with `since`, and `at`s of another epoch are a gap. It changes when the host is restarted. A client that sends none is held to `since` alone |
 | `last_at` | The `at` of the last frame before `cursor`: what a client that draws from `snapshot` sends as `since` (the frame at `cursor` has not been sent yet). Absent while the session has logged nothing |
 
 A client that resumes with `since` can send a `steer`, `follow_up` or `prompt` again after a dropped connection

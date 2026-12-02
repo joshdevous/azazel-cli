@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A background session started again after it was killed now runs the follow-ups that were queued, keeps the model it last used, and gives resuming clients a `gap` (its `epoch` changes), so they drop the half-shown message. `azazel host --session <file>.jsonl` creates a missing session file. These shipped in 0.25.1 without a note. See [background-and-remote.md](docs/background-and-remote.md#when-a-background-session-dies).
+
 ## [0.26.0] - 2026-12-02
 
 ### Added

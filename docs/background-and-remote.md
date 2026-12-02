@@ -129,6 +129,8 @@ somebody else is attached already, it prints the run in progress from the prompt
 
 SIGTERM (Unix), Ctrl+Break and closing the console (Windows) do what `stop --now` does: the run is aborted, the session is written and the entry is removed, so `systemctl stop` ends a session cleanly. Processes a tool started (a `shell` command) end with the host even when it is killed: on Windows they run in a job that closes with it, on Unix a watcher kills their process group within about a second.
 
+When a killed session is started again, follow-ups that were queued and not yet taken up run after the restart, and the session keeps the model it last used when neither the command line nor the entry names one. A client that resumes across the restart gets a `gap`, because the restarted host numbers its frames under a new `epoch`. `azazel host --session <file>.jsonl` creates the session file when it does not exist yet.
+
 A background session that ends by itself, or is ended with `azazel kill`, leaves the list. One whose process is
 killed in the middle of a run (a crash, a reboot, a kill of the process) stays listed for seven days, as
 `interrupted`:
