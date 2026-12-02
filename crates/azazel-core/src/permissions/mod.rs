@@ -839,7 +839,7 @@ impl PermissionState {
     /// commands, which run code the next session without asking. The one exception is
     /// the project's `.azazel/skills`, which `skill_write` alone may write: its own rules keep user
     /// and pinned skills out of its reach and an agent's skill gains no permissions.
-    fn is_protected(&self, tool: &str, path: &Path) -> bool {
+    pub fn is_protected(&self, tool: &str, path: &Path) -> bool {
         const PROFILES: [&str; 7] = [
             ".bashrc",
             ".bash_profile",

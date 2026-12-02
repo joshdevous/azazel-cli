@@ -20,7 +20,8 @@ const MAX_ENTRIES: usize = 1000;
 /// How much of the head of a file is looked at for a NUL.
 const SNIFF_BYTES: usize = 8 * 1024;
 
-/// Whether a path is a secret file (the rules the tools use, `PermissionState::is_secret`).
+/// Whether a path is a secret file (the rules the tools use, `PermissionState::is_secret`), or,
+/// for `write_file`, a protected one (`PermissionState::is_protected`).
 pub(crate) type IsSecret<'a> = &'a (dyn Fn(&Path) -> bool + Sync);
 
 /// `relative` below `root`, as the file it names. Refused: anything but plain names (so no
@@ -415,6 +416,7 @@ pub(crate) fn write_file(
     text: &str,
     base: &str,
     is_secret: IsSecret<'_>,
+    is_protected: IsSecret<'_>,
 ) -> Result<FileWritten, String> {
     use std::io::Write;
     if text.len() > MAX_WRITE_BYTES {
@@ -424,6 +426,11 @@ pub(crate) fn write_file(
         return Err("the text holds a NUL: this is not a text file".to_string());
     }
     let real = resolve(root, relative, is_secret)?;
+    if is_protected(&real) || is_protected(&written_path(root, relative)?) {
+        return Err(format!(
+            "`{relative}` is a protected file (configuration, extensions, commands, skills, instructions): it needs `remote.full_access`"
+        ));
+    }
     let meta = std::fs::metadata(&real).map_err(|e| format!("`{relative}` could not be read: {e}"))?;
     if !meta.is_file() {
         return Err(format!("`{relative}` is not a regular file"));
@@ -604,7 +611,7 @@ mod tests {
         let base = hex(&std::fs::read(&file).unwrap());
         let masked = "API_KEY=[redacted:key]
 ";
-        let err = write_file(&root, "c.txt", masked, &base, &secret).unwrap_err();
+        let err = write_file(&root, "c.txt", masked, &base, &secret, &|_| false).unwrap_err();
         assert!(err.contains("masked"), "{err}");
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
@@ -626,6 +633,7 @@ mod tests {
 ",
             &base,
             &secret,
+            &|_| false,
         )
         .unwrap();
     }

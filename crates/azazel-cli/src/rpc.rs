@@ -141,6 +141,11 @@ async fn run_files(app: &Arc<App>, command: Command, busy: Busy) -> Result<Value
     let team = app.registry.services.get::<Team>();
     let app_tracker = app.registry.services.get::<azazel_core::FileTracker>();
     let app = app.clone();
+    let full_access = app.config.remote.full_access;
+    let protected = {
+        let app = app.clone();
+        move |path: &Path| !full_access && app.permissions.is_protected("write", path)
+    };
     let secret = move |path: &Path| app.permissions.is_secret(path);
     // A page that has not shown its own confirm dialog does not change the repository. The
     // session's permission gate is the agent's: it cannot be asked from here.
@@ -242,7 +247,7 @@ async fn run_files(app: &Arc<App>, command: Command, busy: Busy) -> Result<Value
         } => {
             let tracker = app_tracker;
             let written = tokio::task::spawn_blocking(move || {
-                let written = files::write_file(&root, &path, &text, &base_sha256, &secret)?;
+                let written = files::write_file(&root, &path, &text, &base_sha256, &secret, &protected)?;
                 if let Some(tracker) = tracker {
                     // Agents that read the file are told it changed, as for another agent's write.
                     tracker.record_write("user", &root.join(&written.path), text.as_bytes());

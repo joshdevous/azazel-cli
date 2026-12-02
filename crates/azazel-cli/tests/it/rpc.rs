@@ -1710,3 +1710,24 @@ two
     );
     assert_eq!(out["success"], false, "{out}");
 }
+
+#[test]
+fn write_file_refuses_protected_paths_without_full_access() {
+    let mut client = Client::start("write_read.json");
+    let project = client.project();
+    std::fs::create_dir_all(project.join(".azazel/commands")).unwrap();
+    let cfg = project.join(".azazel/commands/x.md");
+    std::fs::write(&cfg, "one\n").unwrap();
+    let (_, read) = client.ask(
+        1,
+        json!({ "type": "read_file", "path": ".azazel/commands/x.md", "summary": true }),
+    );
+    let base = read["data"]["sha256"].as_str().unwrap_or("0").to_string();
+    let (_, r) = client.ask(
+        2,
+        json!({ "type": "write_file", "path": ".azazel/commands/x.md", "text": "two\n", "base_sha256": base }),
+    );
+    assert_eq!(r["success"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("protected"), "{r}");
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "one\n");
+}
