@@ -112,7 +112,7 @@ impl Sessions for Fake {
         self.heard.lock().unwrap().is_some()
     }
 
-    async fn transcribe(&self, wav: Vec<u8>) -> Result<String, StartError> {
+    async fn transcribe(&self, wav: bytes::Bytes) -> Result<String, StartError> {
         let heard = self.heard.lock().unwrap().clone();
         heard
             .map(|text| format!("{text} ({} bytes)", wav.len()))

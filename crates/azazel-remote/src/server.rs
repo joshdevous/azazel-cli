@@ -69,6 +69,35 @@ pub(crate) fn parse_public(url: &str) -> Result<Public, String> {
 }
 
 /// What the handlers of requests and sockets share.
+/// Which devices have a transcription running, and how many run in all.
+#[derive(Default)]
+pub struct Transcribing(Arc<Mutex<Vec<String>>>);
+
+/// A running transcription's place; dropping it frees the place.
+pub struct Slot(Arc<Mutex<Vec<String>>>, String);
+
+impl Transcribing {
+    const SERVER: usize = 2;
+
+    pub fn slot(&self, device: &str) -> Option<Slot> {
+        let mut running = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if running.len() >= Self::SERVER || running.iter().any(|d| d == device) {
+            return None;
+        }
+        running.push(device.to_string());
+        Some(Slot(self.0.clone(), device.to_string()))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut running = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(at) = running.iter().position(|d| *d == self.1) {
+            running.remove(at);
+        }
+    }
+}
+
 pub(crate) struct Shared {
     pub auth: Auth,
     /// Set when people sign in with an account instead of a pairing link.
@@ -86,6 +115,8 @@ pub(crate) struct Shared {
     pub peers: Arc<Mutex<Peers>>,
     /// The sessions each device started lately.
     pub starts: Mutex<HashMap<String, Window>>,
+    /// Transcriptions running now.
+    pub transcribing: Transcribing,
     /// The shells browsers have open.
     pub terms: crate::term::Terms,
     /// Web push, when the server was given a place for its key.
@@ -365,6 +396,7 @@ impl Server {
             connections: Arc::new(Mutex::new(Connections::default())),
             peers: Arc::new(Mutex::new(Peers::default())),
             starts: Mutex::new(HashMap::new()),
+            transcribing: Transcribing::default(),
             terms: crate::term::Terms::default(),
             push: options
                 .push_dir

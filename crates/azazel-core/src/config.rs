@@ -1705,7 +1705,7 @@ pub fn concatenates(path: &[String]) -> bool {
 /// What a project's configuration may set only once the project is trusted, as `(table, key)`; no
 /// key means the whole table. Each of these names a program to run or widens permissions.
 /// `permissions.mode` joins them when it is `bypass`; see [`gated_settings`].
-const TRUST_GATED: [(&str, Option<&str>); 30] = [
+const TRUST_GATED: [(&str, Option<&str>); 31] = [
     ("hooks", None),
     // They choose which models, and so which providers and accounts, the work is sent to.
     ("roles", None),
@@ -1721,6 +1721,8 @@ const TRUST_GATED: [(&str, Option<&str>); 30] = [
     ("voice", Some("record_command")),
     ("voice", Some("play_command")),
     ("voice", Some("stt_command")),
+    // Sends the microphone's audio to a provider the configuration chooses.
+    ("voice", Some("stt")),
     ("tools", Some("format")),
     ("tools", Some("format_on_write")),
     ("tools", Some("check")),

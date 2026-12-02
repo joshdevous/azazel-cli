@@ -11,6 +11,7 @@
 	import { toImage } from '$lib/images';
 	import { Uploads, mention as mentionOf } from '$lib/uploads.svelte';
 	import { Progress } from '$lib/components/ui/progress';
+	import { onDestroy } from 'svelte';
 	import { Voice, browserRecorder } from '$lib/voice.svelte';
 	import { transcribe } from '$lib/api';
 	import Mic from '@lucide/svelte/icons/mic';
@@ -84,6 +85,10 @@
 	let fileInput = $state<HTMLInputElement>();
 	let uploadInput = $state<HTMLInputElement>();
 	const uploads = new Uploads();
+	onDestroy(() => void voice.cancel());
+	$effect(() => {
+		if (!canControl) void voice.cancel();
+	});
 	// Dictated text goes into the input to be edited; it is never sent from here.
 	const voice = new Voice({ start: browserRecorder, transcribe }, (t) => {
 		text = `${text}${text && !/\s$/.test(text) ? ' ' : ''}${t}`;
@@ -681,6 +686,14 @@
 							disabled={!canControl || voice.state === 'transcribing'}
 							onclick={() => void voice.toggle()}><Mic /></Tip
 						>
+						{#if voice.state === 'failed'}
+							<Tip
+								text="Discard the recording"
+								class="-ml-1 shrink-0"
+								aria-label="Discard the recording"
+								onclick={() => voice.discard()}><X /></Tip
+							>
+						{/if}
 					{/if}
 					<Tip
 						text="Attach an image"

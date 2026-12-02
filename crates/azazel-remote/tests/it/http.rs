@@ -632,6 +632,50 @@ Content-Length: {}
     let mut raw = vec![0u8; 12];
     tokio::io::AsyncReadExt::read_exact(&mut stream, &mut raw).await.unwrap();
     assert_eq!(&raw, b"HTTP/1.1 413");
+    let anon = request(port, "POST", path, &[x], "RIFF").await;
+    assert_eq!(anon.status, 401);
+    let foreign = request(
+        port,
+        "POST",
+        path,
+        &[x, ("Origin", "https://evil.example"), ("Authorization", &control)],
+        "RIFF",
+    )
+    .await;
+    assert_eq!(foreign.status, 403);
+    // No Content-Length: the body is cut off at the cap.
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let head = format!(
+        "POST {path} HTTP/1.1
+Host: 127.0.0.1:{port}
+Connection: close
+X-Azazel: 1
+Authorization: {control}
+Transfer-Encoding: chunked
+
+"
+    );
+    let (mut rd, mut wr) = stream.into_split();
+    let reader = tokio::spawn(async move {
+        let mut raw = Vec::new();
+        let _ = tokio::io::AsyncReadExt::read_to_end(&mut rd, &mut raw).await;
+        raw
+    });
+    tokio::io::AsyncWriteExt::write_all(&mut wr, head.as_bytes()).await.unwrap();
+    let chunk = vec![b'x'; 1024 * 1024];
+    for _ in 0..11 {
+        let mut part = format!("{:x}
+", chunk.len()).into_bytes();
+        part.extend_from_slice(&chunk);
+        part.extend_from_slice(b"
+");
+        if tokio::io::AsyncWriteExt::write_all(&mut wr, &part).await.is_err() {
+            break;
+        }
+    }
+    let raw = reader.await.unwrap();
+    // A reset may drop the 413 on Windows: the answer is 413 or nothing, never a success.
+    assert!(!String::from_utf8_lossy(&raw).starts_with("HTTP/1.1 200"));
 }
 
 #[tokio::test]

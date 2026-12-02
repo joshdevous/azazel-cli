@@ -63,6 +63,17 @@ export class Voice {
 		this.timer = setTimeout(() => void this.finish(), MAX_MS);
 	}
 
+	/** Stops recording and sends nothing: for a button that goes away or a lost right to control. */
+	async cancel() {
+		clearTimeout(this.timer);
+		const take = this.take;
+		this.take = null;
+		this.kept = null;
+		this.error = '';
+		this.state = 'idle';
+		await take?.stop().catch(() => {});
+	}
+
 	/** Drops a kept recording and goes back to idle. */
 	discard() {
 		this.kept = null;
@@ -93,6 +104,9 @@ export class Voice {
 			this.state = 'idle';
 			if (text) this.onText(text);
 		} catch (e) {
+			// The server refused the recording itself: retrying the same one cannot work.
+			const status = (e as { status?: number }).status;
+			if (status === 400 || status === 413) this.kept = null;
 			this.fail(e, 'Transcription failed.');
 		}
 	}

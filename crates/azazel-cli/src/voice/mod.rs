@@ -58,16 +58,24 @@ pub async fn dictate(
 pub async fn transcribe_upload(
     config: &Config,
     credentials: &Credentials,
-    wav: Vec<u8>,
+    wav: &[u8],
 ) -> Result<String, UploadError> {
-    let pcm = wav::decode(&wav).map_err(|why| UploadError::Invalid(format!("the recording is not usable: {why}")))?;
+    let pcm = wav::decode(wav).map_err(|why| UploadError::Invalid(format!("the recording is not usable: {why}")))?;
+    if !(8_000..=48_000).contains(&pcm.rate) || !(1..=2).contains(&pcm.channels) {
+        return Err(UploadError::Invalid(
+            "the recording must be mono or stereo at 8 to 48 kHz".to_string(),
+        ));
+    }
+    // The length comes from the samples that are there, not from what the header claims.
     let limit = config.voice.max_secs;
     if limit > 0 && pcm.seconds() > limit as f32 + 1.0 {
         return Err(UploadError::Invalid(format!(
             "the recording is longer than the {limit} s that [voice] max_secs allows"
         )));
     }
-    stt::transcribe(config, credentials, wav)
+    // What goes on is a WAV made from the decoded samples, never the upload itself.
+    let clean = wav::speech_wav(&pcm.mono(), pcm.rate, record::MAX_BYTES);
+    stt::transcribe(config, credentials, clean)
         .await
         .map_err(UploadError::Failed)
 }
@@ -319,6 +327,31 @@ mod tests {
     use azazel_ai::types::WireApi;
 
     use super::*;
+
+    fn upload_error(wav: Vec<u8>, max_secs: u64) -> String {
+        let mut config = Config::default();
+        config.voice.max_secs = max_secs;
+        let credentials = Credentials::new(std::path::PathBuf::from("none.json"));
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        match rt.block_on(transcribe_upload(&config, &credentials, &wav)) {
+            Err(UploadError::Invalid(why)) => why,
+            Err(UploadError::Failed(why)) => panic!("not refused up front: {why}"),
+            Ok(_) => panic!("accepted"),
+        }
+    }
+
+    #[test]
+    fn a_browser_recording_is_checked_by_its_samples() {
+        assert!(upload_error(b"not a wav at all".to_vec(), 120).contains("not usable"));
+        let long = wav::encode(&vec![0; 16_000 * 5], 16_000, 1);
+        assert!(upload_error(long, 2).contains("longer"));
+        // A header claiming far more audio than there is is measured by the samples present.
+        let mut lying = wav::encode(&vec![0; 16_000 * 5], 16_000, 1);
+        lying[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(upload_error(lying, 2).contains("longer"));
+        assert!(upload_error(wav::encode(&[0; 100], 1_000, 1), 120).contains("kHz"));
+        assert!(upload_error(wav::encode(&[0; 100], 16_000, 6), 120).contains("kHz"));
+    }
 
     #[test]
     fn settings_must_name_a_provider_and_a_model() {

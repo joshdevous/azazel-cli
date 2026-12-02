@@ -1179,10 +1179,10 @@ impl Sessions for TerminalSessions {
     }
 
     #[cfg(feature = "voice")]
-    async fn transcribe(&self, wav: Vec<u8>) -> Result<String, StartError> {
+    async fn transcribe(&self, wav: bytes::Bytes) -> Result<String, StartError> {
         use crate::voice::{UploadError, transcribe_upload};
         match (self.source.app(), &self.background) {
-            (Some(app), _) => transcribe_upload(&app.config, &app.credentials, wav)
+            (Some(app), _) => transcribe_upload(&app.config, &app.credentials, &wav)
                 .await
                 .map_err(|e| match e {
                     UploadError::Invalid(why) => StartError::Invalid(why),

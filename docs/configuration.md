@@ -453,7 +453,7 @@ project. A project needs a trust decision when it has any of:
 Gated settings: `hooks`, `roles`, `profiles`, `providers`, `permissions.allow`, `permissions.destructive`, `permissions.mode` when it
 is `bypass`, `lsp`, `debug.adapters`, `verify.commands`,
 `tools.shell`, `tools.format`, `tools.format_on_write`, `tools.check`, `tools.scan`, `tools.eval`, `browser.path`, `editor.command`,
-`voice.record_command`, `voice.stt_command`, `voice.play_command`, `advisor`, `telemetry`, `statusline.command`,
+`voice.record_command`, `voice.stt_command`, `voice.stt`, `voice.play_command`, `advisor`, `telemetry`, `statusline.command`,
 `triggers.mode`, `triggers.github_authors`, `triggers.slack_users`, `triggers.slack_url`, `remote`, `skills.agent_write`, `serve`.
 
 The interactive UI asks once per project, before it starts: `Trust this project? Its config can run commands.

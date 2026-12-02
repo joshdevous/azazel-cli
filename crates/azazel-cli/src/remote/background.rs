@@ -43,6 +43,10 @@ pub struct BackgroundSessions {
     keys_file: tokio::sync::Mutex<()>,
     /// The shells of browsers' terminals; apart from the agents' own, so that they share no cap.
     terminals: Arc<azazel_tools::Terminals>,
+    /// The config and credentials speech-to-text uses, read once when the server starts (the
+    /// project is not trusted: its `stt_command` does not count).
+    #[cfg(feature = "voice")]
+    speech: Option<(azazel_core::Config, azazel_ai::Credentials)>,
 }
 
 /// A shell of the terminal in a browser's page.
@@ -75,6 +79,10 @@ impl BackgroundSessions {
         asks: Option<mpsc::Sender<Ask>>,
     ) -> Arc<BackgroundSessions> {
         let logs = paths.home.join("remote-terminals");
+        #[cfg(feature = "voice")]
+        let speech = azazel_core::config::Config::load(&paths, &azazel_core::config::LoadOptions::default())
+            .ok()
+            .map(|loaded| (loaded.config, crate::app::credentials(&paths, false)));
         Arc::new(BackgroundSessions {
             paths,
             redact,
@@ -86,6 +94,8 @@ impl BackgroundSessions {
             resuming: tokio::sync::Mutex::new(()),
             keys_file: tokio::sync::Mutex::new(()),
             terminals: Arc::new(azazel_tools::Terminals::new(logs).for_browser()),
+            #[cfg(feature = "voice")]
+            speech,
         })
     }
 
@@ -160,24 +170,18 @@ pub(crate) fn uploads_folder(home: &Paths, cwd: &str) -> Option<(std::path::Path
 
 /// Transcribes a browser's recording with the speech-to-text of the config of `paths`.
 #[cfg(feature = "voice")]
-pub(crate) async fn transcribe(paths: &Paths, wav: Vec<u8>) -> Result<String, StartError> {
+pub(crate) async fn transcribe(
+    voice: &azazel_core::Config,
+    credentials: &azazel_ai::Credentials,
+    wav: bytes::Bytes,
+) -> Result<String, StartError> {
     use crate::voice::{UploadError, transcribe_upload};
-    let loaded = azazel_core::config::Config::load(paths, &azazel_core::config::LoadOptions::default())
-        .map_err(|e| StartError::Failed(e.to_string()))?;
-    let credentials = crate::app::credentials(paths, false);
-    transcribe_upload(&loaded.config, &credentials, wav)
+    transcribe_upload(voice, credentials, &wav)
         .await
         .map_err(|e| match e {
             UploadError::Invalid(why) => StartError::Invalid(why),
             UploadError::Failed(why) => StartError::Failed(why),
         })
-}
-
-/// Whether the config of `paths` names a way to transcribe.
-#[cfg(feature = "voice")]
-pub(crate) fn can_transcribe(paths: &Paths) -> bool {
-    azazel_core::config::Config::load(paths, &azazel_core::config::LoadOptions::default())
-        .is_ok_and(|loaded| crate::voice::stt::configured(&loaded.config.voice))
 }
 
 /// The line that replaces the shell that runs it with an interactive one. The path is quoted
@@ -235,12 +239,15 @@ impl Sessions for BackgroundSessions {
 
     #[cfg(feature = "voice")]
     fn can_transcribe(&self) -> bool {
-        can_transcribe(&self.paths)
+        self.speech.as_ref().is_some_and(|(config, _)| crate::voice::stt::configured(&config.voice))
     }
 
     #[cfg(feature = "voice")]
-    async fn transcribe(&self, wav: Vec<u8>) -> Result<String, StartError> {
-        transcribe(&self.paths, wav).await
+    async fn transcribe(&self, wav: bytes::Bytes) -> Result<String, StartError> {
+        match &self.speech {
+            Some((config, credentials)) => transcribe(config, credentials, wav).await,
+            None => Err(StartError::Refused("voice input is not set up on this machine".into())),
+        }
     }
 
     async fn list(&self) -> Vec<SessionInfo> {

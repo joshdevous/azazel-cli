@@ -823,9 +823,10 @@ pub(crate) const TRANSCRIBE_LIMIT: usize = 10 * 1024 * 1024;
 /// only, and only where speech-to-text is set up. The page puts the text in the input; nothing is
 /// sent as a prompt from here.
 async fn transcribe(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
-    if let Err(res) = controller(shared, &req).await {
-        return *res;
-    }
+    let device = match controller(shared, &req).await {
+        Ok(device) => device,
+        Err(res) => return *res,
+    };
     if !shared.sessions.can_transcribe() {
         return error(501, "voice input is not set up on this machine");
     }
@@ -838,12 +839,20 @@ async fn transcribe(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     if too_large {
         return error(413, "the recording is too large");
     }
+    // Transcriptions cost money and time: one at a time per device, two per server.
+    let Some(_slot) = shared.transcribing.slot(&device.id) else {
+        return error(429, "a transcription is already running: wait for it");
+    };
     let wav = match body_up_to(req, TRANSCRIBE_LIMIT, UPLOAD_WAIT).await {
         Ok(bytes) => bytes,
         Err(res) => return *res,
     };
-    match shared.sessions.transcribe(wav.to_vec()).await {
+    match shared.sessions.transcribe(wav).await {
         Ok(text) => json_reply(200, json!({ "text": text })),
+        Err(StartError::Failed(why)) => {
+            tracing::warn!("transcription failed: {why}");
+            error(500, "the transcription failed on the server")
+        }
         Err(why) => start_error(why),
     }
 }

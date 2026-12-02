@@ -263,7 +263,7 @@ pub trait Sessions: Send + Sync + 'static {
     }
     /// Turns a WAV recording from a browser into text with the speech-to-text this machine has set
     /// up. The error says why it could not (too long, not WAV, the service failed).
-    async fn transcribe(&self, _wav: Vec<u8>) -> Result<String, StartError> {
+    async fn transcribe(&self, _wav: bytes::Bytes) -> Result<String, StartError> {
         Err(StartError::Refused(
             "voice input is not set up on this machine".to_string(),
         ))
