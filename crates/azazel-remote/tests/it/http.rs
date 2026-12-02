@@ -695,10 +695,16 @@ async fn a_device_has_one_push_subscription_that_leaves_with_it() {
     opts.push_dir = Some(dir.path().to_path_buf());
     let server = azazel_remote::Server::start(opts, fake).await.unwrap();
     let port = server.port();
-    let token = pair(&server, Access::View).await;
+    let token = pair(&server, Access::Control).await;
     let bearer = format!("Bearer {token}");
     let auth = &[("Authorization", bearer.as_str()), ("X-Azazel", "1")];
-    let endpoint = r#"{"endpoint":"https://push.example.com/abc"}"#;
+    let endpoint = r#"{"endpoint":"https://fcm.googleapis.com/abc"}"#;
+    let view = format!("Bearer {}", pair(&server, Access::View).await);
+    let as_view = &[("Authorization", view.as_str()), ("X-Azazel", "1")];
+    assert_eq!(
+        request(port, "POST", "/api/push", as_view, endpoint).await.status,
+        403
+    );
 
     // Nobody signed in gets nothing; a cookie without an origin is refused; no header is refused.
     assert_eq!(request(port, "GET", "/api/push", &[], "").await.status, 401);
@@ -739,7 +745,7 @@ async fn a_device_has_one_push_subscription_that_leaves_with_it() {
     assert_eq!(server.push_subscriptions(), 1);
     let state = request(port, "GET", "/api/push", auth, "").await.json();
     assert_eq!(state["subscribed"], true);
-    assert!(!state.to_string().contains("example.com"));
+    assert!(!state.to_string().contains("googleapis"));
 
     assert_eq!(request(port, "DELETE", "/api/push", auth, "").await.status, 204);
     assert_eq!(server.push_subscriptions(), 0);
