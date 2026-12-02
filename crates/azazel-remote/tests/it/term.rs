@@ -247,3 +247,14 @@ async fn the_page_is_told_when_the_shell_exits() {
     assert_eq!(next_json(&mut socket).await["type"], "exit");
     assert_eq!(close_code(&mut socket).await, 1000);
 }
+
+#[tokio::test]
+async fn simultaneous_opens_of_one_terminal_start_one_shell() {
+    let (server, fake) = full().await;
+    let token = pair(&server, Access::Control).await;
+    let port = server.port();
+    let opens = (0..4).map(|_| connect_term(port, "s1", &token, ""));
+    let sockets = futures::future::join_all(opens).await;
+    assert!(sockets.iter().all(Result::is_ok));
+    assert_eq!(fake.shells.lock().unwrap().len(), 1);
+}

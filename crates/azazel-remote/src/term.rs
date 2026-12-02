@@ -9,7 +9,6 @@
 //! browser has been attached for [`DETACHED`].
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -40,8 +39,14 @@ type Key = (String, String);
 
 pub(crate) struct Entry {
     handle: Arc<dyn TermHandle>,
-    attached: AtomicUsize,
-    detached_at: Mutex<Option<Instant>>,
+    /// How many sockets are attached, and since when none is; one lock, so that the two agree.
+    state: Mutex<(usize, Option<Instant>)>,
+}
+
+impl Entry {
+    fn state(&self) -> std::sync::MutexGuard<'_, (usize, Option<Instant>)> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// The open shells by (device, session).
@@ -49,6 +54,9 @@ pub(crate) struct Entry {
 pub(crate) struct Terms(
     Mutex<HashMap<Key, Arc<Entry>>>,
     Mutex<HashMap<String, (std::time::SystemTime, u32)>>,
+    /// Held from the check of the caps to the entry's insertion: one spawn at a time, so that
+    /// concurrent opens cannot pass the caps together or start two shells for one key.
+    tokio::sync::Mutex<()>,
 );
 
 impl Terms {
@@ -164,6 +172,7 @@ pub(crate) async fn run<S>(
         return close(&mut socket, 4404, "no such session").await;
     };
     let key = (device.id.clone(), id.clone());
+    let spawning = shared.terms.2.lock().await;
     let entry = match shared.terms.existing_or_room(&key) {
         Err(()) => return close(&mut socket, 4429, "too many terminals open").await,
         Ok(Some(entry)) => entry,
@@ -176,8 +185,7 @@ pub(crate) async fn run<S>(
             shared.terms.note_opened(&device.id, shared.auth.now());
             let entry = Arc::new(Entry {
                 handle,
-                attached: AtomicUsize::new(0),
-                detached_at: Mutex::new(None),
+                state: Mutex::new((0, None)),
             });
             if let Some(old) = shared.terms.lock().insert(key.clone(), entry.clone()) {
                 old.handle.close();
@@ -196,11 +204,7 @@ pub(crate) async fn run<S>(
                         _ = expired(&server, &owner) => break,
                         _ = server.cancel.cancelled() => break,
                         _ = tokio::time::sleep(Duration::from_secs(2)) => {
-                            let idle = watched
-                                .detached_at
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .is_some_and(|since| since.elapsed() >= DETACHED);
+                            let idle = watched.state().1.is_some_and(|since| since.elapsed() >= DETACHED);
                             if !watched.handle.running() || idle {
                                 break;
                             }
@@ -212,11 +216,19 @@ pub(crate) async fn run<S>(
             entry
         }
     };
-    entry.attached.fetch_add(1, Ordering::Relaxed);
-    *entry.detached_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    {
+        let mut state = entry.state();
+        state.0 += 1;
+        state.1 = None;
+    }
+    drop(spawning);
     let ended = attached(&shared, &mut socket, &device, &entry, &mut conn).await;
-    if entry.attached.fetch_sub(1, Ordering::Relaxed) == 1 {
-        *entry.detached_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    {
+        let mut state = entry.state();
+        state.0 -= 1;
+        if state.0 == 0 {
+            state.1 = Some(Instant::now());
+        }
     }
     if ended {
         shared.terms.remove(&key, &entry);
