@@ -316,6 +316,19 @@ pub enum Command {
     /// session and is kept in the model cache for later ones. Answers with a list of
     /// [`ModelRow`] of that provider.
     RefreshModels { provider: String },
+    /// Every stored sign-in: when it was made, when its access token runs out and how the last
+    /// renewal went. Stored API keys are not listed. Answers with a list of [`LoginRow`].
+    GetLogins,
+    /// Starts the browser sign-in of `provider` without waiting for it: answers with the page to
+    /// open and an `id` for [`Command::LoginFinish`], which has ten minutes. Only the providers
+    /// that sign in with an address the browser is sent back to can be driven this way. Answers
+    /// with [`LoginBegun`].
+    LoginBegin { provider: String },
+    /// Ends the sign-in `login_id` (the `id` [`Command::LoginBegin`] answered with; `id` itself
+    /// is the request's) with what the browser ended up with: the whole address, its query, or
+    /// the code (`code#state`, or `code` alone when the sign-in uses PKCE). The login is kept as `azazel login` keeps it,
+    /// replacing the one of the same account. Answers with the [`LoginRow`] of the stored login.
+    LoginFinish { login_id: String, code_or_url: String },
     /// Every model role: its chain, where that comes from and what it resolves to, plus the
     /// saved presets. Answers with [`Roles`].
     ListRoles,
@@ -1513,6 +1526,44 @@ pub struct ProviderRow {
     pub models: usize,
 }
 
+/// One stored sign-in of `get_logins`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LoginRow {
+    pub provider: String,
+    /// The account: `default`, or the label the login was kept under (`azazel login --as`).
+    pub label: String,
+    /// When the sign-in was made, in Unix seconds. Left out for a login made before azazel kept
+    /// the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in_at: Option<u64>,
+    /// When the access token stops working, in Unix seconds. A refresh moves it on, so it is
+    /// not when the sign-in ends: that is the provider's to decide and is not known. Left out
+    /// when the provider gave the token no end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    /// The last time the access token was renewed. Left out until one was tried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_refresh: Option<Refreshed>,
+}
+
+/// How the last renewal of an access token went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Refreshed {
+    /// When it was tried, in Unix seconds.
+    pub at: u64,
+    /// Whether the provider gave a new token.
+    pub ok: bool,
+}
+
+/// The data of `login_begin`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LoginBegun {
+    /// What `login_finish` is given.
+    pub id: String,
+    /// The page to sign in on.
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ModelCost {
     pub input: f64,
@@ -2231,6 +2282,8 @@ pub fn schema() -> Value {
     generator.subschema_for::<TreeRow>();
     generator.subschema_for::<ModelRow>();
     generator.subschema_for::<ProviderRow>();
+    generator.subschema_for::<LoginRow>();
+    generator.subschema_for::<LoginBegun>();
     generator.subschema_for::<Roles>();
     generator.subschema_for::<AccountUsage>();
     generator.subschema_for::<ShellResult>();

@@ -394,6 +394,10 @@ pub enum Sub {
         /// Keep it as another account of the provider, under this label
         #[arg(long = "as", value_name = "LABEL")]
         label: Option<String>,
+        /// List the stored sign-ins instead: when each was made, when its access token runs out
+        /// and how its last renewal went; with `--output json`, as a JSON array
+        #[arg(long, conflicts_with_all = ["provider", "key", "device", "enterprise", "label"])]
+        status: bool,
     },
     /// Forget the stored key or login of a provider
     Logout {

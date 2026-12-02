@@ -888,6 +888,57 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "get_logins"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "Every stored sign-in: when it was made, when its access token runs out and how the last\nrenewal went. Stored API keys are not listed. Answers with a list of [`LoginRow`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "login_begin"
+            },
+            "provider": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "provider"
+          ],
+          "description": "Starts the browser sign-in of `provider` without waiting for it: answers with the page to\nopen and an `id` for [`Command::LoginFinish`], which has ten minutes. Only the providers\nthat sign in with an address the browser is sent back to can be driven this way. Answers\nwith [`LoginBegun`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "login_finish"
+            },
+            "login_id": {
+              "type": "string"
+            },
+            "code_or_url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "login_id",
+            "code_or_url"
+          ],
+          "description": "Ends the sign-in `login_id` (the `id` [`Command::LoginBegin`] answered with; `id` itself\nis the request's) with what the browser ended up with: the whole address, its query, or\nthe code (`code#state`, or `code` alone when the sign-in uses PKCE). The login is kept as `azazel login` keeps it,\nreplacing the one of the same account. Answers with the [`LoginRow`] of the stored login."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "list_roles"
             }
           },
@@ -4134,6 +4185,90 @@
         "models"
       ],
       "description": "One provider of `list_providers`."
+    },
+    "LoginRow": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "description": "The account: `default`, or the label the login was kept under (`azazel login --as`)."
+        },
+        "signed_in_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the sign-in was made, in Unix seconds. Left out for a login made before azazel kept\nthe time."
+        },
+        "expires_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the access token stops working, in Unix seconds. A refresh moves it on, so it is\nnot when the sign-in ends: that is the provider's to decide and is not known. Left out\nwhen the provider gave the token no end."
+        },
+        "last_refresh": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Refreshed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last time the access token was renewed. Left out until one was tried."
+        }
+      },
+      "required": [
+        "provider",
+        "label"
+      ],
+      "description": "One stored sign-in of `get_logins`."
+    },
+    "Refreshed": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When it was tried, in Unix seconds."
+        },
+        "ok": {
+          "type": "boolean",
+          "description": "Whether the provider gave a new token."
+        }
+      },
+      "required": [
+        "at",
+        "ok"
+      ],
+      "description": "How the last renewal of an access token went."
+    },
+    "LoginBegun": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "What `login_finish` is given."
+        },
+        "url": {
+          "type": "string",
+          "description": "The page to sign in on."
+        }
+      },
+      "required": [
+        "id",
+        "url"
+      ],
+      "description": "The data of `login_begin`."
     },
     "Roles": {
       "type": "object",

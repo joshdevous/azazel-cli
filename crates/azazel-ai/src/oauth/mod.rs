@@ -26,10 +26,10 @@ use tokio_util::sync::CancellationToken;
 
 pub use map::{CredentialMap, Expiry, Field, Tokens};
 
-use crate::credentials::Credential;
+use crate::credentials::{Credential, now_ms};
 
 /// How long the user has to finish signing in on the page.
-const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +71,14 @@ pub struct LoginInput {
 /// The login field that holds the API address requests made with the login go to, when it is
 /// not the provider's own (a GitHub Enterprise host, a Snowflake account).
 pub const BASE_URL_FIELD: &str = "base_url";
+
+/// The login field that holds when the person signed in, in Unix milliseconds like `expires`. It
+/// is set when a sign-in ends and stays with the login through every refresh.
+pub const SIGNED_IN_AT: &str = "signed_in_at";
+
+/// The login field that holds how the last renewal of the access token went: `{"at": <Unix
+/// milliseconds>, "ok": <bool>}`.
+pub const LAST_REFRESH: &str = "last_refresh";
 
 /// How a token request carries its parameters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -746,6 +754,40 @@ async fn redirected(
     Ok((params, redirect))
 }
 
+/// What the exchange of an authorisation code for tokens needs besides the code.
+struct Exchange {
+    token_url: String,
+    state: String,
+    redirect: String,
+    verifier: Option<String>,
+}
+
+impl Exchange {
+    async fn tokens(
+        &self,
+        http: &reqwest::Client,
+        settings: &OAuthSettings,
+        code: &str,
+    ) -> Result<Tokens, OAuthError> {
+        let client = settings.client()?;
+        let params = code_params(
+            settings,
+            &client,
+            code,
+            &self.state,
+            &self.redirect,
+            self.verifier.as_deref(),
+        );
+        let call = Call {
+            url: &self.token_url,
+            body: settings.token_body,
+            params,
+            headers: &settings.token_headers,
+        };
+        token_request(http, &call, &settings.credential).await
+    }
+}
+
 async fn login_with_code(
     http: &reqwest::Client,
     settings: &OAuthSettings,
@@ -759,21 +801,13 @@ async fn login_with_code(
     let challenge = pkce.as_ref().map(|p| p.challenge.as_str());
     let (redirect_params, redirect) = redirected(settings, &client.0, challenge, &state, ui, cancel).await?;
     let code = loopback::code_of(&redirect_params)?;
-    let params = code_params(
-        settings,
-        &client,
-        &code,
-        &state,
-        &redirect,
-        pkce.as_ref().map(|p| p.verifier.as_str()),
-    );
-    let call = Call {
-        url: token_url,
-        body: settings.token_body,
-        params,
-        headers: &settings.token_headers,
+    let exchange = Exchange {
+        token_url: token_url.to_string(),
+        state,
+        redirect,
+        verifier: pkce.map(|p| p.verifier),
     };
-    token_request(http, &call, &settings.credential).await
+    exchange.tokens(http, settings, &code).await
 }
 
 /// An implicit grant: the redirect carries the token, read through the credential map as a
@@ -900,7 +934,7 @@ pub async fn login_with(
     let answers = answers(settings, given, ui).await?;
     let settings = &settings.filled(&answers);
     let endpoints = discover(http, settings).await?;
-    let mut tokens = match settings.flow {
+    let tokens = match settings.flow {
         OAuthFlow::Pkce => login_with_code(http, settings, &endpoints.0, ui, cancel).await?,
         OAuthFlow::Device => login_with_device(http, settings, &endpoints, ui, cancel).await?,
         OAuthFlow::Implicit => login_implicit(settings, ui, cancel).await?,
@@ -908,11 +942,22 @@ pub async fn login_with(
             device::login_auth_code(http, settings, &endpoints.0, ui, cancel).await?
         }
     };
+    complete(http, settings, &answers, tokens).await
+}
+
+/// The entry to keep for the tokens a sign-in ended with: what the account endpoint says, what
+/// the sign-in was told, the API address and the time it was made.
+async fn complete(
+    http: &reqwest::Client,
+    settings: &OAuthSettings,
+    answers: &[(String, String)],
+    mut tokens: Tokens,
+) -> Result<Credential, OAuthError> {
     if let Some(userinfo) = &settings.userinfo {
         ask_userinfo(http, userinfo, &mut tokens).await?;
     }
-    for (name, value) in answers.into_iter().filter(|(_, value)| !value.is_empty()) {
-        tokens.extra.insert(name, Value::String(value));
+    for (name, value) in answers.iter().filter(|(_, value)| !value.is_empty()) {
+        tokens.extra.insert(name.clone(), Value::String(value.clone()));
     }
     if let Some(base) = &settings.api_base_url {
         tokens.extra.insert(
@@ -920,13 +965,90 @@ pub async fn login_with(
             Value::String(base.trim_end_matches('/').to_string()),
         );
     }
+    tokens
+        .extra
+        .insert(SIGNED_IN_AT.to_string(), Value::from(now_ms()));
     Ok(tokens.into_credential(None))
+}
+
+/// A browser sign-in that has been started and waits for the code the browser ends up with:
+/// [`begin`] makes it, [`finish`] ends it.
+pub struct Begun {
+    /// The page to sign in on.
+    pub url: String,
+    settings: OAuthSettings,
+    answers: Vec<(String, String)>,
+    exchange: Exchange,
+}
+
+/// Nobody to ask: a sign-in that needs an answer it was not given fails and says which.
+struct Nobody;
+
+#[async_trait]
+impl LoginUi for Nobody {
+    fn show(&self, _: &str) {}
+
+    async fn ask(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Starts the browser sign-in `settings` describes without waiting for it, for a client that
+/// shows the page to its user somewhere else: nothing listens for the redirect, and [`finish`]
+/// is given the address the browser ends up at, or its code. Only the authorisation-code flow can
+/// be driven this way.
+pub async fn begin(
+    http: &reqwest::Client,
+    settings: &OAuthSettings,
+    given: &BTreeMap<String, String>,
+) -> Result<Begun, OAuthError> {
+    settings.check().map_err(OAuthError::Config)?;
+    if settings.flow != OAuthFlow::Pkce {
+        return Err(OAuthError::Config(
+            "this sign-in does not end with a code brought back from the browser".to_string(),
+        ));
+    }
+    let answers = answers(settings, given, &Nobody).await?;
+    let settings = settings.filled(&answers);
+    let (token_url, _) = discover(http, &settings).await?;
+    let client = settings.client()?;
+    let pkce = settings.pkce.then(pkce::Pkce::new);
+    let state = pkce::random_token();
+    let redirect = settings.redirect_uri.clone().unwrap_or_else(|| {
+        loopback::redirect_uri(
+            settings.redirect_host(),
+            settings.redirect_port,
+            settings.redirect_path(),
+        )
+    });
+    let challenge = pkce.as_ref().map(|p| p.challenge.as_str());
+    let url = authorize_url(&settings, &client.0, challenge, &state, &redirect)?;
+    Ok(Begun {
+        url,
+        settings,
+        answers,
+        exchange: Exchange {
+            token_url,
+            state,
+            redirect,
+            verifier: pkce.map(|p| p.verifier),
+        },
+    })
+}
+
+/// Ends a sign-in [`begin`] started with what the person brought back: the address the browser
+/// ended up at, its query, or the code (`code#state` as a provider's own page shows it; the bare
+/// `code` only for a sign-in that uses PKCE). Returns the entry to keep in `auth.json`.
+pub async fn finish(http: &reqwest::Client, begun: &Begun, pasted: &str) -> Result<Credential, OAuthError> {
+    let settings = &begun.settings;
+    let expected = settings.check_state.then_some(begun.exchange.state.as_str());
+    let code = loopback::parse_code_or_url(pasted, expected, settings.pkce)?;
+    let tokens = begun.exchange.tokens(http, settings, &code).await?;
+    complete(http, settings, &begun.answers, tokens).await
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::credentials::now_ms;
-
     use super::*;
 
     fn settings(flow: OAuthFlow) -> OAuthSettings {

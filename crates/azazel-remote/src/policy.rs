@@ -28,8 +28,14 @@ const VIEW: &[&str] = &[
 ];
 
 /// Commands that change what the machine allows or who is signed in to it: a browser sends them
-/// only with `remote.full_access`.
-const FULL_ACCESS_ONLY: &[&str] = &["trust_project", "add_dir", "forget_approvals"];
+/// only with `remote.full_access`. Signing in replaces the login every session on the machine runs on.
+const FULL_ACCESS_ONLY: &[&str] = &[
+    "trust_project",
+    "add_dir",
+    "forget_approvals",
+    "login_begin",
+    "login_finish",
+];
 
 /// The commands a control device may send as they are. Every type of the protocol is in exactly
 /// one of [`VIEW`], this list and [`RESTRICTED`], and a test holds it to that: a command the
@@ -75,6 +81,8 @@ const CONTROL: &[&str] = &[
     "handoff",
     "list_providers",
     "refresh_models",
+    // Who is signed in and how: never opened to view links. Signing in is `FULL_ACCESS_ONLY`.
+    "get_logins",
     "apply_preset",
     "set_profile",
     "list_files",
@@ -114,6 +122,8 @@ const RESTRICTED: &[&str] = &[
     "trust_project",
     "add_dir",
     "forget_approvals",
+    "login_begin",
+    "login_finish",
 ];
 
 /// What a server lets a control device do beyond the default.
@@ -484,6 +494,41 @@ mod tests {
     }
 
     #[test]
+    fn who_is_signed_in_is_for_control_links_only() {
+        let open_views = Grants {
+            view_browser: true,
+            view_files: true,
+            ..Grants::default()
+        };
+        let command = json!({ "type": "get_logins" });
+        for grants in [bypass(false), open_views, full()] {
+            assert!(check(Access::View, &command, grants).is_err(), "{command}");
+            assert!(check(Access::Control, &command, grants).is_ok(), "{command}");
+        }
+    }
+
+    #[test]
+    fn signing_in_needs_full_access() {
+        let open_views = Grants {
+            view_browser: true,
+            view_files: true,
+            ..Grants::default()
+        };
+        for command in [
+            json!({ "type": "login_begin", "provider": "anthropic" }),
+            json!({ "type": "login_finish", "login_id": "a", "code_or_url": "c" }),
+        ] {
+            let refused = check(Access::Control, &command, bypass(false)).unwrap_err();
+            assert!(refused.contains("remote.full_access"), "{refused}");
+            assert!(check(Access::Control, &command, open_views).is_err(), "{command}");
+            assert!(check(Access::Control, &command, full()).is_ok(), "{command}");
+            for grants in [bypass(false), open_views, full()] {
+                assert!(check(Access::View, &command, grants).is_err(), "{command}");
+            }
+        }
+    }
+
+    #[test]
     fn a_viewer_may_only_read() {
         let types = every_type();
         assert!(types.len() > 40);
@@ -516,6 +561,8 @@ mod tests {
             refused,
             [
                 "shell",
+                "login_begin",
+                "login_finish",
                 "save_preset",
                 "save_profile",
                 "run_command",

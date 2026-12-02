@@ -200,3 +200,162 @@ async fn a_sign_in_asks_its_inputs_and_its_login_keeps_the_address_requests_go_t
     assert_eq!(answered.status.code(), Some(0), "{}", trimmed(&answered.stderr));
     assert_eq!(trimmed(&answered.stdout), "hello from the gateway");
 }
+
+/// The stored sign-ins as `azazel login --status --output json` prints them.
+async fn sign_ins(sandbox: &Sandbox) -> Vec<Value> {
+    let status = sandbox.azazel(&["login", "--status", "--output", "json"]).await;
+    assert_eq!(status.status.code(), Some(0), "{}", trimmed(&status.stderr));
+    let shown = trimmed(&status.stdout);
+    // Tokens are never printed.
+    assert!(!shown.contains("at-") && !shown.contains("rt-"), "{shown}");
+    serde_json::from_str::<Value>(&shown)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// Puts `expires` (Unix milliseconds) into the stored login of `gateway`.
+fn expire_at(sandbox: &Sandbox, expires: u64) {
+    let file = sandbox.home().join("auth.json");
+    let mut stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    stored["gateway"]["expires"] = json!(expires);
+    std::fs::write(&file, stored.to_string()).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_status_of_a_sign_in_says_when_it_was_made_and_how_its_last_renewal_went() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/device"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "device_code": "dc-1",
+            "user_code": "WDJB-MJHT",
+            "verification_uri": "https://id.example/device",
+            "expires_in": 600,
+            "interval": 0
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(REPLY, "text/event-stream"))
+        .mount(&server)
+        .await;
+    let token = |access: &str| {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": access,
+            "refresh_token": "rt-2",
+            "expires_in": 7200
+        }))
+    };
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "at-1",
+            "refresh_token": "rt-1",
+            "expires_in": 3600
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(token("at-2"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+
+    let sandbox = Sandbox {
+        dir: tempfile::tempdir().unwrap(),
+    };
+    std::fs::create_dir_all(sandbox.home()).unwrap();
+    let uri = server.uri();
+    std::fs::write(
+        sandbox.home().join("config.toml"),
+        format!(
+            "[providers.gateway]\napi = \"openai-chat\"\nbase_url = \"{uri}/v1\"\n\n\
+             [providers.gateway.oauth]\nflow = \"device\"\nclient_id = \"app-1\"\n\
+             device_url = \"{uri}/device\"\ntoken_url = \"{uri}/token\"\n"
+        ),
+    )
+    .unwrap();
+    let prompt = ["-p", "hi", "--model", "gateway/small"];
+
+    // Nothing is signed in to: an empty list, not an error.
+    assert!(sign_ins(&sandbox).await.is_empty());
+    let none = sandbox.azazel(&["login", "--status"]).await;
+    assert_eq!(none.status.code(), Some(0));
+    assert_eq!(
+        trimmed(&none.stdout),
+        "no sign-in is stored: run `azazel login <provider>`"
+    );
+
+    let before = unix_seconds();
+    let login = sandbox.azazel(&["login", "gateway"]).await;
+    assert_eq!(login.status.code(), Some(0), "{}", trimmed(&login.stderr));
+    let after = unix_seconds();
+    let made = sign_ins(&sandbox).await;
+    assert_eq!(made.len(), 1);
+    let signed_in = made[0]["signed_in_at"].as_u64().unwrap();
+    assert!((before..=after).contains(&signed_in), "{signed_in}");
+    let expires = made[0]["expires_at"].as_u64().unwrap();
+    assert!((before + 3600..=after + 3600).contains(&expires), "{expires}");
+    assert_eq!(
+        (made[0]["provider"].as_str(), made[0]["label"].as_str()),
+        (Some("gateway"), Some("default"))
+    );
+    // Nothing has tried to renew it yet.
+    assert!(made[0].get("last_refresh").is_none(), "{}", made[0]);
+
+    // The token runs out; the next request renews it, which the status then says.
+    expire_at(&sandbox, 1);
+    let answered = sandbox.azazel(&prompt).await;
+    assert_eq!(answered.status.code(), Some(0), "{}", trimmed(&answered.stderr));
+    let renewed = &sign_ins(&sandbox).await[0];
+    assert_eq!(renewed["signed_in_at"].as_u64(), Some(signed_in));
+    assert!(renewed["expires_at"].as_u64().unwrap() >= before + 7200);
+    assert_eq!(renewed["last_refresh"]["ok"], true);
+    assert!(renewed["last_refresh"]["at"].as_u64().unwrap() >= after);
+
+    // The provider turns the refresh token down while the token in hand still lasts: the request
+    // goes through on it and the status says the renewal failed.
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({ "error": "invalid_grant" })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(REPLY, "text/event-stream"))
+        .mount(&server)
+        .await;
+    let soon = (unix_seconds() + 60) * 1000;
+    expire_at(&sandbox, soon);
+    let answered = sandbox.azazel(&prompt).await;
+    assert_eq!(answered.status.code(), Some(0), "{}", trimmed(&answered.stderr));
+    let failed = &sign_ins(&sandbox).await[0];
+    assert_eq!(failed["signed_in_at"].as_u64(), Some(signed_in));
+    assert_eq!(failed["expires_at"].as_u64(), Some(soon / 1000));
+    assert_eq!(failed["last_refresh"]["ok"], false);
+
+    // For a person, one line each.
+    let text = sandbox.azazel(&["login", "--status"]).await;
+    let line = trimmed(&text.stdout);
+    assert!(
+        line.starts_with("gateway") && line.contains("signed in 20") && line.contains("last renewal failed"),
+        "{line}"
+    );
+
+    // It is a command of its own: a provider beside it is a mistake.
+    let mixed = sandbox.azazel(&["login", "gateway", "--status"]).await;
+    assert_eq!(mixed.status.code(), Some(2));
+}

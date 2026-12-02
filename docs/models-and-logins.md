@@ -77,6 +77,23 @@ In the TUI:
 
 See [settings](tui.md#settings).
 
+### Reading sign-ins from a program
+
+```sh
+azazel login --status                  # one line per stored sign-in
+azazel login --status --output json   # the same, as a JSON array
+```
+
+Each sign-in (a stored login; API keys are not listed) is shown with the provider and account, when it was made
+(`signed_in_at`), when its access token stops working (`expires_at`) and when it was last renewed and whether that
+worked (`last_refresh`). Azazel renews the access token itself, so `expires_at` is not when the sign-in ends:
+Anthropic ends a Claude sign-in about four weeks after it was made, whatever happens in between, so count from
+`signed_in_at`. A sign-in made before azazel kept the time has none. Tokens are never printed.
+
+An RPC client reads the same rows with `get_logins`, and can sign in again without a terminal on the machine:
+`login_begin` answers with the page to open, `login_finish` takes the address the browser ends up at (or the code).
+A remote page may send `get_logins` from any control link, but `login_begin` and `login_finish` only from one on a server with `remote.full_access`: a new sign-in replaces the one every session on the machine uses. See [sign-ins](rpc.md#sign-ins).
+
 ## Roles
 
 A role is a named chain of models in `[roles]`. Agents, hooks and internal jobs refer to roles, so you can re-point

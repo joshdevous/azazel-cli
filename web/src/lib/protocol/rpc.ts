@@ -207,6 +207,18 @@ export type Request1 =
 			provider: string;
 	  }
 	| {
+			type: 'get_logins';
+	  }
+	| {
+			type: 'login_begin';
+			provider: string;
+	  }
+	| {
+			type: 'login_finish';
+			login_id: string;
+			code_or_url: string;
+	  }
+	| {
 			type: 'list_roles';
 	  }
 	| {
@@ -860,6 +872,9 @@ export interface Rpc {
 	ModelRow?: ModelRow;
 	ModelCost?: ModelCost;
 	ProviderRow?: ProviderRow;
+	LoginRow?: LoginRow;
+	Refreshed?: Refreshed;
+	LoginBegun?: LoginBegun;
 	Roles?: Roles;
 	RoleRow?: RoleRow;
 	RoleSource?: RoleSource;
@@ -1436,6 +1451,57 @@ export interface ProviderRow {
 	 * How many models it has: as it listed them this session, else as the catalogue knows them.
 	 */
 	models: number;
+}
+/**
+ * One stored sign-in of `get_logins`.
+ */
+export interface LoginRow {
+	provider: string;
+	/**
+	 * The account: `default`, or the label the login was kept under (`azazel login --as`).
+	 */
+	label: string;
+	/**
+	 * When the sign-in was made, in Unix seconds. Left out for a login made before azazel kept
+	 * the time.
+	 */
+	signed_in_at?: number | null;
+	/**
+	 * When the access token stops working, in Unix seconds. A refresh moves it on, so it is
+	 * not when the sign-in ends: that is the provider's to decide and is not known. Left out
+	 * when the provider gave the token no end.
+	 */
+	expires_at?: number | null;
+	/**
+	 * The last time the access token was renewed. Left out until one was tried.
+	 */
+	last_refresh?: Refreshed | null;
+}
+/**
+ * How the last renewal of an access token went.
+ */
+export interface Refreshed {
+	/**
+	 * When it was tried, in Unix seconds.
+	 */
+	at: number;
+	/**
+	 * Whether the provider gave a new token.
+	 */
+	ok: boolean;
+}
+/**
+ * The data of `login_begin`.
+ */
+export interface LoginBegun {
+	/**
+	 * What `login_finish` is given.
+	 */
+	id: string;
+	/**
+	 * The page to sign in on.
+	 */
+	url: string;
 }
 /**
  * The data of `list_roles`, `set_role`, `save_preset` and `apply_preset`.

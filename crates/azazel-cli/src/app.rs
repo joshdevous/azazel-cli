@@ -745,6 +745,7 @@ impl App {
         services.insert(Arc::new(Ui(Arc::new(Headless))));
         services.insert(Arc::new(crate::rpc::admin::SessionSettings::default()));
         services.insert(Arc::new(crate::rpc::FileSlots::default()));
+        services.insert(Arc::new(crate::login::PendingLogins::default()));
         services.insert(Arc::new(azazel_agent::ToolSettings {
             cache_reads: config.tools.cache_reads,
             retries: config.tools.retries,

@@ -577,7 +577,7 @@ A bad flag value exits with status 2: an unknown tool, a model name that matches
 | `azazel completions` | | Print a completion script for a shell |
 | `azazel changelog` | | What changed in each release |
 | `azazel bug` | | Write a bug report as a zip; see [bug reports](sessions-and-checkpoints.md#bug-reports) |
-| `azazel login` | | Sign in to a provider or store its API key; see [models and logins](models-and-logins.md) |
+| `azazel login` | | Sign in to a provider or store its API key, or with `--status` list the stored sign-ins; see [models and logins](models-and-logins.md) |
 | `azazel logout` | | Forget the stored key or login of a provider |
 | `azazel auth` | `status` | Where each provider's credential comes from |
 | `azazel models` | | List the models of the providers you have a credential for, with the roles that use them; see [choosing the model](models-and-logins.md#choosing-the-model) |

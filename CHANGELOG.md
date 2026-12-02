@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- `azazel login --status [--output json]` lists the stored sign-ins with when each was made (`signed_in_at`, now kept with the login), when its access token stops working and how the last renewal went. The RPC command `get_logins` answers the same, and `login_begin` and `login_finish` sign in again without a terminal on the machine: begin answers with the page to open, finish takes the address the browser ends up at, or the code. `get_logins` is for control links on `azazel remote`; `login_begin` and `login_finish` need full access, since they replace the sign-in every session on the machine uses.
+
 ## [0.26.0] - 2026-12-02
 
 ### Added

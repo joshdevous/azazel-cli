@@ -412,7 +412,11 @@ async fn run(cli: Cli, extensions: Vec<Box<dyn Extension>>) -> u8 {
             device,
             enterprise,
             label,
+            status,
         }) => {
+            if *status {
+                return login::status(&paths, cli.output == cli::OutputFormat::Json);
+            }
             let flags = login::LoginFlags {
                 key: *key,
                 device: *device,

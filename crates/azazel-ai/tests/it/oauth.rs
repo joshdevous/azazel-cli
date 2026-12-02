@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use azazel_ai::credentials::now_ms;
-use azazel_ai::oauth::{device, login, pkce};
+use azazel_ai::oauth::{begin, device, finish, login, pkce};
 use azazel_ai::{
     AiError, Auth, Credential, Credentials, LoginUi, OAuthError, OAuthFlow, OAuthSettings, ProviderConfig,
     WireApi,
@@ -489,4 +489,366 @@ async fn a_login_that_cannot_be_refreshed_lasts_until_it_expires() {
         "at-1"
     );
     expired(store(dir.path(), Duration::ZERO).resolve(&plain).await);
+}
+
+/// What `begin` printed in its address: the query.
+fn begun_query(url: &str) -> BTreeMap<String, String> {
+    pairs(url.split_once('?').unwrap().1)
+}
+
+#[tokio::test]
+async fn a_sign_in_begun_here_ends_with_the_address_the_browser_ended_up_at() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(granted("at-1", "rt-1"))
+        .mount(&server)
+        .await;
+    let settings = settings(&server, OAuthFlow::Pkce);
+    let http = azazel_ai::tls::client();
+
+    let begun = begin(&http, &settings, &BTreeMap::new()).await.unwrap();
+    let query = begun_query(&begun.url);
+    assert_eq!(query["response_type"], "code");
+    assert_eq!(query["client_id"], "app-1");
+    assert_eq!(query["code_challenge_method"], "S256");
+    // Nothing listens for the redirect: the browser lands on an address that answers nobody.
+    assert!(token_forms(&server).await.is_empty());
+
+    let before = now_ms();
+    let credential = finish(
+        &http,
+        &begun,
+        &format!(
+            "{}?code=the%20code&state={}",
+            query["redirect_uri"], query["state"]
+        ),
+    )
+    .await
+    .unwrap();
+    let Credential::OAuth {
+        access,
+        refresh,
+        extra,
+        ..
+    } = credential
+    else {
+        panic!("an OAuth entry");
+    };
+    assert_eq!((access.as_str(), refresh.as_str()), ("at-1", "rt-1"));
+    // The time of the sign-in is kept with the login.
+    let signed_in = extra["signed_in_at"].as_u64().unwrap();
+    assert!((before..=now_ms()).contains(&signed_in), "{signed_in}");
+
+    let form = &token_forms(&server).await[0];
+    assert_eq!(form["code"], "the code");
+    assert_eq!(form["redirect_uri"], query["redirect_uri"]);
+    assert_eq!(pkce::challenge(&form["code_verifier"]), query["code_challenge"]);
+}
+
+#[tokio::test]
+async fn a_begun_sign_in_takes_the_address_its_query_the_code_or_the_code_with_its_state() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(granted("at-1", "rt-1"))
+        .mount(&server)
+        .await;
+    let settings = settings(&server, OAuthFlow::Pkce);
+    let http = azazel_ai::tls::client();
+    let begun = begin(&http, &settings, &BTreeMap::new()).await.unwrap();
+    let query = begun_query(&begun.url);
+    let (redirect, state) = (&query["redirect_uri"], &query["state"]);
+
+    for pasted in [
+        format!("{redirect}?code=c1&state={state}"),
+        format!("  code=c1&state={state}\n"),
+        format!("c1#{state}"),
+        "c1".to_string(),
+    ] {
+        finish(&http, &begun, &pasted).await.unwrap();
+    }
+    let codes: Vec<String> = token_forms(&server)
+        .await
+        .into_iter()
+        .map(|form| form["code"].clone())
+        .collect();
+    assert_eq!(codes, ["c1", "c1", "c1", "c1"]);
+
+    // Something that is not this sign-in's, or not a code at all, asks the server for nothing.
+    for (pasted, expected) in [
+        (
+            format!("{redirect}?code=c1&state=someone-elses"),
+            OAuthError::State,
+        ),
+        ("c1#someone-elses".to_string(), OAuthError::State),
+        (
+            format!("{redirect}?error=access_denied&state={state}"),
+            OAuthError::Refused {
+                code: "access_denied".into(),
+                description: String::new(),
+            },
+        ),
+        (
+            format!("{redirect}?state={state}"),
+            OAuthError::Protocol("the redirect carries no authorisation code".into()),
+        ),
+        (
+            "  ".to_string(),
+            OAuthError::Protocol("the redirect carries no authorisation code".into()),
+        ),
+    ] {
+        assert_eq!(
+            finish(&http, &begun, &pasted).await.unwrap_err(),
+            expected,
+            "{pasted}"
+        );
+    }
+    assert_eq!(token_forms(&server).await.len(), 4);
+}
+
+#[tokio::test]
+async fn a_code_alone_ends_only_a_sign_in_that_uses_pkce_and_a_code_with_equals_signs_is_still_a_code() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(granted("at-1", "rt-1"))
+        .mount(&server)
+        .await;
+    let http = azazel_ai::tls::client();
+
+    // With PKCE the code is tied to this sign-in by its verifier, so it may come alone, and a
+    // padded code is not read as a query.
+    let begun = begin(&http, &settings(&server, OAuthFlow::Pkce), &BTreeMap::new())
+        .await
+        .unwrap();
+    finish(&http, &begun, "Zm9vYg==").await.unwrap();
+    assert_eq!(token_forms(&server).await[0]["code"], "Zm9vYg==");
+
+    // Without it nothing but the state binds the code to this sign-in, so the state must come.
+    let mut plain = settings(&server, OAuthFlow::Pkce);
+    plain.pkce = false;
+    let begun = begin(&http, &plain, &BTreeMap::new()).await.unwrap();
+    let state = begun_query(&begun.url)["state"].clone();
+    let refusal = finish(&http, &begun, "Zm9vYg==").await.unwrap_err();
+    assert!(
+        matches!(&refusal, OAuthError::Config(why) if why.contains("code#state")),
+        "{refusal}"
+    );
+    assert_eq!(token_forms(&server).await.len(), 1);
+    finish(&http, &begun, &format!("Zm9vYg==#{state}")).await.unwrap();
+    assert_eq!(token_forms(&server).await[1]["code"], "Zm9vYg==");
+    assert_eq!(
+        finish(&http, &begun, "Zm9vYg==#someone-elses").await.unwrap_err(),
+        OAuthError::State
+    );
+}
+
+#[tokio::test]
+async fn only_a_sign_in_that_ends_with_a_code_can_be_begun_and_it_cannot_ask_questions() {
+    let server = MockServer::start().await;
+    let http = azazel_ai::tls::client();
+
+    let device = begin(&http, &settings(&server, OAuthFlow::Device), &BTreeMap::new()).await;
+    assert!(
+        matches!(&device, Err(OAuthError::Config(why)) if why.contains("code brought back")),
+        "{}",
+        device.err().map_or_else(String::new, |e| e.to_string())
+    );
+
+    let mut asking = settings(&server, OAuthFlow::Pkce);
+    asking.token_url = format!("{}/{{tenant}}/token", server.uri());
+    asking.inputs = vec![azazel_ai::oauth::LoginInput {
+        name: "tenant".into(),
+        prompt: "Tenant:".into(),
+        env: None,
+        optional: false,
+        suffix: None,
+    }];
+    let unanswered = begin(&http, &asking, &BTreeMap::new()).await.err().unwrap();
+    assert_eq!(
+        unanswered,
+        OAuthError::Config("the sign-in needs the tenant, and none was given".into())
+    );
+    let given = BTreeMap::from([("tenant".to_string(), "acme".to_string())]);
+    assert!(begin(&http, &asking, &given).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_renewal_that_stops_before_the_token_request_is_noted_as_failed_too() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/discovery"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(granted("at-2", "rt-2"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/account"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+
+    // The login server cannot be found.
+    let mut unfound = settings(&server, OAuthFlow::Pkce);
+    unfound.discovery_url = Some(format!("{}/discovery", server.uri()));
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = signed_in_store(dir.path(), Duration::ZERO, 1_000);
+    let error = credentials.resolve(&provider(Some(unfound))).await.unwrap_err();
+    assert!(
+        matches!(&error, AiError::Network(why) if why.starts_with("could not reach the login server")),
+        "{error:?}"
+    );
+    assert!(matches!(credentials.logins()[0].last_refresh, Some((_, false))));
+
+    // The token request worked and the account endpoint did not answer: the renewal failed.
+    let mut unnamed = settings(&server, OAuthFlow::Pkce);
+    unnamed.refresh = Some(azazel_ai::oauth::RefreshSettings {
+        userinfo: Some(azazel_ai::oauth::UserInfo {
+            url: format!("{}/account", server.uri()),
+            fields: BTreeMap::new(),
+        }),
+        ..Default::default()
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = signed_in_store(dir.path(), Duration::ZERO, 1_000);
+    let error = credentials.resolve(&provider(Some(unnamed))).await.unwrap_err();
+    assert!(
+        matches!(&error, AiError::Network(why) if why.starts_with("could not read the account")),
+        "{error:?}"
+    );
+    let login = credentials.logins().remove(0);
+    assert_eq!(login.signed_in_at, Some(1_000));
+    assert!(matches!(login.last_refresh, Some((_, false))));
+}
+
+/// A store with a login that was made at `signed_in_at` and has `left` to live.
+fn signed_in_store(dir: &Path, left: Duration, signed_in_at: u64) -> Arc<Credentials> {
+    let credentials = store(dir, left);
+    credentials
+        .modify(|entries| {
+            if let Some(Credential::OAuth { extra, .. }) = entries.get_mut("gateway") {
+                extra.insert("signed_in_at".to_string(), json!(signed_in_at));
+            }
+        })
+        .unwrap();
+    credentials
+}
+
+#[tokio::test]
+async fn the_sign_in_time_outlives_refreshes_and_each_renewal_is_noted_with_how_it_went() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(granted("at-2", "rt-2"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(refused("invalid_grant"))
+        .mount(&server)
+        .await;
+    let provider = provider(Some(settings(&server, OAuthFlow::Pkce)));
+    let dir = tempfile::tempdir().unwrap();
+    let signed_in = now_ms() - 20 * 86_400_000;
+    let credentials = signed_in_store(dir.path(), Duration::from_secs(60), signed_in);
+
+    let login = || credentials.logins().remove(0);
+    let before = login();
+    assert_eq!(
+        (before.provider.as_str(), before.label.as_str()),
+        ("gateway", "default")
+    );
+    assert_eq!(
+        (before.signed_in_at, before.last_refresh),
+        (Some(signed_in), None)
+    );
+
+    // The token is about to run out: the first refresh works.
+    let asked = now_ms();
+    assert_eq!(access(credentials.resolve(&provider).await), "at-2");
+    let renewed = login();
+    assert_eq!(renewed.signed_in_at, Some(signed_in));
+    let (at, ok) = renewed.last_refresh.unwrap();
+    assert!(ok && (asked..=now_ms()).contains(&at), "{at}");
+    assert!(renewed.expires.unwrap() > before.expires.unwrap());
+
+    // The next one is refused while the token in hand is still good: the token is used, and the
+    // note says the renewal failed.
+    let held = now_ms() + 60_000;
+    credentials
+        .modify(|entries| {
+            if let Some(Credential::OAuth { expires, .. }) = entries.get_mut("gateway") {
+                *expires = held;
+            }
+        })
+        .unwrap();
+    assert_eq!(access(credentials.resolve(&provider).await), "at-2");
+    let failed = login();
+    assert_eq!(failed.signed_in_at, Some(signed_in));
+    assert!(matches!(failed.last_refresh, Some((_, false))));
+    // A refusal changes nothing about the token itself.
+    assert_eq!(failed.expires, Some(held));
+}
+
+#[test]
+fn the_stored_sign_ins_are_listed_without_keys_or_mcp_logins_and_with_no_end_where_the_provider_gave_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = Credentials::with_env(dir.path().join("auth.json"), Arc::new(|_| None));
+    let login = |expires: u64, extra: serde_json::Value| Credential::OAuth {
+        access: "a".into(),
+        refresh: "r".into(),
+        expires,
+        extra: serde_json::from_value(extra).unwrap(),
+    };
+    credentials
+        .store("zeta", login(azazel_ai::oauth::map::NEVER, json!({})))
+        .unwrap();
+    credentials
+        .store("alpha#work", login(5_000, json!({ "signed_in_at": 1_000 })))
+        .unwrap();
+    credentials
+        .store(
+            "alpha",
+            login(
+                9_000,
+                json!({ "signed_in_at": 2_000, "last_refresh": { "at": 3_000, "ok": true } }),
+            ),
+        )
+        .unwrap();
+    credentials
+        .store("keyed", Credential::ApiKey { key: "k".into() })
+        .unwrap();
+    // The login of an MCP server is kept in the same file, under its address; it is not a provider's.
+    credentials
+        .store(
+            "mcp:https://tools.example/mcp?workspace=1",
+            login(7_000, json!({ "mcp": { "client_id": "c" } })),
+        )
+        .unwrap();
+
+    let logins: Vec<_> = credentials
+        .logins()
+        .into_iter()
+        .map(|l| (l.provider, l.label, l.signed_in_at, l.expires, l.last_refresh))
+        .collect();
+    assert_eq!(
+        logins,
+        [
+            (
+                "alpha".into(),
+                "default".into(),
+                Some(2_000),
+                Some(9_000),
+                Some((3_000, true))
+            ),
+            ("alpha".into(), "work".into(), Some(1_000), Some(5_000), None),
+            ("zeta".into(), "default".into(), None, None, None),
+        ]
+    );
 }

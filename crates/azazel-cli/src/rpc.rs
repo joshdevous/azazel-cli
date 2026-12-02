@@ -1075,6 +1075,27 @@ impl Session {
             Command::ListModels { all } => self.models(all).map(Some),
             Command::ListProviders => self.providers().map(Some),
             Command::RefreshModels { provider } => self.refresh_models(&provider).await.map(Some),
+            Command::GetLogins => data(crate::login::login_rows(&self.app.credentials)).map(Some),
+            // Off the session loop: the provider's server may take most of a minute to answer, and
+            // the session must go on with events, approvals and `abort` meanwhile.
+            Command::LoginBegin { provider } => {
+                let (app, out, id) = (self.app.clone(), self.out.clone(), id.clone());
+                tokio::spawn(async move {
+                    out.respond(id, admin::login_begin(&app, &provider).await.and_then(data))
+                });
+                Ok(None)
+            }
+            Command::LoginFinish {
+                login_id,
+                code_or_url,
+            } => {
+                let (app, out, id) = (self.app.clone(), self.out.clone(), id.clone());
+                tokio::spawn(async move {
+                    let row = admin::login_finish(&app, &login_id, &code_or_url).await;
+                    out.respond(id, row.and_then(data))
+                });
+                Ok(None)
+            }
             Command::ListRoles => data(crate::roles::list(&self.roles_place())).map(Some),
             Command::SetRole { role, chain, save } => {
                 let chain = chain.as_deref().map(crate::roles::parse_chain).transpose()?;

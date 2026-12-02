@@ -90,6 +90,9 @@ Every command has a `type` and should carry an `id` of your choosing; the respon
 | `list_models` | `all?` | The models of the providers you have a credential for; with `all: true`, of every provider. A provider `refresh_models` asked has its rows from that answer | A list of [models](#models-and-providers) |
 | `list_providers` | | Every provider, whether it can be used, and how | A list of [providers](#models-and-providers) |
 | `refresh_models` | `provider` | Asks the provider for the models it serves now; the answer stands for the rest of the session and is kept in `~/.azazel/cache/models.json` for later ones | A list of [models](#models-and-providers) of that provider |
+| `get_logins` | | Every stored sign-in, without its tokens: when it was made, when its access token stops working and how the last renewal went. Stored API keys are not listed. Control links only | A list of [sign-ins](#sign-ins) |
+| `login_begin` | `provider` | Starts the browser sign-in of a provider without waiting for it, for a client that shows the page somewhere else; see [sign-ins](#sign-ins). Over `azazel remote`, control links with `remote.full_access` only | `{"id", "url"}` |
+| `login_finish` | `login_id`, `code_or_url` | Ends the sign-in `login_id` (the `id` that `login_begin` answered with) with the address the browser ended up at, its query, or the code (`code#state`; the bare `code` only for a PKCE sign-in), and stores the login as `azazel login` does. Over `azazel remote`, control links with `remote.full_access` only | A [sign-in](#sign-ins) |
 | `list_roles` | | Every [model role](models-and-logins.md#roles): its chain, where that comes from, what it resolves to, and the saved presets | [Roles](#roles) |
 | `set_role` | `role`, `chain?`, `save?` | Points `role` at `chain` (`["provider/model:high", "@slow"]`), or without `chain` takes away the value `save` names so the role falls back to the next config file or its built-in value. `save` is `session` (the default: this session only), `home` (also writes `~/.azazel/config.toml`) or `project` (the project's `.azazel/config.toml`, refused when the project is not trusted). Setting `default` or `lead` puts the lead back on its role | [Roles](#roles) |
 | `save_preset` | `name` | Writes every role as it is now under `[presets.<name>.roles]` in the home config | [Roles](#roles) |
@@ -223,6 +226,38 @@ A model of `list_models` and `refresh_models`:
 A provider of `list_providers` is `{"id", "name", "usable", "login", "source?", "env?", "oauth", "models"}`:
 `source` says where its credential comes from (`OPENAI_API_KEY`, `auth.json (login)`), `env` the variables a key is
 read from, `oauth` whether it can be signed in to, and `models` how many models it has.
+
+### Sign-ins
+
+A sign-in of `get_logins` (and the answer of `login_finish`) is `{"provider", "label", "signed_in_at?", "expires_at?", "last_refresh?"}`;
+`azazel login --status --output json` prints the same rows as an array. Times are Unix seconds.
+
+| Member | Meaning |
+|---|---|
+| `provider`, `label` | The provider, and the account of it: `default`, or the label it was kept under with `azazel login --as` |
+| `signed_in_at` | When the sign-in was made. It stays with the login through every renewal. Absent for a login made before azazel kept it |
+| `expires_at` | When the access token stops working. Azazel renews it before then, so this moves forward and is not when the sign-in ends: that is the provider's rule (Claude ends a sign-in about four weeks after it was made, whatever happens in between), so count from `signed_in_at`. Absent when the provider gave the token no end |
+| `last_refresh` | `{"at", "ok"}`: when azazel last tried to renew the access token, and whether the provider gave a new one. Absent until a renewal has been tried |
+
+Signing in again from a client takes two commands. `login_begin` answers `{"id", "url"}`: show `url` to the person,
+who signs in on that page, and send `id` back as `login_id` of `login_finish` (a command's own `id` is the request's).
+The page sends the browser back to an address on the machine it runs on, so on another device the browser ends at a
+page that does not load; the person copies that address (or the code the page shows) and the client sends it as
+`code_or_url`. Nothing listens on the machine while the sign-in is open, so no port needs to be free.
+
+- Only the providers whose sign-in opens a page and waits for the browser to come back (`flow = "pkce"`, which
+  includes `anthropic`) can be begun this way; any other is refused with an error that says so.
+- `code_or_url` is the whole address, its query (`code=…&state=…`), or the code with its state as `code#state`, as
+  Claude's page shows it. A `state` that is not this sign-in's is refused without asking the provider anything. The
+  code alone, with no state, is taken only when the sign-in uses PKCE (`anthropic` does), which ties the code to this
+  sign-in; for any other the whole address or `code#state` is needed. A code that holds `=` is still a code.
+- Neither command holds up the session: the answer comes when the provider has answered, and the session goes on
+  with events, approvals and `abort` meanwhile.
+- A begun sign-in stays open for ten minutes, the time `azazel login` waits, and survives a new session of the same
+  process. A provider has one open at a time: beginning again closes the earlier one. One that fails stays open, so a
+  mistyped address can be sent again.
+- The login is stored as `azazel login <provider>` stores it: the account that is already stored for the same
+  person is renewed, otherwise the default account is replaced. Its `signed_in_at` is the time `login_finish` ran.
 
 ### Named prompts
 
