@@ -86,7 +86,7 @@
 		};
 		ws.onclose = (e) => {
 			if (socket !== ws) return;
-			const next = onClose(e.code, status === 'ended');
+			const next = onClose(e.code, status === 'ended', e.reason);
 			if (next === 'ended') {
 				status = 'ended';
 				note = 'The shell ended.';
@@ -95,7 +95,8 @@
 				note = 'Your sign-in has expired. Sign in again, then open a new shell.';
 			} else if (next === 'full') {
 				status = 'failed';
-				note = 'The server already runs as many shells as it allows. Close one, then try again.';
+				note =
+					'The server already has as many shells or connections open as it allows. Close one, then try again.';
 			} else if (next === 'failed') {
 				status = 'failed';
 				note = e.reason || 'The terminal could not be opened.';

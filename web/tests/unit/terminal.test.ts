@@ -22,6 +22,8 @@ describe('the terminal reconnect rule', () => {
 		expect(onClose(1006, false)).toBe('retry');
 		expect(onClose(4401, false)).toBe('signin');
 		expect(onClose(4409, false)).toBe('full');
+		expect(onClose(4429, false, 'too many terminals open')).toBe('full');
+		expect(onClose(4429, false, 'too much input: slow down')).toBe('failed');
 		expect(onClose(1000, false)).toBe('ended');
 		expect(onClose(1006, true)).toBe('ended');
 		for (const code of [4403, 4404, 4429, 4500]) expect(onClose(code, false)).toBe('failed');

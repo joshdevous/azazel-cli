@@ -609,8 +609,8 @@ shortcut ``Ctrl+` `` (action `tab-terminal`) opens it.
   `ready` and `reset` (`rows`, `cols`) and `exit`; the page sends `resize` (`rows`, `cols`) and `close`.
   Close codes: `1000` the shell ended, `1009` a message was too large, `4401` signed out or the sign-in expired
   (the page stops retrying and asks you to sign in again), `4403` not allowed, `4404` no such session, `4409`
-  too many connections (the page says the server's limit of shells is reached and does not retry), `4429` too
-  many terminals or too much input, `4500` the shell could not start. A dropped network connection is retried.
+  too many connections, `4429` too many terminals or too much input (for a limit of connections or terminals the
+  page says the limit is reached and does not retry), `4500` the shell could not start. A dropped network connection is retried.
 - **Reconnect.** The shell belongs to one device and one session and survives the socket. The server keeps the
   last 256 KiB of its output, restarted from the redrawn screen at each resize, and replays it on reconnect so the
   screen is drawn again at the shell's width. A shell with no page attached for 10 minutes is ended.
@@ -629,7 +629,7 @@ shortcut ``Ctrl+` `` (action `tab-terminal`) opens it.
   stays after the device signs out. Every open, attach and close is also written, with the client's address, to
   `<home>/logs/azazel.log`, and the terminal of `azazel remote` prints a notice when a shell opens. A server with
   accounts (`azazel serve`) has no devices page, so there the log is the only record.
-- **Transcript log.** TODO(lead): describe what the server writes of a shell's output, as term-b decides.
+- **Transcript log.** The server writes no transcript of a browser shell's output. Builds before this one kept one under `<home>/remote-terminals`; delete that folder if it exists.
 
 ## The Code tab
 
