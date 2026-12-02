@@ -21,7 +21,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -57,6 +57,16 @@ const LEAD: &str = "lead";
 const CONN: &str = "azazel-host:conn";
 /// How many messages of the conversation a client that attaches is told.
 const TAIL: usize = 20;
+/// The most bytes of conversation the `snapshot.tail` of an attach holds. Messages are taken from
+/// the newest back and the first that would pass the bound is left out with the older ones.
+const TAIL_BYTES: usize = 256 * 1024;
+/// The most bytes of the log one attach replays, taken from its end; a client that asked for more
+/// is told `gap`. A replay is queued in memory until the client has read it.
+const REPLAY_MAX: u64 = 8 * 1024 * 1024;
+/// A log longer than this is trimmed while nobody is attached and the lead is idle...
+const LOG_TRIM_AT: u64 = 64 * 1024 * 1024;
+/// ...to its newest frames of about this many bytes.
+const LOG_KEEP: u64 = 16 * 1024 * 1024;
 /// How many named inputs are remembered, to take one that is sent again only once.
 const NAMED: usize = 256;
 
@@ -583,6 +593,10 @@ impl Host {
                     _ => None,
                 })
                 .take(TAIL)
+                .scan(0usize, |bytes, row| {
+                    *bytes += row.message.to_string().len();
+                    (*bytes <= TAIL_BYTES).then_some(row)
+                })
                 .collect();
             rows.reverse();
             rows
@@ -831,6 +845,14 @@ impl Host {
     fn on_tick(&mut self) {
         if self.stale {
             self.refresh();
+        }
+        if self.log_len > LOG_TRIM_AT
+            && self.attached.is_empty()
+            && !self.live.busy
+            && self.live.queue.is_empty()
+            && self.pending.is_empty()
+        {
+            self.trim_log();
         }
         if self.quiet_since.is_some_and(|since| since.elapsed() >= self.idle) {
             self.shutdown();
@@ -1084,6 +1106,28 @@ impl Host {
         // numbering it comes from must be this log's: the epoch of a host is its id.
         let resumed = since.filter(|at| epoch.is_none_or(|e| e == self.entry.id) && self.logged_at(*at));
         let gap = since.is_some() && resumed.is_none();
+        // A `since` the log does not know is a client that missed something.
+        let replay = if gap { Replay::Missed } else { replay };
+        let from = match replay {
+            _ if resumed.is_some() => resumed.unwrap_or_default(),
+            Replay::Missed if alone => self.seen,
+            // Somebody was here all along: what this client lacks is the run in progress.
+            Replay::Missed => self.run_start.unwrap_or(self.log_len),
+            Replay::All => 0,
+            Replay::None => self.log_len,
+        };
+        // A replay is bounded: what is older than the last REPLAY_MAX bytes is a gap.
+        let (from, cut) = replay_start(
+            &running::log_file(&self.app.paths.home, &self.entry.id),
+            from,
+            self.log_len,
+            REPLAY_MAX,
+        );
+        let (gap, resumed) = if cut {
+            (true, resumed.filter(|at| *at >= from))
+        } else {
+            (gap, resumed)
+        };
         let attached = Attached {
             host: self.entry.id.clone(),
             pid: self.entry.pid,
@@ -1101,16 +1145,6 @@ impl Host {
             id,
             serde_json::to_value(attached).map_err(|e| e.to_string()),
         );
-        // A `since` the log does not know is a client that missed something.
-        let replay = if gap { Replay::Missed } else { replay };
-        let from = match replay {
-            _ if resumed.is_some() => resumed.unwrap_or_default(),
-            Replay::Missed if alone => self.seen,
-            // Somebody was here all along: what this client lacks is the run in progress.
-            Replay::Missed => self.run_start.unwrap_or(self.log_len),
-            Replay::All => 0,
-            Replay::None => self.log_len,
-        };
         for line in self.logged(from) {
             // The frame `since` names is the one the client has seen.
             if resumed.is_some_and(|at| at_of(&line) == Some(at)) {
@@ -1153,28 +1187,105 @@ impl Host {
         at < self.log_len
             && self
                 .logged(at)
-                .first()
-                .is_some_and(|line| at_of(line) == Some(at))
+                .next()
+                .is_some_and(|line| at_of(&line) == Some(at))
     }
 
-    /// The lines of the log from byte `from` on.
-    fn logged(&self, from: u64) -> Vec<String> {
-        let read = || -> std::io::Result<String> {
+    /// The lines of the log from byte `from` on, read as they are asked for.
+    fn logged(&self, from: u64) -> Box<dyn Iterator<Item = String>> {
+        let open = || -> std::io::Result<_> {
             let mut file = File::open(running::log_file(&self.app.paths.home, &self.entry.id))?;
             file.seek(SeekFrom::Start(from))?;
-            let mut text = String::new();
-            file.take(self.log_len.saturating_sub(from))
-                .read_to_string(&mut text)?;
-            Ok(text)
+            Ok(std::io::BufReader::new(
+                file.take(self.log_len.saturating_sub(from)),
+            ))
         };
-        match read() {
-            Ok(text) => text.lines().map(str::to_string).collect(),
+        match open() {
+            Ok(reader) => Box::new(reader.lines().map_while(Result::ok)),
             Err(e) => {
                 tracing::warn!("could not read the log of the background session: {e}");
-                Vec::new()
+                Box::new(std::iter::empty())
             }
         }
     }
+
+    /// Cuts the log down to its newest frames. The frames are numbered again from the start of
+    /// the shorter file, so a client that was away across the trim finds no frame at its `since`
+    /// and is told `gap`.
+    fn trim_log(&mut self) {
+        let path = running::log_file(&self.app.paths.home, &self.entry.id);
+        let tmp = path.with_extension("log.tmp");
+        let cut = (|| -> std::io::Result<(u64, Option<u64>)> {
+            let mut old = File::open(&path)?;
+            old.seek(SeekFrom::Start(self.log_len.saturating_sub(LOG_KEEP)))?;
+            let mut tail = Vec::new();
+            old.take(LOG_KEEP).read_to_end(&mut tail)?;
+            let kept = renumbered(&tail);
+            std::fs::write(&tmp, &kept)?;
+            let fresh = File::options().append(true).open(&tmp)?;
+            // The old file is let go before the new one takes its name.
+            self.log = fresh;
+            std::fs::rename(&tmp, &path)?;
+            Ok((kept.len() as u64, last_line_start(&path, kept.len() as u64)))
+        })();
+        match cut {
+            Ok((len, last)) => {
+                self.log_len = len;
+                self.last_at = last;
+                self.last_stamp = None;
+                self.seen = len;
+                self.run_start = None;
+                self.input_at = None;
+            }
+            Err(e) => tracing::warn!("could not trim the log of the background session: {e}"),
+        }
+    }
+}
+
+/// The lines of `tail` after its first, which may be cut, with the `at` of each numbered by where
+/// its line starts in the result.
+fn renumbered(tail: &[u8]) -> Vec<u8> {
+    let start = tail
+        .iter()
+        .position(|b| *b == b'\n')
+        .map_or(tail.len(), |at| at + 1);
+    let mut kept = Vec::with_capacity(tail.len() - start);
+    for line in tail[start..]
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        let at = kept.len() as u64;
+        match serde_json::from_slice::<Value>(line) {
+            Ok(mut frame) if frame.get("at").is_some() => {
+                frame["at"] = json!(at);
+                kept.extend_from_slice(frame.to_string().as_bytes());
+            }
+            _ => kept.extend_from_slice(line),
+        }
+        kept.push(b'\n');
+    }
+    kept
+}
+
+/// Where a replay from `from` of a log `len` bytes long starts: `from`, or when that is more than
+/// `max` bytes back, the first line that starts within the last `max` bytes (`true`: cut).
+fn replay_start(path: &std::path::Path, from: u64, len: u64, max: u64) -> (u64, bool) {
+    if len.saturating_sub(from) <= max {
+        return (from, false);
+    }
+    let skip = (|| -> std::io::Result<u64> {
+        let mut file = File::open(path)?;
+        let begin = len - max;
+        file.seek(SeekFrom::Start(begin))?;
+        let mut bytes = Vec::new();
+        file.take(len - begin).read_to_end(&mut bytes)?;
+        Ok(begin
+            + bytes
+                .iter()
+                .position(|b| *b == b'\n')
+                .map_or(max, |at| at as u64 + 1))
+    })();
+    (skip.unwrap_or(len), true)
 }
 
 /// The highest number among the `rN` ids of the requests in the log; 0 when there are none.
@@ -1235,6 +1346,36 @@ mod tests {
             .iter()
             .map(|queued| (queued.kind.as_str(), queued.text.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn a_trimmed_log_keeps_whole_lines_numbered_from_its_start() {
+        let log = b"{\"at\":0,\"type\":\"a\"}
+{\"at\":14,\"type\":\"b\"}
+{\"at\":28,\"type\":\"c\"}
+";
+        // The first line of the cut is whole or not; it is dropped either way.
+        let kept = String::from_utf8(renumbered(&log[5..])).unwrap();
+        let lines: Vec<&str> = kept.lines().collect();
+        assert_eq!(lines.len(), 2, "{kept}");
+        assert_eq!(at_of(lines[0]), Some(0));
+        assert_eq!(at_of(lines[1]), Some(lines[0].len() as u64 + 1));
+    }
+
+    #[test]
+    fn a_replay_longer_than_the_bound_starts_on_a_line_within_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log");
+        std::fs::write(
+            &path,
+            "aaaa
+bbbb
+cccc
+",
+        )
+        .unwrap();
+        assert_eq!(replay_start(&path, 0, 15, 100), (0, false));
+        assert_eq!(replay_start(&path, 0, 15, 8), (10, true));
     }
 
     #[test]

@@ -24,6 +24,7 @@ GitHub are its section here.
 - In `azazel remote`, messages queued while the agent works can be edited, moved up or down, removed or sent now from the page, and the terminal sees the same queue. The RPC commands are `queue_edit`, `queue_remove`, `queue_move` and `queue_send_now`; queue entries carry an `id`, and a `queue` frame carries the whole queue after a change.
 
 ### Fixed
+- Background sessions replay their log from the file in a bounded way (at most the newest 8 MiB per attach, then `gap`), `snapshot.tail` holds at most 256 KiB, and a log over 64 MiB is cut to its newest 16 MiB while nobody is attached and the lead is idle.
 - The documentation no longer claims a session forgets request names after 256: they are kept as long as the session file, and says that a host killed after its run finished leaves only the session file.
 - `azazel rpc --attach` whose background session's process was killed now exits with code 1 and says so on standard error, within about a second; it exited 0 after two seconds with no message.
 

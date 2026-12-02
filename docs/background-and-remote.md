@@ -151,6 +151,8 @@ happens is described under [interrupted runs](sessions-and-checkpoints.md#interr
 
 A process killed after its run had finished leaves nothing to start again: `azazel ps` does not list it and `azazel rpc --attach` says no background session is running. Only the session file stays, so a program that supervises sessions must keep that path itself. A client of `azazel rpc --attach` whose host is killed while attached exits with code 1 and a message on standard error.
 
+A replay is read from the log file line by line and holds at most the last 8 MiB of it; a client that asks for more (`replay: all` on a long log, or a `since` further back) is told `gap` and gets the newest 8 MiB. A log longer than 64 MiB is cut to its newest 16 MiB while nobody is attached and the lead is idle; frames are numbered again from the start of the shorter file, so a client that was away across the cut gets `gap` and resynchronises from `snapshot`.
+
 `azazel kill <id>` forgets an interrupted session without starting it. Its session is an ordinary saved session
 either way: `azazel -c`, `azazel --session <id>` or `/resume` opens it in the foreground, where the UI offers
 `/continue` (and `azazel -c -p --continue-run` continues without a UI). Once the run has ended anywhere, the entry
