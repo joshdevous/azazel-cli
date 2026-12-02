@@ -1715,6 +1715,81 @@ for (const view of VIEWS)
 			expect(report.join('\n'), `${basename(dir)}: ${report.length} findings`).toBe('');
 		});
 
+// A tool output the server cut for the page (with its Show all) and a failed run with the recovery
+// buttons of its kind. Every step waits at most 30 s.
+const CUT_TEXT =
+	Array.from({ length: 1500 }, (_, i) => `row ${i} ${'x'.repeat(90)}`).join('\n') + '\nEND-MARK';
+const CUT_AND_FAIL = {
+	lead: [
+		{ reply: { text: 'Ready.' } },
+		{
+			reply: {
+				tool_calls: [{ id: 'w', name: 'write', input: { path: 'big.txt', content: CUT_TEXT } }]
+			}
+		},
+		{ reply: { tool_calls: [{ id: 'big', name: 'read', input: { path: 'big.txt' } }] } },
+		{ reply: { text: 'Read it.' } },
+		{ events: [{ type: 'error', error: { kind: 'invalid_request', detail: 'Refused' } }] }
+	]
+};
+const STEP = { timeout: 30_000 };
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(view, `a cut tool output and a failure hold at ${view.name}, ${theme}`, async ({ page }) => {
+			const { width, height } = view;
+			const dir = join(SHOTS, `${view.name}-${theme}-cut`);
+			mkdirSync(dir, { recursive: true });
+			const measured: Record<string, Measured> = {};
+			const where = new Map<string, string[]>();
+			let shot = 0;
+			const capture = async (state: string) => {
+				await settle(page);
+				const m = await page.evaluate(audit, 'body');
+				const file = `${String(++shot).padStart(2, '0')}-${state}`;
+				await page.screenshot({ path: join(dir, `${file}.png`) });
+				measured[file] = m;
+				for (const f of m.findings) where.set(f, [...(where.get(f) ?? []), state]);
+				expect(m.rows, `${state}: rows measured`).toBeGreaterThan(0);
+				expect(m.texts, `${state}: texts measured`).toBeGreaterThan(0);
+			};
+			const stack = new Stack();
+			stack.config = '[tools]\nmax_result_bytes = 400000\n';
+			try {
+				await stack.start('auto', false, [], CUT_AND_FAIL);
+				await page.setViewportSize({ width, height });
+				await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+				await page.goto(stack.pair);
+				await page.locator('[data-session-list]:visible').first().waitFor(STEP);
+				await page.locator('[data-session-list]:visible a').first().click();
+				await page.waitForURL(/\/s\/[^/]+$/, STEP);
+				const box = page.getByRole('combobox', { name: 'Message' });
+				await expect(page.getByRole('log').getByText('Ready.')).toBeVisible(STEP);
+				await box.fill('go');
+				await box.press('Enter');
+				await page.getByRole('button', { name: /Created a file, read a file/ }).click(STEP);
+				const cut = page.locator('[data-tool="read"] [data-tool-truncated]');
+				await expect(cut).toContainText('Cut at', STEP);
+				await cut.scrollIntoViewIfNeeded(STEP);
+				await page.mouse.move(width - 2, height - 2);
+				await capture('tool-cut');
+				await cut.getByRole('button', { name: 'Show all' }).click(STEP);
+				await expect(cut).toHaveCount(0, STEP);
+				await capture('tool-all');
+				await box.fill('again');
+				await box.press('Enter');
+				const recovery = page.locator('[data-recovery="provider"]');
+				await expect(recovery.getByRole('button', { name: 'Retry' })).toBeVisible(STEP);
+				await recovery.scrollIntoViewIfNeeded(STEP);
+				await page.mouse.move(width - 2, height - 2);
+				await capture('failure-notice');
+			} finally {
+				writeFileSync(join(dir, 'measured.json'), JSON.stringify(measured, null, '\t'));
+				await stack.stop();
+			}
+			const report = [...where].map(([f, states]) => `${f}  [${states.join(', ')}]`).sort();
+			expect(report.join('\n'), `${basename(dir)}: ${report.length} findings`).toBe('');
+		});
+
 /** The title of the page the agent's browser is on: too long for one line of the panel. */
 const SITE_TITLE =
 	'Release notes: what changed in the web page, the terminal and the browser tool since the last version, and what to do before updating';
