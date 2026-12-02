@@ -693,8 +693,14 @@ impl Running {
         let mark = MARKS.fetch_add(1, Ordering::Relaxed);
         // Fails on pages that cannot run scripts; the load event still tells those apart.
         let _ = self.evaluate(session, &format!("window.{MARK} = {mark}")).await;
-        let events = self.cdp.subscribe();
-        let reply = self.call(session, method, params).await?;
+        let mut events = self.cdp.subscribe();
+        let mut reply = self.call(session, method, params.clone()).await?;
+        // A fresh tab's own load of about:blank can still be running on a loaded machine, and the
+        // navigation that arrives then is cancelled by it; asked again, it goes through.
+        if text_of(&reply, &["errorText"]) == "net::ERR_ABORTED" {
+            events = self.cdp.subscribe();
+            reply = self.call(session, method, params).await?;
+        }
         let refused = text_of(&reply, &["errorText"]);
         if !refused.is_empty() {
             return Err(format!("the page could not be loaded: {refused}"));
