@@ -23,7 +23,7 @@
 	import type { EditorView } from '@codemirror/view';
 	import { toasts } from '$lib/toasts.svelte';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
-	import { changedOnDisk } from '$lib/code/disk';
+	import { changedOnDisk, textMatchesHash } from '$lib/code/disk';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Save from '@lucide/svelte/icons/save';
 
@@ -89,13 +89,19 @@
 	let saving = $state(false);
 	let disk = $state<FileRange | null>(null);
 	let comparing = $state(false);
+	// True when the text the server sent is not the file (secrets are masked on the way), so editing it would write the mask.
+	let masked = $state(false);
+	async function verify(r: FileRange) {
+		masked = r.size <= WHOLE && !r.binary && !(await textMatchesHash(r.text, r.sha256));
+	}
 	const editable = $derived(
 		app.canControl &&
 			current !== null &&
 			!current.range.binary &&
 			!current.range.invalid_utf8 &&
 			current.range.size <= WHOLE &&
-			!!current.range.sha256
+			!!current.range.sha256 &&
+			!masked
 	);
 	async function save() {
 		if (!edit || !cm || !current || saving || !dirty) return;
@@ -152,6 +158,7 @@
 		edit = false;
 		dirty = false;
 		current = { path, range: disk };
+		void verify(disk);
 		disk = null;
 		comparing = false;
 	}
@@ -196,7 +203,10 @@
 					text += next.text;
 					at = next.offset + next.len;
 				}
-				current = { path, range: { ...first, text, len: first.size } };
+				const range = { ...first, text, len: first.size };
+				await verify(range);
+				if (wanted !== path) return;
+				current = { path, range };
 			} else current = { path, range: first };
 		} catch (e) {
 			if (wanted !== path) return;
@@ -278,6 +288,9 @@
 			>
 			{#if current.range.invalid_utf8}<Badge variant="outline">Not UTF-8</Badge>{/if}
 			{#if dirty}<Badge variant="secondary" data-dirty>Unsaved</Badge>{/if}
+			{#if masked && app.canControl}
+				<Badge variant="outline" data-masked>Edit unavailable</Badge>
+			{/if}
 			{#if editable && !edit}
 				<Button variant="outline" size="sm" data-edit onclick={() => (edit = true)}
 					><Pencil /> Edit</Button
@@ -296,6 +309,11 @@
 				>
 			{/if}
 		</div>
+		{#if masked && app.canControl}
+			<p class="px-3 py-2 text-xs text-muted-foreground" role="status" data-masked-why>
+				Edit is unavailable: some lines are hidden as secrets, and saving would overwrite them.
+			</p>
+		{/if}
 		{#if disk}
 			<Alert class="m-2 w-auto shrink-0" data-changed role="alert">
 				<AlertDescription class="flex min-w-0 flex-wrap items-center gap-2">
