@@ -4,7 +4,9 @@ import { Voice, wavOf } from '$lib/voice.svelte';
 const blob = new Blob(['x']);
 function make(transcribe: (b: Blob) => Promise<string>) {
 	const got: string[] = [];
-	const v = new Voice({ start: async () => ({ stop: async () => blob }), transcribe }, (t) => got.push(t));
+	const v = new Voice({ start: async () => ({ stop: async () => blob }), transcribe }, (t) =>
+		got.push(t)
+	);
 	return { v, got };
 }
 
@@ -30,7 +32,10 @@ describe('Voice', () => {
 		expect(got).toEqual(['ok']);
 	});
 	it('fails when the microphone is refused', async () => {
-		const v = new Voice({ start: async () => Promise.reject(new Error('denied')), transcribe: async () => '' }, () => {});
+		const v = new Voice(
+			{ start: async () => Promise.reject(new Error('denied')), transcribe: async () => '' },
+			() => {}
+		);
 		await v.toggle();
 		expect(v.state).toBe('failed');
 	});

@@ -648,7 +648,7 @@ Content-Length: {}
     .await;
     assert_eq!(foreign.status, 403);
     // No Content-Length: the body is cut off at the cap.
-    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let head = format!(
         "POST {path} HTTP/1.1
 Host: 127.0.0.1:{port}

@@ -18,7 +18,8 @@ function keyBytes(key: string): Uint8Array<ArrayBuffer> {
 	return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 
-const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+const same = (a: Uint8Array, b: Uint8Array) =>
+	a.length === b.length && a.every((v, i) => v === b[i]);
 
 /** Whether this device is subscribed; null when the server sends no push. */
 export async function pushState(): Promise<boolean | null> {

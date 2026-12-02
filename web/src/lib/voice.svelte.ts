@@ -11,7 +11,8 @@ export const MAX_MS = 120_000;
 export function wavOf(samples: Float32Array, rate: number): Uint8Array {
 	const out = new Uint8Array(44 + samples.length * 2);
 	const v = new DataView(out.buffer);
-	const tag = (at: number, s: string) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+	const tag = (at: number, s: string) =>
+		[...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
 	tag(0, 'RIFF');
 	v.setUint32(4, 36 + samples.length * 2, true);
 	tag(8, 'WAVEfmt ');
@@ -24,7 +25,9 @@ export function wavOf(samples: Float32Array, rate: number): Uint8Array {
 	v.setUint16(34, 16, true);
 	tag(36, 'data');
 	v.setUint32(40, samples.length * 2, true);
-	samples.forEach((s, i) => v.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, s)) * 32767), true));
+	samples.forEach((s, i) =>
+		v.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, s)) * 32767), true)
+	);
 	return out;
 }
 
@@ -135,7 +138,11 @@ export async function browserRecorder(): Promise<{ stop(): Promise<Blob> }> {
 							await new Blob(chunks, { type: rec.mimeType }).arrayBuffer()
 						);
 						void ctx.close();
-						resolve(new Blob([wavOf(audio.getChannelData(0), audio.sampleRate) as BlobPart], { type: 'audio/wav' }));
+						resolve(
+							new Blob([wavOf(audio.getChannelData(0), audio.sampleRate) as BlobPart], {
+								type: 'audio/wav'
+							})
+						);
 					} catch (e) {
 						reject(e);
 					}
