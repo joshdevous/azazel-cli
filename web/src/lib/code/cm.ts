@@ -1,4 +1,4 @@
-// CodeMirror 6, read-only, on sin-api's --syn-* colours. Imported only by the Code tab, which is
+// CodeMirror 6, a viewer and an editor, on sin-api's --syn-* colours. Imported only by the Code tab, which is
 // itself loaded when the tab is first opened, so none of it is in the boot closure.
 import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';

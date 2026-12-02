@@ -17,6 +17,7 @@
 		"gen:types": "bun scripts/gen-types.ts"
 	},
 	"devDependencies": {
+		"@codemirror/commands": "^6.11.2",
 		"@codemirror/lang-css": "^6.3.1",
 		"@codemirror/lang-html": "^6.4.12",
 		"@codemirror/lang-javascript": "^6.2.5",
@@ -68,8 +69,5 @@
 		"vaul-svelte": "^1.0.0-next.7",
 		"vite": "^7",
 		"vitest": "^3"
-	},
-	"dependencies": {
-		"@codemirror/commands": "^6.11.2"
 	}
 }

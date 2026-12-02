@@ -1,6 +1,6 @@
 <script lang="ts">
-	// The Code tab, read-only: Changes (the files the session touched, each with its diff) and Files
-	// (one folder level at a time) with a viewer. Loaded when the tab is first opened. A file up to
+	// The Code tab: Changes (the files the session touched, each with its diff) and Files
+	// (one folder level at a time) with a viewer and, for a file that opens whole, an editor. Loaded when the tab is first opened. A file up to
 	// WHOLE bytes opens whole in CodeMirror; a larger one is read one range (1 MiB) at a time, so a
 	// 100 MB log never sits in the browser.
 	import { onDestroy, untrack } from 'svelte';
@@ -175,9 +175,9 @@
 		comparing = false;
 	}
 	$effect(() => {
-		if (!ui.save) return;
+		if (!active || !ui.save) return;
 		ui.save = false;
-		if (active) void save();
+		void save();
 	});
 
 	// Leaving a file with unsaved edits asks first; `go` runs when the user agrees (or nothing is unsaved).
