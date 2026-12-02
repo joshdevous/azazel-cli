@@ -82,6 +82,9 @@ pub enum AgentCmd {
         instructions: Option<String>,
     },
     Shutdown,
+    /// Look at the queue of follow-ups again; sent when one is queued while the agent is idle.
+    #[doc(hidden)]
+    Wake,
 }
 
 /// One prompt produces `AgentStart`, then per request `TurnStart`, `MessageStart`, `Stream`*,

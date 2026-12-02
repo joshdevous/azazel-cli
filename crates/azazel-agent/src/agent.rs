@@ -359,13 +359,15 @@ impl AgentHandle {
 
     pub fn follow_up(&self, mut input: UserInput) -> bool {
         input.follow_up = true;
-        // While the agent works the input is in the queue at once, so that a command naming it
-        // right after finds it; the actor takes it from there when the run ends.
-        if locked(&self.status).busy {
-            locked(&self.waiting).push_back(input);
+        // Every follow-up goes into the one queue, so they run in the order they were sent: one
+        // sent through the channel while the agent was between runs could otherwise be
+        // overtaken by one queued once the next run had begun. An idle agent is woken to look.
+        let busy = locked(&self.status).busy;
+        locked(&self.waiting).push_back(input);
+        if busy {
             return !self.commands.is_closed();
         }
-        self.send(AgentCmd::FollowUp(input))
+        self.send(AgentCmd::Wake)
     }
 
     /// What waits for the agent to go idle, next first. An input sent without a name gets one
@@ -553,6 +555,7 @@ impl Inbox {
             // A run is under way: there is none to go on with.
             AgentCmd::Resume(_) => {}
             AgentCmd::Shutdown => self.stop(),
+            AgentCmd::Wake => {}
         }
     }
 
@@ -685,6 +688,7 @@ impl Actor {
                 AgentCmd::SetThinking(level) => self.inbox.thinking = level,
                 AgentCmd::Compact { instructions } => self.inbox.compact = Some(instructions),
                 AgentCmd::Shutdown => break,
+                AgentCmd::Wake => {}
             }
             if self.inbox.shutdown {
                 break;
