@@ -7,6 +7,7 @@ GitHub are its section here.
 
 ### Added
 
+- On the `azazel remote` page you can edit a text file in the Code tab (Edit, then Save or Ctrl/Cmd+S) and attach files from the composer's upload button. The page asks before you leave unsaved edits, says why Edit is unavailable when some lines are hidden as secrets, refuses files over 25 MB, and sends a photo it cannot decode as it is.
 - `POST /api/uploads` in `azazel remote`: a control device sends a file (up to 25 MB) into `.azazel/uploads/` of the session's folder under a cleaned name that never replaces another file. The folder ignores itself in git, and an `AGENTS.md` uploaded into it is not read as instructions. The composer has an upload button with progress and cancel.
 - `write_file` RPC command: control links replace a text file of the session's folder, with a base hash so a file the agent changed is refused (`conflict`), through a temporary file and a rename. Refused to view links and in plan mode. The Code tab edits and saves text files (Ctrl/Cmd+S, also from the phone sheet) and shows a banner when the agent changes the open file; a rewind cannot undo a page edit made between prompts.
 - The remote page has a command palette (Ctrl/Cmd+K) that runs any action, Ctrl/Cmd+1 to 9 jump to a session, and Settings → Keyboard shortcuts records, removes and resets every key. The choice is kept on the server (`GET` and `PUT /api/keys`).

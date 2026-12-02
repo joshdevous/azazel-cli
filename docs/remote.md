@@ -591,7 +591,7 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
 ## The Code tab
 
 The Code tab of the page shows what the session changed (**Changes**, each file with its diff) and the files of the
-session's folder, one level at a time, in a read-only viewer.
+session's folder, one level at a time, in a viewer. On a control link a text file can also be edited and saved.
 
 - **Changes** shows the branch with its ahead and behind counts, and the changed files as a tree. Each file is
   staged, partly staged, unstaged, new or in conflict, with its +/- lines, and a folder shows the strongest state
@@ -603,7 +603,11 @@ cannot be undone and is off while the agent works), and a commit box that commit
 option. These send `git_stage`, `git_unstage`, `git_discard` and `git_commit` with `confirm: true` after the
 dialog or button press; Commit runs the repository's own hooks and signing, and stage and discard run its clean and smudge filters, as git does in a terminal; a control link can already prompt the agent, so it is trusted with this. They never push, and view links never see them, even with `view_files`.
 
-The rest is read-only. It reads through `list_tree`, `read_file`, `find_files`, `search_text`, `session_diff`, `git_status`, `git_log` and
+**Editing.** On a control link, a UTF-8 text file of up to 4 MB has an **Edit** button. Save (or `Ctrl+S`, `Cmd+S` on a Mac) writes the file with `write_file`; the write is refused when the file changed on disk since you opened it. When the agent or something else changes the open file, a banner offers **Reload**, **Keep mine** (the next save replaces what is on disk) and **Compare**. Edit is not offered, and the page says why, when some lines are hidden as secrets (see Redaction below): saving would write the mask over them. A file with mixed line endings is not edited. Leaving a file with unsaved edits (Back, quick open, a search hit, the Changes list, closing the sheet, another session or closing the tab) asks first. A rewind restores files from checkpoints taken at prompts, so it cannot undo an edit made on the page between two prompts.
+
+**Uploads.** The composer has an upload button (the paperclip). It sends files of up to 25 MB, with progress and a cancel button, and puts an `@` mention of the saved path in the message. Phone photos are shrunk to 1568 px first; a picture the browser cannot decode is sent as it is, and a PNG stays a PNG. A larger file is refused before it is sent.
+
+Everything else here is read-only. It reads through `list_tree`, `read_file`, `find_files`, `search_text`, `session_diff`, `git_status`, `git_log` and
 `git_show` (see [rpc.md](rpc.md)).
 
 - **Who may.** A control link. A view link may too with `[remote] view_files = true`; it is off by default because
