@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Background sessions: a replay sends the requests that were answered, each followed by `request_closed`; `snapshot.requests` carries the requests that wait; a question from `ask_user` that waits when the host dies is asked again after the restart; request ids (`r1`, `r2`, …) no longer start again after a restart, so a late answer cannot answer a newer request.
+
 ### Added
 
 - A `failed` frame carries a `kind` (auth, rate limit, network, context too long, provider, compaction). The remote page offers Retry, Switch model or Compact to match, says how to sign in again, and notes when a running turn has produced nothing for two minutes.

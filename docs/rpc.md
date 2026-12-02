@@ -396,7 +396,9 @@ in `<agent-message from="...">`). A client that shows an agent's work shows it t
 
 Written by a background session only: `{"type": "request_closed", "request_id": "r3"}` says that an
 `approval_request` or `ui_request` no longer waits, because another client answered it or whoever asked gave up. A
-client that shows the request takes it away. The client that answered is not sent the frame.
+client that shows the request takes it away. The client that answered is not sent the frame. A replay sends a request
+that was answered in the past followed by its `request_closed`, so the history is whole and a client that folds frames
+ends with nothing open; a client ignores a `request_closed` for an id it does not know.
 
 ### `gap`
 
@@ -468,7 +470,7 @@ request. A response and the `btw_delta` frames of a `btw` go to the client that 
 that client gave it, so two clients need not agree on ids. What one client sends the lead reaches the others as
 `user_input`, and a request one of them answered closes on the others with `request_closed`. A second answer to the
 same request is refused. Responses, `btw_delta`, `request_closed`, `browser_frame` and `browser_state` are not
-logged or replayed; every other frame is appended to `~/.azazel/run/<id>.log`.
+logged (a replay makes a `request_closed` for each answered request); every other frame is appended to `~/.azazel/run/<id>.log`.
 
 `replay: "missed"` replays what was written since the last client left (everything, for the first client). When
 another client is attached already, nobody was away: the frames of the run in progress are replayed, from the input
@@ -498,6 +500,7 @@ session's state rather than replaying frames:
 | `tools` | The tool calls that run: `{"agent", "call_id", "name", "input", "elapsed_ms"}` |
 | `queue` | What clients sent the lead that it has not taken up yet: `{"kind", "text"}` |
 | `pending` | The `request_id`s of the requests that wait for an answer; the requests themselves follow as frames |
+| `requests` | The `approval_request` and `ui_request` frames of those requests, oldest first, for a client that lost its copy |
 
 `clients` counts the clients attached, the new one included.
 

@@ -48,6 +48,9 @@ the copy, in the background. Your own session stays as it was, so two processes 
 - When a tool call needs your approval, or the agent asks a question, the request waits. `azazel ps` shows
   `waiting for you`, and you get a desktop notification (see `[notify]` in [configuration](configuration.md)). The
   request is shown again to whoever attaches next.
+  After a restart of the host, an unanswered `ask_user` question is asked again; request ids continue after the
+  highest one in the session's log, so a late answer to an old request cannot answer a new one. An approval or
+  question that was answered is still sent in a replay, followed by `request_closed`.
 - When its work is done and nobody has been attached for ten minutes, it exits. Its session is saved like any
   other: `azazel -c` or `/resume` continues it.
 
