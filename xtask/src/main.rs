@@ -138,7 +138,7 @@ fn web_build(root: &Path) -> PathBuf {
 /// has to be there before the build starts.
 fn require_web_build(root: &Path, metadata: &Value) -> Result<()> {
     let page = web_build(root).join("index.html");
-    if default_build_has(&metadata, "azazel-cli", "remote") && !page.is_file() {
+    if default_build_has(metadata, "azazel-cli", "remote") && !page.is_file() {
         bail!(
             concat!(
                 "{} is missing, and the release is built with the `remote` feature, which embeds the web page. ",
