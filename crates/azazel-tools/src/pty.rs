@@ -280,6 +280,17 @@ impl vt100::Callbacks for Events {
 
 type Emulator = vt100::Parser<Events>;
 
+/// What to write to a fresh terminal to reach `screen`: its contents and input modes, and the
+/// alternate screen, which `state_formatted` leaves out.
+fn redraw(screen: &vt100::Screen) -> Vec<u8> {
+    let mut out = Vec::new();
+    if screen.alternate_screen() {
+        out.extend_from_slice(b"[?1049h");
+    }
+    out.extend_from_slice(screen.state_formatted().as_bytes());
+    out
+}
+
 /// The screen of a terminal at one moment, as text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
@@ -486,7 +497,7 @@ impl Terminal {
         let mut scrollback = locked(&self.scrollback);
         let mut emulator = locked(&self.emulator);
         emulator.set_size(cell_count(rows), cell_count(columns));
-        *scrollback = emulator.screen().state_formatted().into_bytes();
+        *scrollback = redraw(emulator.screen());
         drop(emulator);
         drop(scrollback);
         self.changed();
@@ -620,19 +631,15 @@ impl Terminal {
     fn feed(&self, bytes: &[u8]) {
         let mut scrollback = locked(&self.scrollback);
         scrollback.extend_from_slice(bytes);
-        if scrollback.len() > SCROLLBACK_BYTES {
-            let cut = scrollback.len() - SCROLLBACK_BYTES;
-            // Start again at a line, not in the middle of an escape sequence.
-            let cut = scrollback[cut..]
-                .iter()
-                .position(|b| *b == b'\n')
-                .map_or(cut, |at| cut + at + 1);
-            scrollback.drain(..cut);
-        }
         let _ = self.raw.send(bytes.to_vec());
         let (replies, scrolled) = {
             let mut emulator = locked(&self.emulator);
             emulator.process(bytes);
+            // Too long: start again from the redrawn screen, which keeps the modes (alternate
+            // screen, cursor keys, paste) and never cuts a sequence or a character.
+            if scrollback.len() > SCROLLBACK_BYTES {
+                *scrollback = redraw(emulator.screen());
+            }
             let events = emulator.callbacks_mut();
             (
                 std::mem::take(&mut events.replies),
@@ -1718,6 +1725,31 @@ mod tests {
         let (replay, size, _output) = terminal.attach();
         assert_eq!(size, (12, 40));
         assert!(String::from_utf8_lossy(&replay).contains("ready"));
+        terminal.stop();
+    }
+
+    #[tokio::test]
+    async fn a_long_scrollback_restarts_from_the_screen_and_keeps_the_modes() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = Shell::resolve("");
+        let terminals = Terminals::new(dir.path().to_path_buf());
+        let command = if shell.is_posix() { "sleep 600" } else { "Start-Sleep 600" };
+        let terminal = terminals
+            .start(&shell, command, dir.path(), &[], "lead", ProcessPriority::Normal)
+            .unwrap();
+        terminal.feed(b"\x1b[?1049h\x1b[?1h\x1b[?2004h");
+        let chunk = "\x1b[3;5H\u{e9}\u{4e2d}\u{1f600}x".repeat(300);
+        for _ in 0..(SCROLLBACK_BYTES / chunk.len() + 2) {
+            terminal.feed(chunk.as_bytes());
+        }
+        terminal.feed(b"\x1b[1;1Hend");
+        let (replay, _, _) = terminal.attach();
+        assert!(replay.len() < SCROLLBACK_BYTES);
+        let text = String::from_utf8(replay).expect("whole characters");
+        assert!(text.contains("\x1b[?1049h"), "alternate screen lost");
+        assert!(text.contains("\x1b[?1h"), "application cursor keys lost");
+        assert!(text.contains("\x1b[?2004h"), "bracketed paste lost");
+        assert!(text.contains("end"));
         terminal.stop();
     }
 }
