@@ -1765,6 +1765,8 @@ fn a_tool_process_ends_with_the_host_that_was_killed() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
 fn stuck_script() -> Value {
     json!({ "lead": [{ "delay_ms": 600_000, "reply": { "text": "too late" } }] })
 }
