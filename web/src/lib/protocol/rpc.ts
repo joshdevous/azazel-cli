@@ -123,6 +123,8 @@ export type Request1 =
 	| {
 			type: 'get_tool_output';
 			call_id: string;
+			agent?: string | null;
+			redact?: boolean;
 			offset?: number | null;
 			len?: number | null;
 	  }
@@ -632,7 +634,7 @@ export type Frame =
 			agent: string;
 			error: string;
 			/**
-			 * What kind of failure it was, when the sender could tell; a page offers recovery by it.
+			 * What kind of failure it was (`other` when the host could not tell); a page offers recovery by it.
 			 */
 			kind?: FailureKind | null;
 	  }
@@ -792,7 +794,7 @@ export type StreamEvent =
  * What went wrong in a failed run, for a client that offers a way out.
  */
 export type FailureKind =
-	'auth' | 'rate_limit' | 'network' | 'context_too_long' | 'provider' | 'tool_crash' | 'other';
+	'auth' | 'rate_limit' | 'network' | 'context_too_long' | 'provider' | 'compaction' | 'other';
 /**
  * How an `ask` request is answered.
  */

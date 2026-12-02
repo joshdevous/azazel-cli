@@ -25,7 +25,7 @@
 		fetching = true;
 		fetchError = '';
 		try {
-			const text = await fetchWhole((at) => session.toolOutput(tool.callId, at));
+			const text = await fetchWhole((at) => session.toolOutput(tool.callId, at, tool.agent));
 			full = text;
 		} catch (e) {
 			fetchError = e instanceof Error ? e.message : String(e);
@@ -164,13 +164,14 @@
 					data-tool-truncated
 				>
 					<span
-						>Cut at {Math.round(body.length / 1024)} KB of {Math.round(
+						>Cut at {Math.round(new TextEncoder().encode(body).length / 1024)} KB of {Math.round(
 							(tool.truncatedBytes ?? 0) / 1024
 						)} KB.</span
 					>
-					<Button variant="outline" size="xs" disabled={fetching} onclick={fetchAll}
+					<Button variant="outline" size="xs" disabled={fetching || session.busy} onclick={fetchAll}
 						>{fetching ? 'Loading…' : 'Show all'}</Button
 					>
+					{#if session.busy}<span>Available when the turn ends.</span>{/if}
 					{#if fetchError}<span class="text-destructive-text">{fetchError}</span>{/if}
 				</div>
 			{/if}

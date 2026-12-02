@@ -116,6 +116,30 @@ describe('frame reducer over recorded runs', () => {
 		expect(tools[0]).toMatchObject({ status: 'done', output: 'created' });
 	});
 
+	it('keeps the full size of a tool output the server cut', () => {
+		const m = reduce(emptyModel(), {
+			type: 'tool_end',
+			agent: 'lead',
+			call_id: 'c9',
+			output: {
+				content: [{ type: 'text', text: 'abc' }],
+				is_error: false,
+				truncated_bytes: 100000
+			}
+		} as AnyFrame);
+		expect(m.items.find((i): i is ToolItem => i.kind === 'tool')?.truncatedBytes).toBe(100000);
+	});
+
+	it('keeps the kind of a failed run on its notice', () => {
+		const m = reduce(emptyModel(), {
+			type: 'failed',
+			agent: 'lead',
+			error: 'rate limited',
+			kind: 'rate_limit'
+		} as AnyFrame);
+		expect(m.items.at(-1)).toMatchObject({ kind: 'notice', level: 'error', failure: 'rate_limit' });
+	});
+
 	it('keeps thumbnails of the pictures this page sent', () => {
 		const m = addLocalUser(emptyModel(), 'look', 'prompt', 1, 'lead', ['data:image/png;base64,AA']);
 		expect(m.items[0]).toMatchObject({

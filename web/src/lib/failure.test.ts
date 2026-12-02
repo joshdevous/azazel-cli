@@ -15,20 +15,30 @@ describe('recovery', () => {
 });
 
 describe('isSilent', () => {
-	const base = { busy: true, waiting: false, lastFrameAt: 1000, now: 1000 };
+	const base = {
+		busy: true,
+		open: true,
+		waiting: false,
+		toolRunning: false,
+		lastFrameAt: 1000,
+		busySince: 0,
+		now: 1000
+	};
+	const late = { ...base, now: 1001 + SILENT_MS };
 	it('fires only after the threshold', () => {
 		expect(isSilent({ ...base, now: 1000 + SILENT_MS })).toBe(false);
-		expect(isSilent({ ...base, now: 1001 + SILENT_MS })).toBe(true);
+		expect(isSilent(late)).toBe(true);
 	});
-	it('stays quiet when idle or waiting on an approval or question', () => {
-		const late = { ...base, now: 1001 + SILENT_MS };
+	it('stays quiet when idle, offline, waiting on the user or while a tool runs', () => {
 		expect(isSilent({ ...late, busy: false })).toBe(false);
+		expect(isSilent({ ...late, open: false })).toBe(false);
 		expect(isSilent({ ...late, waiting: true })).toBe(false);
+		expect(isSilent({ ...late, toolRunning: true })).toBe(false);
 	});
-	it('resets when a frame arrives', () => {
-		const now = 1001 + SILENT_MS;
-		expect(isSilent({ ...base, now })).toBe(true);
-		expect(isSilent({ ...base, now, lastFrameAt: now - 1 })).toBe(false);
+	it('resets when a frame arrives and counts from the start of the turn', () => {
+		expect(isSilent({ ...late, lastFrameAt: late.now - 1 })).toBe(false);
+		// The last frame is from long ago, but the turn has just begun.
+		expect(isSilent({ ...late, busySince: late.now - 1 })).toBe(false);
 	});
 });
 

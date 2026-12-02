@@ -16,39 +16,48 @@ export function recovery(kind: string | undefined): Recovery {
 			};
 		case 'rate_limit':
 			return {
-				hint: 'The provider is limiting requests. Wait a little, or use another model.',
-				actions: ['retry', 'model']
+				hint: 'The provider is limiting requests, or the usage allowance is used up. A limit can last hours or days; another model may answer now.',
+				actions: ['model', 'retry']
 			};
 		case 'network':
 			return { hint: 'The connection to the provider failed.', actions: ['retry'] };
 		case 'context_too_long':
 			return {
-				hint: 'The conversation no longer fits the model. Compact it, then retry.',
-				actions: ['compact', 'retry']
+				hint: 'The conversation no longer fits the model, and compacting did not help. Use a model with a larger window, or rewind to an earlier message.',
+				actions: ['model']
+			};
+		case 'compaction':
+			return {
+				hint: 'Compacting the conversation failed.',
+				actions: ['compact', 'model']
 			};
 		case 'provider':
 			return { hint: 'The provider returned an error.', actions: ['retry', 'model'] };
-		case 'tool_crash':
-			return { hint: 'A tool crashed.', actions: ['retry'] };
 		default:
 			return { actions: ['retry'] };
 	}
 }
 
-/** Minutes of silence in a busy turn before the page says so. */
-export const SILENT_MS = 2 * 60_000;
+/** Time of silence in a busy turn before the page says so. */
+export const SILENT_MS = 3 * 60_000;
 
 /**
- * A turn is silent when the agent is busy, nothing waits on the user (an approval or a question
- * is a reason to be quiet) and no frame has arrived for `SILENT_MS`.
+ * A turn is silent when the agent is busy with the socket open, nothing waits on the user (an
+ * approval or a question) and no tool runs (a build is quiet), and no frame has arrived, nor the
+ * turn begun, for `SILENT_MS`. A provider that sends nothing is ended by `retry.stall_secs`
+ * (120 s) with a frame of its own, so this note is for what that does not catch.
  */
 export function isSilent(s: {
 	busy: boolean;
+	open: boolean;
 	waiting: boolean;
+	toolRunning: boolean;
 	lastFrameAt: number;
+	busySince: number;
 	now: number;
 }): boolean {
-	return s.busy && !s.waiting && s.now - s.lastFrameAt > SILENT_MS;
+	const since = Math.max(s.lastFrameAt, s.busySince);
+	return s.busy && s.open && !s.waiting && !s.toolRunning && s.now - since > SILENT_MS;
 }
 
 /** Reads a tool output the server cut, range by range, and joins it. */

@@ -168,9 +168,9 @@ export class Session {
 		this.client.retryNow();
 	}
 
-	/** Applies every queued frame now. */
 	/** When a frame last arrived; the silent-turn note reads it. */
 	lastFrameAt = $state(Date.now());
+	/** Applies every queued frame now. */
 	flush() {
 		if (this.tick) clearTimeout(this.tick);
 		this.tick = null;
@@ -231,6 +231,7 @@ export class Session {
 		// A page that had seen no numbered frame has nothing it could have missed.
 		const hadSince = this.model.lastAt !== null;
 		this.attached = a;
+		this.lastFrameAt = Date.now();
 		this.epoch = a.epoch ?? undefined;
 		this.browser.attached();
 		// A reconnect that resumes from `since` keeps the transcript; anything else rebuilds it.
@@ -481,10 +482,11 @@ export class Session {
 		});
 	}
 	/** A range of the whole text of a tool call the server cut for the page. */
-	toolOutput(callId: string, offset: number) {
+	toolOutput(callId: string, offset: number, agent?: string) {
 		return this.client.send<ToolOutputRange>({
 			type: 'get_tool_output',
 			call_id: callId,
+			agent: agent && agent !== 'lead' ? agent : null,
 			offset
 		});
 	}

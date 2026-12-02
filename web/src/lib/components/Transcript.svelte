@@ -45,16 +45,6 @@
 	import { getSession } from '$lib/context';
 	import { recovery } from '$lib/failure';
 	import { toasts } from '$lib/toasts.svelte';
-	const live = getSession();
-	async function recover(a: 'retry' | 'model' | 'compact') {
-		try {
-			if (a === 'model') ui.picker = 'model';
-			else if (a === 'compact') await live.compact();
-			else await live.retry();
-		} catch (e) {
-			toasts.push(e instanceof Error ? e.message : String(e), 'error');
-		}
-	}
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
 
@@ -85,6 +75,16 @@
 	} = $props();
 
 	// The last prompt can be rewritten and the last reply asked for again, once the agent is done.
+	const live = getSession();
+	async function recover(a: 'retry' | 'model' | 'compact') {
+		try {
+			if (a === 'model') ui.picker = 'model';
+			else if (a === 'compact') await live.compact();
+			else await live.retry();
+		} catch (e) {
+			toasts.push(e instanceof Error ? e.message : String(e), 'error');
+		}
+	}
 	const lastUser = $derived(
 		[...items].reverse().find((i) => i.kind === 'user' && i.agent === 'lead')
 	);
@@ -695,11 +695,12 @@
 								<Alert.Description class="break-words {item.level === 'warn' ? 'text-warning' : ''}"
 									>{item.text}</Alert.Description
 								>
-								{#if item.failure && onaction}
+								{#if item.failure}
 									{@const r = recovery(item.failure)}
 									<div class="mt-2 flex flex-wrap items-center gap-2" data-recovery={item.failure}>
 										{#if r.hint}<p class="w-full text-xs text-muted-foreground">{r.hint}</p>{/if}
-										{#each r.actions as a (a)}
+										<!-- Retry sends the last prompt again: only the newest failure, once the run is over. -->
+										{#each onaction && !busy && item === items[items.length - 1] ? r.actions : [] as a (a)}
 											<Button variant="outline" size="xs" onclick={() => recover(a)}
 												>{a === 'retry'
 													? 'Retry'

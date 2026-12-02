@@ -21,9 +21,19 @@
 		const t = setInterval(() => (now = Date.now()), 15_000);
 		return () => clearInterval(t);
 	});
+	// When the current turn began (the page's own clock): a stale last frame says nothing of it.
+	let busySince = $state(0);
+	$effect(() => {
+		if (session.busy) busySince = Date.now();
+	});
 	const silent = $derived(
 		isSilent({
 			busy: session.busy,
+			open: session.status === 'open',
+			toolRunning: session.model.items.some(
+				(i) => i.kind === 'tool' && (i.status === 'running' || i.status === 'pending')
+			),
+			busySince,
 			waiting: session.model.requests.length > 0,
 			lastFrameAt: session.lastFrameAt,
 			now
@@ -82,7 +92,7 @@
 {#if silent}
 	<p class="px-4 py-2 text-xs text-muted-foreground" role="status" data-silent>
 		Nothing has happened for {Math.round((now - session.lastFrameAt) / 60_000)} minutes. The agent may
-		be stuck; you can stop it from the composer.
+		be stuck.{app.canControl ? ' You can stop it from the composer.' : ''}
 	</p>
 {/if}
 
