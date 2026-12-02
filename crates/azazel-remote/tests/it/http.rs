@@ -592,6 +592,49 @@ async fn key_bindings_are_stored_by_a_controller_and_read_by_anyone_signed_in() 
 }
 
 #[tokio::test]
+async fn transcription_is_for_control_links_where_it_is_set_up_and_capped() {
+    let (server, fake, _) = server().await;
+    let port = server.port();
+    let control = format!("Bearer {}", pair(&server, Access::Control).await);
+    let view = format!("Bearer {}", pair(&server, Access::View).await);
+    let x = ("X-Azazel", "1");
+    let path = "/api/transcribe";
+    let me = request(port, "GET", "/api/me", &[("Authorization", &control)], "").await;
+    assert_eq!(me.json()["transcribe"], false);
+    let none = request(port, "POST", path, &[x, ("Authorization", &control)], "RIFF").await;
+    assert_eq!(none.status, 501);
+    *fake.heard.lock().unwrap() = Some("hello".into());
+    let me = request(port, "GET", "/api/me", &[("Authorization", &control)], "").await;
+    assert_eq!(me.json()["transcribe"], true);
+    let seen = request(port, "GET", "/api/me", &[("Authorization", &view)], "").await;
+    assert_eq!(seen.json()["transcribe"], false);
+    let refused = request(port, "POST", path, &[x, ("Authorization", &view)], "RIFF").await;
+    assert_eq!(refused.status, 403);
+    let no_header = request(port, "POST", path, &[("Authorization", &control)], "RIFF").await;
+    assert_eq!(no_header.status, 403);
+    let ok = request(port, "POST", path, &[x, ("Authorization", &control)], "RIFF").await;
+    assert_eq!(ok.status, 200, "{}", ok.text());
+    assert_eq!(ok.json()["text"], "hello (4 bytes)");
+    // The length alone is refused, before any of the body is sent.
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let head = format!(
+        "POST {path} HTTP/1.1
+Host: 127.0.0.1:{port}
+Connection: close
+X-Azazel: 1
+Authorization: {control}
+Content-Length: {}
+
+",
+        10 * 1024 * 1024 + 1
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut stream, head.as_bytes()).await.unwrap();
+    let mut raw = vec![0u8; 12];
+    tokio::io::AsyncReadExt::read_exact(&mut stream, &mut raw).await.unwrap();
+    assert_eq!(&raw, b"HTTP/1.1 413");
+}
+
+#[tokio::test]
 async fn uploads_are_for_control_links_saved_under_a_clean_name_and_capped() {
     let (server, fake, _) = server().await;
     let port = server.port();

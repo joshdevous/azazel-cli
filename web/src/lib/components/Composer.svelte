@@ -11,6 +11,9 @@
 	import { toImage } from '$lib/images';
 	import { Uploads, mention as mentionOf } from '$lib/uploads.svelte';
 	import { Progress } from '$lib/components/ui/progress';
+	import { Voice, browserRecorder } from '$lib/voice.svelte';
+	import { transcribe } from '$lib/api';
+	import Mic from '@lucide/svelte/icons/mic';
 	import Paperclip from '@lucide/svelte/icons/paperclip';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
@@ -81,6 +84,11 @@
 	let fileInput = $state<HTMLInputElement>();
 	let uploadInput = $state<HTMLInputElement>();
 	const uploads = new Uploads();
+	// Dictated text goes into the input to be edited; it is never sent from here.
+	const voice = new Voice({ start: browserRecorder, transcribe }, (t) => {
+		text = `${text}${text && !/\s$/.test(text) ? ' ' : ''}${t}`;
+		ta?.focus();
+	});
 	let mentionIdx = $state(0);
 
 	const busy = $derived(session.busy);
@@ -659,6 +667,21 @@
 						disabled={!canControl}
 						onclick={() => uploadInput?.click()}><Paperclip /></Tip
 					>
+					{#if app.me?.transcribe}
+						<Tip
+							text={voice.state === 'recording'
+								? 'Stop and transcribe'
+								: voice.state === 'failed'
+									? `${voice.error} Try again`
+									: 'Dictate'}
+							class={cn('-ml-1 shrink-0', voice.state === 'recording' && 'text-destructive-text')}
+							aria-label={voice.state === 'recording' ? 'Stop recording' : 'Dictate'}
+							aria-pressed={voice.state === 'recording'}
+							data-voice={voice.state}
+							disabled={!canControl || voice.state === 'transcribing'}
+							onclick={() => void voice.toggle()}><Mic /></Tip
+						>
+					{/if}
 					<Tip
 						text="Attach an image"
 						class="-ml-1 shrink-0"

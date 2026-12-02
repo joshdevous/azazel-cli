@@ -166,4 +166,6 @@ itself after `voice.max_secs`, at 10 MiB (a little over five minutes), or when t
 
 Error messages never contain the provider's address or key.
 
+The web page of [`azazel remote`](remote.md) shows a microphone button in the composer when `stt` or `stt_command` is set. It uses the same transcription and `voice.language` and `voice.max_secs`; the text lands in the input and is never sent for you (`auto_send` does not apply). The browser needs a secure page (https or localhost) for the microphone.
+
 Next: [Configuration](configuration.md#features) lists the `[voice]` keys.

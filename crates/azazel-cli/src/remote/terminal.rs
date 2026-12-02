@@ -1169,6 +1169,30 @@ impl Sessions for TerminalSessions {
         super::background::uploads_folder(&home, cwd)
     }
 
+    #[cfg(feature = "voice")]
+    fn can_transcribe(&self) -> bool {
+        match (self.source.app(), &self.background) {
+            (Some(app), _) => crate::voice::stt::configured(&app.config.voice),
+            (None, Some(background)) => background.can_transcribe(),
+            _ => false,
+        }
+    }
+
+    #[cfg(feature = "voice")]
+    async fn transcribe(&self, wav: Vec<u8>) -> Result<String, StartError> {
+        use crate::voice::{UploadError, transcribe_upload};
+        match (self.source.app(), &self.background) {
+            (Some(app), _) => transcribe_upload(&app.config, &app.credentials, wav)
+                .await
+                .map_err(|e| match e {
+                    UploadError::Invalid(why) => StartError::Invalid(why),
+                    UploadError::Failed(why) => StartError::Failed(why),
+                }),
+            (None, Some(background)) => background.transcribe(wav).await,
+            _ => Err(StartError::Refused("voice input is not set up on this machine".into())),
+        }
+    }
+
     /// The terminal's session first, then the background sessions.
     async fn list(&self) -> Vec<SessionInfo> {
         let about = self.source.about();

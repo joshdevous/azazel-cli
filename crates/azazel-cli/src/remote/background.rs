@@ -158,6 +158,28 @@ pub(crate) fn uploads_folder(home: &Paths, cwd: &str) -> Option<(std::path::Path
     Some((dir, shown))
 }
 
+/// Transcribes a browser's recording with the speech-to-text of the config of `paths`.
+#[cfg(feature = "voice")]
+pub(crate) async fn transcribe(paths: &Paths, wav: Vec<u8>) -> Result<String, StartError> {
+    use crate::voice::{UploadError, transcribe_upload};
+    let loaded = azazel_core::config::Config::load(paths, &azazel_core::config::LoadOptions::default())
+        .map_err(|e| StartError::Failed(e.to_string()))?;
+    let credentials = crate::app::credentials(paths, false);
+    transcribe_upload(&loaded.config, &credentials, wav)
+        .await
+        .map_err(|e| match e {
+            UploadError::Invalid(why) => StartError::Invalid(why),
+            UploadError::Failed(why) => StartError::Failed(why),
+        })
+}
+
+/// Whether the config of `paths` names a way to transcribe.
+#[cfg(feature = "voice")]
+pub(crate) fn can_transcribe(paths: &Paths) -> bool {
+    azazel_core::config::Config::load(paths, &azazel_core::config::LoadOptions::default())
+        .is_ok_and(|loaded| crate::voice::stt::configured(&loaded.config.voice))
+}
+
 /// The line that replaces the shell that runs it with an interactive one. The path is quoted
 /// as a literal: single quotes on POSIX, a PowerShell single-quoted string otherwise.
 fn interactive_command(shell: &azazel_core::process::Shell) -> String {
@@ -209,6 +231,16 @@ impl Sessions for BackgroundSessions {
 
     async fn uploads_folder(&self, cwd: &str) -> Option<(std::path::PathBuf, String)> {
         uploads_folder(&self.paths, cwd)
+    }
+
+    #[cfg(feature = "voice")]
+    fn can_transcribe(&self) -> bool {
+        can_transcribe(&self.paths)
+    }
+
+    #[cfg(feature = "voice")]
+    async fn transcribe(&self, wav: Vec<u8>) -> Result<String, StartError> {
+        transcribe(&self.paths, wav).await
     }
 
     async fn list(&self) -> Vec<SessionInfo> {

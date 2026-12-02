@@ -30,6 +30,8 @@ pub struct Fake {
     pub cwd: Mutex<String>,
     /// The shells it started.
     pub shells: Mutex<Vec<Arc<FakeShell>>>,
+    /// What the fake transcriber answers; `None` is a machine with no speech-to-text set up.
+    pub heard: Mutex<Option<String>>,
 }
 
 /// A shell that echoes what it is typed and remembers everything it wrote.
@@ -76,6 +78,7 @@ impl Fake {
             keys: Mutex::default(),
             cwd: Mutex::new("/work".into()),
             shells: Mutex::default(),
+            heard: Mutex::default(),
         });
         (fake, received)
     }
@@ -103,6 +106,17 @@ impl Sessions for Fake {
     async fn uploads_folder(&self, cwd: &str) -> Option<(std::path::PathBuf, String)> {
         let dir = std::path::Path::new(cwd).join(".azazel").join("uploads");
         Some((dir, ".azazel/uploads/".into()))
+    }
+
+    fn can_transcribe(&self) -> bool {
+        self.heard.lock().unwrap().is_some()
+    }
+
+    async fn transcribe(&self, wav: Vec<u8>) -> Result<String, StartError> {
+        let heard = self.heard.lock().unwrap().clone();
+        heard
+            .map(|text| format!("{text} ({} bytes)", wav.len()))
+            .ok_or_else(|| StartError::Refused("voice input is not set up".into()))
     }
 
     fn can_terminal(&self) -> bool {

@@ -266,6 +266,7 @@ page does goes through the routes below.
 | `GET /api/devices` | a control device | The paired devices, without their tokens. |
 | `DELETE /api/devices` | a control device | Signs every device out and voids every link. |
 | `POST /api/search` | a control device | Finds the messages of the saved sessions that contain the words: `{"query": "<words>"}`, answer `{"hits": [...]}` (at most 50, newest session first). Only sessions a browser may continue are searched, the same filter as `POST /api/history`. It needs no running session. |
+| `POST /api/transcribe` | a control device | The body is a WAV recording (at most 10 MB, no longer than `[voice] max_secs`); answers `{"text"}` from the speech-to-text of [voice](voice.md). Needs the `X-Azazel: 1` header. `501` when none is set up. The page records with the microphone, converts to 16 kHz WAV and puts the text in the input for you to edit; it never sends it. A failed transcription keeps the recording for a retry. |
 | `POST /api/uploads?session=<id>&name=<file name>` | a control device | Saves the body (a file, at most 25 MB) as `.azazel/uploads/<name>` in the session's folder and answers `{"path", "name", "size"}`. The name is cleaned to one plain file name (no folders, no `<>:"|?*`, no Windows device names, 100 characters), a name already taken gets ` (2)`, ` (3)`, and nothing is ever replaced. Needs the `X-Azazel: 1` header. The page shrinks phone photos to 1568 px on the long side before sending them. The first upload creates `.azazel/uploads/` with a `.gitignore` holding `*`, so git does not pick the files up (your own `.gitignore` is not touched). Nothing in that folder is read as configuration, rules, skills, commands or agents: an uploaded `AGENTS.md` or `config.toml` has no effect. |
 | `GET /api/keys` | a device | The key bindings the person changed on the page: action id to key (`mod+k`; empty is no key). |
 | `PUT /api/keys` | a control device | Changes some of them, one entry at a time: `{"keys": {"new-chat": "mod+j", "stop": "", "sidebar": null}}` sets, unbinds or restores the default. Only keys the page can record are accepted; at most 20 entries. Answers with all of them. They are kept in `web-keys.json` in the home folder. |
@@ -319,12 +320,15 @@ Answer `200`:
   "view_files": false,
   "terminal": false,
   "can_start": true,
+  "transcribe": false,
   "protocol": 1,
   "version": "0.11.0"
 }
 ```
 
 `view_files` tells the page whether a view device may open the Code tab. `terminal` tells it whether this device may open the Terminal tab (a control device on a server with `remote.full_access`).
+
+`transcribe` is true for a control device when speech-to-text is set up (`[voice] stt` or `stt_command`); the page then shows a microphone button.
 
 `allow_bypass` tells the page whether it may offer the `bypass` mode, and `can_start` whether it may start sessions
 (a control device of `azazel remote`; not of `/remote`). The page uses them and `access` to hide what the server

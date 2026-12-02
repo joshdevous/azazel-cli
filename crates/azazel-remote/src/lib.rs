@@ -257,6 +257,17 @@ pub trait Sessions: Send + Sync + 'static {
     async fn uploads_folder(&self, _cwd: &str) -> Option<(std::path::PathBuf, String)> {
         None
     }
+    /// Whether [`Sessions::transcribe`] can work at all; the page offers the microphone only then.
+    fn can_transcribe(&self) -> bool {
+        false
+    }
+    /// Turns a WAV recording from a browser into text with the speech-to-text this machine has set
+    /// up. The error says why it could not (too long, not WAV, the service failed).
+    async fn transcribe(&self, _wav: Vec<u8>) -> Result<String, StartError> {
+        Err(StartError::Refused(
+            "voice input is not set up on this machine".to_string(),
+        ))
+    }
     /// Whether [`Sessions::terminal`] can work at all; the page offers a terminal only then.
     fn can_terminal(&self) -> bool {
         false

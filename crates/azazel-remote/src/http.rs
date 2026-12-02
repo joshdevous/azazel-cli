@@ -251,6 +251,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
                     "view_files": shared.grants.view_files,
                     "terminal": crate::policy::terminal_allowed(device.access, shared.grants).is_ok()
                         && shared.sessions.can_terminal(),
+                    "transcribe": device.access == Access::Control && shared.sessions.can_transcribe(),
                     "can_start": device.access == Access::Control && shared.sessions.can_start(),
                     "protocol": azazel_protocol::PROTOCOL,
                     "version": env!("CARGO_PKG_VERSION"),
@@ -281,6 +282,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (Method::POST, "/api/history") => history(shared, req).await,
         (Method::POST, "/api/search") => search(shared, req).await,
         (Method::POST, "/api/uploads") => upload(shared, req).await,
+        (Method::POST, "/api/transcribe") => transcribe(shared, req).await,
         (Method::POST, "/api/sessions") => start(shared, req).await,
         (Method::GET, "/api/push") => push_state(shared, &req).await,
         (Method::POST, "/api/push") => push_subscribe(shared, req).await,
@@ -310,6 +312,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             _,
             "/api/pair" | "/api/me" | "/api/sessions" | "/api/links" | "/api/logout" | "/api/folders"
             | "/api/history" | "/api/search" | "/api/uploads" | "/api/devices" | "/api/keys" | "/api/push",
+            | "/api/history" | "/api/search" | "/api/uploads" | "/api/transcribe" | "/api/devices" | "/api/keys",
         ) => error(405, "that route does not take this method"),
         (_, p) if p.starts_with("/api/ws/") || p.starts_with("/api/term/") => {
             error(405, "that route does not take this method")
@@ -811,6 +814,38 @@ async fn upload(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
             size: size as u64
         }),
     )
+}
+
+/// The most a recording sent for transcription holds: the size of the longest the terminal records.
+pub(crate) const TRANSCRIBE_LIMIT: usize = 10 * 1024 * 1024;
+
+/// `POST /api/transcribe`: the body is a WAV recording; the answer is `{"text"}`. Control devices
+/// only, and only where speech-to-text is set up. The page puts the text in the input; nothing is
+/// sent as a prompt from here.
+async fn transcribe(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
+    if let Err(res) = controller(shared, &req).await {
+        return *res;
+    }
+    if !shared.sessions.can_transcribe() {
+        return error(501, "voice input is not set up on this machine");
+    }
+    let too_large = req
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .is_some_and(|n| n > TRANSCRIBE_LIMIT);
+    if too_large {
+        return error(413, "the recording is too large");
+    }
+    let wav = match body_up_to(req, TRANSCRIBE_LIMIT, UPLOAD_WAIT).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    match shared.sessions.transcribe(wav.to_vec()).await {
+        Ok(text) => json_reply(200, json!({ "text": text })),
+        Err(why) => start_error(why),
+    }
 }
 
 /// The `key=value` pairs of a query string, percent-decoded.

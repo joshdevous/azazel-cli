@@ -117,6 +117,8 @@ export interface Me {
 	terminal?: boolean;
 	/** Whether this device may start sessions (`POST /api/sessions`). */
 	can_start?: boolean;
+	/** The server has speech-to-text set up (`POST /api/transcribe`). */
+	transcribe?: boolean;
 	protocol: number;
 	version: string;
 }

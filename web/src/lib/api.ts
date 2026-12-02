@@ -41,6 +41,15 @@ export interface SignInRecord {
 	why: string;
 }
 
+/** `POST /api/transcribe`: a WAV recording in, its text out. */
+export async function transcribe(wav: Blob): Promise<string> {
+	const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'X-Azazel': '1' }, body: wav });
+	const body = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
+	if (!res.ok || typeof body.text !== 'string')
+		throw new ApiError(res.status, body.error ?? `${res.status} ${res.statusText}`);
+	return body.text;
+}
+
 /** An upload in flight: `done` settles with the saved file, `cancel` stops it. */
 export interface Upload {
 	done: Promise<{ path: string; name: string; size: number }>;

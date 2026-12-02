@@ -53,6 +53,31 @@ pub async fn dictate(
     stt::transcribe(config, credentials, audio).await
 }
 
+/// Transcribes a WAV recording a browser sent. The recording is checked as a file from outside:
+/// it must be WAV and no longer than `[voice] max_secs`.
+pub async fn transcribe_upload(
+    config: &Config,
+    credentials: &Credentials,
+    wav: Vec<u8>,
+) -> Result<String, UploadError> {
+    let pcm = wav::decode(&wav).map_err(|why| UploadError::Invalid(format!("the recording is not usable: {why}")))?;
+    let limit = config.voice.max_secs;
+    if limit > 0 && pcm.seconds() > limit as f32 + 1.0 {
+        return Err(UploadError::Invalid(format!(
+            "the recording is longer than the {limit} s that [voice] max_secs allows"
+        )));
+    }
+    stt::transcribe(config, credentials, wav)
+        .await
+        .map_err(UploadError::Failed)
+}
+
+/// Why a browser's recording gave no text.
+pub enum UploadError {
+    Invalid(String),
+    Failed(String),
+}
+
 /// Puts dictated text at the cursor, set off from a word it would otherwise run into.
 pub fn insert(editor: &mut Editor, text: &str) {
     let before = &editor.text()[..editor.cursor()];
