@@ -334,17 +334,25 @@ fn page(req: &Request<Incoming>) -> Res {
     let mut res = if header(req, IF_NONE_MATCH) == Some(etag) {
         reply(304, asset.mime, Bytes::new())
     } else {
-        let gzip = header(req, ACCEPT_ENCODING)
-            .is_some_and(|accepted| accepted.split(',').any(|part| part.trim().starts_with("gzip")));
-        let (body, encoded) = if gzip {
-            (Bytes::from_static(asset.gz), true)
+        let accepted = header(req, ACCEPT_ENCODING).unwrap_or_default();
+        let accepts = |coding: &str| {
+            accepted.split(',').any(|part| {
+                let mut pieces = part.split(';');
+                pieces.next().is_some_and(|name| name.trim().eq_ignore_ascii_case(coding))
+                    && !pieces.any(|param| matches!(param.trim().replace(' ', "").as_str(), "q=0" | "q=0.0"))
+            })
+        };
+        let (body, encoding) = if accepts("br") {
+            (Bytes::from_static(asset.br), Some("br"))
+        } else if accepts("gzip") {
+            (Bytes::from_static(asset.gz), Some("gzip"))
         } else {
-            (Bytes::from(assets::inflate(asset)), false)
+            (Bytes::from(assets::inflate(asset)), None)
         };
         let length = body.len();
         let mut res = reply(200, asset.mime, if head { Bytes::new() } else { body });
-        if encoded {
-            res.headers_mut().insert(CONTENT_ENCODING, value("gzip"));
+        if let Some(encoding) = encoding {
+            res.headers_mut().insert(CONTENT_ENCODING, value(encoding));
         }
         if head {
             res.headers_mut().insert(CONTENT_LENGTH, length.into());

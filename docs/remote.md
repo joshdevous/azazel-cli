@@ -252,7 +252,7 @@ page does goes through the routes below.
 
 | Route | Needs | What it does |
 |---|---|---|
-| `GET /` and any other path that is not `/api/…` | nothing | The web page. A path that is not a built file answers with `index.html`, so the page can route by itself. Gzip is used when the browser accepts it. |
+| `GET /` and any other path that is not `/api/…` | nothing | The web page. A path that is not a built file answers with `index.html`, so the page can route by itself. Brotli is used when the browser accepts it, else gzip, else the page is sent uncompressed; compressed answers carry `Vary: Accept-Encoding`. |
 | `POST /api/pair` | the pairing secret | Turns a pairing secret into a signed-in device. |
 | `GET /api/me` | a device | Who this device is and what it may do. |
 | `GET /api/sessions` | a device | The sessions this server can reach. |

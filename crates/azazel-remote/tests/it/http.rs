@@ -7,6 +7,29 @@ use crate::common::*;
 const GZIP: (&str, &str) = ("Accept-Encoding", "gzip");
 
 #[tokio::test]
+async fn the_page_prefers_brotli_then_gzip_then_plain() {
+    let (server, ..) = server().await;
+    let port = server.port();
+    let plain = request(port, "GET", "/", &[], "").await;
+    let both = request(port, "GET", "/", &[("Accept-Encoding", "gzip, deflate, br")], "").await;
+    assert_eq!(both.headers["content-encoding"], "br");
+    assert_eq!(both.headers["vary"], "Accept-Encoding");
+    let mut decoded = Vec::new();
+    brotli::BrotliDecompress(&mut &both.body[..], &mut decoded).unwrap();
+    let zipped = request(port, "GET", "/", &[GZIP], "").await;
+    assert_eq!(zipped.headers["content-encoding"], "gzip");
+    let mut inflated = Vec::new();
+    flate2::read::GzDecoder::new(&zipped.body[..])
+        .read_to_end(&mut inflated)
+        .unwrap();
+    assert_eq!(decoded, inflated);
+    assert_eq!(decoded, plain.body);
+    let refused = request(port, "GET", "/", &[("Accept-Encoding", "br;q=0, gzip")], "").await;
+    assert_eq!(refused.headers["content-encoding"], "gzip");
+    assert!(!plain.headers.contains_key("content-encoding"));
+}
+
+#[tokio::test]
 async fn the_page_is_public_and_comes_gzipped_only_to_a_browser_that_accepts_it() {
     let (server, ..) = server().await;
     let port = server.port();

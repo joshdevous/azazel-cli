@@ -140,6 +140,8 @@ sha2 = "0.11"
 # Unpacks npm tarballs and the data packed into the binary by the build scripts; the HTTP client
 # already links it for compressed responses.
 flate2 = "1.1"
+# Compresses the embedded web page at build time (build script of azazel-remote only).
+brotli = { version = "8", default-features = false, features = ["std"] }
 # Compiles the Windows resource (icon, file details) in the azazel-cli build script.
 embed-resource = "3"
 rand = "0.10"

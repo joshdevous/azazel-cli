@@ -1,4 +1,4 @@
-//! Embeds the web page. `web/build/` (made by `bun --cwd web run build`) is gzipped file by file into
+//! Embeds the web page. `web/build/` (made by `bun --cwd web run build`) is gzipped and Brotli-compressed file by file into
 //! `OUT_DIR/assets.rs`; without it, a one-page placeholder stands in, so that Rust builds and tests
 //! need no Node.
 
@@ -46,6 +46,15 @@ fn main() {
         let gz = gz.finish().expect("gzip in memory");
         let name = format!("asset{index}.gz");
         std::fs::write(out.join(&name), gz).expect("write an asset");
+        let mut br = Vec::new();
+        let params = brotli::enc::BrotliEncoderParams {
+            quality: 11,
+            lgwin: 22,
+            ..Default::default()
+        };
+        brotli::BrotliCompress(&mut &bytes[..], &mut br, &params).expect("brotli in memory");
+        let br_name = format!("asset{index}.br");
+        std::fs::write(out.join(&br_name), br).expect("write an asset");
         let digest = Sha256::digest(bytes);
         let mut etag = String::new();
         for byte in &digest[..8] {
@@ -53,7 +62,7 @@ fn main() {
         }
         writeln!(
             source,
-            "    Asset {{ path: {path:?}, mime: {:?}, gz: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}\")), etag: \"\\\"{etag}\\\"\" }},",
+            "    Asset {{ path: {path:?}, mime: {:?}, gz: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}\")), br: include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{br_name}\")), etag: \"\\\"{etag}\\\"\" }},",
             mime(path)
         )
         .expect("write to a string");

@@ -1,5 +1,5 @@
-//! The web page, embedded by `build.rs`: each file gzipped, served as it is to a browser that
-//! accepts gzip and inflated for one that does not.
+//! The web page, embedded by `build.rs`: each file gzipped and Brotli-compressed, served as it is to a
+//! browser that accepts one of them (Brotli first) and inflated for one that does not.
 
 use std::io::Read;
 
@@ -7,6 +7,7 @@ pub(crate) struct Asset {
     pub path: &'static str,
     pub mime: &'static str,
     pub gz: &'static [u8],
+    pub br: &'static [u8],
     pub etag: &'static str,
 }
 
@@ -69,6 +70,7 @@ mod tests {
             path,
             mime: "text/javascript",
             gz: &[],
+            br: &[],
             etag: "\"x\"",
         };
         assert_eq!(
