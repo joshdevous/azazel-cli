@@ -3354,6 +3354,75 @@ for (const view of VIEWS)
 			}
 		});
 
+// Editing in the Code tab: the leave-unsaved dialog and the notice on a file whose secrets are masked.
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(view, `the code editing states hold at ${view.name}, ${theme}`, async ({ page, auto }) => {
+			test.setTimeout(120_000);
+			const dir = join(SHOTS, `${view.name}-${theme}-codeedit`);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(
+				join(auto.project, 'notes.txt'),
+				'API_KEY=sk-ant-abcdefghijklmnopqrstuvwxyz0123456789' + String.fromCharCode(10)
+			);
+			await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+			await page.goto(auto.pair);
+			await page.locator('[data-session-list]:visible a').first().click();
+			await expect(
+				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
+			).toBeVisible();
+			const tab = page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' });
+			if (await tab.isVisible()) {
+				await tab.click();
+			} else {
+				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
+				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
+			}
+			const code = page.locator('[data-code]');
+			await expect(code).toBeVisible({ timeout: 15_000 });
+			await code.getByRole('radio', { name: 'Files' }).click();
+			const states: [string, string, () => Promise<void>][] = [
+				[
+					'masked',
+					'[data-code]',
+					async () => {
+						await code.getByRole('button', { name: /^notes\.txt/ }).click();
+						await expect(code.locator('[data-masked]')).toBeVisible();
+						await expect(code.locator('[data-masked-why]')).toBeVisible();
+					}
+				],
+				[
+					'leave',
+					'[role=alertdialog]',
+					async () => {
+						await code.getByRole('button', { name: 'Back to the list' }).click();
+						await code.getByRole('button', { name: /^hello\.txt/ }).click();
+						await code.locator('[data-edit]').click();
+						await code.locator('[data-viewer] .cm-content').click();
+						await page.keyboard.type('x');
+						await expect(code.locator('[data-dirty]')).toBeVisible();
+						await code.getByRole('button', { name: 'Back to the list' }).click();
+						await expect(page.getByRole('alertdialog')).toBeVisible();
+					}
+				]
+			];
+			for (const [name, target, go] of states) {
+				await test.step(
+					name,
+					async () => {
+						await go();
+						await settle(page);
+						await page.locator(target).evaluate((el) => el.setAttribute('data-audit', ''));
+						const m = await page.evaluate(audit, '[data-audit]');
+						await page.screenshot({ path: join(dir, `${name}.png`) });
+						expect(m.rows, `${name}: rows measured`).toBeGreaterThan(0);
+						expect(m.findings.join(String.fromCharCode(10)), `${name}: findings`).toBe('');
+					},
+					{ timeout: 30_000 }
+				);
+			}
+		});
+
 // Quick open, the text search of the Code tab, and the message search of the sidebar.
 for (const view of VIEWS)
 	for (const theme of THEMES)
