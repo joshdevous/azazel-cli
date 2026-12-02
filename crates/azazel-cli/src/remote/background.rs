@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use azazel_core::Paths;
-use azazel_remote::{Conn, Folders, Kind, NewSession, SavedSession, SessionInfo, Sessions, StartError};
+use azazel_remote::{
+    Conn, Folders, Kind, NewSession, SavedSession, SessionInfo, Sessions, StartError, TermHandle,
+};
 use clap::Parser;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
@@ -39,6 +41,29 @@ pub struct BackgroundSessions {
     resuming: tokio::sync::Mutex<()>,
     /// Held while the key bindings are read, changed and written.
     keys_file: tokio::sync::Mutex<()>,
+    /// The shells of browsers' terminals; apart from the agents' own, so that they share no cap.
+    terminals: Arc<azazel_tools::Terminals>,
+}
+
+/// A shell of the terminal in a browser's page.
+struct Shell(Arc<azazel_tools::Terminal>);
+
+impl TermHandle for Shell {
+    fn attach(&self) -> (Vec<u8>, (u16, u16), tokio::sync::broadcast::Receiver<Vec<u8>>) {
+        self.0.attach()
+    }
+    fn input(&self, bytes: &[u8]) -> bool {
+        self.0.input(bytes)
+    }
+    fn resize(&self, rows: u16, columns: u16) {
+        self.0.resize(rows, columns);
+    }
+    fn running(&self) -> bool {
+        self.0.running()
+    }
+    fn close(&self) {
+        self.0.stop();
+    }
 }
 
 impl BackgroundSessions {
@@ -49,6 +74,7 @@ impl BackgroundSessions {
         rules: Rules,
         asks: Option<mpsc::Sender<Ask>>,
     ) -> Arc<BackgroundSessions> {
+        let logs = paths.home.join("remote-terminals");
         Arc::new(BackgroundSessions {
             paths,
             redact,
@@ -59,6 +85,7 @@ impl BackgroundSessions {
             owned: std::sync::Mutex::default(),
             resuming: tokio::sync::Mutex::new(()),
             keys_file: tokio::sync::Mutex::new(()),
+            terminals: Arc::new(azazel_tools::Terminals::new(logs)),
         })
     }
 
@@ -133,6 +160,42 @@ pub(crate) fn uploads_folder(home: &Paths, cwd: &str) -> Option<(std::path::Path
 
 #[async_trait]
 impl Sessions for BackgroundSessions {
+    fn can_terminal(&self) -> bool {
+        true
+    }
+
+    async fn spawn_terminal(
+        &self,
+        session: &str,
+        cwd: &str,
+        size: (u16, u16),
+        who: &str,
+    ) -> Result<Arc<dyn TermHandle>, String> {
+        let dir = std::path::PathBuf::from(cwd);
+        if !dir.is_dir() {
+            return Err(format!("{cwd} is not a folder on this machine"));
+        }
+        let shell = azazel_core::process::Shell::resolve("");
+        // An interactive shell, replacing the one that runs the line.
+        let command = if shell.is_posix() {
+            format!("exec \"{}\" -i", shell.program.display())
+        } else {
+            format!("& \"{}\" -NoLogo", shell.program.display())
+        };
+        let terminal = self.terminals.start(
+            &shell,
+            &command,
+            &dir,
+            &[],
+            "browser",
+            azazel_core::config::ProcessPriority::default(),
+        )?;
+        terminal.resize(size.0, size.1);
+        // Where the person at this machine sees who has a shell on it.
+        tracing::info!("{who} opened a terminal in {cwd} (session {session})");
+        Ok(Arc::new(Shell(terminal)))
+    }
+
     async fn uploads_folder(&self, cwd: &str) -> Option<(std::path::PathBuf, String)> {
         uploads_folder(&self.paths, cwd)
     }

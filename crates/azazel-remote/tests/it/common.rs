@@ -28,6 +28,42 @@ pub struct Fake {
     pub keys: Mutex<std::collections::BTreeMap<String, String>>,
     /// The folder `s1` works in.
     pub cwd: Mutex<String>,
+    /// The shells it started.
+    pub shells: Mutex<Vec<Arc<FakeShell>>>,
+}
+
+/// A shell that echoes what it is typed and remembers everything it wrote.
+pub struct FakeShell {
+    pub written: Mutex<Vec<u8>>,
+    pub size: Mutex<(u16, u16)>,
+    pub closed: std::sync::atomic::AtomicBool,
+    output: tokio::sync::broadcast::Sender<Vec<u8>>,
+}
+
+impl azazel_remote::TermHandle for FakeShell {
+    fn attach(&self) -> (Vec<u8>, (u16, u16), tokio::sync::broadcast::Receiver<Vec<u8>>) {
+        let written = self.written.lock().unwrap();
+        (
+            written.clone(),
+            *self.size.lock().unwrap(),
+            self.output.subscribe(),
+        )
+    }
+    fn input(&self, bytes: &[u8]) -> bool {
+        let mut written = self.written.lock().unwrap();
+        written.extend_from_slice(bytes);
+        let _ = self.output.send(bytes.to_vec());
+        true
+    }
+    fn resize(&self, rows: u16, columns: u16) {
+        *self.size.lock().unwrap() = (rows, columns);
+    }
+    fn running(&self) -> bool {
+        !self.closed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl Fake {
@@ -39,6 +75,7 @@ impl Fake {
             started: Mutex::new(Vec::new()),
             keys: Mutex::default(),
             cwd: Mutex::new("/work".into()),
+            shells: Mutex::default(),
         });
         (fake, received)
     }
@@ -66,6 +103,27 @@ impl Sessions for Fake {
     async fn uploads_folder(&self, cwd: &str) -> Option<(std::path::PathBuf, String)> {
         let dir = std::path::Path::new(cwd).join(".azazel").join("uploads");
         Some((dir, ".azazel/uploads/".into()))
+    }
+
+    fn can_terminal(&self) -> bool {
+        true
+    }
+
+    async fn spawn_terminal(
+        &self,
+        _session: &str,
+        _cwd: &str,
+        size: (u16, u16),
+        _who: &str,
+    ) -> Result<Arc<dyn azazel_remote::TermHandle>, String> {
+        let shell = Arc::new(FakeShell {
+            written: Mutex::default(),
+            size: Mutex::new(size),
+            closed: Default::default(),
+            output: tokio::sync::broadcast::channel(64).0,
+        });
+        self.shells.lock().unwrap().push(shell.clone());
+        Ok(shell)
     }
 
     async fn list(&self) -> Vec<SessionInfo> {
@@ -296,6 +354,24 @@ pub async fn pair(server: &Server, access: Access) -> String {
 }
 
 pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Opens `/api/term/{id}`; the error is the HTTP status of a refused upgrade.
+pub async fn connect_term(port: u16, id: &str, token: &str, query: &str) -> Result<Socket, u16> {
+    let mut request = format!("ws://127.0.0.1:{port}/api/term/{id}{query}")
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert("origin", format!("http://127.0.0.1:{port}").parse().unwrap());
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    match tokio_tungstenite::connect_async(request).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(tokio_tungstenite::tungstenite::Error::Http(res)) => Err(res.status().as_u16()),
+        Err(e) => panic!("{e}"),
+    }
+}
 
 pub async fn connect(port: u16, id: &str, token: Option<&str>) -> Socket {
     let mut request = format!("ws://127.0.0.1:{port}/api/ws/{id}")

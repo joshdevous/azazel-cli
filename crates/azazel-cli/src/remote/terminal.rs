@@ -1221,6 +1221,23 @@ impl Sessions for TerminalSessions {
         self.background.is_some()
     }
 
+    fn can_terminal(&self) -> bool {
+        self.background.is_some()
+    }
+
+    async fn spawn_terminal(
+        &self,
+        session: &str,
+        cwd: &str,
+        size: (u16, u16),
+        who: &str,
+    ) -> Result<Arc<dyn azazel_remote::TermHandle>, String> {
+        match &self.background {
+            Some(background) => background.spawn_terminal(session, cwd, size, who).await,
+            None => Err("terminals are not available from here".to_string()),
+        }
+    }
+
     async fn folders(&self, under: Option<&str>) -> Result<Folders, StartError> {
         match &self.background {
             Some(background) => background.folders(under).await,

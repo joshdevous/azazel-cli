@@ -86,6 +86,8 @@ pub(crate) struct Shared {
     pub peers: Arc<Mutex<Peers>>,
     /// The sessions each device started lately.
     pub starts: Mutex<HashMap<String, Window>>,
+    /// The shells browsers have open.
+    pub terms: crate::term::Terms,
     pub cancel: CancellationToken,
     pub keepalive: Keepalive,
     /// How long a write may make no progress before the connection is dropped.
@@ -361,6 +363,7 @@ impl Server {
             connections: Arc::new(Mutex::new(Connections::default())),
             peers: Arc::new(Mutex::new(Peers::default())),
             starts: Mutex::new(HashMap::new()),
+            terms: crate::term::Terms::default(),
             cancel: CancellationToken::new(),
             keepalive,
             write_stall,

@@ -14,6 +14,7 @@ mod policy;
 mod proxy;
 mod qr;
 mod server;
+mod term;
 #[cfg(test)]
 mod testing;
 mod tls;
@@ -94,6 +95,19 @@ pub struct SessionInfo {
 pub struct Conn {
     pub frames: mpsc::Receiver<String>,
     pub commands: mpsc::Sender<String>,
+}
+
+/// One shell in a session's folder, as a browser's terminal drives it.
+pub trait TermHandle: Send + Sync {
+    /// What to draw to reach the screen as it is now, the screen's `(rows, columns)`, and the
+    /// output from then on. A receiver that falls behind loses chunks and must attach again.
+    fn attach(&self) -> (Vec<u8>, (u16, u16), tokio::sync::broadcast::Receiver<Vec<u8>>);
+    /// Types bytes as they are. False when the shell has ended.
+    fn input(&self, bytes: &[u8]) -> bool;
+    fn resize(&self, rows: u16, columns: u16);
+    fn running(&self) -> bool;
+    /// Ends the shell.
+    fn close(&self);
 }
 
 /// A session a browser asks to start.
@@ -241,6 +255,21 @@ pub trait Sessions: Send + Sync + 'static {
     /// would make `cwd` a project of its own. `None`: the session takes no uploads.
     async fn uploads_folder(&self, _cwd: &str) -> Option<(std::path::PathBuf, String)> {
         None
+    }
+    /// Whether [`Sessions::terminal`] can work at all; the page offers a terminal only then.
+    fn can_terminal(&self) -> bool {
+        false
+    }
+    /// Starts a shell in `cwd`, the folder of `session`, for the device `who` (named in the
+    /// record of it). The error says why there is none (no shell, no such folder).
+    async fn spawn_terminal(
+        &self,
+        _session: &str,
+        _cwd: &str,
+        _size: (u16, u16),
+        _who: &str,
+    ) -> Result<Arc<dyn TermHandle>, String> {
+        Err("terminals are not available from here".to_string())
     }
     /// Starts a session and answers with its id.
     async fn start(&self, _new: NewSession) -> Result<String, StartError> {

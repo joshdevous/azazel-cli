@@ -249,6 +249,8 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
                     "allow_bypass": shared.grants.allow_bypass || shared.grants.full_access,
                     "full_access": shared.grants.full_access,
                     "view_files": shared.grants.view_files,
+                    "terminal": crate::policy::terminal_allowed(device.access, shared.grants).is_ok()
+                        && shared.sessions.can_terminal(),
                     "can_start": device.access == Access::Control && shared.sessions.can_start(),
                     "protocol": azazel_protocol::PROTOCOL,
                     "version": env!("CARGO_PKG_VERSION"),
@@ -292,15 +294,20 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             }
             Err(res) => *res,
         },
+        (Method::GET, p) if p.starts_with("/api/term/") => {
+            socket(shared, place, &mut req, &p["/api/term/".len()..], true).await
+        }
         (Method::GET, p) if p.starts_with("/api/ws/") => {
-            socket(shared, place, &mut req, &p["/api/ws/".len()..]).await
+            socket(shared, place, &mut req, &p["/api/ws/".len()..], false).await
         }
         (
             _,
             "/api/pair" | "/api/me" | "/api/sessions" | "/api/links" | "/api/logout" | "/api/folders"
             | "/api/history" | "/api/search" | "/api/uploads" | "/api/devices" | "/api/keys",
         ) => error(405, "that route does not take this method"),
-        (_, p) if p.starts_with("/api/ws/") => error(405, "that route does not take this method"),
+        (_, p) if p.starts_with("/api/ws/") || p.starts_with("/api/term/") => {
+            error(405, "that route does not take this method")
+        }
         _ => error(404, "no such route"),
     }
 }
@@ -785,7 +792,14 @@ async fn start(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     }
 }
 
-async fn socket(shared: &Arc<Shared>, place: Arc<Place>, req: &mut Request<Incoming>, id: &str) -> Res {
+/// `terminal`: the socket carries a shell (`/api/term/`), which only a device the grants allow may open.
+async fn socket(
+    shared: &Arc<Shared>,
+    place: Arc<Place>,
+    req: &mut Request<Incoming>,
+    id: &str,
+    terminal: bool,
+) -> Res {
     // A browser always sends `Origin` on an upgrade; with accounts one without it is refused.
     if shared.accounts.is_some() && header(req, ORIGIN).is_none() {
         return error(403, "a WebSocket must say where it comes from (`Origin`)");
@@ -794,6 +808,26 @@ async fn socket(shared: &Arc<Shared>, place: Arc<Place>, req: &mut Request<Incom
         Ok(device) => device.map(|(_, device)| device),
         Err(res) => return *res,
     };
+    let mut size = (24, 80);
+    if terminal {
+        if let Some(device) = &device
+            && let Err(why) = crate::policy::terminal_allowed(device.access, shared.grants)
+        {
+            return error(403, &why);
+        }
+        if !shared.sessions.can_terminal() {
+            return error(404, "this server has no terminals");
+        }
+        let query = req.uri().query().unwrap_or_default();
+        let number = |name: &str, default: u16| {
+            query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+                .and_then(|n| n.parse::<u16>().ok())
+                .map_or(default, |n| n.clamp(1, 500))
+        };
+        size = (number("rows", 24), number("cols", 80));
+    }
     let wants = |name: &str, wanted: &str| {
         header(req, name).is_some_and(|v| v.split(',').any(|part| part.trim().eq_ignore_ascii_case(wanted)))
     };
@@ -818,7 +852,11 @@ async fn socket(shared: &Arc<Shared>, place: Arc<Place>, req: &mut Request<Incom
             .max_frame_size(Some(MESSAGE_LIMIT));
         let socket =
             WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config)).await;
-        ws::run(shared, socket, device, id).await;
+        if terminal {
+            crate::term::run(shared, socket, device, id, size).await;
+        } else {
+            ws::run(shared, socket, device, id).await;
+        }
     });
     let mut res = Response::new(Full::default());
     *res.status_mut() = StatusCode::SWITCHING_PROTOCOLS;

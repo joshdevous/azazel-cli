@@ -394,6 +394,17 @@ pub fn check(access: Access, command: &Value, grants: Grants) -> Result<(), Stri
     }
 }
 
+/// Whether a device may have a shell on this machine: only a control device, and only on a server
+/// that allows everything the terminal can do (`remote.full_access`), as it does for the `shell`
+/// command.
+pub fn terminal_allowed(access: Access, grants: Grants) -> Result<(), String> {
+    match (access, grants.full_access) {
+        (Access::View, _) => Err("this is a view link: a terminal needs a control link".to_string()),
+        (_, false) => Err("a terminal needs `remote.full_access`".to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// What the session must hold a command to once [`check`] has passed it. A `run_command` of a
 /// browser that may not run the project's own commands carries `only`: the session then runs it
 /// only when the command it resolves the name to comes from the program, a skill or an MCP

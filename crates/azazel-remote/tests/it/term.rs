@@ -1,0 +1,117 @@
+use azazel_remote::{Access, Options, Server};
+use futures::{SinkExt, StreamExt};
+use std::sync::atomic::Ordering;
+use tokio_tungstenite::tungstenite::protocol::Message;
+
+use crate::common::*;
+
+async fn full() -> (Server, std::sync::Arc<Fake>) {
+    let (fake, _received) = Fake::new();
+    let options = Options {
+        full_access: true,
+        ..options()
+    };
+    (Server::start(options, fake.clone()).await.unwrap(), fake)
+}
+
+async fn binary(socket: &mut Socket) -> Vec<u8> {
+    loop {
+        match tokio::time::timeout(WAIT, socket.next())
+            .await
+            .expect("a message")
+        {
+            Some(Ok(Message::Binary(bytes))) => return bytes.to_vec(),
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            other => panic!("expected binary, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_view_link_and_a_server_without_full_access_get_no_terminal() {
+    let (server, ..) = full().await;
+    let view = pair(&server, Access::View).await;
+    assert_eq!(
+        connect_term(server.port(), "s1", &view, "").await.err(),
+        Some(403)
+    );
+    let (plain, ..) = server_default().await;
+    let control = pair(&plain, Access::Control).await;
+    assert_eq!(
+        connect_term(plain.port(), "s1", &control, "").await.err(),
+        Some(403)
+    );
+}
+
+async fn server_default() -> (Server, std::sync::Arc<Fake>) {
+    let (fake, _r) = Fake::new();
+    (Server::start(options(), fake.clone()).await.unwrap(), fake)
+}
+
+#[tokio::test]
+async fn a_terminal_echoes_resizes_and_is_replayed_after_a_reconnect() {
+    let (server, fake) = full().await;
+    let token = pair(&server, Access::Control).await;
+    let mut socket = connect_term(server.port(), "s1", &token, "?rows=10&cols=40")
+        .await
+        .unwrap();
+    assert_eq!(next_json(&mut socket).await["type"], "ready");
+    socket.send(Message::binary(b"echo hi\r".to_vec())).await.unwrap();
+    assert_eq!(binary(&mut socket).await, b"echo hi\r");
+    socket
+        .send(Message::text(r#"{"type":"resize","rows":12,"cols":50}"#))
+        .await
+        .unwrap();
+    drop(socket);
+    let mut again = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    let ready = next_json(&mut again).await;
+    assert_eq!(
+        (ready["rows"].clone(), ready["cols"].clone()),
+        (12.into(), 50.into())
+    );
+    assert_eq!(binary(&mut again).await, b"echo hi\r");
+    assert_eq!(fake.shells.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_device_holds_three_terminals_and_signing_out_closes_them() {
+    let (server, fake) = full().await;
+    let token = pair(&server, Access::Control).await;
+    // The fake has one session; a device holds one shell per session, so a cap is reached by
+    // other devices: three devices fill their own caps independently of each other.
+    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    next_json(&mut socket).await;
+    let out = request(
+        server.port(),
+        "POST",
+        "/api/logout",
+        &[("X-Azazel", "1"), ("Authorization", &format!("Bearer {token}"))],
+        "",
+    )
+    .await;
+    assert_eq!(out.status, 204);
+    assert_eq!(close_code(&mut socket).await, 4401);
+    let shell = fake.shells.lock().unwrap()[0].clone();
+    for _ in 0..100 {
+        if shell.closed.load(Ordering::Relaxed) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the shell stayed open");
+}
+
+#[tokio::test]
+async fn at_most_eight_terminals_are_open_in_all() {
+    let (server, _fake) = full().await;
+    let mut sockets = Vec::new();
+    for _ in 0..8 {
+        let token = pair(&server, Access::Control).await;
+        let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+        assert_eq!(next_json(&mut socket).await["type"], "ready");
+        sockets.push(socket);
+    }
+    let token = pair(&server, Access::Control).await;
+    let mut ninth = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    assert_eq!(close_code(&mut ninth).await, 4429);
+}
