@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import type { WebSocketRoute } from '@playwright/test';
@@ -1831,8 +1831,11 @@ test('the Code tab edits and saves a file, shows a banner when the agent changes
 		mimeType: 'text/plain',
 		buffer: Buffer.from('hello')
 	});
-	await expect(page.getByRole('combobox', { name: 'Message' })).toHaveValue(
-		/@\.azazel\/uploads\/note\.txt/
-	);
-	expect(readFileSync(join(auto.project, '.azazel/uploads/note.txt'), 'utf8')).toBe('hello');
+	// A project without `.azazel` keeps uploads in the home's data for it, named by an absolute path.
+	const message = page.getByRole('combobox', { name: 'Message' });
+	await expect(message).toHaveValue(/uploads\/note\.txt"? $/);
+	const mention = (await message.inputValue()).trim().replace(/^@"?|"$/g, '');
+	expect(mention).not.toContain('.azazel/uploads');
+	expect(existsSync(join(auto.project, '.azazel'))).toBe(false);
+	expect(readFileSync(mention, 'utf8')).toBe('hello');
 });
