@@ -113,6 +113,12 @@ async fn close<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S
     let _ = tokio::time::timeout(Duration::from_secs(5), socket.close(Some(frame))).await;
 }
 
+/// Whether the sign-in of `device` has ended by now.
+async fn signed_out(shared: &Shared, device: &Device) -> bool {
+    let now = shared.auth.now();
+    shared.expiry_of(device).await.is_none_or(|ends| ends <= now)
+}
+
 /// Returns when the sign-in of `device` has ended; the page's requests may move the expiry, so
 /// it is asked again each time the time it named has passed.
 async fn expired(shared: &Shared, device: &Device) {
@@ -317,7 +323,12 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
             // The session's lines are not for this socket; the end of the session is.
             line = conn.frames.recv() => {
                 if line.is_none() {
-                    close(socket, 1000, "the session ended").await;
+                    // An expired or cancelled sign-in also ends the session's connection; say why.
+                    if device.cancel.is_cancelled() || signed_out(shared, device).await {
+                        close(socket, 4401, "the device has expired").await;
+                    } else {
+                        close(socket, 1000, "the session ended").await;
+                    }
                     return true;
                 }
             }
