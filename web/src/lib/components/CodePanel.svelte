@@ -4,6 +4,8 @@
 	// WHOLE bytes opens whole in CodeMirror; a larger one is read one range (1 MiB) at a time, so a
 	// 100 MB log never sits in the browser.
 	import { onDestroy, untrack } from 'svelte';
+	import { beforeNavigate, goto } from '$app/navigation';
+	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import type { Session } from '$lib/session/session.svelte';
 	import type { FileRange, TextHit, TreeEntry } from '$lib/protocol';
 	import Segmented from '$lib/components/Segmented.svelte';
@@ -160,6 +162,7 @@
 		edit = false;
 		dirty = false;
 		current = { path, range: disk };
+		rev++;
 		void verify(disk);
 		disk = null;
 		comparing = false;
@@ -177,8 +180,45 @@
 		if (active) void save();
 	});
 
+	// Leaving a file with unsaved edits asks first; `go` runs when the user agrees (or nothing is unsaved).
+	let leaving = $state<(() => void) | null>(null);
+	function leave(go: () => void) {
+		if (edit && dirty) leaving = go;
+		else go();
+	}
+	function guard(go: () => void) {
+		if (!(edit && dirty)) return false;
+		leaving = go;
+		return true;
+	}
+	$effect(() => {
+		if (!active) return;
+		ui.guard = guard;
+		return () => (ui.guard = null);
+	});
+	beforeNavigate((nav) => {
+		if (!(edit && dirty) || !nav.to?.url) return;
+		const to = nav.to.url.pathname + nav.to.url.search;
+		nav.cancel();
+		leaving = () => {
+			edit = false;
+			dirty = false;
+			void goto(to);
+		};
+	});
+	$effect(() => {
+		if (!(edit && dirty)) return;
+		const stop = (e: BeforeUnloadEvent) => e.preventDefault();
+		window.addEventListener('beforeunload', stop);
+		return () => window.removeEventListener('beforeunload', stop);
+	});
+
 	let wanted = '';
-	async function show(path: string, at = 0) {
+	let rev = $state(0);
+	function show(path: string, at = 0) {
+		leave(() => void load(path, at));
+	}
+	async function load(path: string, at = 0) {
 		line = at;
 		error = null;
 		note = null;
@@ -232,9 +272,13 @@
 		}
 	}
 	$effect(() => {
-		const c = current;
+		// The view is rebuilt for another file, range or edit mode, not when a save only changes the hash.
+		void current?.path;
+		void current?.range.offset;
+		void rev;
 		const el = host;
 		const editing = edit;
+		const c = untrack(() => current);
 		cm?.destroy();
 		cm = null;
 		if (!c || !el || c.range.binary) return;
@@ -274,6 +318,29 @@
 	const paged = $derived(current !== null && current.range.size > WHOLE && !current.range.binary);
 </script>
 
+<AlertDialog.Root open={leaving !== null} onOpenChange={(o) => !o && (leaving = null)}>
+	<AlertDialog.Content data-leave>
+		<AlertDialog.Header>
+			<AlertDialog.Title>Leave with unsaved changes?</AlertDialog.Title>
+			<AlertDialog.Description>
+				Your edits to {current?.path ?? 'this file'} have not been saved and will be lost.
+			</AlertDialog.Description>
+		</AlertDialog.Header>
+		<AlertDialog.Footer>
+			<AlertDialog.Cancel>Keep editing</AlertDialog.Cancel>
+			<AlertDialog.Action
+				onclick={() => {
+					const go = leaving;
+					leaving = null;
+					edit = false;
+					dirty = false;
+					go?.();
+				}}>Discard and leave</AlertDialog.Action
+			>
+		</AlertDialog.Footer>
+	</AlertDialog.Content>
+</AlertDialog.Root>
+
 <QuickOpen {session} bind:open={quick} onopen={(p) => show(p)} />
 
 <div data-code class="flex h-full min-h-0 flex-col" aria-label="Code">
@@ -283,7 +350,7 @@
 				variant="ghost"
 				size="icon-sm"
 				aria-label="Back to the list"
-				onclick={() => (current = null)}><ArrowLeft /></Button
+				onclick={() => leave(() => (current = null))}><ArrowLeft /></Button
 			>
 			<span class="min-w-0 flex-1 truncate font-mono text-xs" title={current.path}
 				>{current.path}</span

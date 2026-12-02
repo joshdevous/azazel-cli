@@ -60,6 +60,8 @@ class Ui {
 	quick = $state(false);
 	/** Asked to save the file open in the Code tab's editor; the visible panel takes it. */
 	save = $state(false);
+	/** The Code panel's check for unsaved edits: true (and a question asked) when `go` must wait. */
+	guard: ((go: () => void) => boolean) | null = null;
 	pairing = $state(false);
 	/** A picker of the status bar that something else asked to open. */
 	picker = $state<'model' | 'profile' | 'thinking' | 'mode' | null>(null);

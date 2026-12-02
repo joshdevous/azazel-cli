@@ -443,13 +443,13 @@
 			: ui.sheet === 'code'
 				? 'Code'
 				: 'Agents'}
-	onclose={() => (ui.sheet = null)}
+	onclose={() => ui.guard?.(() => (ui.sheet = null)) || (ui.sheet = null)}
 >
 	<Segmented
 		class="mb-4"
 		label="Panel"
 		value={ui.sheet ?? 'agents'}
-		onchange={(v) => (ui.sheet = v)}
+		onchange={(v) => ui.guard?.(() => (ui.sheet = v)) || (ui.sheet = v)}
 		options={[
 			{ value: 'agents', label: 'Agents' },
 			{ value: 'usage', label: 'Usage' },
