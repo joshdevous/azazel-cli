@@ -1839,3 +1839,67 @@ test('the Code tab edits and saves a file, shows a banner when the agent changes
 	expect(existsSync(join(auto.project, '.azazel'))).toBe(false);
 	expect(readFileSync(mention, 'utf8')).toBe('hello');
 });
+
+test('a tool output over 64 KiB is cut for the page and Show all loads the rest', async ({
+	page
+}) => {
+	const stack = new Stack();
+	// The agent itself cuts a result at 50 KB; raise that so that the page's own cut is what shows.
+	stack.config = '[tools]\nmax_result_bytes = 400000\n';
+	const text =
+		Array.from({ length: 1500 }, (_, i) => `row ${i} ${'x'.repeat(90)}`).join('\n') + '\nEND-MARK';
+	try {
+		await stack.start('auto', false, [], {
+			lead: [
+				{ reply: { text: 'Ready.' } },
+				{
+					reply: {
+						tool_calls: [{ id: 'w', name: 'write', input: { path: 'big.txt', content: text } }]
+					}
+				},
+				{ reply: { tool_calls: [{ id: 'big', name: 'read', input: { path: 'big.txt' } }] } },
+				{ reply: { text: 'Read it.' } }
+			]
+		});
+		await page.goto(stack.pair);
+		await page.locator('[data-session-list]:visible a').first().click();
+		// Only a frame sent live is cut; the history of a finished run is not.
+		await expect(page.getByRole('log').getByText('Ready.')).toBeVisible();
+		await page.getByRole('combobox', { name: 'Message' }).fill('go');
+		await page.getByRole('button', { name: 'Send', exact: true }).click();
+		await page.getByRole('button', { name: /Created a file, read a file/ }).click();
+		const card = page.locator('[data-tool="read"]');
+		const cut = card.locator('[data-tool-truncated]');
+		await expect(cut).toContainText('Cut at');
+		await cut.getByRole('button', { name: 'Show all' }).click();
+		await expect(cut).toHaveCount(0);
+		await expect(card.locator('[data-tool-output]')).toContainText('END-MARK');
+	} finally {
+		await stack.stop();
+	}
+});
+
+test('a failed run offers recovery for its kind and Retry runs it again', async ({ page }) => {
+	const stack = new Stack();
+	try {
+		await stack.start('auto', false, [], {
+			lead: [
+				{ reply: { text: 'Ready.' } },
+				{ events: [{ type: 'error', error: { kind: 'invalid_request', detail: 'Refused' } }] },
+				{ reply: { text: 'Second time lucky.' } }
+			]
+		});
+		await page.goto(stack.pair);
+		await page.locator('[data-session-list]:visible a').first().click();
+		await expect(page.getByText('Ready.').first()).toBeVisible();
+		// The kind rides on the live frame, so the run that fails is one sent from the page.
+		await page.getByRole('combobox', { name: 'Message' }).fill('do it');
+		await page.getByRole('button', { name: 'Send', exact: true }).click();
+		const recovery = page.locator('[data-recovery="provider"]');
+		await expect(recovery.getByRole('button', { name: 'Switch model' })).toBeVisible();
+		await recovery.getByRole('button', { name: 'Retry' }).click();
+		await expect(page.getByRole('log').getByText('Second time lucky.')).toBeVisible();
+	} finally {
+		await stack.stop();
+	}
+});
