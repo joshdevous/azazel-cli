@@ -106,15 +106,17 @@
 	async function save() {
 		if (!edit || !cm || !current || saving || !dirty) return;
 		const { path, range } = current;
+		const sent = cm.state.sliceDoc();
 		saving = true;
 		try {
-			const done = await session.writeFile(path, cm.state.sliceDoc(), range.sha256 ?? '');
-			const text = cm.state.sliceDoc();
+			const done = await session.writeFile(path, sent, range.sha256 ?? '');
+			// The user may have typed, gone Back or opened another file while the write was in flight.
+			if (current?.path !== path) return;
 			current = {
 				path,
-				range: { ...range, text, size: done.size, len: done.size, sha256: done.sha256 }
+				range: { ...range, text: sent, size: done.size, len: done.size, sha256: done.sha256 }
 			};
-			dirty = false;
+			dirty = cm ? cm.state.sliceDoc() !== sent : false;
 			disk = null;
 			toasts.push(`Saved ${path}`, 'info');
 		} catch (e) {
