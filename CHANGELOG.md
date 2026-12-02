@@ -7,7 +7,7 @@ GitHub are its section here.
 
 ### Added
 
-- A `failed` frame carries a `kind` (auth, rate limit, network, context too long, provider, tool crash). The remote page offers Retry, Switch model or Compact to match, says how to sign in again, and notes when a running turn has produced nothing for two minutes.
+- A `failed` frame carries a `kind` (auth, rate limit, network, context too long, provider, compaction). The remote page offers Retry, Switch model or Compact to match, says how to sign in again, and notes when a running turn has produced nothing for two minutes.
 - `azazel remote` cuts the text of a tool result sent to the page at 64 KiB and marks it `truncated_bytes`; the tool card shows Show all, which fetches the rest with the new `get_tool_output` command (view links too; secrets stay hidden).
 - On the `azazel remote` page you can edit a text file in the Code tab (Edit, then Save or Ctrl/Cmd+S) and attach files from the composer's upload button. The page asks before you leave unsaved edits, says why Edit is unavailable when some lines are hidden as secrets, refuses files over 25 MB, and sends a photo it cannot decode as it is.
 - `POST /api/uploads` in `azazel remote`: a control device sends a file (up to 25 MB) into `.azazel/uploads/` of the session's folder under a cleaned name that never replaces another file. The folder ignores itself in git, and an `AGENTS.md` uploaded into it is not read as instructions. The composer has an upload button with progress and cancel.

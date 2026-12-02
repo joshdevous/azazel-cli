@@ -50,6 +50,10 @@ The row opens in place, on a phone as on a desktop, into one card per call: its 
 made with line numbers, and its output in a block that scrolls by itself once it is longer than about twenty lines,
 with a button that copies each. A call that failed says `Failed` on its row.
 
+**Long output.** The server sends a page at most 64 KiB of the text of a live tool result (secrets hidden first); the card says `Cut at N KB of M KB` and Show all fetches the rest with `get_tool_output`, once the turn has ended. Only live results are cut: the history sent when a page attaches or loads earlier messages is whole.
+
+**Failures.** A failed run says why in a notice. On the newest one, when the agent is idle, a control device is offered what fits the kind: Retry sends the last prompt again, Switch model opens the picker, Compact shortens the conversation. A busy turn that has produced nothing for three minutes, with the connection open, no tool running and nothing waiting for you, gets a quiet note that it may be stuck.
+
 **Find.** Ctrl+F (Cmd+F on a Mac) opens a find bar over the conversation instead of the browser's own. It counts the hits; Enter goes to the next, Shift+Enter to the previous, Esc closes it. It searches the messages and tool rows, including turns the page has not drawn, and marks the match it is on. When the text may be in older messages that are not loaded, a Load earlier button appears beside the count. In the Code tab's viewer Ctrl/Cmd+F keeps its own find.
 
 **Staying in place.** The conversation follows the stream while you are at the bottom. Scrolling up with the wheel, a touch or the scroll bar stops it, and a Latest button appears that takes you back. When you scroll near the top, older messages load by themselves and the message you were reading stays where it was. The conversation is a log for screen readers, and changes of state (working, waiting for your approval, idle) are announced politely.
