@@ -66,7 +66,9 @@ pub(crate) async fn handle(
     }
     headers.insert("x-content-type-options", value("nosniff"));
     headers.insert("referrer-policy", value("no-referrer"));
-    headers.insert("content-security-policy", value(CSP));
+    if !headers.contains_key("content-security-policy") {
+        headers.insert("content-security-policy", value(CSP));
+    }
     if shared.speaks_https() {
         headers.insert("strict-transport-security", value("max-age=31536000"));
     }
@@ -123,11 +125,11 @@ fn json_reply(status: u16, body: Value) -> Res {
     reply(status, "application/json", body.to_string())
 }
 
-fn error(status: u16, message: &str) -> Res {
+pub(crate) fn error(status: u16, message: &str) -> Res {
     json_reply(status, json!({ "error": message }))
 }
 
-fn header(req: &Request<Incoming>, name: impl hyper::header::AsHeaderName) -> Option<&str> {
+pub(crate) fn header(req: &Request<Incoming>, name: impl hyper::header::AsHeaderName) -> Option<&str> {
     req.headers().get(name).and_then(|v| v.to_str().ok())
 }
 
@@ -140,7 +142,11 @@ fn token(shared: &Shared, req: &Request<Incoming>) -> Option<(String, bool)> {
     let cookies = header(req, COOKIE)?;
     cookies.split(';').find_map(|part| {
         let (name, content) = part.trim().split_once('=')?;
-        (name == cookie_name && !content.is_empty()).then(|| (content.to_string(), true))
+        // The preview cookie is the same token, kept to `/preview/` so that a sandboxed page's own
+        // requests can carry it (see `preview`).
+        let named = name == cookie_name
+            || (name == crate::preview::COOKIE && req.uri().path().starts_with("/preview/"));
+        (named && !content.is_empty()).then(|| (content.to_string(), true))
     })
 }
 
@@ -163,7 +169,7 @@ async fn authenticate(
     Ok(shared.device(&token).await.map(|device| (token, device)))
 }
 
-async fn signed_in(
+pub(crate) async fn signed_in(
     shared: &Shared,
     req: &Request<Incoming>,
     needs_origin: bool,
@@ -189,6 +195,11 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
     let path = req.uri().path().to_string();
     if path == "/health" && req.method() == Method::GET && shared.accounts.is_some() {
         return json_reply(200, json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }));
+    }
+    if path.starts_with("/preview/") {
+        let host = header(&req, HOST).unwrap_or_default().to_ascii_lowercase();
+        let secure = shared.secure(&host, forwarded_https);
+        return crate::preview::handle(shared, place, secure, req).await;
     }
     if !(path == "/api" || path.starts_with("/api/")) {
         return page(&req);

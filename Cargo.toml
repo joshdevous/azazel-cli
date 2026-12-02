@@ -82,7 +82,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio-tungstenite = { version = "0.30", features = ["connect"] }
 # The remote server (`azazel remote`): hyper's server half, no router. The QR code of a pairing
 # link is drawn by `qrcodegen`, which has no dependencies.
-hyper = { version = "1", default-features = false, features = ["server", "http1"] }
+hyper = { version = "1", default-features = false, features = ["server", "client", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
 qrcodegen = "1.8"

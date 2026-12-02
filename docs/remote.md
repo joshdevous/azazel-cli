@@ -272,6 +272,7 @@ page does goes through the routes below.
 | `PUT /api/keys` | a control device | Changes some of them, one entry at a time: `{"keys": {"new-chat": "mod+j", "stop": "", "sidebar": null}}` sets, unbinds or restores the default. Only keys the page can record are accepted; at most 20 entries. Answers with all of them. They are kept in `web-keys.json` in the home folder. |
 | `GET /api/ws/{id}` | a device | Upgrades to a WebSocket on one session. |
 | `GET /api/term/{id}?rows=&cols=` | a control device, `remote.full_access` | Upgrades to a WebSocket carrying a shell in the session's folder (see [The Terminal tab](#the-terminal-tab)). |
+| `/preview/{port}/...` | a control device, `remote.full_access` | Passes any method and WebSocket upgrades to a server on this machine's localhost (see [Previews](#previews)). |
 
 `azazel serve` ([hosted](hosted.md)) has an account instead of pairing links, and the routes below. On it
 `/api/pair`, `/api/links` and `/api/devices` answer `404`, and `/api/account/…`, `/api/login` and `/api/setup`
@@ -616,6 +617,16 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
 ## Several tabs
 
 Tabs of the page in one browser talk to each other through a `BroadcastChannel`. Signing in or out in one tab signs the others in or out. The text typed and not sent in a session is kept in `localStorage` (not `sessionStorage`, so that a second tab, or a tab opened after a crash, finds it) and shows in every open tab of that session as it is typed; sending clears it everywhere. One tab owns attention (notifications and sounds), chosen with a Web Lock that the browser hands to the next tab when the owner closes. A browser without these APIs treats every tab as alone.
+
+## Previews
+
+`/preview/{port}/...` shows a dev server the agent started on the computer running `azazel remote` (a Vite app on 5173, say), including its WebSocket for hot reload. The Preview tab of the page asks for a port and opens it in a new tab.
+
+- **Who may.** The terminal's rule: only a control link, and only with `remote.full_access` on (a previewed page reaches whatever the host's localhost does). A view link gets `403`, an unsigned request `401`. No separate setting exists.
+- **Where to.** Only `127.0.0.1`, then `::1`, on the port in the path (1 to 65535, not the server's own). The host never comes from the request. Nothing listening gives `502`.
+- **Base path.** The path is passed on whole, so start the server with `/preview/{port}/` as its base (`vite --base /preview/5173/`). A redirect to `/x` is rewritten to `/preview/{port}/x`.
+- **Credentials.** The sign-in cookie, `Authorization`, `X-Azazel`, `Origin` and `Referer` are not passed on, and the upstream's `Set-Cookie` is dropped. The page is served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups` (no `allow-same-origin`) and `X-Frame-Options: DENY`, so it runs in an opaque origin and cannot read the remote page's storage or call its API as you. Because such a page is cross-site, the answer sets a cookie `azazel_preview` for `/preview/` only, which signs in nothing else.
+- **Limits.** Request bodies up to 10 MiB, responses up to 32 MiB (held in memory, so no streaming), 5 s to connect, 30 s to answer, 16 connections per device.
 
 ## The Terminal tab
 

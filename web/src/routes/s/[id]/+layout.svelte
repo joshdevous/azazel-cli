@@ -32,6 +32,7 @@
 	import AgentHub from '$lib/components/AgentHub.svelte';
 	import UsagePanel from '$lib/components/UsagePanel.svelte';
 	import Code from '@lucide/svelte/icons/code-xml';
+	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import SquareTerminal from '@lucide/svelte/icons/square-terminal';
 	import BrowserPanel from '$lib/components/BrowserPanel.svelte';
 	import StateDot from '$lib/components/StateDot.svelte';
@@ -364,6 +365,9 @@
 					<Tabs.Trigger value="terminal" class="px-1 after:bg-brand" aria-label="Terminal">
 						<SquareTerminal />
 					</Tabs.Trigger>
+					<Tabs.Trigger value="preview" class="px-1 after:bg-brand" aria-label="Preview">
+						<ExternalLink />
+					</Tabs.Trigger>
 				{/if}
 			</Tabs.List>
 		</div>
@@ -392,6 +396,10 @@
 				{#if termSeen && app.canTerminal}{#await import('$lib/components/TerminalPanel.svelte') then m}<m.default
 							{session}
 							active={ui.rightTab === 'terminal' && ui.rightOpen}
+						/>{/await}{/if}
+			</Tabs.Content>
+			<Tabs.Content value="preview">
+				{#if app.canTerminal}{#await import('$lib/components/PreviewPanel.svelte') then m}<m.default
 						/>{/await}{/if}
 			</Tabs.Content>
 		</div>

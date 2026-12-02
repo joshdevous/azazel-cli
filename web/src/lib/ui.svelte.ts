@@ -73,7 +73,7 @@ class Ui {
 	rightOpen = $state(true);
 	/** The side panel as a sheet, below 1024 px where the pane has no room. */
 	sheet = $state<'agents' | 'usage' | 'browser' | 'code' | 'terminal' | null>(null);
-	rightTab = $state<'agents' | 'usage' | 'browser' | 'code' | 'terminal'>('agents');
+	rightTab = $state<'agents' | 'usage' | 'browser' | 'code' | 'terminal' | 'preview'>('agents');
 	/** The message box has text or the focus: the page does not reload itself under the person's hands. */
 	composing = $state(false);
 	/** The session on screen, if any. */

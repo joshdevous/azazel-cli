@@ -119,6 +119,8 @@ pub(crate) struct Shared {
     pub transcribing: Transcribing,
     /// The shells browsers have open.
     pub terms: crate::term::Terms,
+    /// The connections to previewed servers each device holds.
+    pub previews: Arc<crate::preview::Previews>,
     /// Web push, when the server was given a place for its key.
     pub push: Option<Arc<crate::push::Push>>,
     pub cancel: CancellationToken,
@@ -398,6 +400,7 @@ impl Server {
             starts: Mutex::new(HashMap::new()),
             transcribing: Transcribing::default(),
             terms: crate::term::Terms::default(),
+            previews: Arc::default(),
             push: options
                 .push_dir
                 .as_deref()

@@ -415,6 +415,17 @@ pub fn terminal_allowed(access: Access, grants: Grants) -> Result<(), String> {
     }
 }
 
+/// Whether a device may open the servers the agent started on this machine (`/preview/{port}/`):
+/// a page served from there reaches whatever the host's localhost does, so it is held to the
+/// terminal's rule.
+pub fn preview_allowed(access: Access, grants: Grants) -> Result<(), String> {
+    match (access, grants.full_access) {
+        (Access::View, _) => Err("this is a view link: a preview needs a control link".to_string()),
+        (_, false) => Err("a preview needs `remote.full_access`".to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// What the session must hold a command to once [`check`] has passed it. A `run_command` of a
 /// browser that may not run the project's own commands carries `only`: the session then runs it
 /// only when the command it resolves the name to comes from the program, a skill or an MCP

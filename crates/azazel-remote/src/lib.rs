@@ -11,6 +11,7 @@ mod auth;
 mod http;
 mod limits;
 mod policy;
+mod preview;
 mod proxy;
 mod push;
 mod qr;
