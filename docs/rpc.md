@@ -515,7 +515,7 @@ A client that resumes with `since` can send a `steer`, `follow_up` or `prompt` a
 with the same `request_id`: the session takes it once, answers the repeat as the first, and the `user_input` frame
 says the `request_id` it came with.
 
-A session remembers the last 256 names, and `prompt`, `steer` and `follow_up` share them: use a new `request_id`
+A session remembers the names it has used for as long as its session file exists (the file holds them, so a name stays known after 256 or more others). `prompt`, `steer` and `follow_up` share them: use a new `request_id`
 for every input, whatever its kind. Input refused (for instance while a hand-off brief is written) does not use up
 its name.
 

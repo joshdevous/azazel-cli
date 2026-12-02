@@ -149,6 +149,8 @@ started is reported to the model as interrupted, and a request the model never a
 happens is described under [interrupted runs](sessions-and-checkpoints.md#interrupted-runs). With
 `[session] resume_runs = false` the new process waits instead, and `/continue` in the UI goes on.
 
+A process killed after its run had finished leaves nothing to start again: `azazel ps` does not list it and `azazel rpc --attach` says no background session is running. Only the session file stays, so a program that supervises sessions must keep that path itself. A client of `azazel rpc --attach` whose host is killed while attached exits with code 1 and a message on standard error.
+
 `azazel kill <id>` forgets an interrupted session without starting it. Its session is an ordinary saved session
 either way: `azazel -c`, `azazel --session <id>` or `/resume` opens it in the foreground, where the UI offers
 `/continue` (and `azazel -c -p --continue-run` continues without a UI). Once the run has ended anywhere, the entry
