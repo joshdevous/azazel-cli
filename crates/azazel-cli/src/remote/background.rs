@@ -85,7 +85,7 @@ impl BackgroundSessions {
             owned: std::sync::Mutex::default(),
             resuming: tokio::sync::Mutex::new(()),
             keys_file: tokio::sync::Mutex::new(()),
-            terminals: Arc::new(azazel_tools::Terminals::new(logs)),
+            terminals: Arc::new(azazel_tools::Terminals::new(logs).without_answers()),
         })
     }
 

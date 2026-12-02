@@ -434,6 +434,9 @@ pub struct Terminal {
     scrollback: Mutex<Vec<u8>>,
     /// Every chunk the program writes, for browsers that are attached.
     raw: broadcast::Sender<Vec<u8>>,
+    /// Whether the emulator answers what the program asks the terminal; off when a browser's
+    /// terminal does, so that the program gets one answer.
+    answers: bool,
     log_path: PathBuf,
     log: Mutex<Option<File>>,
     /// Something has been written to the log.
@@ -646,7 +649,7 @@ impl Terminal {
                 std::mem::take(&mut events.scrolled),
             )
         };
-        if !replies.is_empty() {
+        if self.answers && !replies.is_empty() {
             let _ = locked(&self.input).send(replies);
         }
         drop(scrollback);
@@ -797,6 +800,7 @@ pub struct Terminals {
     /// Sets this session's logs apart from those of others in the same directory.
     stamp: u64,
     any: watch::Sender<u64>,
+    answers: bool,
 }
 
 impl Terminals {
@@ -810,7 +814,15 @@ impl Terminals {
             log_dir,
             stamp,
             any: watch::Sender::new(0),
+            answers: true,
         }
+    }
+
+    /// For terminals a browser draws: its own terminal answers what programs ask (cursor
+    /// position, device attributes), so the programs here are not answered a second time.
+    pub fn without_answers(mut self) -> Self {
+        self.answers = false;
+        self
     }
 
     /// Notices of anything that happens to any terminal: one started, drew, or ended.
@@ -941,6 +953,7 @@ impl Terminals {
             user_typed: AtomicBool::new(false),
             scrollback: Mutex::default(),
             raw: broadcast::channel(RAW_QUEUE).0,
+            answers: self.answers,
             log_path,
             log: Mutex::new(log),
             logged: AtomicBool::new(false),
@@ -1751,5 +1764,25 @@ mod tests {
         assert!(text.contains("\x1b[?2004h"), "bracketed paste lost");
         assert!(text.contains("end"));
         terminal.stop();
+    }
+
+    #[tokio::test]
+    async fn a_browsers_terminal_is_the_only_one_to_answer_queries() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = Shell::resolve("");
+        let command = if shell.is_posix() { "sleep 600" } else { "Start-Sleep 600" };
+        for (terminals, answered) in [
+            (Terminals::new(dir.path().to_path_buf()), true),
+            (Terminals::new(dir.path().to_path_buf()).without_answers(), false),
+        ] {
+            let terminal = terminals
+                .start(&shell, command, dir.path(), &[], "lead", ProcessPriority::Normal)
+                .unwrap();
+            let (tx, rx) = thread_channel::channel();
+            *locked(&terminal.input) = tx;
+            terminal.feed(b"\x1b[5n\x1b[6n\x1b[c");
+            assert_eq!(rx.try_recv().is_ok(), answered);
+            terminal.stop();
+        }
     }
 }
