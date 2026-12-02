@@ -240,8 +240,32 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
         return false;
     }
     let mut bucket = Bucket::new(200.0, 400.0, since_epoch(shared.auth.now()));
+    let keepalive = shared.keepalive;
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + keepalive.every, keepalive.every);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // A browser answers pings by itself; a peer that vanished never does, and would keep the
+    // shell attached for ever.
+    let mut answer_by: Option<tokio::time::Instant> = None;
     loop {
+        let silent = async {
+            match answer_by {
+                Some(by) => tokio::time::sleep_until(by).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
+            _ = silent => {
+                close(socket, 4410, "no answer to a ping").await;
+                return false;
+            }
+            _ = ping.tick() => {
+                match tokio::time::timeout(SEND_LIMIT, socket.send(Message::Ping(Vec::new().into()))).await {
+                    Ok(Ok(())) => {
+                        answer_by.get_or_insert(tokio::time::Instant::now() + keepalive.wait);
+                    }
+                    _ => return false,
+                }
+            }
             _ = device.cancel.cancelled() => {
                 close(socket, 4401, "signed out").await;
                 return true;
@@ -288,6 +312,7 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
                     None | Some(Err(_)) => return false,
                     Some(Ok(message)) => message,
                 };
+                answer_by = None;
                 match message {
                     Message::Binary(bytes) => {
                         if bytes.len() > INPUT_LIMIT {

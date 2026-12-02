@@ -212,3 +212,27 @@ async fn a_detached_shell_ends_when_the_sign_in_expires() {
     let shell = fake.shells.lock().unwrap()[0].clone();
     assert!(closed(&shell).await, "the shell stayed open");
 }
+
+#[tokio::test]
+async fn a_terminal_client_that_stops_answering_pings_is_let_go() {
+    let (fake, _r) = Fake::new();
+    let options = Options {
+        full_access: true,
+        ..options()
+    };
+    let ping = std::time::Duration::from_millis(100);
+    let server = Server::start_with_pings(options, fake.clone(), ping, ping * 3)
+        .await
+        .unwrap();
+    let token = pair(&server, Access::Control).await;
+    // Not read, so nothing answers the pings.
+    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        while fake.open_connections() > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the server lets the silent client go");
+    drop(socket);
+}
