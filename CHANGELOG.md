@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-02
+
 ### Fixed
 
 - Messages queued for an agent run in the order they were sent: a sub-agent's result no longer reaches the lead after the start or the result of the agent queued behind it.
