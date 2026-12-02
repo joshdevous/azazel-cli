@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-02
+
 ### Fixed
 
 - Background sessions: a replay sends the requests that were answered, each followed by `request_closed`; `snapshot.requests` carries the requests that wait; a question from `ask_user` that waits when the host dies is asked again after the restart; request ids (`r1`, `r2`, …) no longer start again after a restart, so a late answer cannot answer a newer request.
