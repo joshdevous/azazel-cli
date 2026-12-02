@@ -300,3 +300,72 @@ async fn control_messages_are_rate_limited_too() {
         }
     }
 }
+
+async fn connect_with(port: u16, id: &str, token: Option<&str>, origin: Option<&str>) -> Result<Socket, u16> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = format!("ws://127.0.0.1:{port}/api/term/{id}")
+        .into_client_request()
+        .unwrap();
+    if let Some(origin) = origin {
+        request.headers_mut().insert("origin", origin.parse().unwrap());
+    }
+    if let Some(token) = token {
+        request
+            .headers_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    }
+    match tokio_tungstenite::connect_async(request).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(tokio_tungstenite::tungstenite::Error::Http(res)) => Err(res.status().as_u16()),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+#[tokio::test]
+async fn no_token_is_4401_and_an_unknown_session_is_4404() {
+    let (server, _fake) = full().await;
+    let origin = format!("http://127.0.0.1:{}", server.port());
+    let mut anonymous = connect_with(server.port(), "s1", None, Some(&origin))
+        .await
+        .unwrap();
+    assert_eq!(close_code(&mut anonymous).await, 4401);
+    let token = pair(&server, Access::Control).await;
+    let mut unknown = connect_term(server.port(), "nope", &token, "").await.unwrap();
+    assert_eq!(close_code(&mut unknown).await, 4404);
+}
+
+#[tokio::test]
+async fn a_foreign_origin_gets_no_shell() {
+    let (server, fake) = full().await;
+    let token = pair(&server, Access::Control).await;
+    let foreign = connect_with(server.port(), "s1", Some(&token), Some("http://evil.example")).await;
+    if let Ok(mut socket) = foreign {
+        assert_ne!(close_code(&mut socket).await, 1000);
+    }
+    assert!(fake.shells.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn input_over_64_kib_closes_and_resize_is_clamped() {
+    let (server, fake) = full().await;
+    let token = pair(&server, Access::Control).await;
+    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    next_json(&mut socket).await;
+    socket
+        .send(Message::text(r#"{"type":"resize","rows":0,"cols":9999}"#))
+        .await
+        .unwrap();
+    let shell = fake.shells.lock().unwrap()[0].clone();
+    for _ in 0..100 {
+        if *shell.size.lock().unwrap() == (1, 500) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(*shell.size.lock().unwrap(), (1, 500));
+    socket
+        .send(Message::binary(vec![b'a'; 64 * 1024 + 1]))
+        .await
+        .unwrap();
+    assert_eq!(close_code(&mut socket).await, 1009);
+}
