@@ -256,6 +256,7 @@ page does goes through the routes below.
 | `GET /api/keys` | a device | The key bindings the person changed on the page: action id to key (`mod+k`; empty is no key). |
 | `PUT /api/keys` | a control device | Changes some of them, one entry at a time: `{"keys": {"new-chat": "mod+j", "stop": "", "sidebar": null}}` sets, unbinds or restores the default. Only keys the page can record are accepted; at most 20 entries. Answers with all of them. They are kept in `web-keys.json` in the home folder. |
 | `GET /api/ws/{id}` | a device | Upgrades to a WebSocket on one session. |
+| `GET /api/term/{id}?rows=&cols=` | a control device, `remote.full_access` | Upgrades to a WebSocket carrying a shell in the session's folder (see [The Terminal tab](#the-terminal-tab)). |
 
 `azazel serve` ([hosted](hosted.md)) has an account instead of pairing links, and the routes below. On it
 `/api/pair`, `/api/links` and `/api/devices` answer `404`, and `/api/account/…`, `/api/login` and `/api/setup`
@@ -302,13 +303,14 @@ Answer `200`:
   "allow_bypass": false,
   "full_access": false,
   "view_files": false,
+  "terminal": false,
   "can_start": true,
   "protocol": 1,
   "version": "0.11.0"
 }
 ```
 
-`view_files` tells the page whether a view device may open the Code tab.
+`view_files` tells the page whether a view device may open the Code tab. `terminal` tells it whether this device may open the Terminal tab (a control device on a server with `remote.full_access`).
 
 `allow_bypass` tells the page whether it may offer the `bypass` mode, and `can_start` whether it may start sessions
 (a control device of `azazel remote`; not of `/remote`). The page uses them and `access` to hide what the server
@@ -591,6 +593,34 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
 - **Sign in.** Shows the agents' own browser profile in a visible window on the computer that runs azazel, so you
   can sign in to sites; see [signing in](web-and-browser.md#signing-in). The window stays until the session ends.
   When the agent had opened no page yet, the browser starts on a blank page, as with **Open**.
+
+## The Terminal tab
+
+The Terminal tab is a shell on the computer running `azazel remote`, in the session's folder, drawn with xterm.js
+(loaded only when the tab is first opened). Below the screen a row of keys sends Esc, Tab, Ctrl (for the next key),
+and the arrows, for phones; Copy and Paste use the clipboard, and Ctrl/Cmd+Shift+C copies the selection. The
+shortcut ``Ctrl+` `` (action `tab-terminal`) opens it.
+
+- **Who may.** Only a control link, and only when the server has `remote.full_access` on: the same rule as the
+  `shell` command. A view link, or a server without full access, is refused with `403` before the upgrade (and
+  the page shows no tab).
+- **Route.** `GET /api/term/{session}?rows=&cols=` is a WebSocket of its own, with the same `Origin`, `Host` and
+  sign-in checks as `/api/ws/{id}`. Output and input are binary messages; text messages are JSON: the server sends
+  `ready` and `reset` (`rows`, `cols`) and `exit`; the page sends `resize` (`rows`, `cols`) and `close`.
+  Close codes: `4401` signed out, `4403` not allowed, `4404` no such session, `4409` too many connections,
+  `4429` too many terminals or too much input, `4500` the shell could not start.
+- **Reconnect.** The shell belongs to one device and one session and survives the socket. The server keeps the
+  last 256 KiB of its output, restarted from the redrawn screen at each resize, and replays it on reconnect so the
+  screen is drawn again at the shell's width. A shell with no page attached for 10 minutes is ended.
+- **Limits.** 3 shells per device, 8 per server; 200 input messages a second (64 KiB each); a page that reads
+  too slowly is sent the screen again instead of the output it missed.
+- **Ends.** The shell ends when the device signs out, expires or is revoked, when the session ends, when the
+  server stops, or on Close shell.
+- **What it can see.** It is a normal shell with the environment of the `azazel remote` process, plus
+  `TERM=xterm-256color`: everything that process has, API keys in its environment included, and every file your
+  user can read. Treat a control link with full access as a login on this machine.
+- **Record.** Each opening is logged by the server (`azazel: device <id> opened a terminal in <folder>`, in the
+  log of `azazel remote`).
 
 ## The Code tab
 
