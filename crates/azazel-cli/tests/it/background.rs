@@ -1653,3 +1653,36 @@ fn a_malformed_attach_gets_the_parse_error() {
     let _ = process.wait();
     assert_eq!(sandbox.ok(&["kill", &id]).trim(), format!("stopped {id}"));
 }
+
+#[test]
+fn a_bridge_whose_host_was_killed_exits_non_zero_with_a_message() {
+    let sandbox = Sandbox::new(&json!({ "lead": [{ "reply": { "tool_calls": [
+        { "id": "c2", "name": "test_wait", "input": { "ms": 600_000 } },
+    ] } }] }));
+    let id = sandbox.bg(&["--mode", "auto"], "do the work");
+    let row = sandbox.wait_for_state(&id, "working");
+    let mut process = sandbox
+        .azazel(&["rpc", "--attach", &id])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _commands = process.stdin.take();
+    let frames = lines_of(process.stdout.take().unwrap());
+    assert!(frames.recv_timeout(LIMIT).unwrap().contains("hello"));
+    kill_process(row["pid"].as_u64().unwrap());
+    let killed = Instant::now();
+    let output = process.wait_with_output().unwrap();
+    assert!(!output.status.success(), "{:?}", output.status);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("ended without saying so"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        killed.elapsed() < Duration::from_millis(1900),
+        "{:?}",
+        killed.elapsed()
+    );
+}

@@ -876,10 +876,11 @@ pub async fn bridge(cli: &Cli, paths: &Paths, wanted: &str) -> u8 {
     let connected = match find_running(cli, paths, wanted).await {
         Ok(entry) => socket::connect(&entry.socket)
             .await
+            .map(|halves| (entry.id.clone(), halves))
             .map_err(|e| format!("cannot reach the background session {}: {e}", entry.id)),
         Err(e) => Err(e),
     };
-    let (mut reader, mut writer) = match connected {
+    let (id, (mut reader, mut writer)) = match connected {
         Ok(connected) => connected,
         Err(e) => {
             eprintln!("azazel: {e}");
@@ -888,8 +889,8 @@ pub async fn bridge(cli: &Cli, paths: &Paths, wanted: &str) -> u8 {
     };
     let (mut input, mut output) = (tokio::io::stdin(), tokio::io::stdout());
     // Whichever side ends first ends the bridge: the session went away, or the program did.
-    tokio::select! {
-        _ = tokio::io::copy(&mut input, &mut writer) => {}
+    let session_closed = tokio::select! {
+        _ = tokio::io::copy(&mut input, &mut writer) => false,
         _ = async {
             let mut buffer = [0u8; 16 * 1024];
             loop {
@@ -903,9 +904,25 @@ pub async fn bridge(cli: &Cli, paths: &Paths, wanted: &str) -> u8 {
                     }
                 }
             }
-        } => {}
+        } => true,
+    };
+    if !session_closed {
+        return EXIT_OK;
     }
-    EXIT_OK
+    // The connection closes a moment before the process lets go of its files. A host that ended
+    // by `stop` removes its entry; one that was killed leaves it behind.
+    for _ in 0..20 {
+        if !Lock::held(&running::host_lock(&paths.home, &id)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    if running::read_entry(&paths.home, &id).is_none() {
+        return EXIT_OK;
+    }
+    eprintln!("azazel: the background session {id} ended without saying so; its process is gone");
+    // The read of standard input cannot be given up: leaving now spares the wait at exit.
+    std::process::exit(i32::from(EXIT_FAILED))
 }
 
 /// A background session as lines: what it does is printed as it happens, and each line typed
