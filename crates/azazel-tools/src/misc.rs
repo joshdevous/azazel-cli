@@ -637,6 +637,12 @@ impl Tool for AskUserTool {
         false
     }
 
+    /// A question has no side effect: after a restart it is asked again. An `async` one has
+    /// already returned, and its answer arrives as a message.
+    fn replay_safe(&self, input: &Value) -> bool {
+        input["async"] != true
+    }
+
     async fn call(&self, input: Value, ctx: &ToolCtx) -> ToolOutput {
         let input: AskInput = match parse_input(input) {
             Ok(input) => input,
