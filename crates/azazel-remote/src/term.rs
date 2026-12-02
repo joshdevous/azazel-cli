@@ -103,6 +103,28 @@ async fn close<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S
     let _ = tokio::time::timeout(Duration::from_secs(5), socket.close(Some(frame))).await;
 }
 
+/// Returns when the sign-in of `device` has ended; the page's requests may move the expiry, so
+/// it is asked again each time the time it named has passed.
+async fn expired(shared: &Shared, device: &Device) {
+    let mut left = device
+        .expires
+        .duration_since(shared.auth.now())
+        .unwrap_or_default();
+    loop {
+        tokio::time::sleep(left).await;
+        let now = shared.auth.now();
+        match shared
+            .expiry_of(device)
+            .await
+            .and_then(|ends| ends.duration_since(now).ok())
+            .filter(|left| !left.is_zero())
+        {
+            Some(more) => left = more,
+            None => return,
+        }
+    }
+}
+
 fn control(value: Value) -> Message {
     Message::text(value.to_string())
 }
@@ -160,12 +182,18 @@ pub(crate) async fn run<S>(
             if let Some(old) = shared.terms.lock().insert(key.clone(), entry.clone()) {
                 old.handle.close();
             }
-            let (watched, cancel, server, key) =
-                (entry.clone(), device.cancel.clone(), shared.clone(), key.clone());
+            let (watched, cancel, server, key, owner) = (
+                entry.clone(),
+                device.cancel.clone(),
+                shared.clone(),
+                key.clone(),
+                device.clone(),
+            );
             tokio::spawn(async move {
                 loop {
                     tokio::select! {
                         _ = cancel.cancelled() => break,
+                        _ = expired(&server, &owner) => break,
                         _ = server.cancel.cancelled() => break,
                         _ = tokio::time::sleep(Duration::from_secs(2)) => {
                             let idle = watched
@@ -216,6 +244,10 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
         tokio::select! {
             _ = device.cancel.cancelled() => {
                 close(socket, 4401, "signed out").await;
+                return true;
+            }
+            _ = expired(shared, device) => {
+                close(socket, 4401, "the device has expired").await;
                 return true;
             }
             _ = shared.cancel.cancelled() => {

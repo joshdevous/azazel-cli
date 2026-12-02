@@ -178,3 +178,37 @@ async fn the_end_of_the_session_closes_the_shell() {
     let shell = fake.shells.lock().unwrap()[0].clone();
     assert!(closed(&shell).await, "the shell stayed open");
 }
+
+#[tokio::test]
+async fn a_shell_ends_when_the_sign_in_expires() {
+    let (fake, _r) = Fake::new();
+    let options = Options {
+        full_access: true,
+        device_ttl: std::time::Duration::from_secs(2),
+        ..options()
+    };
+    let server = Server::start(options, fake.clone()).await.unwrap();
+    let token = pair(&server, Access::Control).await;
+    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    next_json(&mut socket).await;
+    assert_eq!(close_code(&mut socket).await, 4401);
+    let shell = fake.shells.lock().unwrap()[0].clone();
+    assert!(closed(&shell).await, "the shell stayed open");
+}
+
+#[tokio::test]
+async fn a_detached_shell_ends_when_the_sign_in_expires() {
+    let (fake, _r) = Fake::new();
+    let options = Options {
+        full_access: true,
+        device_ttl: std::time::Duration::from_secs(2),
+        ..options()
+    };
+    let server = Server::start(options, fake.clone()).await.unwrap();
+    let token = pair(&server, Access::Control).await;
+    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    next_json(&mut socket).await;
+    drop(socket);
+    let shell = fake.shells.lock().unwrap()[0].clone();
+    assert!(closed(&shell).await, "the shell stayed open");
+}
