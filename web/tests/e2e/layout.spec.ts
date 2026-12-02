@@ -1826,7 +1826,7 @@ for (const view of VIEWS.filter((v) => v.width === 390 || v.width === 1440))
 						.getByRole('button', { name: /Terminal|Agents/ })
 						.first()
 						.click(STEP);
-					await page.getByRole('tab', { name: 'Terminal' }).click(STEP);
+					await page.getByRole('radio', { name: 'Terminal' }).click(STEP);
 				}
 				const panel = page.locator('[data-terminal]');
 				await expect(panel).toBeVisible(STEP);
