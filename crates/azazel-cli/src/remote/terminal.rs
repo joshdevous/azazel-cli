@@ -1399,6 +1399,7 @@ impl Sharing {
             carried,
             Rules::of(app.paths.home.clone(), std::env::home_dir(), remote),
             Some(asks),
+            app.load_options.clone(),
         );
         let sessions = TerminalSessions::new(
             source,
@@ -2120,7 +2121,7 @@ mod tests {
     fn shared(home: &std::path::Path, rules: Rules) -> Arc<TerminalSessions> {
         let (web, _loop_rx) = mpsc::unbounded_channel();
         let paths = azazel_core::Paths::discover(home, Some(&home.to_string_lossy()));
-        let background = BackgroundSessions::new(paths, false, Vec::new(), rules, None);
+        let background = BackgroundSessions::new(paths, false, Vec::new(), rules, None, Default::default());
         TerminalSessions::new(
             Arc::new(Stub),
             Arc::default(),

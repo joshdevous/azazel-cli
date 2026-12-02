@@ -83,6 +83,16 @@ const fn answer_count() -> usize {
 /// Shown whenever a server starts with `remote.full_access` on, by `azazel remote` and by `/remote`.
 pub(crate) const FULL_ACCESS_WARNING: &str = "WARNING: remote.full_access is on. A browser with a control link can run shell commands, write files and the configuration, sign in and out, trust projects and work in any folder of this machine. Share control links only with yourself.";
 
+/// The environment and `--set` overrides this process was started with (the app built its config
+/// from the same, so they are known to parse).
+pub(crate) fn load_options(cli: &Cli, paths: &Paths) -> azazel_core::config::LoadOptions {
+    azazel_core::config::LoadOptions {
+        trusted: false,
+        overrides: crate::app::config_overrides(cli, paths).unwrap_or_default(),
+        env: std::env::vars().collect(),
+    }
+}
+
 pub async fn run(cli: &Cli, paths: &Paths, config: &Config, args: &RemoteArgs) -> u8 {
     let remote = &config.remote;
     let way = way(args, config);
@@ -112,7 +122,14 @@ pub async fn run(cli: &Cli, paths: &Paths, config: &Config, args: &RemoteArgs) -
     let (asks, asked) = mpsc::channel::<Ask>(8);
     // `--trust` trusts the project `azazel remote` was started in, not every folder a browser names.
     let carried = cli.carried().into_iter().filter(|arg| arg != "--trust").collect();
-    let sessions = BackgroundSessions::new(paths.clone(), remote.redact, carried, rules, Some(asks));
+    let sessions = BackgroundSessions::new(
+        paths.clone(),
+        remote.redact,
+        carried,
+        rules,
+        Some(asks),
+        load_options(cli, paths),
+    );
     let server = match Server::start(options, sessions.clone()).await {
         Ok(server) => server,
         Err(e) => {

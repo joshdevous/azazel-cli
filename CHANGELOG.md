@@ -5,14 +5,19 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Changed
+
+- `azazel remote` serves its web page with Brotli to browsers that accept it, and with gzip to the rest.
+
+### Fixed
+
+- Background sessions of `azazel remote`, `azazel serve` and `/remote` read the voice settings (and the shell setting of browser terminals) with the environment and `--set` overrides the server was started with, so `AZAZEL_VOICE__STT` and `--set voice.stt=...` now take effect for them. A project's trust-gated settings still do not count.
+
 ## [0.27.0] - 2026-12-03
 
 ### Added
 
 - `azazel login --status [--output json]` lists the stored sign-ins with when each was made (`signed_in_at`, now kept with the login), when its access token stops working and how the last renewal went. The RPC command `get_logins` answers the same, and `login_begin` and `login_finish` sign in again without a terminal on the machine: begin answers with the page to open, finish takes the address the browser ends up at, or the code. `get_logins` is for control links on `azazel remote`; `login_begin` and `login_finish` need full access, since they replace the sign-in every session on the machine uses.
-### Changed
-
-- `azazel remote` serves its web page with Brotli to browsers that accept it, and with gzip to the rest.
 
 ## [0.26.1] - 2026-12-02
 

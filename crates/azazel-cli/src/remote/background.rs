@@ -28,6 +28,9 @@ pub struct BackgroundSessions {
     redact: bool,
     /// The options `azazel remote` was started with, which a session it starts is started with.
     carried: Vec<OsString>,
+    /// The environment and `--set` overrides the server was started with, for the settings
+    /// these sessions read; never trusted, so a project's gated settings do not count.
+    load: azazel_core::config::LoadOptions,
     /// Where a browser may start a session.
     rules: Rules,
     /// The terminal that allows a session in a folder nobody trusted; none without one.
@@ -77,16 +80,19 @@ impl BackgroundSessions {
         carried: Vec<OsString>,
         rules: Rules,
         asks: Option<mpsc::Sender<Ask>>,
+        mut load: azazel_core::config::LoadOptions,
     ) -> Arc<BackgroundSessions> {
+        load.trusted = false;
         let logs = paths.home.join("remote-terminals");
         #[cfg(feature = "voice")]
-        let speech = azazel_core::config::Config::load(&paths, &azazel_core::config::LoadOptions::default())
+        let speech = azazel_core::config::Config::load(&paths, &load)
             .ok()
             .map(|loaded| (loaded.config, crate::app::credentials(&paths, false)));
         Arc::new(BackgroundSessions {
             paths,
             redact,
             carried,
+            load,
             rules,
             asks,
             started: std::sync::Mutex::default(),
@@ -212,10 +218,9 @@ impl Sessions for BackgroundSessions {
         if !dir.is_dir() {
             return Err(format!("{cwd} is not a folder on this machine"));
         }
-        let configured =
-            azazel_core::config::Config::load(&self.paths, &azazel_core::config::LoadOptions::default())
-                .map(|loaded| loaded.config.tools.shell)
-                .unwrap_or_default();
+        let configured = azazel_core::config::Config::load(&self.paths, &self.load)
+            .map(|loaded| loaded.config.tools.shell)
+            .unwrap_or_default();
         let shell = azazel_core::process::Shell::resolve(&configured);
         // An interactive shell, replacing the one that runs the line.
         let command = interactive_command(&shell);
@@ -696,7 +701,32 @@ mod tests {
             None,
             &azazel_core::config::RemoteConfig::default(),
         );
-        BackgroundSessions::new(paths, false, Vec::new(), rules, None)
+        BackgroundSessions::new(paths, false, Vec::new(), rules, None, Default::default())
+    }
+
+    #[cfg(feature = "voice")]
+    #[tokio::test]
+    async fn speech_config_uses_the_servers_env_and_overrides() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::discover(home.path(), Some(&home.path().display().to_string()));
+        let rules = Rules::of(
+            home.path().to_path_buf(),
+            None,
+            &azazel_core::config::RemoteConfig::default(),
+        );
+        let load = azazel_core::config::LoadOptions {
+            trusted: true,
+            overrides: "[voice]
+stt = \"openai/whisper-1\""
+                .parse()
+                .unwrap(),
+            env: vec![("AZAZEL_VOICE__LANGUAGE".into(), "de".into())],
+        };
+        let s = BackgroundSessions::new(paths, false, Vec::new(), rules, None, load);
+        assert!(!s.load.trusted);
+        let (config, _) = s.speech.as_ref().unwrap();
+        assert_eq!(config.voice.stt, "openai/whisper-1");
+        assert_eq!(config.voice.language, "de");
     }
 
     #[tokio::test]

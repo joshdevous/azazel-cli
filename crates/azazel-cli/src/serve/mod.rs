@@ -274,7 +274,14 @@ async fn start(
         confirm_in_request: true,
     };
     let carried = cli.carried().into_iter().filter(|arg| arg != "--trust").collect();
-    let sessions = BackgroundSessions::new(paths.clone(), serve.redact, carried, rules, None);
+    let sessions = BackgroundSessions::new(
+        paths.clone(),
+        serve.redact,
+        carried,
+        rules,
+        None,
+        crate::remote::load_options(cli, paths),
+    );
     let server = match Server::start(options, sessions).await {
         Ok(server) => server,
         Err(e) => {
