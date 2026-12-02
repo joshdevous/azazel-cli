@@ -1974,10 +1974,13 @@ test('two tabs share the draft of a session, and signing out in one signs out th
 	const context = await browser.newContext();
 	const one = await context.newPage();
 	await one.goto(auto.pair);
-	await one.waitForURL(new RegExp(`/s/${auto.sessionId}$`));
+	await expect(one.locator('[data-session-list]:visible').first()).toBeVisible();
+	const session = new URL(auto.pair).origin + `/s/${auto.sessionId}`;
+	await one.goto(session);
 	const two = await context.newPage();
-	await two.goto(new URL(auto.pair).origin + `/s/${auto.sessionId}`);
+	await two.goto(session);
 	const box = (p: Page) => p.getByRole('combobox', { name: 'Message' });
+	await expect(box(one)).toBeVisible();
 	await expect(box(two)).toBeVisible();
 	await box(one).fill('half a thought');
 	await expect(box(two)).toHaveValue('half a thought');

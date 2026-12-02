@@ -290,7 +290,10 @@ class App {
 	}
 	/** Another tab signed out: the cookie is gone for this one too. */
 	otherTabSignedOut() {
-		if (this.auth === 'ok') void this.signedOut();
+		if (this.auth !== 'ok') return;
+		if (this.accounts) return void this.signedOut();
+		this.me = null;
+		this.auth = 'needs-link';
 	}
 	/** Another tab signed in: ask again who this device is. */
 	otherTabSignedIn() {
