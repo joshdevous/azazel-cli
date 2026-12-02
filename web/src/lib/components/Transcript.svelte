@@ -377,7 +377,8 @@
 		await tick();
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'instant' });
 		pinned = true;
-		scroller?.focus({ preventScroll: true });
+		// Only the "Latest" button needs it (it leaves with the click); following the stream must not take focus from where the reader is.
+		if (smooth) scroller?.focus({ preventScroll: true });
 	}
 
 	// Follow the stream while the reader is at the bottom; leave them alone when they scrolled up.
