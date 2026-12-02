@@ -368,38 +368,74 @@ pub(crate) fn agent_messages_of(
 /// Most bytes of a tool's output one `get_tool_output` answers with.
 const TOOL_OUTPUT_PAGE: usize = 256 * 1024;
 
-/// `get_tool_output`: a range of the text the tool call `call_id` returned, as the session stored it.
+/// The text of the result of tool call `call_id`: the newest one of the lead's session, or of
+/// sub-agent `agent`'s transcript. With `redact` its secrets are hidden here, in the whole text,
+/// so that no range can start or end inside one.
+fn tool_text(
+    session: &SessionStore,
+    team: Option<&Team>,
+    call_id: &str,
+    agent: Option<&str>,
+    redact: bool,
+) -> Result<String, String> {
+    fn result_of(entry: &Entry, call_id: &str) -> Option<String> {
+        let EntryKind::Message { message } = &entry.kind else {
+            return None;
+        };
+        message.content.iter().find_map(|block| match block {
+            azazel_ai::Block::ToolResult {
+                call_id: id, content, ..
+            } if id == call_id => Some(
+                content
+                    .iter()
+                    .filter_map(|b| match b {
+                        azazel_ai::Block::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(
+                        "
+",
+                    ),
+            ),
+            _ => None,
+        })
+    }
+    let text = match agent {
+        None => session.with_entries(|entries| entries.iter().rev().find_map(|e| result_of(e, call_id))),
+        Some(agent) => {
+            let path = team
+                .and_then(|t| t.transcript_path(agent))
+                .ok_or_else(|| format!("no agent `{agent}` in this session"))?;
+            let entries = if path.exists() {
+                SessionStore::branch_of(&path)
+                    .map_err(|e| format!("could not read the transcript of `{agent}`: {e}"))?
+            } else {
+                Vec::new()
+            };
+            entries.iter().rev().find_map(|e| result_of(e, call_id))
+        }
+    }
+    .ok_or_else(|| format!("no output for call `{call_id}` in this session"))?;
+    Ok(if redact {
+        azazel_tui::text::redact(&text).into_owned()
+    } else {
+        text
+    })
+}
+
+/// `get_tool_output`: a range of the text the tool call `call_id` returned, as the session stored
+/// it (hidden secrets included when `redact`). Reads the session, so run it off the command loop.
 pub(crate) fn tool_output_of(
     session: &SessionStore,
+    team: Option<&Team>,
     call_id: &str,
+    agent: Option<&str>,
+    redact: bool,
     offset: Option<u64>,
     len: Option<u64>,
 ) -> Result<Value, String> {
-    let text = session
-        .entries()
-        .into_iter()
-        .find_map(|entry| match entry.kind {
-            EntryKind::Message { message } => message.content.into_iter().find_map(|block| match block {
-                azazel_ai::Block::ToolResult {
-                    call_id: id, content, ..
-                } if id == call_id => Some(
-                    content
-                        .iter()
-                        .filter_map(|b| match b {
-                            azazel_ai::Block::Text { text } => Some(text.as_str()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join(
-                            "
-",
-                        ),
-                ),
-                _ => None,
-            }),
-            _ => None,
-        })
-        .ok_or_else(|| format!("no output for call `{call_id}` in this session"))?;
+    let text = tool_text(session, team, call_id, agent, redact)?;
     let size = text.len();
     let mut start = (offset.unwrap_or(0) as usize).min(size);
     while !text.is_char_boundary(start) {
@@ -410,6 +446,13 @@ pub(crate) fn tool_output_of(
         .min(size);
     while !text.is_char_boundary(end) {
         end -= 1;
+    }
+    // A range shorter than the character at `start` still has to move on.
+    if end == start && start < size {
+        end = start + 1;
+        while !text.is_char_boundary(end) {
+            end += 1;
+        }
     }
     data(azazel_protocol::ToolOutputRange {
         call_id: call_id.to_string(),
@@ -669,15 +712,6 @@ impl Session {
         limit: Option<u32>,
     ) -> Result<Value, String> {
         messages_of(&self.active.session, leaf, before, limit)
-    }
-
-    pub(super) fn tool_output(
-        &self,
-        call_id: &str,
-        offset: Option<u64>,
-        len: Option<u64>,
-    ) -> Result<Value, String> {
-        tool_output_of(&self.active.session, call_id, offset, len)
     }
 
     /// The transcript of sub-agent `agent`, a page of it like [`Self::messages`].
@@ -984,17 +1018,82 @@ mod tests {
                 meta: None,
             },
         });
-        let first = tool_output_of(&store, "c1", None, Some(5)).unwrap();
+        let first = tool_output_of(&store, None, "c1", None, false, None, Some(5)).unwrap();
         assert_eq!(first["size"], 20);
         assert_eq!(first["len"], 4);
         assert_eq!(first["text"], "éé");
-        let rest = tool_output_of(&store, "c1", Some(4), Some(1000)).unwrap();
+        let rest = tool_output_of(&store, None, "c1", None, false, Some(4), Some(1000)).unwrap();
         assert_eq!(rest["text"], "é".repeat(8));
-        assert_eq!(tool_output_of(&store, "c1", Some(99), None).unwrap()["len"], 0);
+        assert_eq!(
+            tool_output_of(&store, None, "c1", None, false, Some(99), None).unwrap()["len"],
+            0
+        );
         assert!(
-            tool_output_of(&store, "nope", None, None)
+            tool_output_of(&store, None, "nope", None, false, None, None)
                 .unwrap_err()
                 .contains("no output")
         );
+    }
+
+    #[test]
+    fn a_redacted_tool_output_is_hidden_before_it_is_cut_into_ranges() {
+        let key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH";
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::create(dir.path(), dir.path(), None).unwrap();
+        // The key straddles the 256 KiB page boundary.
+        let text = format!("{} {key} tail", "a".repeat(TOOL_OUTPUT_PAGE - 10));
+        store.append(EntryKind::Message {
+            message: Message {
+                role: azazel_ai::Role::Tool,
+                content: vec![azazel_ai::Block::tool_result("c1", text, false)],
+                meta: None,
+            },
+        });
+        let mut all = String::new();
+        let mut at = 0;
+        loop {
+            let r = tool_output_of(&store, None, "c1", None, true, Some(at), None).unwrap();
+            all.push_str(r["text"].as_str().unwrap());
+            at = r["offset"].as_u64().unwrap() + r["len"].as_u64().unwrap();
+            if at >= r["size"].as_u64().unwrap() {
+                break;
+            }
+        }
+        assert!(
+            all.contains("[redacted:") && !all.contains("sk-ant-"),
+            "{}",
+            &all[all.len() - 80..]
+        );
+        // A range that starts inside the key sees only the hidden text.
+        let from = TOOL_OUTPUT_PAGE as u64 - 5;
+        let r = tool_output_of(&store, None, "c1", None, true, Some(from), Some(8)).unwrap();
+        assert!(!r["text"].as_str().unwrap().contains("ant-"));
+        // Without redaction the stored text is served as it is.
+        let raw = tool_output_of(
+            &store,
+            None,
+            "c1",
+            None,
+            false,
+            Some(TOOL_OUTPUT_PAGE as u64 - 30),
+            Some(1 << 20),
+        )
+        .unwrap();
+        assert!(raw["text"].as_str().unwrap().contains(key));
+    }
+
+    #[test]
+    fn a_range_shorter_than_a_character_still_moves_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::create(dir.path(), dir.path(), None).unwrap();
+        store.append(EntryKind::Message {
+            message: Message {
+                role: azazel_ai::Role::Tool,
+                content: vec![azazel_ai::Block::tool_result("c1", "éé".to_string(), false)],
+                meta: None,
+            },
+        });
+        let r = tool_output_of(&store, None, "c1", None, false, Some(0), Some(1)).unwrap();
+        assert_eq!(r["len"], 2);
     }
 }

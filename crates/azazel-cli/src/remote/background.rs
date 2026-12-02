@@ -200,7 +200,8 @@ impl Sessions for BackgroundSessions {
             }
         });
         tokio::spawn(async move {
-            while let Some(mut line) = commands_rx.recv().await {
+            while let Some(line) = commands_rx.recv().await {
+                let mut line = for_session(&line, redact);
                 line.push('\n');
                 if writer.write_all(line.as_bytes()).await.is_err() || writer.flush().await.is_err() {
                     return;
@@ -393,6 +394,22 @@ pub(crate) fn redacted(line: &str) -> String {
 /// Most bytes of a tool's text the page is sent in a `tool_end`; `get_tool_output` has the rest.
 pub(crate) const PAGE_TOOL_BYTES: usize = 64 * 1024;
 
+/// A command line as the session gets it: `get_tool_output` carries the server's `redact`
+/// setting, whatever the page wrote.
+fn for_session(line: &str, redact: bool) -> String {
+    if !line.contains("get_tool_output") {
+        return line.to_string();
+    }
+    let Ok(mut command) = serde_json::from_str::<Value>(line) else {
+        return line.to_string();
+    };
+    if command["type"] != "get_tool_output" {
+        return line.to_string();
+    }
+    command["redact"] = Value::Bool(redact);
+    command.to_string()
+}
+
 /// What a page is sent for `line`: secrets hidden when `redact` is on, then the text of a
 /// `tool_end` cut to [`PAGE_TOOL_BYTES`] with `truncated_bytes` set to its full size. Hiding comes
 /// first so that a secret cut in two is never left half shown.
@@ -415,6 +432,9 @@ pub(crate) fn for_page(line: &str, redact: bool) -> String {
         .filter_map(|b| b["text"].as_str())
         .map(|t| t.len() + 1)
         .sum::<usize>();
+    if total.saturating_sub(1) <= PAGE_TOOL_BYTES {
+        return line;
+    }
     let mut budget = PAGE_TOOL_BYTES;
     for block in blocks.iter_mut() {
         let Some(text) = block["text"].as_str() else {
@@ -430,9 +450,6 @@ pub(crate) fn for_page(line: &str, redact: bool) -> String {
         } else {
             budget -= text.len();
         }
-    }
-    if budget > 0 {
-        return line;
     }
     frame["output"]["truncated_bytes"] = serde_json::json!(total.saturating_sub(1));
     frame.to_string()
@@ -505,15 +522,22 @@ mod tests {
     #[test]
     fn a_long_tool_end_is_cut_for_the_page_and_says_how_long_it_was() {
         let key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH";
-        let long = format!("{}{key}", "é".repeat(PAGE_TOOL_BYTES));
-        let end = json!({"type":"tool_end","agent":"lead","call_id":"c1","output":{"content":[{"type":"text","text":long}],"is_error":false},"duration_ms":1}).to_string();
-        let cut: Value = serde_json::from_str(&for_page(&end, true)).unwrap();
-        let text = cut["output"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.len() <= PAGE_TOOL_BYTES && !text.contains(key) && text.starts_with('é'));
-        assert_eq!(
-            cut["output"]["truncated_bytes"],
-            (PAGE_TOOL_BYTES * 2 + key.len()) as u64
+        // A key that straddles the cut is hidden before the text is cut.
+        let long = format!(
+            "{} {key} {}",
+            "a".repeat(PAGE_TOOL_BYTES - 20),
+            "é".repeat(PAGE_TOOL_BYTES)
         );
+        let end = json!({"type":"tool_end","agent":"lead","call_id":"c1","output":{"content":[{"type":"text","text":long}],"is_error":false},"duration_ms":1}).to_string();
+        let line = for_page(&end, true);
+        assert!(line.contains("[redacted:") && !line.contains("sk-ant-"), "{line}");
+        let cut: Value = serde_json::from_str(&line).unwrap();
+        let text = cut["output"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.len() <= PAGE_TOOL_BYTES);
+        assert!(cut["output"]["truncated_bytes"].as_u64().unwrap() > PAGE_TOOL_BYTES as u64);
+        // Exactly the limit is not cut.
+        let exact = json!({"type":"tool_end","agent":"lead","call_id":"c1","output":{"content":[{"type":"text","text":"b".repeat(PAGE_TOOL_BYTES)}],"is_error":false},"duration_ms":1}).to_string();
+        assert!(!for_page(&exact, false).contains("truncated_bytes"));
         let short = json!({"type":"tool_end","agent":"lead","call_id":"c1","output":{"content":[{"type":"text","text":"ok"}],"is_error":false},"duration_ms":1}).to_string();
         assert_eq!(for_page(&short, false), short);
     }

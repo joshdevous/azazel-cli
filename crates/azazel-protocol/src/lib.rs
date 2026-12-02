@@ -214,11 +214,18 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
-    /// The whole text a tool call of the lead returned, which a `tool_end` frame of a remote
-    /// page may have cut (`truncated_bytes`). `offset` and `len` are in bytes (`len` defaults to
-    /// and is at most 256 KiB). Answers with [`ToolOutputRange`].
+    /// The whole text a tool call returned, which a `tool_end` frame of a remote page may have
+    /// cut (`truncated_bytes`). `agent` names a sub-agent whose call it is (the lead's when left
+    /// out). `offset` and `len` are in bytes (`len` defaults to and is at most 256 KiB) of the
+    /// text as it is answered: with `redact` on, of the text with its secrets hidden. A remote
+    /// server sets `redact` itself from `remote.redact`; what a page sends is ignored. Answers
+    /// with [`ToolOutputRange`].
     GetToolOutput {
         call_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        redact: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         offset: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -734,34 +741,34 @@ pub enum FailureKind {
     ContextTooLong,
     /// The provider answered with an error, was overloaded or declined.
     Provider,
-    /// A tool crashed.
-    ToolCrash,
+    /// Compacting the conversation failed.
+    Compaction,
     /// Anything else.
     Other,
 }
 
 impl FailureKind {
-    /// The kind of a failure as the agent words it (`AiError`'s messages).
+    /// The kind of a failure as the agent words it: by how the message of an `AiError` begins,
+    /// never by what the provider's own text says further in.
     pub fn classify(error: &str) -> FailureKind {
-        let e = error.to_ascii_lowercase();
-        let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
-        if has(&["authentication failed"]) {
+        let starts = |words: &[&str]| words.iter().any(|w| error.starts_with(w));
+        if starts(&["authentication failed"]) {
             FailureKind::Auth
-        } else if has(&["rate limited", "usage limit reached"]) {
+        } else if starts(&["rate limited", "usage limit reached"]) {
             FailureKind::RateLimit
-        } else if has(&["context window", "nothing left to compact"]) {
+        } else if starts(&["the request exceeds the model's context window"]) {
             FailureKind::ContextTooLong
-        } else if has(&["network error", "no answer for"]) {
+        } else if starts(&["network error", "no answer for"]) {
             FailureKind::Network
-        } else if has(&[
+        } else if starts(&[
             "provider overloaded",
             "server error",
             "invalid request",
-            "declined to answer",
+            "the model declined to answer",
         ]) {
             FailureKind::Provider
-        } else if has(&["panicked"]) {
-            FailureKind::ToolCrash
+        } else if starts(&["compaction failed"]) {
+            FailureKind::Compaction
         } else {
             FailureKind::Other
         }
@@ -1037,7 +1044,7 @@ pub enum Frame {
     Failed {
         agent: String,
         error: String,
-        /// What kind of failure it was, when the sender could tell; a page offers recovery by it.
+        /// What kind of failure it was (`other` when the host could not tell); a page offers recovery by it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<FailureKind>,
     },

@@ -971,8 +971,35 @@ impl Session {
             Command::GetAgentMessages { agent, before, limit } => {
                 self.agent_messages(&agent, before.as_deref(), limit).map(Some)
             }
-            Command::GetToolOutput { call_id, offset, len } => {
-                self.tool_output(&call_id, offset, len).map(Some)
+            // Reads the session's entries: off the command loop, answered when done.
+            Command::GetToolOutput {
+                call_id,
+                agent,
+                redact,
+                offset,
+                len,
+            } => {
+                let session = self.active.session.clone();
+                let team = self.team.clone();
+                let (out, id) = (self.out.clone(), id.clone());
+                tokio::spawn(async move {
+                    let found = tokio::task::spawn_blocking(move || {
+                        session::tool_output_of(
+                            &session,
+                            team.as_deref(),
+                            &call_id,
+                            agent.as_deref(),
+                            redact,
+                            offset,
+                            len,
+                        )
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
+                    out.respond(id, found)
+                });
+                Ok(None)
             }
             Command::GetTree => {
                 // The newest prompt's checkpoint counts as rewindable only once its snapshot is in.
@@ -1789,7 +1816,8 @@ mod tests {
             ("network error: reset", K::Network),
             ("no answer for 30 s", K::Network),
             ("server error 500: x", K::Provider),
-            ("tool `bash` panicked", K::ToolCrash),
+            ("compaction failed: rate limited", K::Compaction),
+            ("server error 500: authentication failed", K::Provider),
             ("something else", K::Other),
         ] {
             let wire = event_json("lead", &AgentEvent::Failed { error: error.into() });

@@ -570,7 +570,14 @@ pub(crate) trait Source: Send + Sync + 'static {
     fn messages(&self, leaf: Option<&str>, before: Option<&str>, limit: Option<u32>)
     -> Result<Value, String>;
     fn agent_messages(&self, agent: &str, before: Option<&str>, limit: Option<u32>) -> Result<Value, String>;
-    fn tool_output(&self, call_id: &str, offset: Option<u64>, len: Option<u64>) -> Result<Value, String>;
+    fn tool_output(
+        &self,
+        call_id: &str,
+        agent: Option<&str>,
+        redact: bool,
+        offset: Option<u64>,
+        len: Option<u64>,
+    ) -> Result<Value, String>;
     fn tree(&self) -> Result<Value, String>;
     fn tail(&self) -> Vec<MessageRow>;
     fn about(&self) -> About;
@@ -620,8 +627,23 @@ impl Source for LocalSource {
         agent_messages_of(self.team.as_deref(), agent, before, limit)
     }
 
-    fn tool_output(&self, call_id: &str, offset: Option<u64>, len: Option<u64>) -> Result<Value, String> {
-        crate::rpc::session::tool_output_of(&self.session, call_id, offset, len)
+    fn tool_output(
+        &self,
+        call_id: &str,
+        agent: Option<&str>,
+        redact: bool,
+        offset: Option<u64>,
+        len: Option<u64>,
+    ) -> Result<Value, String> {
+        crate::rpc::session::tool_output_of(
+            &self.session,
+            self.team.as_deref(),
+            call_id,
+            agent,
+            redact,
+            offset,
+            len,
+        )
     }
 
     fn tree(&self) -> Result<Value, String> {
@@ -814,7 +836,21 @@ impl TerminalSessions {
             Command::GetAgentMessages { agent, before, limit } => {
                 self.source.agent_messages(&agent, before.as_deref(), limit)
             }
-            Command::GetToolOutput { call_id, offset, len } => self.source.tool_output(&call_id, offset, len),
+            Command::GetToolOutput {
+                call_id,
+                agent,
+                offset,
+                len,
+                ..
+            } => {
+                // The server decides what is hidden, never the page.
+                let (source, redact) = (self.source.clone(), self.redact);
+                tokio::task::spawn_blocking(move || {
+                    source.tool_output(&call_id, agent.as_deref(), redact, offset, len)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            }
             Command::GetTree => self.source.tree(),
             Command::ListTree { .. }
             | Command::ReadFile { .. }
@@ -1812,7 +1848,14 @@ mod tests {
         fn agent_messages(&self, _: &str, _: Option<&str>, _: Option<u32>) -> Result<Value, String> {
             Err("none".into())
         }
-        fn tool_output(&self, _: &str, _: Option<u64>, _: Option<u64>) -> Result<Value, String> {
+        fn tool_output(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: bool,
+            _: Option<u64>,
+            _: Option<u64>,
+        ) -> Result<Value, String> {
             Err("none".into())
         }
         fn tree(&self) -> Result<Value, String> {

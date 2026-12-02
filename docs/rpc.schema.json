@@ -517,6 +517,15 @@
             "call_id": {
               "type": "string"
             },
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redact": {
+              "type": "boolean"
+            },
             "offset": {
               "type": [
                 "integer",
@@ -538,7 +547,7 @@
             "type",
             "call_id"
           ],
-          "description": "The whole text a tool call of the lead returned, which a `tool_end` frame of a remote\npage may have cut (`truncated_bytes`). `offset` and `len` are in bytes (`len` defaults to\nand is at most 256 KiB). Answers with [`ToolOutputRange`]."
+          "description": "The whole text a tool call returned, which a `tool_end` frame of a remote page may have\ncut (`truncated_bytes`). `agent` names a sub-agent whose call it is (the lead's when left\nout). `offset` and `len` are in bytes (`len` defaults to and is at most 256 KiB) of the\ntext as it is answered: with `redact` on, of the text with its secrets hidden. A remote\nserver sets `redact` itself from `remote.redact`; what a page sends is ignored. Answers\nwith [`ToolOutputRange`]."
         },
         {
           "type": "object",
@@ -2555,7 +2564,7 @@
                   "type": "null"
                 }
               ],
-              "description": "What kind of failure it was, when the sender could tell; a page offers recovery by it."
+              "description": "What kind of failure it was (`other` when the host could not tell); a page offers recovery by it."
             }
           },
           "required": [
@@ -3206,8 +3215,8 @@
         },
         {
           "type": "string",
-          "const": "tool_crash",
-          "description": "A tool crashed."
+          "const": "compaction",
+          "description": "Compacting the conversation failed."
         },
         {
           "type": "string",
