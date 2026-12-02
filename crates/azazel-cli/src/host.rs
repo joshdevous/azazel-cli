@@ -919,6 +919,10 @@ impl Host {
                 self.respond(conn, id, Ok(Value::Null));
                 return self.refresh();
             }
+            // A malformed `attach` is told what is wrong with it, not to send it first.
+            Err(error) if serde_json::from_str::<Value>(line).is_ok_and(|v| v["type"] == "attach") => {
+                return self.respond(conn, id, Err(error));
+            }
             _ if !self.attached.contains_key(&conn) => {
                 let refused = "send `attach` first: this connection is not a client of the session";
                 return self.respond(conn, id, Err(refused.to_string()));

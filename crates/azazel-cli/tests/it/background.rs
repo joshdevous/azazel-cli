@@ -1618,3 +1618,38 @@ fn a_follow_up_or_steer_with_a_used_name_answers_duplicate_like_a_prompt() {
     one.detach();
     assert_eq!(sandbox.ok(&["kill", &id]).trim(), format!("stopped {id}"));
 }
+
+#[test]
+fn a_malformed_attach_gets_the_parse_error() {
+    let (sandbox, id) = session_waiting_for_approval();
+    let mut process = sandbox
+        .azazel(&["rpc", "--attach", &id])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut commands = process.stdin.take().unwrap();
+    let frames = lines_of(process.stdout.take().unwrap());
+    for (n, since) in [json!(-1), json!("abc"), json!(1.5)].into_iter().enumerate() {
+        writeln!(
+            commands,
+            "{}",
+            json!({ "id": n, "type": "attach", "since": since })
+        )
+        .unwrap();
+        let answer = loop {
+            let line = frames.recv_timeout(LIMIT).unwrap();
+            let frame: Value = serde_json::from_str(&line).unwrap();
+            if frame["id"] == n {
+                break frame;
+            }
+        };
+        assert_eq!(answer["success"], false, "{answer}");
+        let error = answer["error"].as_str().unwrap();
+        assert!(!error.contains("attach first"), "since {since}: {error}");
+    }
+    drop(commands);
+    let _ = process.wait();
+    assert_eq!(sandbox.ok(&["kill", &id]).trim(), format!("stopped {id}"));
+}
