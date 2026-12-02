@@ -15,6 +15,9 @@ The lead decides when to delegate, or you ask for it:
 
 - The lead (id `lead`) starts sub-agents with the `task` tool. Each one is created from an **agent definition** and
   sees only the prompt written for it.
+- The system prompt lists the agents an agent can start under `# Team`, and only while that agent is offered `task`.
+  With `--tools`, `--disallowed-tools`, `[tools] disabled` or a primary agent whose `tools` leave `task` out, the list
+  is not sent: it would describe a tool the agent cannot call.
 - A sub-agent's last message is its **report**, and that is all its parent sees of the work. An agent asked for a
   [typed result](#typed-results) reports a JSON value instead.
 - Ids are `<definition>-<n>` (`scout-1`, `scout-2`, …) unless the caller gives a `name`.

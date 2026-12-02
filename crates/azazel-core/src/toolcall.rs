@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use azazel_agent::agent::ABORTED_TEXT;
-use azazel_agent::{Gate, GateDecision, Services, Tool, ToolCtx, ToolOutput, ToolSource};
+use azazel_agent::{AgentInfo, Gate, GateDecision, Services, Tool, ToolCtx, ToolOutput, ToolSource};
 use serde_json::Value;
 
 use crate::ext::ToolRegistry;
@@ -182,15 +182,20 @@ impl ToolCaller {
 
     /// The tools the calling agent of `ctx` is offered.
     pub fn available(&self, ctx: &ToolCtx) -> Vec<Arc<dyn Tool>> {
+        self.offered(&ctx.agent)
+    }
+
+    /// The tools `agent` is offered.
+    pub fn offered(&self, agent: &AgentInfo) -> Vec<Arc<dyn Tool>> {
         let scope = self
             .scopes
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&ctx.agent.id)
+            .get(&agent.id)
             .cloned();
         match scope {
-            Some(scope) => scope.tools(&ctx.agent),
-            None => self.tools.tools(&ctx.agent),
+            Some(scope) => scope.tools(agent),
+            None => self.tools.tools(agent),
         }
     }
 
