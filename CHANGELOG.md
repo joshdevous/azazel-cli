@@ -21,6 +21,7 @@ GitHub are its section here.
 
 - Print mode no longer ends before the lead has read the result of a background script that finished just as the lead's turn ended; the lead gets its turn with the result.
 - `/review` means one thing everywhere: `/review 12` or `/review #12` reviews pull request 12 (terminal UI only; RPC and the web page refuse a number), and `/review` or `/review <ref>` reviews local changes. The terminal UI used to refuse anything but a number.
+- An agent that is not offered the `task` tool (with `--tools`, `--disallowed-tools`, `[tools] disabled` or a primary agent that leaves it out) no longer gets the `# Team` list of sub-agents in its system prompt, about 1.9 KB for the built-in ones.
 
 ### Added
 

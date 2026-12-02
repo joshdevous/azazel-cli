@@ -227,6 +227,52 @@ fn a_coordinating_lead_has_no_tool_that_edits_or_runs_commands_and_stays_so_afte
     assert!(!tool_names(&configured.requests()[0].1).contains(&"write".to_string()));
 }
 
+/// The system prompt and the tools of the lead's first request in a run of `args`.
+fn lead_request(args: &[&str]) -> (String, Vec<String>) {
+    let sandbox = Sandbox::new();
+    std::fs::create_dir_all(sandbox.project().join(".azazel/agents")).unwrap();
+    std::fs::write(
+        sandbox.project().join(".azazel/agents/reader.md"),
+        "---\nname: reader\ndescription: reads\nmode: primary\ntools: read, ask_user\n---\nYou read.\n",
+    )
+    .unwrap();
+    let output = sandbox.print(&json!({ "lead": [text("done")] }), args);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let request = sandbox.requests().remove(0).1;
+    (system(&request), tool_names(&request))
+}
+
+#[test]
+fn the_team_is_listed_in_the_prompt_only_for_a_lead_that_is_offered_task() {
+    let (prompt, tools) = lead_request(&["hello"]);
+    assert!(tools.contains(&"task".to_string()), "{tools:?}");
+    assert!(
+        prompt.contains("# Team") && prompt.contains("- scout: "),
+        "{prompt}"
+    );
+
+    let (prompt, tools) = lead_request(&["--tools", "read,ask_user,task", "hello"]);
+    assert!(tools.contains(&"task".to_string()), "{tools:?}");
+    assert!(
+        prompt.contains("# Team") && prompt.contains("- scout: "),
+        "{prompt}"
+    );
+
+    // Without `task` there is no one to start, whichever way the tool was left out.
+    for args in [
+        ["--tools", "read,ask_user", "hello"],
+        ["--disallowed-tools", "task", "hello"],
+        ["--agent", "reader", "hello"],
+    ] {
+        let (prompt, tools) = lead_request(&args);
+        assert!(!tools.contains(&"task".to_string()), "{args:?}: {tools:?}");
+        assert!(
+            !prompt.contains("# Team") && !prompt.contains("- scout: "),
+            "{args:?}: {prompt}"
+        );
+    }
+}
+
 const ADVISOR: [&str; 4] = [
     "--set",
     "advisor.when=\"stop\"",

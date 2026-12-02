@@ -13,7 +13,7 @@ use azazel_core::transcript::condensed;
 use azazel_core::{
     Command, CommandHandler, CommandOutcome, Event, EventHandler, EventKind, ExtCtx, ExtError, Extension,
     FileTracker, Outcome, Post, Registrar, Rule, Scheme, SessionStore, SkillRegistry, SubagentRunner,
-    Subagents, SystemPartProvider,
+    Subagents, SystemPartProvider, ToolCaller,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -101,10 +101,12 @@ impl SystemPartProvider for LeadReport {
     }
 }
 
-/// Tells an agent that can delegate whom it can delegate to, and when to.
+/// Tells an agent that can delegate whom it can delegate to, and when to. An agent that is not
+/// offered `task` is told nothing: the list would describe a tool it cannot call.
 struct TeamPart {
     defs: Arc<AgentDefs>,
     max_depth: u32,
+    services: Arc<Services>,
 }
 
 #[async_trait]
@@ -123,6 +125,14 @@ impl SystemPartProvider for TeamPart {
                 .collect()
         };
         if available.is_empty() {
+            return None;
+        }
+        // Without the caller (a bench that builds none) nothing says what is offered.
+        let offers_task = self
+            .services
+            .get::<ToolCaller>()
+            .is_none_or(|caller| caller.offered(agent).iter().any(|tool| tool.name() == "task"));
+        if !offers_task {
             return None;
         }
         let mut text = String::from(
@@ -663,6 +673,7 @@ impl Extension for TeamExt {
             Arc::new(TeamPart {
                 defs: self.defs.clone(),
                 max_depth: self.max_depth,
+                services: services.clone(),
             }),
         );
         // What is sent to an agent from outside its turn (the answers to a question it asked
