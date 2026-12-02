@@ -594,6 +594,10 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
   can sign in to sites; see [signing in](web-and-browser.md#signing-in). The window stays until the session ends.
   When the agent had opened no page yet, the browser starts on a blank page, as with **Open**.
 
+## Several tabs
+
+Tabs of the page in one browser talk to each other through a `BroadcastChannel`. Signing in or out in one tab signs the others in or out. The text typed and not sent in a session is kept in `localStorage` (not `sessionStorage`, so that a second tab, or a tab opened after a crash, finds it) and shows in every open tab of that session as it is typed; sending clears it everywhere. One tab owns attention (notifications and sounds), chosen with a Web Lock that the browser hands to the next tab when the owner closes. A browser without these APIs treats every tab as alone.
+
 ## The Terminal tab
 
 The Terminal tab is a shell on the computer running `azazel remote`, in the session's folder, drawn with xterm.js

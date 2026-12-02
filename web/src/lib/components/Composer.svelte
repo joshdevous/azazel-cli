@@ -4,6 +4,7 @@
 	// While the agent works a message either steers it or waits in the queue, and Stop is held.
 	import { overflowFade } from '$lib/overflow-fade';
 	import { loadDraft, saveDraft } from '$lib/draft';
+	import { tabs } from '$lib/tabs.svelte';
 	import type { Session } from '$lib/session/session.svelte';
 	import type { Image } from '$lib/protocol';
 	import { MODES, THINKING_LEVELS } from '$lib/protocol';
@@ -53,6 +54,21 @@
 	let text = $state(loadDraft(session.id));
 	// Unsent text survives a reload of the page; sending, or emptying the box, clears it.
 	$effect(() => saveDraft(session.id, text));
+	// Other tabs of the same session see the draft as it is typed, and cleared when it is sent.
+	// svelte-ignore state_referenced_locally
+	let heard = text;
+	$effect(() => {
+		if (text !== heard) tabs.shareDraft(session.id, text);
+		heard = text;
+	});
+	$effect(() =>
+		tabs.watchDraft((id, t) => {
+			if (id === session.id && t !== text) {
+				heard = t;
+				text = t;
+			}
+		})
+	);
 	let focused = $state(false);
 	$effect(() => {
 		ui.composing = focused || text !== '';

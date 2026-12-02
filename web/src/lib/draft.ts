@@ -1,11 +1,11 @@
-// The text of a message that was typed and not sent, kept per session in this tab so that a reload
+// The text of a message that was typed and not sent, kept per session in this browser so that a reload
 // (an upgrade of the server, a phone that dropped the page) brings it back.
 const key = (id: string) => `azazel-draft:${id}`;
 
 type Keep = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const here = (): Keep | null => {
 	try {
-		return sessionStorage;
+		return localStorage;
 	} catch {
 		return null;
 	}

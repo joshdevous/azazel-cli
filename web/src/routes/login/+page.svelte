@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabs } from '$lib/tabs.svelte';
 	// The sign-in page of `azazel serve` (docs/hosted.md): user and password, then the code of an
 	// authenticator app when the account has one. One Card in the middle, as the pairing screen.
 	import { onMount } from 'svelte';
@@ -50,6 +51,7 @@
 
 	async function go() {
 		await app.init();
+		if (app.auth === 'ok') tabs.announceAuth('in');
 		if (app.auth === 'ok') await goto(landing(location.search), { replaceState: true });
 		else
 			result = {

@@ -1,4 +1,5 @@
 // Page-wide state: who this device is, the theme and the other choices of Settings > General.
+import { tabs } from '$lib/tabs.svelte';
 import { goto } from '$app/navigation';
 import { api, ApiError, pairSecret, setUnauthorizedHandler } from '$lib/api';
 import { loginUrl } from '$lib/login';
@@ -282,9 +283,18 @@ class App {
 	}
 	async logout() {
 		await api.logout().catch(() => {});
+		tabs.announceAuth('out');
 		if (this.accounts) return this.signedOut();
 		this.me = null;
 		this.auth = 'needs-link';
+	}
+	/** Another tab signed out: the cookie is gone for this one too. */
+	otherTabSignedOut() {
+		if (this.auth === 'ok') void this.signedOut();
+	}
+	/** Another tab signed in: ask again who this device is. */
+	otherTabSignedIn() {
+		if (this.auth !== 'ok' && this.auth !== 'checking') void this.init();
 	}
 	/** The session is already gone on the server (revoked): show the sign-in page, with one navigation. */
 	async signedOut() {

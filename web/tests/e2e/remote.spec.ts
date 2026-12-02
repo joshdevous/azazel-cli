@@ -1966,3 +1966,31 @@ test('a view link, and a control link without full access, have no Terminal tab'
 		await control.close();
 	}
 });
+
+test('two tabs share the draft of a session, and signing out in one signs out the other', async ({
+	browser,
+	auto
+}) => {
+	const context = await browser.newContext();
+	const one = await context.newPage();
+	await one.goto(auto.pair);
+	await one.waitForURL(new RegExp(`/s/${auto.sessionId}$`));
+	const two = await context.newPage();
+	await two.goto(new URL(auto.pair).origin + `/s/${auto.sessionId}`);
+	const box = (p: Page) => p.getByRole('combobox', { name: 'Message' });
+	await expect(box(two)).toBeVisible();
+	await box(one).fill('half a thought');
+	await expect(box(two)).toHaveValue('half a thought');
+	await box(two).fill('');
+	await expect(box(one)).toHaveValue('');
+
+	await one.keyboard.press('Control+.');
+	const win = one.locator('[role=dialog][data-settings]');
+	await win
+		.getByRole('tab', { name: /devices|account/i })
+		.first()
+		.click();
+	await win.getByRole('button', { name: 'Sign out' }).click();
+	await expect(two.locator('[data-welcome="needs-link"]')).toBeVisible();
+	await context.close();
+});

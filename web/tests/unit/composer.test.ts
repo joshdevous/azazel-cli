@@ -29,7 +29,7 @@ function fake(queue: { id?: string; kind: string; text: string }[], busy = true)
 
 afterEach(() => {
 	cleanup();
-	sessionStorage.clear();
+	localStorage.clear();
 	toasts.items = [];
 });
 
@@ -123,11 +123,11 @@ describe('an unsent draft', () => {
 		expect(again.value).toBe('half a thought');
 		await fireEvent.submit(again.closest('form') as HTMLFormElement);
 		await vi.waitFor(() => expect(prompt).toHaveBeenCalled());
-		await vi.waitFor(() => expect(sessionStorage.getItem('azazel-draft:s1')).toBeNull());
+		await vi.waitFor(() => expect(localStorage.getItem('azazel-draft:s1')).toBeNull());
 	});
 
 	it('belongs to its session', () => {
-		sessionStorage.setItem('azazel-draft:other', 'not here');
+		localStorage.setItem('azazel-draft:other', 'not here');
 		render(Composer, { session: fake([], false).session, canControl: true });
 		expect((screen.getByRole('combobox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe(
 			''

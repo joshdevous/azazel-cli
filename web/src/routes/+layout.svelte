@@ -36,6 +36,8 @@
 	import { Toaster } from '$lib/components/ui/sonner';
 	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
 
+	import { tabs } from '$lib/tabs.svelte';
+
 	let { children }: { children: Snippet } = $props();
 	let mac = false;
 
@@ -47,6 +49,10 @@
 		viewport.init();
 		const stopKeyboard = watchKeyboard();
 		void app.init();
+		tabs.start();
+		const stopAuth = tabs.watchAuth((s) =>
+			s === 'out' ? app.otherTabSignedOut() : app.otherTabSignedIn()
+		);
 		// A tab left open across an upgrade asks for files that are gone: load the page again, once.
 		// Only when the server serves another build and a reload may be tried; otherwise the import is
 		// left to reject (no preventDefault), and the fallback says so.
@@ -71,6 +77,8 @@
 		};
 		addEventListener('hashchange', onHash);
 		return () => {
+			stopAuth();
+			tabs.stop();
 			removeEventListener('hashchange', onHash);
 			removeEventListener('vite:preloadError', stale);
 			removeEventListener('unhandledrejection', rejected);
