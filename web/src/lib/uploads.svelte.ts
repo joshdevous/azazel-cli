@@ -12,8 +12,9 @@ export interface Sending {
 	cancel(): void;
 }
 
-/** The `@` mention of an uploaded path; a path with spaces is quoted, as the server reads it. */
-export const mention = (path: string) => (/\s/.test(path) ? `@"${path}"` : `@${path}`);
+/** The `@` mention of an uploaded path; the server's bare form stops at `@`, `"` and trailing punctuation, so anything but plain path characters is quoted. */
+export const mention = (path: string) =>
+	/^[\w./-]+$/.test(path) && !path.endsWith('.') ? `@${path}` : `@"${path}"`;
 
 /**
  * The size a photo is drawn at, or null when it is sent as it is. `width` and `height` are the
