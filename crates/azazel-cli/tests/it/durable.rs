@@ -111,10 +111,13 @@ fn text(output: &Output) -> (String, String) {
     )
 }
 
+/// The kinds of the entries, without the checkpoint ones: the start-up snapshot is taken in the
+/// background, so its entries land wherever it finishes.
 fn kinds(entries: &[Value]) -> Vec<&str> {
     entries
         .iter()
         .filter_map(|entry| entry["type"].as_str())
+        .filter(|kind| !kind.starts_with("checkpoint"))
         .collect()
 }
 
