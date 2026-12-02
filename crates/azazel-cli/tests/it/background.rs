@@ -1537,3 +1537,67 @@ fn queue_commands_change_the_agents_queue_and_every_client_is_told_the_real_one(
     two.detach();
     sandbox.ok(&["kill", &id]);
 }
+
+#[test]
+fn a_replay_sends_an_answered_request_closed_and_a_snapshot_carries_the_waiting_one() {
+    let (sandbox, id) = session_waiting_for_approval();
+    let (mut one, attached) = Bridge::attach(&sandbox, &id, "none");
+    // A client that lost its copy finds the request in the snapshot.
+    let request = one
+        .until(|frame| frame["type"] == "approval_request")
+        .pop()
+        .unwrap();
+    let requests = attached["snapshot"]["requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 1, "{attached}");
+    assert_eq!(requests[0]["type"], "approval_request");
+    assert_eq!(requests[0]["request_id"], request["request_id"]);
+
+    one.send(json!({ "id": 1, "type": "approval_response", "request_id": request["request_id"], "decision": "allow" }));
+    one.until(|frame| frame["type"] == "idle");
+    one.detach();
+
+    // The history is whole: the request is there, and it is closed.
+    let (back, attached) = Bridge::attach(&sandbox, &id, "all");
+    assert_eq!(attached["snapshot"]["requests"], json!([]), "{attached}");
+    let replayed = back.until(|frame| frame["type"] == "idle");
+    let kinds: Vec<&str> = replayed
+        .iter()
+        .filter_map(|frame| frame["type"].as_str())
+        .collect();
+    let asked = kinds
+        .iter()
+        .position(|kind| *kind == "approval_request")
+        .expect("the request");
+    assert_eq!(kinds[asked + 1], "request_closed", "{kinds:?}");
+    assert_eq!(replayed[asked + 1]["request_id"], request["request_id"]);
+    back.detach();
+    sandbox.wait_for_state(&id, "idle");
+}
+
+#[test]
+fn a_question_waiting_when_the_host_dies_is_asked_again_under_a_new_id() {
+    let sandbox = Sandbox::new(&json!({ "lead": [{ "reply": { "tool_calls": [
+        { "id": "c1", "name": "ask_user", "input": { "question": "Which colour?" } },
+    ] } }] }));
+    let id = sandbox.bg(&["--mode", "auto"], "ask me");
+    let row = sandbox.wait_for_state(&id, "waiting for you");
+    let (first, _) = Bridge::attach(&sandbox, &id, "none");
+    let before = first.until(|frame| frame["type"] == "ui_request").pop().unwrap();
+    first.detach();
+    kill_process(row["pid"].as_u64().unwrap());
+    sandbox.wait_for_state(&id, "interrupted");
+
+    std::fs::write(
+        sandbox.dir.path().join("script.json"),
+        json!({ "lead": [{ "reply": { "text": "Blue it is." } }] }).to_string(),
+    )
+    .unwrap();
+    let (mut again, _) = Bridge::attach(&sandbox, &id, "none");
+    let after = again.until(|frame| frame["type"] == "ui_request").pop().unwrap();
+    assert_eq!(after["question"], before["question"]);
+    assert_ne!(after["request_id"], before["request_id"], "ids must not repeat");
+    again.send(json!({ "id": 1, "type": "ui_response", "request_id": after["request_id"], "value": "blue" }));
+    again.until(|frame| frame["type"] == "idle");
+    again.detach();
+    sandbox.wait_for_state(&id, "idle");
+}

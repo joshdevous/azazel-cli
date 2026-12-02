@@ -4511,7 +4511,8 @@
             "streaming": [],
             "tools": [],
             "queue": [],
-            "pending": []
+            "pending": [],
+            "requests": []
           }
         },
         "cursor": {
@@ -4603,6 +4604,14 @@
             "type": "string"
           },
           "description": "The ids of the requests that wait for an answer; the requests follow as frames.",
+          "default": []
+        },
+        "requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Frame"
+          },
+          "description": "The `approval_request` and `ui_request` frames of those requests, oldest first, for a\nclient that lost its copy.",
           "default": []
         }
       },

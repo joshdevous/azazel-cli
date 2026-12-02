@@ -247,6 +247,11 @@ impl Feed {
                     })
                     .collect(),
                 queue: inner.live.queue.iter().cloned().collect(),
+                requests: inner
+                    .asks
+                    .iter()
+                    .filter_map(|(_, _, line)| serde_json::from_str(line).ok())
+                    .collect(),
                 ..Snapshot::default()
             },
             cursor: inner.next,

@@ -293,6 +293,12 @@ impl Waiting {
         format!("r{}", self.next.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
+    /// Makes the next id come after `n`, the highest one an earlier process of the session gave.
+    #[cfg(feature = "detach")]
+    pub(crate) fn continue_after(&self, n: u64) {
+        self.next.fetch_max(n, Ordering::Relaxed);
+    }
+
     /// Whether the request is still waiting: nobody has answered it, and whoever asked has not
     /// given up.
     #[cfg(feature = "detach")]

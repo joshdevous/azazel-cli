@@ -1652,6 +1652,11 @@ export interface Snapshot {
 	 * The ids of the requests that wait for an answer; the requests follow as frames.
 	 */
 	pending?: string[];
+	/**
+	 * The `approval_request` and `ui_request` frames of those requests, oldest first, for a
+	 * client that lost its copy.
+	 */
+	requests?: Frame[];
 }
 /**
  * A reply in the making.
@@ -1713,6 +1718,11 @@ export interface Snapshot1 {
 	 * The ids of the requests that wait for an answer; the requests follow as frames.
 	 */
 	pending?: string[];
+	/**
+	 * The `approval_request` and `ui_request` frames of those requests, oldest first, for a
+	 * client that lost its copy.
+	 */
+	requests?: Frame[];
 }
 /**
  * The data of a `prompt` that carries a `request_id`, and of `continue_run`: where a run

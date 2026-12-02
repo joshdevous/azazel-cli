@@ -285,6 +285,9 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
     let (input, commands) = mpsc::unbounded_channel::<String>();
     let (lines, frames) = mpsc::unbounded_channel::<Option<String>>();
     let waiting = Arc::new(Waiting::default());
+    // Ids go on from the highest this session's log holds: a late answer to a request of the
+    // process before must not answer one of this process.
+    waiting.continue_after(last_request_number(&running::log_file(&home, &id)));
     let log_len = log.metadata().map(|meta| meta.len()).unwrap_or(0);
     let last_at = last_line_start(&running::log_file(&home, &id), log_len);
     let attended = Arc::new(Attended::default());
@@ -603,6 +606,11 @@ impl Host {
                 .pending
                 .iter()
                 .map(|pending| pending.request_id.clone())
+                .collect(),
+            requests: self
+                .pending
+                .iter()
+                .filter_map(|pending| serde_json::from_str(&pending.line).ok())
                 .collect(),
         }
     }
@@ -1104,12 +1112,22 @@ impl Host {
             if resumed.is_some_and(|at| at_of(&line) == Some(at)) {
                 continue;
             }
-            // Requests are sent below, and only those that still wait.
-            let is_request = serde_json::from_str::<Value>(&line).is_ok_and(|frame| {
-                frame["type"] == "approval_request" || (frame["type"] == "ui_request" && asks(&frame))
+            // A request that still waits is sent below; one that was answered is sent here with
+            // its closing, so that the history is whole and a client folding frames ends right.
+            let request = serde_json::from_str::<Value>(&line).ok().and_then(|frame| {
+                let asked =
+                    frame["type"] == "approval_request" || (frame["type"] == "ui_request" && asks(&frame));
+                asked.then(|| frame["request_id"].as_str().unwrap_or_default().to_string())
             });
-            if !is_request {
-                self.to(conn, line);
+            match request {
+                Some(request_id) if self.pending.iter().any(|p| p.request_id == request_id) => {}
+                Some(request_id) => {
+                    self.to(conn, line);
+                    if let Ok(closed) = serde_json::to_string(&Frame::RequestClosed { request_id }) {
+                        self.to(conn, closed);
+                    }
+                }
+                None => self.to(conn, line),
             }
         }
         for pending in &self.pending {
@@ -1153,6 +1171,20 @@ impl Host {
             }
         }
     }
+}
+
+/// The highest number among the `rN` ids of the requests in the log; 0 when there are none.
+fn last_request_number(path: &std::path::Path) -> u64 {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return 0;
+    };
+    text.lines()
+        .filter(|line| line.contains("_request\""))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|frame| matches!(frame["type"].as_str(), Some("approval_request" | "ui_request")))
+        .filter_map(|frame| frame["request_id"].as_str()?.strip_prefix('r')?.parse().ok())
+        .max()
+        .unwrap_or(0)
 }
 
 /// The `at` of the next frame: where its line starts in the log, but always above the last one

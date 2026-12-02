@@ -1688,6 +1688,9 @@ pub struct Snapshot {
     pub queue: Vec<Queued>,
     /// The ids of the requests that wait for an answer; the requests follow as frames.
     pub pending: Vec<String>,
+    /// The `approval_request` and `ui_request` frames of those requests, oldest first, for a
+    /// client that lost its copy.
+    pub requests: Vec<Frame>,
 }
 
 /// A reply in the making.
