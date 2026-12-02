@@ -46,7 +46,10 @@ pub(crate) struct Entry {
 
 /// The open shells by (device, session).
 #[derive(Default)]
-pub(crate) struct Terms(Mutex<HashMap<Key, Arc<Entry>>>, Mutex<HashMap<String, (std::time::SystemTime, u32)>>);
+pub(crate) struct Terms(
+    Mutex<HashMap<Key, Arc<Entry>>>,
+    Mutex<HashMap<String, (std::time::SystemTime, u32)>>,
+);
 
 impl Terms {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Arc<Entry>>> {
@@ -62,7 +65,11 @@ impl Terms {
 
     /// When `device` last opened a shell and how many it has opened.
     pub(crate) fn opened_by(&self, device: &str) -> Option<(std::time::SystemTime, u32)> {
-        self.1.lock().unwrap_or_else(|e| e.into_inner()).get(device).copied()
+        self.1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(device)
+            .copied()
     }
 
     fn remove(&self, key: &Key, entry: &Arc<Entry>) {

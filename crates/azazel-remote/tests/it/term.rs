@@ -121,11 +121,25 @@ async fn the_devices_list_shows_who_opened_a_terminal() {
     let (server, _fake) = full().await;
     let token = pair(&server, Access::Control).await;
     let auth = format!("Bearer {token}");
-    let before = request(server.port(), "GET", "/api/devices", &[("Authorization", &auth)], "").await;
+    let before = request(
+        server.port(),
+        "GET",
+        "/api/devices",
+        &[("Authorization", &auth)],
+        "",
+    )
+    .await;
     assert!(before.json()["devices"][0].get("terminal_opened").is_none());
     let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
     assert_eq!(next_json(&mut socket).await["type"], "ready");
-    let after = request(server.port(), "GET", "/api/devices", &[("Authorization", &auth)], "").await;
+    let after = request(
+        server.port(),
+        "GET",
+        "/api/devices",
+        &[("Authorization", &auth)],
+        "",
+    )
+    .await;
     let row = &after.json()["devices"][0];
     assert!(row["terminal_opened"].as_str().unwrap().contains('T'));
     assert_eq!(row["terminals_opened"], 1);
