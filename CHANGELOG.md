@@ -5,7 +5,21 @@ GitHub are its section here.
 
 ## [Unreleased]
 
-## [0.25.0] - 2026-12-02
+## [0.25.1] - 2026-12-02
+
+### Added
+
+- Tabs of `azazel remote` in one browser cooperate: signing in or out in one updates the others, the unsent draft of a session is shared between them (and now kept in `localStorage`, so it also survives closing the tab), and one tab at a time raises notifications. See [remote.md](docs/remote.md#several-tabs).
+
+### Fixed
+
+- Background sessions replay their log from the file in a bounded way (at most the newest 8 MiB per attach, then `gap`), `snapshot.tail` holds at most 256 KiB, and a log over 64 MiB is cut to its newest 16 MiB while nobody is attached and the lead is idle.
+- The documentation no longer claims a session forgets request names after 256: they are kept as long as the session file, and says that a host killed after its run finished leaves only the session file.
+- `azazel rpc --attach` whose background session's process was killed now exits with code 1 and says so on standard error, within about a second; it exited 0 after two seconds with no message.
+- A malformed `attach` (`since: -1`, `"abc"`, `1.5`) now answers with the parse error instead of asking to send `attach` first.
+- A `follow_up` or `steer` sent with a `request_id` already used now answers `duplicate: true`, as `prompt` does, instead of an empty success.
+- A background session (`azazel host`) that gets SIGTERM (Unix) or Ctrl+Break or a console close (Windows) now ends like `stop --now`: the session is written, the interrupted run is recorded and the entry is removed.
+- The processes a tool starts end with the background session: on Windows they are in a job that closes with it, on Unix a watcher kills their process group within a second of the host's death, so a killed host no longer leaves a shell command running.
 
 ## [0.24.0] - 2026-12-02
 
@@ -15,7 +29,6 @@ GitHub are its section here.
 
 ### Added
 
-- Tabs of `azazel remote` in one browser cooperate: signing in or out in one updates the others, the unsent draft of a session is shared between them (and now kept in `localStorage`, so it also survives closing the tab), and one tab at a time raises notifications. See [remote.md](docs/remote.md#several-tabs).
 - A `failed` frame carries a `kind` (auth, rate limit, network, context too long, provider, compaction). The remote page offers Retry, Switch model or Compact to match, says how to sign in again, and notes when a running turn has produced nothing for two minutes.
 - `azazel remote` has a Terminal tab: a shell in the session's folder drawn with xterm.js (loaded on first use), with an on-screen row for Esc, Tab, Ctrl and the arrows, copy and paste, and a redraw at the same width after a reconnect. It is only for a control link on a server with `remote.full_access`; shells are capped at 3 per device and 8 per server, end when the device signs out or expires or the session ends, and each opening is logged with its address. The page stops retrying on an expired sign-in or a full server, and shows when the shell ended. See [remote.md](docs/remote.md#the-terminal-tab).
 - `azazel remote` cuts the text of a tool result sent to the page at 64 KiB and marks it `truncated_bytes`; the tool card shows Show all, which fetches the rest with the new `get_tool_output` command (view links too; secrets stay hidden).
@@ -27,15 +40,8 @@ GitHub are its section here.
 - In `azazel remote`, messages queued while the agent works can be edited, moved up or down, removed or sent now from the page, and the terminal sees the same queue. The RPC commands are `queue_edit`, `queue_remove`, `queue_move` and `queue_send_now`; queue entries carry an `id`, and a `queue` frame carries the whole queue after a change.
 
 ### Fixed
-- Background sessions replay their log from the file in a bounded way (at most the newest 8 MiB per attach, then `gap`), `snapshot.tail` holds at most 256 KiB, and a log over 64 MiB is cut to its newest 16 MiB while nobody is attached and the lead is idle.
-- The documentation no longer claims a session forgets request names after 256: they are kept as long as the session file, and says that a host killed after its run finished leaves only the session file.
-- `azazel rpc --attach` whose background session's process was killed now exits with code 1 and says so on standard error, within about a second; it exited 0 after two seconds with no message.
 
 - The Linux release starts on Ubuntu 22.04 and 24.04 and on servers without a display: it is built on Debian 12 (needs glibc 2.34 at most, not 2.43) and without the `screen` tool, which was the only reason it linked `libgbm`, `libwayland-client` and `libxcb`. The release workflow now fails when a Linux binary needs a newer glibc or a graphics library.
-- A malformed `attach` (`since: -1`, `"abc"`, `1.5`) now answers with the parse error instead of asking to send `attach` first.
-- A `follow_up` or `steer` sent with a `request_id` already used now answers `duplicate: true`, as `prompt` does, instead of an empty success.
-- A background session (`azazel host`) that gets SIGTERM (Unix) or Ctrl+Break or a console close (Windows) now ends like `stop --now`: the session is written, the interrupted run is recorded and the entry is removed.
-- The processes a tool starts end with the background session: on Windows they are in a job that closes with it, on Unix a watcher kills their process group within a second of the host's death, so a killed host no longer leaves a shell command running.
 - Print mode no longer ends before the lead has read the result of a background script that finished just as the lead's turn ended; the lead gets its turn with the result.
 - `/review` means one thing everywhere: `/review 12` or `/review #12` reviews pull request 12 (terminal UI only; RPC and the web page refuse a number), and `/review` or `/review <ref>` reviews local changes. The terminal UI used to refuse anything but a number.
 - An agent that is not offered the `task` tool (with `--tools`, `--disallowed-tools`, `[tools] disabled` or a primary agent that leaves it out) no longer gets the `# Team` list of sub-agents in its system prompt, about 1.9 KB for the built-in ones.
