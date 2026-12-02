@@ -373,6 +373,17 @@
 		if (scroller.scrollTop >= 240) stalled = false;
 		else if (canLoadEarlier && !loadingEarlier && !pinned && !stalled) void earlier();
 	}
+	// The composer below grows and shrinks (an upload row, a wrapped toolbar), which resizes this box;
+	// a reader at the bottom is kept there.
+	function follow(node: HTMLElement) {
+		if (typeof ResizeObserver === 'undefined') return;
+		const watch = new ResizeObserver(() => {
+			if (pinned) node.scrollTop = node.scrollHeight;
+		});
+		watch.observe(node);
+		return { destroy: () => watch.disconnect() };
+	}
+
 	async function toBottom(smooth = false) {
 		await tick();
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'instant' });
@@ -437,6 +448,7 @@
 		bind:this={scroller}
 		{onscroll}
 		use:reading
+		use:follow
 		class="scroll-thin absolute inset-0 overflow-y-auto overscroll-contain"
 		style:overflow-anchor={anchors ? undefined : 'none'}
 		data-transcript

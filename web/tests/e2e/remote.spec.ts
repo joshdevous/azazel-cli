@@ -1387,7 +1387,7 @@ test('scrolling up unpins the transcript and the Latest button brings it back', 
 	page,
 	auto
 }) => {
-	await page.setViewportSize({ width: 1024, height: 240 });
+	await page.setViewportSize({ width: 1024, height: 320 });
 	await page.goto(auto.pair);
 	await page.locator('[data-session-list]:visible a').first().click();
 	await ranCleanly(page, auto);
@@ -1572,7 +1572,7 @@ test('the transcript stays pinned to the bottom while a reply streams in', async
 	page,
 	auto
 }) => {
-	await page.setViewportSize({ width: 1024, height: 240 });
+	await page.setViewportSize({ width: 1024, height: 320 });
 	await page.goto(auto.pair);
 	await page.locator('[data-session-list]:visible a').first().click();
 	await ranCleanly(page, auto);
