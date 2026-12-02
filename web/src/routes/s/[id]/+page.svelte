@@ -10,9 +10,20 @@
 	import Composer from '$lib/components/Composer.svelte';
 	import RewindSheet from '$lib/components/RewindSheet.svelte';
 	import ApprovalSheet from '$lib/components/ApprovalSheet.svelte';
+	import { SILENT_MS } from '$lib/failure';
+	import { onMount } from 'svelte';
 	import QuestionSheet from '$lib/components/QuestionSheet.svelte';
 
 	const session = getSession();
+	// A turn that has produced nothing for a while: say so, once, in plain words.
+	let now = $state(Date.now());
+	onMount(() => {
+		const t = setInterval(() => (now = Date.now()), 15_000);
+		return () => clearInterval(t);
+	});
+	const silent = $derived(
+		session.busy && !session.model.requests.length && now - session.lastFrameAt > SILENT_MS
+	);
 	const lead = $derived(session.model.items.filter((i) => i.agent === 'lead'));
 	// Requests are answered in the order they arrived; the rest wait behind the first.
 	const request = $derived(session.model.requests[0]);
@@ -62,6 +73,13 @@
 	onEarlier={() => session.loadEarlier().catch(() => {})}
 	onaction={app.canControl ? act : undefined}
 />
+
+{#if silent}
+	<p class="px-4 py-2 text-xs text-muted-foreground" role="status" data-silent>
+		Nothing has happened for {Math.round((now - session.lastFrameAt) / 60_000)} minutes. The agent may
+		be stuck; you can stop it from the composer.
+	</p>
+{/if}
 
 <p class="sr-only" role="status" aria-live="polite" data-live-status>{status}</p>
 

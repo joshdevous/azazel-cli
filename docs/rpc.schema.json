@@ -2545,6 +2545,17 @@
             },
             "error": {
               "type": "string"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FailureKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What kind of failure it was, when the sender could tell; a page offers recovery by it."
             }
           },
           "required": [
@@ -3165,6 +3176,46 @@
         "is_error"
       ],
       "description": "What a tool returned."
+    },
+    "FailureKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "auth",
+          "description": "The sign-in or the key was refused."
+        },
+        {
+          "type": "string",
+          "const": "rate_limit",
+          "description": "Too many requests, or the account's allowance is used up."
+        },
+        {
+          "type": "string",
+          "const": "network",
+          "description": "The connection to the provider failed or stalled."
+        },
+        {
+          "type": "string",
+          "const": "context_too_long",
+          "description": "The conversation no longer fits the model's context."
+        },
+        {
+          "type": "string",
+          "const": "provider",
+          "description": "The provider answered with an error, was overloaded or declined."
+        },
+        {
+          "type": "string",
+          "const": "tool_crash",
+          "description": "A tool crashed."
+        },
+        {
+          "type": "string",
+          "const": "other",
+          "description": "Anything else."
+        }
+      ],
+      "description": "What went wrong in a failed run, for a client that offers a way out."
     },
     "Member": {
       "type": "object",

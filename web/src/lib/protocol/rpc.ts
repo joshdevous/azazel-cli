@@ -631,6 +631,10 @@ export type Frame =
 			type: 'failed';
 			agent: string;
 			error: string;
+			/**
+			 * What kind of failure it was, when the sender could tell; a page offers recovery by it.
+			 */
+			kind?: FailureKind | null;
 	  }
 	| {
 			type: 'roster';
@@ -785,6 +789,11 @@ export type StreamEvent =
 			block: unknown;
 	  };
 /**
+ * What went wrong in a failed run, for a client that offers a way out.
+ */
+export type FailureKind =
+	'auth' | 'rate_limit' | 'network' | 'context_too_long' | 'provider' | 'tool_crash' | 'other';
+/**
  * How an `ask` request is answered.
  */
 export type AskKind = 'select' | 'multiselect' | 'text' | 'confirm';
@@ -830,6 +839,7 @@ export interface Rpc {
 	Response?: Response;
 	StreamEvent?: StreamEvent;
 	ToolOutput?: ToolOutput;
+	FailureKind?: FailureKind;
 	Member?: Member;
 	AskKind?: AskKind;
 	Question?: Question;

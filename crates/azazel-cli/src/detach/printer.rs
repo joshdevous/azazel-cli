@@ -197,7 +197,7 @@ impl<W: Write> Printer<W> {
                 "length" => self.line("the reply was cut off at the model's output limit"),
                 _ => self.line("· done"),
             },
-            Frame::Failed { agent, error } => self.of(agent, &format!("error: {error}")),
+            Frame::Failed { agent, error, .. } => self.of(agent, &format!("error: {error}")),
             Frame::RequestClosed { .. } => self.line("  the request was answered elsewhere"),
             Frame::Roster { members } => {
                 for member in members.iter().filter(|member| member.id != LEAD) {

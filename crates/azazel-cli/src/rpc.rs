@@ -1776,6 +1776,32 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_frame_names_its_kind() {
+        use azazel_protocol::FailureKind as K;
+        for (error, kind) in [
+            ("authentication failed: bad key", K::Auth),
+            ("usage limit reached: 5-hour", K::RateLimit),
+            ("rate limited", K::RateLimit),
+            (
+                "the request exceeds the model's context window; nothing left to compact",
+                K::ContextTooLong,
+            ),
+            ("network error: reset", K::Network),
+            ("no answer for 30 s", K::Network),
+            ("server error 500: x", K::Provider),
+            ("tool `bash` panicked", K::ToolCrash),
+            ("something else", K::Other),
+        ] {
+            let wire = event_json("lead", &AgentEvent::Failed { error: error.into() });
+            let frame: Frame = serde_json::from_value(wire).unwrap();
+            assert!(
+                matches!(frame, Frame::Failed { kind: Some(k), .. } if k == kind),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn every_agent_event_is_a_frame_of_the_protocol() {
         for event in every_event() {
             let wire = event_json("lead", &event);

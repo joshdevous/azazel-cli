@@ -282,7 +282,7 @@ agent, `<definition>-<n>` for sub-agents).
 | `rule` | `name`: a [stream rule](rules.md#stream-rules) matched, or the reply looped (`runaway`, see [guards](tools.md#guards)); the message in progress was discarded and the request is sent again |
 | `compaction` | `tokens_before`, `tokens_after` |
 | `idle` | `stop`: `stop`, `length`, `tool_use`, `error` or `aborted` |
-| `failed` | `error` |
+| `failed` | `error`, `kind?` (`auth`, `rate_limit`, `network`, `context_too_long`, `provider`, `tool_crash` or `other`; the remote page offers retry, switch model or compact by it) |
 
 One prompt produces `agent_start`, then per model request `turn_start`, `message_start`, `stream`…, `message_end`,
 any `tool_start` / `tool_update` / `tool_end`, `turn_end`, and finally `idle` or `failed`. A request whose reply a

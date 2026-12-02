@@ -359,7 +359,7 @@ impl Client {
                 Frame::Idle { agent, stop } if agent == LEAD && !agents_at_work => {
                     return Ok(Run { text: answer, stop });
                 }
-                Frame::Failed { agent, error } if agent == LEAD => return Err(Error::Failed(error)),
+                Frame::Failed { agent, error, .. } if agent == LEAD => return Err(Error::Failed(error)),
                 _ => {}
             }
         }

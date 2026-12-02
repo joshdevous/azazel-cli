@@ -169,10 +169,13 @@ export class Session {
 	}
 
 	/** Applies every queued frame now. */
+	/** When a frame last arrived; the silent-turn note reads it. */
+	lastFrameAt = $state(Date.now());
 	flush() {
 		if (this.tick) clearTimeout(this.tick);
 		this.tick = null;
 		if (!this.queue.length) return;
+		this.lastFrameAt = Date.now();
 		let m = this.model;
 		let sawEnd = false;
 		let switched = false;

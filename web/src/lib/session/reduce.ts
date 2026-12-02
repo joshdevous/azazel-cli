@@ -63,6 +63,8 @@ export interface NoticeItem {
 	text: string;
 	/** A quiet note that belongs to the conversation (what the branch left behind did), not a problem. */
 	summary?: boolean;
+	/** Why a run failed, when the server could tell; the page offers a way out by it. */
+	failure?: string;
 }
 /** What a slash command answered with (`run_command` -> `show`): local to this page, never sent. */
 export interface CommandItem {
@@ -350,11 +352,13 @@ function addNotice(
 	agent: string,
 	level: NoticeItem['level'],
 	text: string,
-	summary = false
+	summary = false,
+	failure?: string
 ): Model {
 	const [m2, id] = next(m, 'n');
 	const item: NoticeItem = { kind: 'notice', id, agent, level, text };
 	if (summary) item.summary = true;
+	if (failure) item.failure = failure;
 	return { ...m2, items: [...m2.items, item] };
 }
 
@@ -480,7 +484,9 @@ export function reduce(m: Model, frame: AnyFrame): Model {
 				}),
 				agent,
 				'error',
-				f.error as string
+				f.error as string,
+				false,
+				typeof f.kind === 'string' ? f.kind : undefined
 			);
 		case 'retry':
 			return addNotice(

@@ -720,6 +720,54 @@ pub enum StreamEvent {
     Unknown,
 }
 
+/// What went wrong in a failed run, for a client that offers a way out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    /// The sign-in or the key was refused.
+    Auth,
+    /// Too many requests, or the account's allowance is used up.
+    RateLimit,
+    /// The connection to the provider failed or stalled.
+    Network,
+    /// The conversation no longer fits the model's context.
+    ContextTooLong,
+    /// The provider answered with an error, was overloaded or declined.
+    Provider,
+    /// A tool crashed.
+    ToolCrash,
+    /// Anything else.
+    Other,
+}
+
+impl FailureKind {
+    /// The kind of a failure as the agent words it (`AiError`'s messages).
+    pub fn classify(error: &str) -> FailureKind {
+        let e = error.to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
+        if has(&["authentication failed"]) {
+            FailureKind::Auth
+        } else if has(&["rate limited", "usage limit reached"]) {
+            FailureKind::RateLimit
+        } else if has(&["context window", "nothing left to compact"]) {
+            FailureKind::ContextTooLong
+        } else if has(&["network error", "no answer for"]) {
+            FailureKind::Network
+        } else if has(&[
+            "provider overloaded",
+            "server error",
+            "invalid request",
+            "declined to answer",
+        ]) {
+            FailureKind::Provider
+        } else if has(&["panicked"]) {
+            FailureKind::ToolCrash
+        } else {
+            FailureKind::Other
+        }
+    }
+}
+
 /// What a tool returned.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ToolOutput {
@@ -989,6 +1037,9 @@ pub enum Frame {
     Failed {
         agent: String,
         error: String,
+        /// What kind of failure it was, when the sender could tell; a page offers recovery by it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<FailureKind>,
     },
     /// Sent whenever a sub-agent appears or changes state.
     Roster {

@@ -282,7 +282,7 @@ pub(crate) fn agent_event(frame: Frame) -> Option<(String, AgentEvent)> {
                 stop: serde_json::from_value(Value::String(stop)).ok()?,
             },
         ),
-        Frame::Failed { agent, error } => (agent, AgentEvent::Failed { error }),
+        Frame::Failed { agent, error, .. } => (agent, AgentEvent::Failed { error }),
         _ => return None,
     })
 }

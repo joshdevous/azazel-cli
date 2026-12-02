@@ -26,6 +26,11 @@ pub fn event_json(agent: &str, event: &AgentEvent) -> Value {
     let mut value = serde_json::to_value(event).unwrap_or(Value::Null);
     if let Value::Object(map) = &mut value {
         map.insert("agent".to_string(), Value::String(agent.to_string()));
+        if let AgentEvent::Failed { error } = event
+            && let Ok(kind) = serde_json::to_value(azazel_protocol::FailureKind::classify(error))
+        {
+            map.insert("kind".to_string(), kind);
+        }
     }
     value
 }
