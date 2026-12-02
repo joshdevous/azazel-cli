@@ -1,0 +1,25 @@
+// The parts of the terminal panel that are decisions, kept apart from xterm so tests can reach them.
+
+/** What a key row button sends: Esc, Tab and the arrows. */
+export const KEYS: [label: string, data: string, name: string][] = [
+	['Esc', '\x1b', 'Escape'],
+	['Tab', '\t', 'Tab'],
+	['↑', '\x1b[A', 'Up'],
+	['↓', '\x1b[B', 'Down'],
+	['←', '\x1b[D', 'Left'],
+	['→', '\x1b[C', 'Right']
+];
+
+/** With Ctrl armed, one letter becomes its control character; anything else passes unchanged. */
+export function applyCtrl(armed: boolean, data: string): { data: string; armed: boolean } {
+	if (!armed || data.length !== 1) return { data, armed };
+	const c = data.toUpperCase().charCodeAt(0);
+	return { data: c >= 64 && c <= 95 ? String.fromCharCode(c - 64) : data, armed: false };
+}
+
+/** What the panel does when the socket closes: show the end, show why it failed, or try again. */
+export function onClose(code: number, ended: boolean): 'ended' | 'failed' | 'retry' {
+	if (ended || code === 1000) return 'ended';
+	if ([4403, 4404, 4429, 4500].includes(code)) return 'failed';
+	return 'retry';
+}

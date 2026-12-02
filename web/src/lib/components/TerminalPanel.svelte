@@ -6,6 +6,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import type { Session } from '$lib/session/session.svelte';
 	import { termUrl } from '$lib/api';
+	import { KEYS, applyCtrl, onClose } from '$lib/terminal';
 	import { Button } from '$lib/components/ui/button';
 	import type { Terminal } from '@xterm/xterm';
 	import type { FitAddon } from '@xterm/addon-fit';
@@ -22,15 +23,6 @@
 	let observer: ResizeObserver | undefined;
 	let gone = false;
 	const encoder = new TextEncoder();
-
-	const KEYS: [string, string, string][] = [
-		['Esc', '\x1b', 'Escape'],
-		['Tab', '\t', 'Tab'],
-		['↑', '\x1b[A', 'Up'],
-		['↓', '\x1b[B', 'Down'],
-		['←', '\x1b[D', 'Left'],
-		['→', '\x1b[C', 'Right']
-	];
 
 	const css = (name: string, fallback: string) =>
 		getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -52,10 +44,9 @@
 	}
 	/** Ctrl and a letter is the control character; a key row button for Ctrl arms it for one key. */
 	function withCtrl(data: string) {
-		if (!ctrl || data.length !== 1) return data;
-		ctrl = false;
-		const c = data.toUpperCase().charCodeAt(0);
-		return c >= 64 && c <= 95 ? String.fromCharCode(c - 64) : data;
+		const r = applyCtrl(ctrl, data);
+		ctrl = r.armed;
+		return r.data;
 	}
 
 	function connect() {
@@ -87,10 +78,11 @@
 		};
 		ws.onclose = (e) => {
 			if (socket !== ws) return;
-			if (status === 'ended' || e.code === 1000) {
+			const next = onClose(e.code, status === 'ended');
+			if (next === 'ended') {
 				status = 'ended';
 				note = 'The shell ended.';
-			} else if (e.code === 4403 || e.code === 4429 || e.code === 4404 || e.code === 4500) {
+			} else if (next === 'failed') {
 				status = 'failed';
 				note = e.reason || 'The terminal could not be opened.';
 			} else if (!gone) {
