@@ -10,7 +10,7 @@
 	import Composer from '$lib/components/Composer.svelte';
 	import RewindSheet from '$lib/components/RewindSheet.svelte';
 	import ApprovalSheet from '$lib/components/ApprovalSheet.svelte';
-	import { SILENT_MS } from '$lib/failure';
+	import { isSilent } from '$lib/failure';
 	import { onMount } from 'svelte';
 	import QuestionSheet from '$lib/components/QuestionSheet.svelte';
 
@@ -22,7 +22,12 @@
 		return () => clearInterval(t);
 	});
 	const silent = $derived(
-		session.busy && !session.model.requests.length && now - session.lastFrameAt > SILENT_MS
+		isSilent({
+			busy: session.busy,
+			waiting: session.model.requests.length > 0,
+			lastFrameAt: session.lastFrameAt,
+			now
+		})
 	);
 	const lead = $derived(session.model.items.filter((i) => i.agent === 'lead'));
 	// Requests are answered in the order they arrived; the rest wait behind the first.

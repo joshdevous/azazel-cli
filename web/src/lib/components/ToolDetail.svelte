@@ -7,6 +7,7 @@
 	import { highlightCode, loadLanguage } from '$lib/markdown';
 	import { duration } from '$lib/format';
 	import { clip } from '$lib/clip';
+	import { fetchWhole } from '$lib/failure';
 	import { getSession } from '$lib/context';
 	import { Button } from '$lib/components/ui/button';
 	import DiffView from './DiffView.svelte';
@@ -24,15 +25,7 @@
 		fetching = true;
 		fetchError = '';
 		try {
-			let text = '';
-			let at = 0;
-			for (;;) {
-				const r = await session.toolOutput(tool.callId, at);
-				if (!r) throw new Error('no answer');
-				text += r.text;
-				at = r.offset + r.len;
-				if (at >= r.size || r.len === 0) break;
-			}
+			const text = await fetchWhole((at) => session.toolOutput(tool.callId, at));
 			full = text;
 		} catch (e) {
 			fetchError = e instanceof Error ? e.message : String(e);
