@@ -679,16 +679,58 @@ async fn upload(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     let Some((dir, shown)) = shared.sessions.uploads_folder(&session_cwd).await else {
         return error(400, "this session has no place for uploads");
     };
-    let bytes = match body_up_to(req, UPLOAD_LIMIT, UPLOAD_WAIT).await {
-        Ok(bytes) => bytes,
-        Err(res) => return *res,
-    };
     let name = name.clone();
-    match tokio::task::spawn_blocking(move || crate::uploads::save(&dir, &shown, &name, &bytes)).await {
-        Ok(Ok(saved)) => json_reply(200, json!(saved)),
-        Ok(Err(why)) => error(400, &why),
-        Err(e) => error(500, &e.to_string()),
+    let made = {
+        let dir = dir.clone();
+        tokio::task::spawn_blocking(move || crate::uploads::create(&dir, &name)).await
+    };
+    let (file, name) = match made {
+        Ok(Ok(made)) => made,
+        Ok(Err(why)) => return error(400, &why),
+        Err(e) => return error(500, &e.to_string()),
+    };
+    // The body goes to the file frame by frame, so an upload is never held whole in memory.
+    let mut file = tokio::fs::File::from_std(file);
+    let mut body = req.into_body();
+    let mut size = 0usize;
+    let streamed = tokio::time::timeout(UPLOAD_WAIT, async {
+        while let Some(frame) = body.frame().await {
+            let frame = frame.map_err(|_| error(400, "the upload was cut off"))?;
+            let Ok(data) = frame.into_data() else { continue };
+            size += data.len();
+            if size > UPLOAD_LIMIT {
+                return Err(error(413, "the file is too large"));
+            }
+            tokio::io::AsyncWriteExt::write_all(&mut file, &data)
+                .await
+                .map_err(|e| error(400, &format!("could not write the file: {e}")))?;
+        }
+        tokio::io::AsyncWriteExt::flush(&mut file)
+            .await
+            .map_err(|e| error(400, &format!("could not write the file: {e}")))?;
+        file.sync_all()
+            .await
+            .map_err(|e| error(400, &format!("could not write the file: {e}")))
+    })
+    .await;
+    drop(file);
+    let failed = match streamed {
+        Ok(Ok(())) => None,
+        Ok(Err(res)) => Some(res),
+        Err(_) => Some(error(408, "the upload came too slowly")),
+    };
+    if let Some(res) = failed {
+        let _ = std::fs::remove_file(dir.join(&name));
+        return res;
     }
+    json_reply(
+        200,
+        json!(crate::uploads::Saved {
+            path: format!("{shown}{name}"),
+            name,
+            size: size as u64
+        }),
+    )
 }
 
 /// The `key=value` pairs of a query string, percent-decoded.

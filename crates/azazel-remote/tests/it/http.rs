@@ -647,3 +647,57 @@ Content-Length: 30000000
     // Two uploads and the folder's own .gitignore.
     assert_eq!(std::fs::read_dir(&saved).unwrap().count(), 3);
 }
+
+#[tokio::test]
+async fn a_chunked_upload_over_the_cap_is_refused_and_leaves_no_file() {
+    let (server, fake, _) = server().await;
+    let port = server.port();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".azazel")).unwrap();
+    *fake.cwd.lock().unwrap() = dir.path().to_string_lossy().into_owned();
+    let control = format!("Bearer {}", pair(&server, Access::Control).await);
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let head = format!(
+        "POST /api/uploads?session=s1&name=big.bin HTTP/1.1
+Host: 127.0.0.1:{port}
+Connection: close
+X-Azazel: 1
+Authorization: {control}
+Transfer-Encoding: chunked
+
+"
+    );
+    let (mut rd, mut wr) = stream.into_split();
+    let reader = tokio::spawn(async move {
+        let mut raw = Vec::new();
+        let _ = tokio::io::AsyncReadExt::read_to_end(&mut rd, &mut raw).await;
+        raw
+    });
+    tokio::io::AsyncWriteExt::write_all(&mut wr, head.as_bytes())
+        .await
+        .unwrap();
+    let chunk = vec![b'x'; 1024 * 1024];
+    for _ in 0..26 {
+        let mut part = format!(
+            "{:x}
+",
+            chunk.len()
+        )
+        .into_bytes();
+        part.extend_from_slice(&chunk);
+        part.extend_from_slice(
+            b"
+",
+        );
+        if tokio::io::AsyncWriteExt::write_all(&mut wr, &part).await.is_err() {
+            break;
+        }
+    }
+    let raw = reader.await.unwrap();
+    // The server closes with the rest of the body unread, which a TCP stack on Windows may
+    // answer with a reset that drops the 413: the answer is 413 or nothing, never a success.
+    let text = String::from_utf8_lossy(&raw);
+    assert!(text.is_empty() || text.starts_with("HTTP/1.1 413"), "{text}");
+    let saved = dir.path().join(".azazel/uploads");
+    assert!(!saved.join("big.bin").exists());
+}

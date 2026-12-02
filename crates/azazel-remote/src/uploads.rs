@@ -105,11 +105,11 @@ fn plain_folder(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Saves `bytes` under a sanitised `name` in the uploads folder `dir`, which the session says
-/// (its parent exists; this makes only `dir` itself, never a `.azazel`). `shown` is how a path
-/// below `dir` is written for the session. A name taken gets ` (2)`, ` (3)` … before its
-/// extension. The file is created exclusively, so two uploads of one name cannot meet in one file.
-pub(crate) fn save(dir: &Path, shown: &str, name: &str, bytes: &[u8]) -> Result<Saved, String> {
+/// Creates the file for an upload named `name` in the uploads folder `dir`, which the session
+/// says (its parent exists; this makes only `dir` itself, never a `.azazel`). A name taken gets
+/// ` (2)`, ` (3)` … before its extension. The file is created exclusively, so two uploads of one
+/// name cannot meet in one file. Returns it with the name it got.
+pub(crate) fn create(dir: &Path, name: &str) -> Result<(std::fs::File, String), String> {
     plain_folder(dir)?;
     // Uploads are the person's files, not the project's: keep git from picking them up. The
     // project's own .gitignore is left alone; an existing file here is not replaced.
@@ -143,18 +143,7 @@ pub(crate) fn save(dir: &Path, shown: &str, name: &str, bytes: &[u8]) -> Result<
             .create_new(true)
             .open(dir.join(&candidate))
         {
-            Ok(mut file) => {
-                if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-                    drop(file);
-                    let _ = std::fs::remove_file(dir.join(&candidate));
-                    return Err(format!("could not write the file: {e}"));
-                }
-                return Ok(Saved {
-                    path: format!("{shown}{candidate}"),
-                    name: candidate,
-                    size: bytes.len() as u64,
-                });
-            }
+            Ok(file) => return Ok((file, candidate)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(format!("could not write the file: {e}")),
         }
@@ -165,6 +154,16 @@ pub(crate) fn save(dir: &Path, shown: &str, name: &str, bytes: &[u8]) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn save(dir: &Path, shown: &str, name: &str, bytes: &[u8]) -> Result<Saved, String> {
+        let (mut file, name) = create(dir, name)?;
+        file.write_all(bytes).map_err(|e| e.to_string())?;
+        Ok(Saved {
+            path: format!("{shown}{name}"),
+            name,
+            size: bytes.len() as u64,
+        })
+    }
 
     #[test]
     fn names_are_one_plain_file_name() {
