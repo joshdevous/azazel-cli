@@ -534,6 +534,7 @@ Without `remote.full_access` a control device may not send:
 | `run_command` of `/memory` or `/media` with arguments | `/memory` and `/memory list` and a bare `/media` are fine; `/memory forget` and `/memory auto` change what is stored, and `/media` takes no arguments. |
 | `set_setting` with a `scope` other than `session`, or for a trust-gated key or the `remote` table | It would change the config files or what agents may do. `session` scope changes a live setting for this session only. A missing `scope` is `session`. |
 | `trust_project`, `add_dir`, `forget_approvals` | They change what the machine trusts and what agents may reach. |
+| `login_begin`, `login_finish` | They sign in to a provider, and a new sign-in replaces the stored one that every session on the machine runs on. `get_logins` (who is signed in, without the tokens) is open to every control link. |
 
 What a browser may run with `run_command`:
 
@@ -700,10 +701,10 @@ By default a control link cannot reach the machine: it cannot run `shell`, write
 `resume_session` with a path, save presets, save a role or a setting to a config file, run `/login`, `/logout`,
 `/settings`, `/trust`, `/add-dir`, `/hooks`, `/forget-approvals`, `/reload`, `/bg`, `/preset save`, `/mcp approve`
 or any other `/mcp`, `/memory` or `/media` subcommand that changes anything, or send `trust_project`, `add_dir` and
-`forget_approvals`. A browser may run the other commands (reports, `/usage`, `/memory`, `/agents`,
+`forget_approvals`, or sign in with `login_begin` and `login_finish`. A browser may run the other commands (reports, `/usage`, `/memory`, `/agents`,
 `/preset <name>`, `/mcp reconnect`, skills and MCP prompts), and `set_setting` with `scope: session` for a setting
 that is not trust-gated (never the `remote` table). `get_settings`, `get_theme`, `get_context` and `get_cost` are
-read-only; the last two and `get_theme` are open to view links.
+read-only; the last two and `get_theme` are open to view links. `get_logins` is read-only too, but only for control links.
 
 With `[remote] full_access = true` a control link may send everything the terminal can, including every command
 above, the `bypass` mode, project commands, any `set_setting` scope and sessions in any folder. A view link stays

@@ -7,14 +7,15 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use azazel_agent::AgentHandle;
+use azazel_ai::credentials::now_ms;
 use azazel_core::SessionStore;
 use azazel_core::cache::{CacheLedger, WARMING_PURPOSE};
 use azazel_core::settings::{Kind, Page, SETTINGS, Setting, setting};
 use azazel_core::side::Side;
 use azazel_core::trust::TrustStore;
 use azazel_protocol::{
-    ContextCategory, ContextReport, CostReport, DirList, Forgotten, ModelSpend, SaveTo, SettingChanged,
-    SettingList, SettingRow, SideSpend, ThemeColors, TrustState,
+    ContextCategory, ContextReport, CostReport, DirList, Forgotten, LoginBegun, LoginRow, ModelSpend, SaveTo,
+    SettingChanged, SettingList, SettingRow, SideSpend, ThemeColors, TrustState,
 };
 use serde_json::Value;
 
@@ -374,4 +375,27 @@ pub(crate) fn forget_approvals(app: &App) -> Result<Forgotten, String> {
         count: count as u64,
         message,
     })
+}
+
+/// The sign-ins `login_begin` started, kept by the app so that they outlive the session that
+/// began one.
+fn pending_logins(app: &App) -> Result<Arc<crate::login::PendingLogins>, String> {
+    app.registry
+        .services
+        .get::<crate::login::PendingLogins>()
+        .ok_or_else(|| "signing in is not available".to_string())
+}
+
+/// `login_begin`: starts the browser sign-in of a provider.
+pub(crate) async fn login_begin(app: &App, provider: &str) -> Result<LoginBegun, String> {
+    let pending = pending_logins(app)?;
+    let providers = crate::login::key_providers(&app.config)?;
+    crate::login::begin_login(&pending, &providers, provider, now_ms()).await
+}
+
+/// `login_finish`: ends a sign-in `login_begin` started.
+pub(crate) async fn login_finish(app: &App, id: &str, code_or_url: &str) -> Result<LoginRow, String> {
+    let pending = pending_logins(app)?;
+    let providers = crate::login::key_providers(&app.config)?;
+    crate::login::finish_login(&pending, &app.credentials, &providers, id, code_or_url, now_ms()).await
 }

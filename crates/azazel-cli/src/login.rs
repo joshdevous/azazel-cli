@@ -3,10 +3,11 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, IsTerminal, Write};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use azazel_ai::credentials::{account_key, check_label};
+use azazel_ai::oauth::Begun;
 use azazel_ai::providers::http::http_client;
 use azazel_ai::providers::presets;
 use azazel_ai::{Credential, Credentials, DEFAULT_ACCOUNT, LoginUi, OAuthSettings, ProviderConfig};
@@ -14,6 +15,7 @@ use azazel_core::{
     Command, CommandHandler, CommandOutcome, Config, ExtCtx, ExtError, Extension, Level, LoadOptions, Paths,
     Registrar, Ui,
 };
+use azazel_protocol::{LoginBegun, LoginRow, Refreshed};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use tokio_util::sync::CancellationToken;
 
@@ -111,17 +113,30 @@ pub(crate) async fn sign_in(
     cancel: &CancellationToken,
     label: Option<&str>,
 ) -> Result<String, String> {
-    let wanted = account_label(label)?;
+    account_label(label)?;
     let login = azazel_ai::oauth::login_with(&http_client(), settings, given, ui, cancel)
         .await
         .map_err(|e| format!("login to {} failed: {e}", provider.id))?;
+    keep(credentials, provider, login, label).map(|(_, line)| line)
+}
+
+/// Keeps `login` as account `label` of `provider` (the default account when `None`), or renews
+/// the account that is already stored for the same person under another label. Returns the label
+/// it is kept under and the line to show.
+fn keep(
+    credentials: &Credentials,
+    provider: &ProviderConfig,
+    login: Credential,
+    label: Option<&str>,
+) -> Result<(String, String), String> {
+    let wanted = account_label(label)?;
     let file = credentials.auth_file().display().to_string();
     let known = credentials.same_account(&provider.id, &login);
-    let label = known.as_deref().unwrap_or(wanted);
+    let label = known.as_deref().unwrap_or(wanted).to_string();
     credentials
-        .store(&account_key(&provider.id, label), login)
+        .store(&account_key(&provider.id, &label), login)
         .map_err(|e| format!("could not write {file}: {e}"))?;
-    Ok(match (label, known.is_some() && label != wanted) {
+    let line = match (label.as_str(), known.is_some() && label != wanted) {
         (_, true) => format!(
             "this is the {} account already stored as `{label}`; its login is renewed in {file}",
             provider.id
@@ -131,7 +146,171 @@ pub(crate) async fn sign_in(
             "signed in to {} as account `{label}`; the login is kept in {file}",
             provider.id
         ),
+    };
+    Ok((label, line))
+}
+
+/// The stored sign-ins as `get_logins` and `azazel login --status` report them.
+pub(crate) fn login_rows(credentials: &Credentials) -> Vec<LoginRow> {
+    let seconds = |millis: u64| millis / 1000;
+    credentials
+        .logins()
+        .into_iter()
+        .map(|login| LoginRow {
+            provider: login.provider,
+            label: login.label,
+            signed_in_at: login.signed_in_at.map(seconds),
+            expires_at: login.expires.map(seconds),
+            last_refresh: login
+                .last_refresh
+                .map(|(at, ok)| Refreshed { at: seconds(at), ok }),
+        })
+        .collect()
+}
+
+/// One line about a sign-in for a person, `now` in Unix seconds.
+fn status_line(row: &LoginRow, now: u64) -> String {
+    let when = |at: u64| match jiff::Timestamp::from_second(i64::try_from(at).unwrap_or(i64::MAX)) {
+        Ok(at) => at.to_string(),
+        Err(_) => at.to_string(),
+    };
+    let ago = |at: u64| format!("{} ago", crate::models::human(now.saturating_sub(at)));
+    let signed_in = match row.signed_in_at {
+        Some(at) => format!("signed in {}", when(at)),
+        None => "sign-in time not recorded".to_string(),
+    };
+    let token = match row.expires_at {
+        Some(at) if at > now => format!("access token runs out in {}", crate::models::human(at - now)),
+        Some(_) => "access token has run out; renewed on next use".to_string(),
+        None => "access token has no end".to_string(),
+    };
+    let renewal = match row.last_refresh {
+        Some(Refreshed { at, ok: true }) => format!("last renewal worked {}", ago(at)),
+        Some(Refreshed { at, ok: false }) => format!("last renewal failed {}", ago(at)),
+        None => "not renewed yet".to_string(),
+    };
+    format!(
+        "{:<20} {:<10} {signed_in}; {token}; {renewal}",
+        row.provider, row.label
+    )
+}
+
+/// `azazel login --status [--output json]`: the stored sign-ins, without their tokens.
+pub fn status(paths: &Paths, json: bool) -> u8 {
+    let rows = login_rows(&Credentials::new(paths.auth_file()));
+    if json {
+        match serde_json::to_string(&rows) {
+            Ok(text) => println!("{text}"),
+            Err(e) => {
+                eprintln!("azazel: {e}");
+                return EXIT_FAILED;
+            }
+        }
+        return EXIT_OK;
+    }
+    if rows.is_empty() {
+        println!("no sign-in is stored: run `azazel login <provider>`");
+    }
+    let now = azazel_ai::credentials::now_ms() / 1000;
+    for row in &rows {
+        println!("{}", status_line(row, now));
+    }
+    EXIT_OK
+}
+
+/// How long `login_begin` leaves a sign-in open: as long as `azazel login` waits for the browser.
+const OPEN_MS: u64 = azazel_ai::oauth::LOGIN_TIMEOUT.as_millis() as u64;
+
+/// The sign-ins `login_begin` started that wait for `login_finish`, one per provider: beginning
+/// again for the same provider closes the earlier one.
+#[derive(Default)]
+pub(crate) struct PendingLogins(Mutex<Vec<Pending>>);
+
+struct Pending {
+    id: String,
+    provider: String,
+    /// Unix milliseconds.
+    since: u64,
+    begun: Arc<Begun>,
+}
+
+impl PendingLogins {
+    fn open(&self, provider: &str, begun: Begun, now: u64) -> String {
+        let mut open = crate::rpc::locked(&self.0);
+        open.retain(|pending| now.saturating_sub(pending.since) < OPEN_MS && pending.provider != provider);
+        let id = azazel_ai::oauth::pkce::random_token();
+        open.push(Pending {
+            id: id.clone(),
+            provider: provider.to_string(),
+            since: now,
+            begun: Arc::new(begun),
+        });
+        id
+    }
+
+    fn find(&self, id: &str, now: u64) -> Option<(String, Arc<Begun>)> {
+        let mut open = crate::rpc::locked(&self.0);
+        open.retain(|pending| now.saturating_sub(pending.since) < OPEN_MS);
+        let pending = open.iter().find(|pending| pending.id == id)?;
+        Some((pending.provider.clone(), pending.begun.clone()))
+    }
+
+    fn close(&self, id: &str) {
+        crate::rpc::locked(&self.0).retain(|pending| pending.id != id);
+    }
+}
+
+/// `login_begin`: starts the browser sign-in of `provider` and answers with the page and the id
+/// `login_finish` is given. `now` is in Unix milliseconds.
+pub(crate) async fn begin_login(
+    pending: &PendingLogins,
+    providers: &[ProviderConfig],
+    provider: &str,
+    now: u64,
+) -> Result<LoginBegun, String> {
+    let provider = find(providers, provider)?;
+    let Some((settings, given)) = chosen_sign_in(provider, false, None)? else {
+        return Err(format!("{} takes an API key, not a sign-in", provider.id));
+    };
+    let begun = azazel_ai::oauth::begin(&http_client(), &settings, &given)
+        .await
+        .map_err(|e| format!("login to {} could not start: {e}", provider.id))?;
+    let url = begun.url.clone();
+    let id = pending.open(&provider.id, begun, now);
+    Ok(LoginBegun { id, url })
+}
+
+/// `login_finish`: ends the sign-in `id` with what the browser ended up with, keeps the login as
+/// `azazel login` does and answers with its row. A sign-in that fails stays open until it runs
+/// out of time, so that a mistyped address can be sent again. `now` is in Unix milliseconds.
+pub(crate) async fn finish_login(
+    pending: &PendingLogins,
+    credentials: &Arc<Credentials>,
+    providers: &[ProviderConfig],
+    id: &str,
+    code_or_url: &str,
+    now: u64,
+) -> Result<LoginRow, String> {
+    let (provider, begun) = pending.find(id, now).ok_or_else(|| {
+        format!("no sign-in is waiting as `{id}`: one stays open for 10 minutes, so begin it again")
+    })?;
+    let provider = find(providers, &provider)?.clone();
+    let login = azazel_ai::oauth::finish(&http_client(), &begun, code_or_url)
+        .await
+        .map_err(|e| format!("login to {} failed: {e}", provider.id))?;
+    // `auth.json` is written under a file lock that is waited for with a blocking call.
+    let credentials = Arc::clone(credentials);
+    let row = tokio::task::spawn_blocking(move || {
+        let (label, _) = keep(&credentials, &provider, login, None)?;
+        login_rows(&credentials)
+            .into_iter()
+            .find(|row| row.provider == provider.id && row.label == label)
+            .ok_or_else(|| format!("the login to {} was not kept", provider.id))
     })
+    .await
+    .map_err(|e| format!("the login could not be kept: {e}"))??;
+    pending.close(id);
+    Ok(row)
 }
 
 /// The person at the terminal.
@@ -671,5 +850,39 @@ mod tests {
                 .contains("--enterprise works with github-copilot")
         );
         assert!(chosen_sign_in(codex, true, Some("x")).is_err());
+    }
+
+    fn code_sign_in() -> OAuthSettings {
+        OAuthSettings {
+            client_id: "app".into(),
+            authorize_url: "https://id.example/authorize".into(),
+            token_url: "https://id.example/token".into(),
+            ..OAuthSettings::default()
+        }
+    }
+
+    async fn begun() -> Begun {
+        azazel_ai::oauth::begin(&http_client(), &code_sign_in(), &BTreeMap::new())
+            .await
+            .ok()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_begun_sign_in_stays_open_for_ten_minutes_and_a_provider_has_one() {
+        let pending = PendingLogins::default();
+        let first = pending.open("gateway", begun().await, 1_000);
+        let other = pending.open("other", begun().await, 2_000);
+        assert!(pending.find(&first, 1_000 + OPEN_MS - 1).is_some());
+        // Ten minutes after it was begun it is gone; the one begun later is not.
+        assert!(pending.find(&first, 1_000 + OPEN_MS).is_none());
+        assert!(pending.find(&other, 1_000 + OPEN_MS).is_some());
+
+        // Beginning again for a provider closes the earlier sign-in.
+        let again = pending.open("other", begun().await, 3_000);
+        assert!(pending.find(&other, 3_000).is_none());
+        assert_eq!(pending.find(&again, 3_000).unwrap().0, "other");
+        pending.close(&again);
+        assert!(pending.find(&again, 3_000).is_none());
     }
 }

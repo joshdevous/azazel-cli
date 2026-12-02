@@ -1411,3 +1411,137 @@ fn security_check_sends_the_dependency_audit_skill_as_the_prompt() {
     let first = &client.requests()[0];
     assert_eq!(user_texts(first), [text.to_string()]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_is_begun_over_rpc_and_ended_with_the_address_the_browser_ended_up_at() {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/token"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "at-1",
+            "refresh_token": "rt-1",
+            "expires_in": 3600
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let uri = server.uri();
+    let config = format!(
+        "[providers.gateway]\napi = \"openai-chat\"\nbase_url = \"{uri}/v1\"\n\n\
+         [providers.gateway.oauth]\nflow = \"pkce\"\nclient_id = \"app-1\"\n\
+         authorize_url = \"{uri}/authorize\"\ntoken_url = \"{uri}/token\"\nredirect_port = 54545\n"
+    );
+
+    tokio::task::spawn_blocking(move || {
+        let mut client = Client::start_in(&replies(&["unused"]), &[], |home| {
+            std::fs::write(home.join("config.toml"), config).unwrap();
+        });
+        assert_eq!(client.ok(json!({ "type": "get_logins" })), json!([]));
+
+        // What cannot be begun says why.
+        let unknown = client.error(json!({ "type": "login_begin", "provider": "nowhere" }));
+        assert!(unknown.contains("nowhere"), "{unknown}");
+        let key_only = client.error(json!({ "type": "login_begin", "provider": "groq" }));
+        assert_eq!(key_only, "groq takes an API key, not a sign-in");
+        let lost = client.error(json!({ "type": "login_finish", "login_id": "nobody", "code_or_url": "c" }));
+        assert!(lost.starts_with("no sign-in is waiting as `nobody`"), "{lost}");
+
+        let begun = client.ok(json!({ "type": "login_begin", "provider": "gateway" }));
+        let url = reqwest::Url::parse(begun["url"].as_str().unwrap()).unwrap();
+        assert_eq!(url.path(), "/authorize");
+        let query: std::collections::BTreeMap<String, String> = url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        assert_eq!(query["redirect_uri"], "http://127.0.0.1:54545/callback");
+        let id = begun["id"].as_str().unwrap().to_string();
+
+        // An address that is not this sign-in's is refused, and the sign-in stays open.
+        let wrong = client.error(json!({
+            "type": "login_finish",
+            "login_id": id,
+            "code_or_url": format!("{}?code=c1&state=someone-elses", query["redirect_uri"]),
+        }));
+        assert_eq!(
+            wrong,
+            "login to gateway failed: the redirect does not belong to this login"
+        );
+        assert_eq!(client.ok(json!({ "type": "get_logins" })), json!([]));
+
+        let row = client.ok(json!({
+            "type": "login_finish",
+            "login_id": id,
+            "code_or_url": format!("{}?code=c1&state={}", query["redirect_uri"], query["state"]),
+        }));
+        assert_eq!(
+            (row["provider"].clone(), row["label"].clone()),
+            (json!("gateway"), json!("default"))
+        );
+        assert!(row["signed_in_at"].as_u64().unwrap() > 1_700_000_000);
+        assert!(row["expires_at"].as_u64().unwrap() > row["signed_in_at"].as_u64().unwrap());
+        assert!(row.get("last_refresh").is_none(), "{row}");
+        assert_eq!(client.ok(json!({ "type": "get_logins" })), json!([row]));
+
+        // The sign-in is used up.
+        let again = client.error(json!({ "type": "login_finish", "login_id": id, "code_or_url": "c1" }));
+        assert!(again.starts_with("no sign-in is waiting as"), "{again}");
+        assert_eq!(client.finish(), Some(0));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_session_goes_on_while_a_sign_in_waits_for_a_slow_token_server() {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/token"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(json!({
+                    "access_token": "at-1",
+                    "refresh_token": "rt-1",
+                    "expires_in": 3600
+                }))
+                .set_delay(Duration::from_secs(3)),
+        )
+        .mount(&server)
+        .await;
+    let uri = server.uri();
+    let config = format!(
+        "[providers.gateway]\napi = \"openai-chat\"\nbase_url = \"{uri}/v1\"\n\n\
+         [providers.gateway.oauth]\nflow = \"pkce\"\nclient_id = \"app-1\"\n\
+         authorize_url = \"{uri}/authorize\"\ntoken_url = \"{uri}/token\"\nredirect_port = 54546\n"
+    );
+
+    tokio::task::spawn_blocking(move || {
+        let mut client = Client::start_in(&replies(&["unused"]), &[], |home| {
+            std::fs::write(home.join("config.toml"), config).unwrap();
+        });
+        let begun = client.ok(json!({ "type": "login_begin", "provider": "gateway" }));
+        let id = begun["id"].as_str().unwrap().to_string();
+
+        let finishing = client.send(json!({
+            "type": "login_finish",
+            "login_id": id,
+            "code_or_url": "c1",
+        }));
+        // The token server holds its answer for three seconds; the session answers meanwhile.
+        let (before, state) = client.ask(json!({ "type": "get_state" }));
+        assert_eq!(state["success"], true, "{state}");
+        assert!(
+            before.iter().all(|line| line["id"] != finishing),
+            "the sign-in was answered before the session was: {before:?}"
+        );
+        let (before, aborted) = client.ask(json!({ "type": "abort" }));
+        assert_eq!(aborted["success"], true, "{aborted}");
+        assert!(before.iter().all(|line| line["id"] != finishing), "{before:?}");
+
+        let row = client.response(finishing);
+        assert_eq!(row["success"], true, "{row}");
+        assert_eq!(row["data"]["provider"], "gateway");
+        assert_eq!(client.finish(), Some(0));
+    })
+    .await
+    .unwrap();
+}

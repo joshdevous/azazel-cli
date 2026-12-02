@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AiError;
 use crate::limits::LimitStore;
+use crate::oauth::map::NEVER;
+use crate::oauth::{LAST_REFRESH, SIGNED_IN_AT};
 use crate::providers::azure::{self, AzureCli};
 use crate::providers::presets::{AuthStyle, ProviderConfig, ProviderSettings};
 
@@ -79,6 +81,21 @@ impl Account {
             None => format!("{} (API key)", self.label),
         }
     }
+}
+
+/// What `auth.json` says about one sign-in, without its tokens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginState {
+    pub provider: String,
+    /// `default`, or the label the login is kept under.
+    pub label: String,
+    /// Unix milliseconds; `None` for a login made before azazel kept the time.
+    pub signed_in_at: Option<u64>,
+    /// Unix milliseconds at which the access token stops working, which a refresh moves on;
+    /// `None` when the provider gave no end.
+    pub expires: Option<u64>,
+    /// When the access token was last renewed (Unix milliseconds) and whether that worked.
+    pub last_refresh: Option<(u64, bool)>,
 }
 
 /// What a wire module puts on a request.
@@ -264,6 +281,39 @@ impl Credentials {
     /// The stored accounts of `provider`: the default one first, then the labelled ones by name.
     pub fn accounts(&self, provider: &str) -> Vec<Account> {
         accounts_in(&self.load(), provider)
+    }
+
+    /// The stored sign-ins of every provider, by provider, the default account first. Stored API
+    /// keys and the logins of MCP servers (`mcp:<url>`, kept by `azazel-mcp`) are not listed.
+    pub fn logins(&self) -> Vec<LoginState> {
+        let mut logins: Vec<LoginState> = self
+            .load()
+            .into_iter()
+            .filter_map(|(key, credential)| {
+                let Credential::OAuth { expires, extra, .. } = credential else {
+                    return None;
+                };
+                if key.starts_with("mcp:") {
+                    return None;
+                }
+                let (provider, label) = key.split_once('#').unwrap_or((key.as_str(), DEFAULT_ACCOUNT));
+                let last_refresh = extra
+                    .get(LAST_REFRESH)
+                    .and_then(|note| Some((note.get("at")?.as_u64()?, note.get("ok")?.as_bool()?)));
+                Some(LoginState {
+                    provider: provider.to_string(),
+                    label: label.to_string(),
+                    signed_in_at: extra.get(SIGNED_IN_AT).and_then(serde_json::Value::as_u64),
+                    expires: Some(expires).filter(|expires| *expires < NEVER),
+                    last_refresh,
+                })
+            })
+            .collect();
+        logins.sort_by(|a, b| {
+            let order = |login: &LoginState| (login.label != DEFAULT_ACCOUNT, login.label.clone());
+            (&a.provider, order(a)).cmp(&(&b.provider, order(b)))
+        });
+        logins
     }
 
     /// Uses account `label` of `provider` for the rest of the process. A label that names no

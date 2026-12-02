@@ -8,8 +8,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use async_trait::async_trait;
 use azazel_ai::credentials::now_ms;
-use azazel_ai::oauth::login_with;
 use azazel_ai::oauth::map::NEVER;
+use azazel_ai::oauth::{begin, finish, login_with, pkce};
 use azazel_ai::providers::azure::{self, AzureCli};
 use azazel_ai::providers::http::{HttpProvider, http_client};
 use azazel_ai::providers::presets::{self, AuthStyle, ProviderConfig};
@@ -757,4 +757,61 @@ async fn resource_manager_finds_the_resource_and_reads_every_page_of_deployments
     )
     .unwrap();
     assert!(graph["query"].as_str().unwrap().contains("=~ 'my-res'"));
+}
+
+#[tokio::test]
+async fn a_claude_sign_in_begun_for_a_phone_ends_with_what_the_claude_page_shows() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/oauth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "at-claude",
+            "refresh_token": "rt-claude",
+            "expires_in": 28_800,
+            "account": { "uuid": "acc-1", "email_address": "me@example.com" },
+            "organization": { "uuid": "org-1", "name": "Me" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let uri = server.uri();
+    let settings = moved(
+        moved(
+            builtin("anthropic").oauth.unwrap(),
+            "https://api.anthropic.com",
+            &uri,
+        ),
+        "https://claude.ai",
+        &uri,
+    );
+    let http = http_client();
+
+    let begun = begin(&http, &settings, &BTreeMap::new()).await.unwrap();
+    assert!(
+        begun.url.starts_with(&format!("{uri}/oauth/authorize?")),
+        "{}",
+        begun.url
+    );
+    let query = pairs(begun.url.split_once('?').unwrap().1);
+    assert_eq!(query["redirect_uri"], "http://localhost:54545/callback");
+    assert_eq!(query["code"], "true");
+    assert_eq!(query["code_challenge_method"], "S256");
+
+    // The page shows the code and the state joined with a `#`.
+    let before = now_ms();
+    let credential = finish(&http, &begun, &format!("the-code#{}", query["state"]))
+        .await
+        .unwrap();
+    let extra = fields(&credential);
+    assert_eq!(extra["email"], "me@example.com");
+    assert_eq!(extra["org_id"], "org-1");
+    assert!(extra["signed_in_at"].as_u64().unwrap() >= before);
+
+    let body: Value = serde_json::from_slice(&received(&server, "/v1/oauth/token").await[0].body).unwrap();
+    assert_eq!(body["grant_type"], "authorization_code");
+    assert_eq!(body["code"], "the-code");
+    assert_eq!(body["state"], query["state"]);
+    assert_eq!(body["redirect_uri"], query["redirect_uri"]);
+    let verifier = body["code_verifier"].as_str().unwrap();
+    assert_eq!(pkce::challenge(verifier), query["code_challenge"]);
 }

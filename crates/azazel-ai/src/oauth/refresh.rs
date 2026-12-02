@@ -6,13 +6,29 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{Call, OAuthError, ask_userinfo, discover, fill, token_request};
+use super::{Call, LAST_REFRESH, OAuthError, ask_userinfo, discover, fill, token_request};
 use crate::credentials::{Credential, Credentials, now_ms};
 use crate::error::AiError;
 use crate::providers::presets::ProviderConfig;
 
 /// A token with less than this left is refreshed before it is used.
 pub const REFRESH_MARGIN: Duration = Duration::from_secs(5 * 60);
+
+/// What a login keeps of its last renewal (`last_refresh`): when it was tried and whether it worked.
+fn refresh_note(ok: bool) -> Value {
+    serde_json::json!({ "at": now_ms(), "ok": ok })
+}
+
+/// Notes on the stored login that its renewal failed, so that `azazel login --status` can say so.
+/// The token itself is left as it is. The caller holds the lock on `auth.json`.
+fn note_failed(credentials: &Credentials, entries: &mut BTreeMap<String, Credential>, key: &str) {
+    if let Some(Credential::OAuth { extra, .. }) = entries.get_mut(key) {
+        extra.insert(LAST_REFRESH.to_string(), refresh_note(false));
+        if let Err(e) = credentials.write_entries(entries) {
+            tracing::warn!("could not note the failed refresh of {key}: {e}");
+        }
+    }
+}
 
 /// The account fields of a stored login, as a header can use them.
 fn fields(extra: &BTreeMap<String, Value>) -> BTreeMap<String, String> {
@@ -112,12 +128,15 @@ pub(crate) async fn fresh_login(
     let discovered =
         settings.discovery_url.is_some() && settings.refresh.as_ref().is_none_or(|r| r.url.is_none());
     let url = match discovered {
-        true => {
-            discover(credentials.http(), settings)
-                .await
-                .map_err(|e| AiError::Network(format!("could not reach the login server of {id}: {e}")))?
-                .0
-        }
+        true => match discover(credentials.http(), settings).await {
+            Ok((token, _)) => token,
+            Err(e) => {
+                note_failed(credentials, &mut entries, key);
+                return Err(AiError::Network(format!(
+                    "could not reach the login server of {id}: {e}"
+                )));
+            }
+        },
         false => configured.to_string(),
     };
     // A token endpoint that depends on what the login was told (a Snowflake account) is filled
@@ -155,12 +174,18 @@ pub(crate) async fn fresh_login(
         Ok(mut tokens) => {
             // The account endpoint is asked again only when the provider says a refreshed token
             // can belong to a different account or region than the one stored.
-            if let Some(userinfo) = settings.refresh.as_ref().and_then(|r| r.userinfo.as_ref()) {
-                ask_userinfo(credentials.http(), userinfo, &mut tokens)
-                    .await
-                    .map_err(|e| AiError::Network(format!("could not read the account of {id}: {e}")))?;
+            if let Some(userinfo) = settings.refresh.as_ref().and_then(|r| r.userinfo.as_ref())
+                && let Err(e) = ask_userinfo(credentials.http(), userinfo, &mut tokens).await
+            {
+                note_failed(credentials, &mut entries, key);
+                return Err(AiError::Network(format!(
+                    "could not read the account of {id}: {e}"
+                )));
             }
-            let renewed = tokens.into_credential(stored);
+            let mut renewed = tokens.into_credential(stored);
+            if let Credential::OAuth { extra, .. } = &mut renewed {
+                extra.insert(LAST_REFRESH.to_string(), refresh_note(true));
+            }
             let login = match &renewed {
                 Credential::OAuth { access, extra, .. } => (access.clone(), fields(extra)),
                 Credential::ApiKey { key } => (key.clone(), BTreeMap::new()),
@@ -177,9 +202,12 @@ pub(crate) async fn fresh_login(
         }
         // Whatever went wrong, the token in hand still works for a while. After that, a refresh
         // token the server no longer accepts means signing in again; anything else may pass.
-        Err(why) => still_good.ok_or_else(|| match why {
-            OAuthError::Refused { .. } => expired(),
-            other => AiError::Network(format!("could not refresh the login for {id}: {other}")),
-        }),
+        Err(why) => {
+            note_failed(credentials, &mut entries, key);
+            still_good.ok_or_else(|| match why {
+                OAuthError::Refused { .. } => expired(),
+                other => AiError::Network(format!("could not refresh the login for {id}: {other}")),
+            })
+        }
     }
 }

@@ -103,6 +103,45 @@ pub fn parse_redirect(pasted: &str, state: Option<&str>) -> Result<String, OAuth
     code_of(&parse_pasted(pasted, state, false)?)
 }
 
+/// Whether `text` is an address or the query of one, rather than a code. A code may hold `=`
+/// (base64 padding), so only the names a redirect carries make it a query.
+fn is_redirect(text: &str) -> bool {
+    text.contains("://")
+        || text.contains('?')
+        || text
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .any(|(name, _)| matches!(name, "code" | "state" | "error" | "error_description"))
+}
+
+/// The code a person brought back from the browser: the address it ended up at, that address's
+/// query, or the code alone, which a provider's own page may show as `code#state`. `state` is
+/// checked wherever the text carries one. A code with no `state` is taken only when `bare_ok`
+/// (the sign-in uses PKCE, which ties the code to this sign-in); otherwise the person is asked for
+/// the whole address or `code#state`.
+pub fn parse_code_or_url(pasted: &str, state: Option<&str>, bare_ok: bool) -> Result<String, OAuthError> {
+    let pasted = pasted.trim();
+    if is_redirect(pasted) {
+        return parse_redirect(pasted, state);
+    }
+    let (code, echoed) = match pasted.split_once('#') {
+        Some((code, echoed)) => (code, Some(echoed)),
+        None => (pasted, None),
+    };
+    if echoed.is_none() && !bare_ok && !code.is_empty() {
+        return Err(OAuthError::Config(
+            "this sign-in needs the whole address the browser ended up at, or the code with its state (`code#state`): a code alone cannot be checked"
+                .to_string(),
+        ));
+    }
+    if let (Some(expected), Some(echoed)) = (state, echoed)
+        && echoed != expected
+    {
+        return Err(OAuthError::State);
+    }
+    code_of(&Params::from([("code".to_string(), code.to_string())]))
+}
+
 async fn respond(stream: &mut TcpStream, status: &str, page: &str) {
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\
@@ -199,6 +238,43 @@ impl Loopback {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_code_that_holds_an_equals_sign_is_a_code_and_not_a_query() {
+        assert_eq!(parse_code_or_url("ab12==", Some("s1"), true).unwrap(), "ab12==");
+        assert_eq!(
+            parse_code_or_url("ab12==#s1", Some("s1"), false).unwrap(),
+            "ab12=="
+        );
+        assert_eq!(
+            parse_code_or_url("ab12==#other", Some("s1"), true),
+            Err(OAuthError::State)
+        );
+        // The query forms are still read as queries, with the state checked.
+        assert_eq!(
+            parse_code_or_url("code=a%3D&state=s1", Some("s1"), false).unwrap(),
+            "a="
+        );
+        assert_eq!(
+            parse_code_or_url("code=a&state=other", Some("s1"), true),
+            Err(OAuthError::State)
+        );
+    }
+
+    #[test]
+    fn a_code_alone_is_taken_only_when_pkce_ties_it_to_the_sign_in() {
+        assert_eq!(parse_code_or_url("abc", Some("s1"), true).unwrap(), "abc");
+        assert!(matches!(
+            parse_code_or_url("abc", Some("s1"), false),
+            Err(OAuthError::Config(why)) if why.contains("code#state")
+        ));
+        // What carries its state is taken either way, and is held to it.
+        assert_eq!(parse_code_or_url("abc#s1", Some("s1"), false).unwrap(), "abc");
+        assert_eq!(
+            parse_code_or_url("http://127.0.0.1:9/cb?code=abc&state=s1", Some("s1"), false).unwrap(),
+            "abc"
+        );
+    }
+
     #[test]
     fn a_pasted_redirect_gives_its_code_only_for_the_right_state() {
         let state = Some("s1");
