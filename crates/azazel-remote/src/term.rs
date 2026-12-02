@@ -295,6 +295,11 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
             }
             _ = alive.tick() => {
                 if !entry.handle.running() {
+                    // An expired sign-in ends the session, and with it the shell; say why.
+                    if device.cancel.is_cancelled() || signed_out(shared, device).await {
+                        close(socket, 4401, "the device has expired").await;
+                        return true;
+                    }
                     let _ = socket.send(control(json!({ "type": "exit" }))).await;
                     close(socket, 1000, "the shell ended").await;
                     return true;
