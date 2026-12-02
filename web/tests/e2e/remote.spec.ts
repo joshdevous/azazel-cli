@@ -1903,3 +1903,66 @@ test('a failed run offers recovery for its kind and Retry runs it again', async 
 		await stack.stop();
 	}
 });
+
+const TERMINAL = '[data-terminal-screen]';
+const FULL = '[remote]\nfull_access = true\n';
+
+test('a control link with full access runs a command in the Terminal tab and sees it after a reload', async ({
+	page
+}) => {
+	const stack = new Stack();
+	stack.config = FULL;
+	try {
+		await stack.start('auto', false);
+		await page.goto(stack.pair);
+		await page.locator('[data-session-list]:visible').first().waitFor();
+		await page.locator('[data-session-list]:visible a').first().click();
+		await page.waitForURL(/\/s\/[^/]+$/);
+		await page.getByRole('tab', { name: 'Terminal' }).click();
+		const screen = page.locator(TERMINAL);
+		await expect(screen.locator('.xterm-helper-textarea')).toBeAttached();
+		await expect(page.locator('[data-terminal-state]')).toHaveCount(0);
+		await screen.locator('.xterm-helper-textarea').focus();
+		await page.keyboard.type('echo hi');
+		await page.keyboard.press('Enter');
+		// The typed line is "... echo hi"; the answer is a line of its own.
+		const answer = screen.locator('.xterm-rows > div').filter({ hasText: /^hi$/ });
+		await expect(answer).toHaveCount(1);
+		await page.reload();
+		await page.getByRole('tab', { name: 'Terminal' }).click();
+		await expect(screen.locator('.xterm-rows > div').filter({ hasText: /^hi$/ })).toHaveCount(1);
+	} finally {
+		await stack.stop();
+	}
+});
+
+test('a view link, and a control link without full access, have no Terminal tab', async ({
+	browser,
+	auto
+}) => {
+	const view = await browser.newContext();
+	try {
+		const page = await view.newPage();
+		await page.goto(await auto.newLink('v'));
+		await page.locator('[data-session-list]:visible').first().waitFor();
+		await page.locator('[data-session-list]:visible a').first().click();
+		await page.waitForURL(/\/s\/[^/]+$/);
+		await expect(page.getByRole('tab', { name: 'Agents' })).toBeVisible();
+		await expect(page.getByRole('tab', { name: 'Terminal' })).toHaveCount(0);
+	} finally {
+		await view.close();
+	}
+	// `auto` has no full access: a control link has no tab either.
+	const control = await browser.newContext();
+	try {
+		const page = await control.newPage();
+		await page.goto(auto.pair);
+		await page.locator('[data-session-list]:visible').first().waitFor();
+		await page.locator('[data-session-list]:visible a').first().click();
+		await page.waitForURL(/\/s\/[^/]+$/);
+		await expect(page.getByRole('tab', { name: 'Agents' })).toBeVisible();
+		await expect(page.getByRole('tab', { name: 'Terminal' })).toHaveCount(0);
+	} finally {
+		await control.close();
+	}
+});

@@ -1790,6 +1790,67 @@ for (const view of VIEWS)
 			expect(report.join('\n'), `${basename(dir)}: ${report.length} findings`).toBe('');
 		});
 
+for (const view of VIEWS)
+	for (const theme of THEMES)
+		at(view, `the Terminal tab holds at ${view.name}, ${theme}`, async ({ page }) => {
+			const { width, height } = view;
+			const dir = join(SHOTS, `${view.name}-${theme}-terminal`);
+			mkdirSync(dir, { recursive: true });
+			const measured: Record<string, Measured> = {};
+			const where = new Map<string, string[]>();
+			let shot = 0;
+			const capture = async (state: string) => {
+				await settle(page);
+				const m = await page.evaluate(audit, 'body');
+				const file = `${String(++shot).padStart(2, '0')}-${state}`;
+				await page.screenshot({ path: join(dir, `${file}.png`) });
+				measured[file] = m;
+				for (const f of m.findings) where.set(f, [...(where.get(f) ?? []), state]);
+				expect(m.rows, `${state}: rows measured`).toBeGreaterThan(0);
+			};
+			const stack = new Stack();
+			stack.config = '[remote]\nfull_access = true\n';
+			try {
+				await stack.start('auto', false, [], DONE);
+				await page.setViewportSize({ width, height });
+				await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+				await page.goto(stack.pair);
+				await page.locator('[data-session-list]:visible').first().waitFor(STEP);
+				await page.locator('[data-session-list]:visible a').first().click(STEP);
+				await page.waitForURL(/\/s\/[^/]+$/, STEP);
+				const tab = page.getByRole('tab', { name: 'Terminal' });
+				if (await tab.count()) await tab.click(STEP);
+				else {
+					// Narrow windows have the tabs in a sheet.
+					await page
+						.getByRole('button', { name: /Terminal|Agents/ })
+						.first()
+						.click(STEP);
+					await page.getByRole('tab', { name: 'Terminal' }).click(STEP);
+				}
+				const panel = page.locator('[data-terminal]');
+				await expect(panel).toBeVisible(STEP);
+				await expect(panel.locator('.xterm-helper-textarea')).toBeAttached(STEP);
+				await page.mouse.move(width - 2, height - 2);
+				await capture('terminal');
+				// The key row sits inside the panel, under the screen, and every key is on screen.
+				const keys = panel.getByRole('group', { name: 'Terminal keys' });
+				const box = await keys.boundingBox();
+				const screen = await panel.locator('[data-terminal-screen]').boundingBox();
+				const outer = await panel.boundingBox();
+				expect(box && screen && outer, 'boxes measured').toBeTruthy();
+				expect(box!.y).toBeGreaterThanOrEqual(screen!.y + screen!.height - 1);
+				expect(box!.y + box!.height).toBeLessThanOrEqual(outer!.y + outer!.height + 1);
+				expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+				expect(screen!.height, 'the screen has room').toBeGreaterThan(60);
+			} finally {
+				writeFileSync(join(dir, 'measured.json'), JSON.stringify(measured, null, '	'));
+				await stack.stop();
+			}
+			const report = [...where].map(([f, states]) => `${f}  [${states.join(', ')}]`).sort();
+			expect(report.join('\n'), `${basename(dir)}: ${report.length} findings`).toBe('');
+		});
+
 /** The title of the page the agent's browser is on: too long for one line of the panel. */
 const SITE_TITLE =
 	'Release notes: what changed in the web page, the terminal and the browser tool since the last version, and what to do before updating';
