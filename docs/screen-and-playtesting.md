@@ -153,6 +153,7 @@ and `record` are not.
 - Errors from the capture and input libraries are returned as they are, for example when the system denies capture
   or input, or the compositor is not supported.
 - A build made without the `screen` feature has no `screen` tool; `browser` still works.
+- The Linux release archives (x86_64 and ARM64) are built without `screen`, so that they start on a server without `libgbm`, `libwayland-client` and `libxcb`; they have the `browser` tool but no `screen` tool. To get it on Linux, build from source with the default features.
 
 ## The `playtester` agent
 

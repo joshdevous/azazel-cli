@@ -28,6 +28,8 @@ irm https://raw.githubusercontent.com/sinnafuls/azazel-cli/main/install/install.
 Both scripts download the latest GitHub release for your platform and verify its SHA-256 before installing.
 Releases are built for Windows (x86_64), Linux (x86_64 and ARM64) and macOS (Apple silicon and Intel); on
 anything else, install [from source](#from-source).
+The Linux builds need glibc 2.36 or newer (Ubuntu 22.04, Debian 12) and no graphics libraries, so they run on a
+headless server; they leave out the [`screen` tool](screen-and-playtesting.md).
 
 | Platform | Installed to | PATH |
 |---|---|---|

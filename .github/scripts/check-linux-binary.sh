@@ -11,7 +11,7 @@ needed=$(readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
 echo "needs: $(echo $needed)"
 for lib in $needed; do
     case "$lib" in
-        libc.so.*|libm.so.*|libgcc_s.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libutil.so.*|ld-linux*) ;;
+        libc.so.*|libm.so.*|libgcc_s.so.*|libstdc++.so.*|libdl.so.*|libpthread.so.*|librt.so.*|libutil.so.*|ld-linux*) ;;
         *) echo "error: $bin needs $lib, which a server may not have" >&2; status=1 ;;
     esac
 done
