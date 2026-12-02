@@ -799,8 +799,11 @@ impl Session {
                 images,
                 request_id,
             } => {
-                if self.seen_input(request_id.as_ref()) {
-                    return done(Value::Null);
+                if let Some(seen) = request_id
+                    .as_deref()
+                    .filter(|_| self.seen_input(request_id.as_ref()))
+                {
+                    return data(self.run_state(seen)).map(Some);
                 }
                 self.not_handing_off()?;
                 let mut content = vec![Block::text(text)];
@@ -815,8 +818,11 @@ impl Session {
                 done(Value::Null)
             }
             Command::FollowUp { text, request_id } => {
-                if self.seen_input(request_id.as_ref()) {
-                    return done(Value::Null);
+                if let Some(seen) = request_id
+                    .as_deref()
+                    .filter(|_| self.seen_input(request_id.as_ref()))
+                {
+                    return data(self.run_state(seen)).map(Some);
                 }
                 self.not_handing_off()?;
                 let mut input = UserInput::text(text);

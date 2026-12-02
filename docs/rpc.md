@@ -236,7 +236,7 @@ nothing, whatever its text, and answers with where that run stands:
 | `request_id` | The name |
 | `run_id` | The run as the session file records it; absent while the lead has not taken the prompt up |
 | `state` | `queued` (the lead has not taken it up yet), `running`, `ended`, or `interrupted` (the process that ran it ended first; `continue_run` goes on with it) |
-| `duplicate` | `true`: this is not the first prompt of that name |
+| `duplicate` | `true`: this is not the first input of that name; `steer` and `follow_up` with a used name answer the same way (`state` is `queued` when the run is not known) |
 | `stop` | For an ended run: the `stop` of its `idle` event, or `failed` |
 | `text` | The last thing the lead said in the run |
 

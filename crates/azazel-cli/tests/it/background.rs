@@ -1600,4 +1600,21 @@ fn a_question_waiting_when_the_host_dies_is_asked_again_under_a_new_id() {
     again.until(|frame| frame["type"] == "idle");
     again.detach();
     sandbox.wait_for_state(&id, "idle");
+fn a_follow_up_or_steer_with_a_used_name_answers_duplicate_like_a_prompt() {
+    let (sandbox, id) = session_waiting_for_approval();
+    let (mut one, _) = Bridge::attach(&sandbox, &id, "none");
+    for (n, kind) in [(1, "follow_up"), (3, "steer")] {
+        for n in [n, n + 1] {
+            one.send(json!({ "id": n, "type": kind, "text": "more", "request_id": kind }));
+            let answer = one.until(|frame| frame["id"] == n).pop().unwrap();
+            assert_eq!(answer["success"], true, "{answer}");
+            assert_eq!(
+                answer["data"]["duplicate"] == true,
+                n % 2 == 0,
+                "{kind} {n}: {answer}"
+            );
+        }
+    }
+    one.detach();
+    assert_eq!(sandbox.ok(&["kill", &id]).trim(), format!("stopped {id}"));
 }
