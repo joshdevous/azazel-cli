@@ -22,6 +22,9 @@
 	let socket: WebSocket | undefined;
 	let observer: ResizeObserver | undefined;
 	let gone = false;
+	// True from `ready` or `reset` until the replay is drawn: what the shell asked in it was answered
+	// long ago, and an answer typed now would reach the shell as input.
+	let replaying = false;
 	const encoder = new TextEncoder();
 
 	const css = (name: string, fallback: string) =>
@@ -61,18 +64,23 @@
 			if (typeof e.data === 'string') {
 				const m = JSON.parse(e.data);
 				if (m.type === 'ready' || m.type === 'reset') {
-					// Draw again from the start at the width the shell has.
+					// Draw again from the start at the width the shell has, then fit the screen we have.
 					term.reset();
 					term.resize(m.cols, m.rows);
 					status = 'open';
+					replaying = true;
+					// An empty replay sends no data, so do not wait for it for ever.
+					setTimeout(() => replaying && endReplay(), 300);
 				} else if (m.type === 'exit') {
 					status = 'ended';
+					note = 'The shell ended.';
 				}
 			} else {
-				term.write(new Uint8Array(e.data));
+				term.write(new Uint8Array(e.data), replaying ? endReplay : undefined);
 			}
 		};
 		ws.onopen = () => {
+			replaying = false;
 			status = 'open';
 			sendSize();
 		};
@@ -82,6 +90,12 @@
 			if (next === 'ended') {
 				status = 'ended';
 				note = 'The shell ended.';
+			} else if (next === 'signin') {
+				status = 'failed';
+				note = 'Your sign-in has expired. Sign in again, then open a new shell.';
+			} else if (next === 'full') {
+				status = 'failed';
+				note = 'The server already runs as many shells as it allows. Close one, then try again.';
 			} else if (next === 'failed') {
 				status = 'failed';
 				note = e.reason || 'The terminal could not be opened.';
@@ -90,6 +104,11 @@
 				setTimeout(connect, 1500);
 			}
 		};
+	}
+	function endReplay() {
+		if (!replaying) return;
+		replaying = false;
+		refit();
 	}
 	function sendSize() {
 		if (term && socket?.readyState === WebSocket.OPEN)
@@ -118,7 +137,9 @@
 		term.loadAddon(fit);
 		term.open(host);
 		fit.fit();
-		term.onData((d) => send(withCtrl(d)));
+		term.onData((d) => {
+			if (!replaying) send(withCtrl(d));
+		});
 		// Copy is the selection; paste goes in as typed (xterm marks it when the shell asked).
 		term.attachCustomKeyEventHandler((e) => {
 			if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'C') {
