@@ -656,7 +656,7 @@ async fn a_chunked_upload_over_the_cap_is_refused_and_leaves_no_file() {
     std::fs::create_dir(dir.path().join(".azazel")).unwrap();
     *fake.cwd.lock().unwrap() = dir.path().to_string_lossy().into_owned();
     let control = format!("Bearer {}", pair(&server, Access::Control).await);
-    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let head = format!(
         "POST /api/uploads?session=s1&name=big.bin HTTP/1.1
 Host: 127.0.0.1:{port}
