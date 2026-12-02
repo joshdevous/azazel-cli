@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-02
+
 ### Added
 
 - The `azazel remote` page can be installed (manifest and service worker) and sends push notifications when a session needs you, fails or finishes, with a fixed line and no session text; turn it on in Settings, Notifications. New routes `GET`, `POST` and `DELETE /api/push`. See [remote.md](docs/remote.md#install-and-push-notifications).
