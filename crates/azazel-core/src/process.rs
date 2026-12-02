@@ -609,7 +609,7 @@ fn following(program: PathBuf, args: Vec<String>) -> (PathBuf, Vec<String>) {
     #[cfg(unix)]
     if let Some(host) = DIE_WITH.get() {
         let script = format!(
-            "( while kill -0 {host} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 1; done;              kill -0 {host} 2>/dev/null || kill -KILL -- -$$ ) </dev/null >/dev/null 2>&1 &              exec \"$@\""
+            "( while kill -0 {host} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 1; done;              kill -0 {host} 2>/dev/null || kill -9 -$$ ) </dev/null >/dev/null 2>&1 &              exec \"$@\""
         );
         let mut wrapped = vec![
             "-c".to_string(),
