@@ -96,6 +96,36 @@ fn default_build_has(metadata: &Value, package: &str, feature: &str) -> bool {
     seen.iter().any(|name| name == feature)
 }
 
+/// What `cargo metadata --no-deps --format-version 1` prints for the workspace.
+fn workspace_metadata(root: &Path) -> Result<Value> {
+    let listed = Command::new(env!("CARGO"))
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(root)
+        .stderr(Stdio::inherit())
+        .output()
+        .context("could not run cargo metadata")?;
+    if !listed.status.success() {
+        bail!("cargo metadata failed");
+    }
+    serde_json::from_slice(&listed.stdout).context("cargo metadata did not print JSON")
+}
+
+/// The default features of `package` except `drop`, as a comma-separated list for `--features`.
+fn default_features_without(metadata: &Value, package: &str, drop: &str) -> String {
+    metadata["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry["name"] == package)
+        .and_then(|entry| entry["features"]["default"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| *name != drop)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// The built web page that `crates/azazel-remote/build.rs` embeds: `AZAZEL_WEB_BUILD` when it is
 /// set, else `web/build`.
 fn web_build(root: &Path) -> PathBuf {
@@ -106,18 +136,7 @@ fn web_build(root: &Path) -> PathBuf {
 
 /// A release must not ship the placeholder page: with the `remote` feature in the build, the page
 /// has to be there before the build starts.
-fn require_web_build(root: &Path) -> Result<()> {
-    let listed = Command::new(env!("CARGO"))
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(root)
-        .stderr(Stdio::inherit())
-        .output()
-        .context("could not run cargo metadata")?;
-    if !listed.status.success() {
-        bail!("cargo metadata failed");
-    }
-    let metadata: Value =
-        serde_json::from_slice(&listed.stdout).context("cargo metadata did not print JSON")?;
+fn require_web_build(root: &Path, metadata: &Value) -> Result<()> {
     let page = web_build(root).join("index.html");
     if default_build_has(&metadata, "azazel-cli", "remote") && !page.is_file() {
         bail!(
@@ -208,11 +227,22 @@ fn dist() -> Result<()> {
         [flag, triple] if flag == "--target" => Some(triple.clone()),
         _ => bail!("usage: cargo xtask dist [--target <triple>]"),
     };
-    require_web_build(&root)?;
+    let metadata = workspace_metadata(&root)?;
+    require_web_build(&root, &metadata)?;
     let mut build = Command::new(env!("CARGO"));
     build.args(["build", "--profile", "dist", "-p", "azazel-cli"]);
     if let Some(triple) = &target {
         build.args(["--target", triple]);
+    }
+    // Screen capture links libgbm, libwayland-client and libxcb, which a server does not have, so
+    // the Linux archive is built without it (the other platforms capture through system APIs).
+    let for_linux = match &target {
+        Some(triple) => triple.contains("linux"),
+        None => cfg!(target_os = "linux"),
+    };
+    if for_linux {
+        let features = default_features_without(&metadata, "azazel-cli", "screen");
+        build.args(["--no-default-features", "--features", &features]);
     }
     // An archive for Windows must carry the icon and file details: a failed resource compile is
     // an error here, where an ordinary build only warns.
@@ -834,6 +864,17 @@ mod tests {
         assert!(!default_build_has(&metadata, "azazel-cli", "remote"));
         assert!(!default_build_has(&metadata, "azazel-cli", "detach"));
         assert!(!default_build_has(&metadata, "missing", "lua"));
+    }
+
+    #[test]
+    fn the_linux_feature_list_drops_only_screen() {
+        let metadata = json!({ "packages": [
+            { "name": "azazel-cli", "features": { "default": ["lua", "browser", "screen", "remote"] } },
+        ] });
+        assert_eq!(
+            default_features_without(&metadata, "azazel-cli", "screen"),
+            "lua,browser,remote"
+        );
     }
 
     #[test]
