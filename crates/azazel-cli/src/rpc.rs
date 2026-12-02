@@ -246,6 +246,11 @@ async fn run_files(app: &Arc<App>, command: Command, busy: Busy) -> Result<Value
             base_sha256,
         } => {
             let tracker = app_tracker;
+            // Held across the base check, the write and the record, as the agent's write tool does.
+            let _guard = match &tracker {
+                Some(tracker) => Some(tracker.lock(&root.join(&path)).await),
+                None => None,
+            };
             let written = tokio::task::spawn_blocking(move || {
                 let written = files::write_file(&root, &path, &text, &base_sha256, &secret, &protected)?;
                 if let Some(tracker) = tracker {
