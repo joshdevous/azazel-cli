@@ -20,7 +20,7 @@ use azazel_core::process::{Shell, lower_running, lowered};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::util::parse_input;
@@ -47,6 +47,10 @@ const SETTLE_LIMIT: Duration = Duration::from_secs(5);
 /// How long `send` waits for the user to hand the keyboard back.
 const HANDBACK_LIMIT: Duration = Duration::from_secs(120);
 /// How long what a program wrote last is waited for once it has ended.
+/// What a browser that attaches to a terminal is replayed, at most.
+const SCROLLBACK_BYTES: usize = 256 * 1024;
+/// Chunks of output that may wait for a browser that reads slowly before it is given a fresh replay.
+const RAW_QUEUE: usize = 256;
 const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 const DEFAULT_READ_WAIT: Duration = Duration::from_secs(30);
 const MAX_READ_WAIT: Duration = Duration::from_secs(1800);
@@ -413,6 +417,12 @@ pub struct Terminal {
     user_typing: watch::Sender<bool>,
     /// The user typed since an agent last got the screen.
     user_typed: AtomicBool,
+    /// What the program wrote, raw and bounded, for a browser that attaches later. It starts
+    /// again from the redrawn screen whenever the size changes, so that it always fits the
+    /// screen's width. Locked before `emulator`.
+    scrollback: Mutex<Vec<u8>>,
+    /// Every chunk the program writes, for browsers that are attached.
+    raw: broadcast::Sender<Vec<u8>>,
     log_path: PathBuf,
     log: Mutex<Option<File>>,
     /// Something has been written to the log.
@@ -473,8 +483,27 @@ impl Terminal {
             tracing::warn!("could not resize {}: {e}", self.id);
             return;
         }
-        locked(&self.emulator).set_size(cell_count(rows), cell_count(columns));
+        let mut scrollback = locked(&self.scrollback);
+        let mut emulator = locked(&self.emulator);
+        emulator.set_size(cell_count(rows), cell_count(columns));
+        *scrollback = emulator.screen().state_formatted().into_bytes();
+        drop(emulator);
+        drop(scrollback);
         self.changed();
+    }
+
+    /// For a browser that shows the raw output: what to draw to reach the screen as it is, the
+    /// screen's `(rows, columns)`, and the output from then on. A receiver that falls behind
+    /// misses chunks and must attach again.
+    pub fn attach(&self) -> (Vec<u8>, (u16, u16), broadcast::Receiver<Vec<u8>>) {
+        let scrollback = locked(&self.scrollback);
+        (scrollback.clone(), self.size(), self.raw.subscribe())
+    }
+
+    /// Writes bytes to the program as they are, as a terminal emulator in a browser sends them.
+    /// False when the program has ended.
+    pub fn input(&self, bytes: &[u8]) -> bool {
+        self.write(bytes.to_vec())
     }
 
     /// The screen as text.
@@ -589,6 +618,18 @@ impl Terminal {
 
     /// Takes in what the program wrote.
     fn feed(&self, bytes: &[u8]) {
+        let mut scrollback = locked(&self.scrollback);
+        scrollback.extend_from_slice(bytes);
+        if scrollback.len() > SCROLLBACK_BYTES {
+            let cut = scrollback.len() - SCROLLBACK_BYTES;
+            // Start again at a line, not in the middle of an escape sequence.
+            let cut = scrollback[cut..]
+                .iter()
+                .position(|b| *b == b'\n')
+                .map_or(cut, |at| cut + at + 1);
+            scrollback.drain(..cut);
+        }
+        let _ = self.raw.send(bytes.to_vec());
         let (replies, scrolled) = {
             let mut emulator = locked(&self.emulator);
             emulator.process(bytes);
@@ -601,6 +642,7 @@ impl Terminal {
         if !replies.is_empty() {
             let _ = locked(&self.input).send(replies);
         }
+        drop(scrollback);
         let plain: String = vt100::capture::basic_formatted_to_plain(&scrolled).collect();
         self.log(&plain);
         self.changed();
@@ -890,6 +932,8 @@ impl Terminals {
             seen: AtomicU64::new(0),
             user_typing: watch::Sender::new(false),
             user_typed: AtomicBool::new(false),
+            scrollback: Mutex::default(),
+            raw: broadcast::channel(RAW_QUEUE).0,
             log_path,
             log: Mutex::new(log),
             logged: AtomicBool::new(false),
@@ -1654,5 +1698,26 @@ mod tests {
             .await;
         assert!(ended);
         assert_eq!(terminal.state(), TerminalState::Stopped);
+    }
+
+    #[tokio::test]
+    async fn a_browser_attaching_is_replayed_the_screen_at_the_current_width() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = Shell::resolve("");
+        let terminals = Terminals::new(dir.path().to_path_buf());
+        let command = if shell.is_posix() {
+            "echo ready; sleep 600"
+        } else {
+            "Write-Output ready; Start-Sleep 600"
+        };
+        let terminal = terminals
+            .start(&shell, command, dir.path(), &[], "lead", ProcessPriority::Normal)
+            .unwrap();
+        wait_for(&terminal, "ready").await;
+        terminal.resize(12, 40);
+        let (replay, size, _output) = terminal.attach();
+        assert_eq!(size, (12, 40));
+        assert!(String::from_utf8_lossy(&replay).contains("ready"));
+        terminal.stop();
     }
 }
