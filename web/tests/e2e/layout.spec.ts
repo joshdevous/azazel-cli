@@ -2905,7 +2905,7 @@ for (const theme of THEMES) {
 				// Live state is words with a highlight moving through them, not a spinning icon.
 				const label = running.locator('[data-row-text]');
 				await expect(label).toHaveClass(/\bshimmer\b/);
-				expect(await label.evaluate((el) => getComputedStyle(el).animationName)).toBe('shimmer');
+				await expect(label).toHaveCSS('animation-name', 'shimmer');
 				await expect(page.locator('[data-transcript] svg.animate-spin')).toHaveCount(0);
 				await expect(running.locator('> button')).not.toHaveCSS('color', recede);
 				// The live turn keeps the full tier: a step that finished in it is not receded.
