@@ -1689,3 +1689,19 @@ fn a_bridge_whose_host_was_killed_exits_non_zero_with_a_message() {
         killed.elapsed()
     );
 }
+
+#[test]
+fn a_mode_set_just_before_the_host_dies_is_the_mode_it_comes_back_in() {
+    let sandbox =
+        Sandbox::new(&json!({ "lead": [{ "delay_ms": 600_000, "reply": { "text": "too late" } }] }));
+    let id = sandbox.bg(&["--mode", "auto"], "wait");
+    let row = sandbox.wait_for_state(&id, "working");
+    let (mut client, _) = Bridge::attach(&sandbox, &id, "none");
+    client.send(json!({ "id": "m", "type": "set_mode", "mode": "manual" }));
+    let answer = client.until(|frame| frame["id"] == "m").pop().unwrap();
+    assert_eq!(answer["success"], true, "{answer}");
+    // Killed at once, long before the entry's next tick.
+    kill_process(row["pid"].as_u64().unwrap());
+    let row = sandbox.wait_for_state(&id, "interrupted");
+    assert_eq!(row["mode"], "manual", "{row}");
+}

@@ -650,6 +650,7 @@ impl Host {
                 _ => {
                     // The command it answers may have named the session or opened another one.
                     self.stale = true;
+                    self.write_mode();
                     self.echoed(&frame);
                     self.to_asker(frame);
                 }
@@ -762,6 +763,19 @@ impl Host {
         // There is no terminal to write to; a notification of the operating system is sent
         // on its own.
         let _ = self.attention.signal(Kind::NeedsYou, &text, None);
+    }
+
+    /// Writes the mode to the entry at once when it changed: a restart after a crash must not
+    /// come back looser than the last mode a client was told of.
+    fn write_mode(&mut self) {
+        let mode = self.app.permissions.mode().to_string();
+        if self.entry.mode.as_deref() == Some(mode.as_str()) {
+            return;
+        }
+        self.entry.mode = Some(mode);
+        if let Err(e) = self.entry.write(&self.app.paths.home) {
+            tracing::warn!("could not update the entry of the background session: {e}");
+        }
     }
 
     /// Asks the session where it stands, unless the answer to that is already on its way.
