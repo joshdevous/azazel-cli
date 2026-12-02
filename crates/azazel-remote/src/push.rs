@@ -209,8 +209,12 @@ pub(crate) fn watch(shared: Arc<Shared>, push: Arc<Push>) {
         #[allow(clippy::disallowed_methods)]
         let client = {
             let _ = rustls::crypto::ring::default_provider().install_default();
+            // A push service never redirects; following one would let an endpoint point the
+            // server at an internal address.
             reqwest::Client::builder()
-                .timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
+                .https_only(true)
+                .timeout(Duration::from_secs(5))
                 .build()
         };
         let Ok(client) = client else {
