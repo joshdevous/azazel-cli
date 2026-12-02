@@ -6,13 +6,12 @@ use std::path::Path;
 
 use serde::Serialize;
 
-/// Where uploads go, below the session's folder.
-pub(crate) const FOLDER: [&str; 2] = [".azazel", "uploads"];
 const MAX_NAME: usize = 100;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Saved {
-    /// Relative to the session's folder, with `/`.
+    /// What an `@` mention of the file resolves from the session's folder: relative with `/`, or
+    /// absolute when the uploads folder is outside it.
     pub path: String,
     pub name: String,
     pub size: u64,
@@ -87,18 +86,12 @@ fn plain_folder(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Saves `bytes` under a sanitised `name` in the uploads folder of `cwd`; a name taken gets
-/// ` (2)`, ` (3)` … before its extension. The file is created exclusively, so two uploads of one
-/// name cannot meet in one file.
-pub(crate) fn save(cwd: &Path, name: &str, bytes: &[u8]) -> Result<Saved, String> {
-    if !cwd.is_dir() {
-        return Err("the session's folder is not there".to_string());
-    }
-    let mut dir = cwd.to_path_buf();
-    for part in FOLDER {
-        dir.push(part);
-        plain_folder(&dir)?;
-    }
+/// Saves `bytes` under a sanitised `name` in the uploads folder `dir`, which the session says
+/// (its parent exists; this makes only `dir` itself, never a `.azazel`). `shown` is how a path
+/// below `dir` is written for the session. A name taken gets ` (2)`, ` (3)` … before its
+/// extension. The file is created exclusively, so two uploads of one name cannot meet in one file.
+pub(crate) fn save(dir: &Path, shown: &str, name: &str, bytes: &[u8]) -> Result<Saved, String> {
+    plain_folder(dir)?;
     // Uploads are the person's files, not the project's: keep git from picking them up. The
     // project's own .gitignore is left alone; an existing file here is not replaced.
     match std::fs::OpenOptions::new()
@@ -107,7 +100,10 @@ pub(crate) fn save(cwd: &Path, name: &str, bytes: &[u8]) -> Result<Saved, String
         .open(dir.join(".gitignore"))
     {
         Ok(mut f) => f
-            .write_all(b"*\n")
+            .write_all(
+                b"*
+",
+            )
             .map_err(|e| format!("could not write the uploads .gitignore: {e}"))?,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(format!("could not write the uploads .gitignore: {e}")),
@@ -135,7 +131,7 @@ pub(crate) fn save(cwd: &Path, name: &str, bytes: &[u8]) -> Result<Saved, String
                     return Err(format!("could not write the file: {e}"));
                 }
                 return Ok(Saved {
-                    path: format!("{}/{}/{candidate}", FOLDER[0], FOLDER[1]),
+                    path: format!("{shown}{candidate}"),
                     name: candidate,
                     size: bytes.len() as u64,
                 });
@@ -170,9 +166,12 @@ mod tests {
     #[test]
     fn a_name_that_is_taken_gets_a_suffix_and_nothing_is_replaced() {
         let tmp = tempfile::tempdir().unwrap();
-        let first = save(tmp.path(), "a.txt", b"one").unwrap();
-        let second = save(tmp.path(), "a.txt", b"two").unwrap();
-        let third = save(tmp.path(), "../a.txt", b"three").unwrap();
+        std::fs::create_dir(tmp.path().join(".azazel")).unwrap();
+        let up = tmp.path().join(".azazel/uploads");
+        let shown = ".azazel/uploads/";
+        let first = save(&up, shown, "a.txt", b"one").unwrap();
+        let second = save(&up, shown, "a.txt", b"two").unwrap();
+        let third = save(&up, shown, "../a.txt", b"three").unwrap();
         assert_eq!(
             [first.path.as_str(), second.name.as_str(), third.name.as_str()],
             [".azazel/uploads/a.txt", "a (2).txt", "a (3).txt"]
@@ -186,9 +185,10 @@ mod tests {
     fn the_uploads_folder_ignores_itself_and_the_projects_gitignore_is_untouched() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join(".gitignore"), "target\n").unwrap();
-        save(tmp.path(), "a.txt", b"one").unwrap();
-        save(tmp.path(), ".gitignore", b"mine").unwrap();
+        std::fs::create_dir(tmp.path().join(".azazel")).unwrap();
         let dir = tmp.path().join(".azazel/uploads");
+        save(&dir, "", "a.txt", b"one").unwrap();
+        save(&dir, "", ".gitignore", b"mine").unwrap();
         assert_eq!(std::fs::read_to_string(dir.join(".gitignore")).unwrap(), "*\n");
         assert_eq!(
             std::fs::read_to_string(tmp.path().join(".gitignore")).unwrap(),
@@ -214,7 +214,7 @@ mod tests {
             .output()
             .is_ok_and(|o| o.status.success());
         if made {
-            assert!(save(&cwd, "a.txt", b"x").is_err());
+            assert!(save(&link, "", "a.txt", b"x").is_err());
             assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
         }
     }

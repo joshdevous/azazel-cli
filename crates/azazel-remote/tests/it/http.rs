@@ -596,6 +596,7 @@ async fn uploads_are_for_control_links_saved_under_a_clean_name_and_capped() {
     let (server, fake, _) = server().await;
     let port = server.port();
     let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".azazel")).unwrap();
     *fake.cwd.lock().unwrap() = dir.path().to_string_lossy().into_owned();
     let control = format!("Bearer {}", pair(&server, Access::Control).await);
     let view = format!("Bearer {}", pair(&server, Access::View).await);

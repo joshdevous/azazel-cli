@@ -235,6 +235,13 @@ pub trait Sessions: Send + Sync + 'static {
             "earlier sessions cannot be searched from here".to_string(),
         ))
     }
+    /// The folder the files a browser uploads to a session working in `cwd` are saved in (its
+    /// parent exists; the server makes only the folder), and the prefix of a path below it as an
+    /// `@` mention resolves it from `cwd`. Never inside a `.azazel` that does not exist: that
+    /// would make `cwd` a project of its own. `None`: the session takes no uploads.
+    async fn uploads_folder(&self, _cwd: &str) -> Option<(std::path::PathBuf, String)> {
+        None
+    }
     /// Starts a session and answers with its id.
     async fn start(&self, _new: NewSession) -> Result<String, StartError> {
         Err(StartError::Refused(

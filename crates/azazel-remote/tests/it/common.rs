@@ -63,6 +63,11 @@ impl Fake {
 
 #[async_trait]
 impl Sessions for Fake {
+    async fn uploads_folder(&self, cwd: &str) -> Option<(std::path::PathBuf, String)> {
+        let dir = std::path::Path::new(cwd).join(".azazel").join("uploads");
+        Some((dir, ".azazel/uploads/".into()))
+    }
+
     async fn list(&self) -> Vec<SessionInfo> {
         vec![SessionInfo {
             id: "s1".into(),

@@ -1117,6 +1117,15 @@ fn tell(out: &mpsc::Sender<String>, redact: bool) -> impl Fn(String, bool) + Sen
 
 #[async_trait]
 impl Sessions for TerminalSessions {
+    async fn uploads_folder(&self, cwd: &str) -> Option<(PathBuf, String)> {
+        let home = match (self.source.app(), &self.background) {
+            (Some(app), _) => app.paths.clone(),
+            (None, Some(background)) => return background.uploads_folder(cwd).await,
+            _ => return None,
+        };
+        super::background::uploads_folder(&home, cwd)
+    }
+
     /// The terminal's session first, then the background sessions.
     async fn list(&self) -> Vec<SessionInfo> {
         let about = self.source.about();

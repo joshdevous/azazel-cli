@@ -666,7 +666,7 @@ async fn upload(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     {
         return error(413, "the file is too large");
     }
-    let Some(cwd) = shared
+    let Some(session_cwd) = shared
         .sessions
         .list()
         .await
@@ -676,14 +676,15 @@ async fn upload(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     else {
         return error(404, "no such session");
     };
+    let Some((dir, shown)) = shared.sessions.uploads_folder(&session_cwd).await else {
+        return error(400, "this session has no place for uploads");
+    };
     let bytes = match body_up_to(req, UPLOAD_LIMIT, UPLOAD_WAIT).await {
         Ok(bytes) => bytes,
         Err(res) => return *res,
     };
     let name = name.clone();
-    match tokio::task::spawn_blocking(move || crate::uploads::save(std::path::Path::new(&cwd), &name, &bytes))
-        .await
-    {
+    match tokio::task::spawn_blocking(move || crate::uploads::save(&dir, &shown, &name, &bytes)).await {
         Ok(Ok(saved)) => json_reply(200, json!(saved)),
         Ok(Err(why)) => error(400, &why),
         Err(e) => error(500, &e.to_string()),

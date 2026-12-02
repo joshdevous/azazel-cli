@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::path::MAIN_SEPARATOR;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -111,8 +112,31 @@ impl BackgroundSessions {
     }
 }
 
+/// Where a session working in `cwd` gets its uploads: `<project root>/.azazel/uploads` when the
+/// project root already has a `.azazel` (it is never made: a folder with one is a project of its
+/// own), else `uploads` in the home's data for that project. The prefix is how an `@` mention
+/// resolves a file there from `cwd`: relative inside `cwd`, absolute elsewhere.
+pub(crate) fn uploads_folder(home: &Paths, cwd: &str) -> Option<(std::path::PathBuf, String)> {
+    let paths = Paths::discover(std::path::Path::new(cwd), Some(&home.home.to_string_lossy()));
+    let dir = if paths.project_root.join(".azazel").is_dir() {
+        paths.project_root.join(".azazel").join("uploads")
+    } else {
+        std::fs::create_dir_all(&paths.project_data).ok()?;
+        paths.project_data.join("uploads")
+    };
+    let shown = match dir.strip_prefix(&paths.cwd) {
+        Ok(inside) => format!("{}/", inside.to_string_lossy().replace(MAIN_SEPARATOR, "/")),
+        Err(_) => format!("{}/", dir.to_string_lossy().replace(MAIN_SEPARATOR, "/")),
+    };
+    Some((dir, shown))
+}
+
 #[async_trait]
 impl Sessions for BackgroundSessions {
+    async fn uploads_folder(&self, cwd: &str) -> Option<(std::path::PathBuf, String)> {
+        uploads_folder(&self.paths, cwd)
+    }
+
     async fn list(&self) -> Vec<SessionInfo> {
         let home = self.paths.home.clone();
         let entries = tokio::task::spawn_blocking(move || running::list(&home))
@@ -385,6 +409,36 @@ fn hide(value: &mut Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uploads_never_make_a_folder_a_project_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let paths = Paths::discover(tmp.path(), Some(&home.to_string_lossy()));
+        let repo = azazel_core::paths::canonical(tmp.path()).join("repo");
+        let sub = repo.join("crates").join("x");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(repo.join(".azazel")).unwrap();
+        let (dir, shown) = uploads_folder(&paths, &sub.to_string_lossy()).unwrap();
+        assert_eq!(dir, repo.join(".azazel").join("uploads"));
+        assert!(
+            shown.starts_with(&repo.to_string_lossy().replace(MAIN_SEPARATOR, "/")),
+            "{shown}"
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!sub.join(".azazel").exists());
+        assert_eq!(
+            Paths::discover(&sub, Some(&home.to_string_lossy())).project_root,
+            repo
+        );
+        // A project without a `.azazel` keeps uploads in the home's data for it.
+        let bare = azazel_core::paths::canonical(tmp.path()).join("bare");
+        std::fs::create_dir_all(bare.join("sub")).unwrap();
+        std::fs::create_dir_all(bare.join(".git")).unwrap();
+        let (dir, _) = uploads_folder(&paths, &bare.join("sub").to_string_lossy()).unwrap();
+        assert!(dir.starts_with(home.join("projects")), "{dir:?}");
+        assert!(!bare.join(".azazel").exists() && !bare.join("sub").join(".azazel").exists());
+    }
 
     #[test]
     fn complete_frames_lose_their_secrets_and_deltas_and_other_frames_are_left_alone() {
