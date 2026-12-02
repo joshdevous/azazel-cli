@@ -438,6 +438,12 @@ pub(crate) fn write_file(
     if std::str::from_utf8(&current).is_err() {
         return Err(format!("`{relative}` is not UTF-8 and is not written"));
     }
+    // The page is shown masked text (`remote.redact`); saving it back would replace secrets with the mask.
+    if text.contains("[redacted:") && !String::from_utf8_lossy(&current).contains("[redacted:") {
+        return Err(format!(
+            "`{relative}` holds secrets that the page shows masked: the text is not written"
+        ));
+    }
     if !hex(&current).eq_ignore_ascii_case(base) {
         return Err(format!("conflict: `{relative}` changed since it was opened"));
     }
@@ -583,6 +589,45 @@ mod tests {
         std::fs::write(root.join(".env"), "KEY=1").unwrap();
         std::fs::write(tmp.path().join("outside.txt"), "no").unwrap();
         (tmp, root)
+    }
+
+    #[test]
+    fn a_masked_text_is_not_written_over_a_file_that_holds_the_secret() {
+        let (_tmp, root) = folder();
+        let file = root.join("c.txt");
+        std::fs::write(
+            &file,
+            "API_KEY=abcdef123456
+",
+        )
+        .unwrap();
+        let base = hex(&std::fs::read(&file).unwrap());
+        let masked = "API_KEY=[redacted:key]
+";
+        let err = write_file(&root, "c.txt", masked, &base, &secret).unwrap_err();
+        assert!(err.contains("masked"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "API_KEY=abcdef123456
+"
+        );
+        // A file that already holds the marker may keep it.
+        std::fs::write(
+            &file,
+            "see [redacted:x]
+",
+        )
+        .unwrap();
+        let base = hex(&std::fs::read(&file).unwrap());
+        write_file(
+            &root,
+            "c.txt",
+            "see [redacted:x] again
+",
+            &base,
+            &secret,
+        )
+        .unwrap();
     }
 
     #[test]
