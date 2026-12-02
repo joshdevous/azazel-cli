@@ -18,9 +18,10 @@ describe('the terminal key row', () => {
 });
 
 describe('the terminal reconnect rule', () => {
-	it('retries a dropped socket but not an ended shell or a refusal', () => {
+	it('retries a dropped socket but not an ended shell, an expired sign-in, the shell cap or a refusal', () => {
 		expect(onClose(1006, false)).toBe('retry');
-		expect(onClose(4401, false)).toBe('retry');
+		expect(onClose(4401, false)).toBe('signin');
+		expect(onClose(4409, false)).toBe('full');
 		expect(onClose(1000, false)).toBe('ended');
 		expect(onClose(1006, true)).toBe('ended');
 		for (const code of [4403, 4404, 4429, 4500]) expect(onClose(code, false)).toBe('failed');

@@ -17,9 +17,17 @@ export function applyCtrl(armed: boolean, data: string): { data: string; armed: 
 	return { data: c >= 64 && c <= 95 ? String.fromCharCode(c - 64) : data, armed: false };
 }
 
-/** What the panel does when the socket closes: show the end, show why it failed, or try again. */
-export function onClose(code: number, ended: boolean): 'ended' | 'failed' | 'retry' {
+/**
+ * What the panel does when the socket closes: show the end, show why it failed, send the user to
+ * sign in again (4401), say the server's limit of shells is reached (4409), or try again.
+ */
+export function onClose(
+	code: number,
+	ended: boolean
+): 'ended' | 'failed' | 'signin' | 'full' | 'retry' {
 	if (ended || code === 1000) return 'ended';
+	if (code === 4401) return 'signin';
+	if (code === 4409) return 'full';
 	if ([4403, 4404, 4429, 4500].includes(code)) return 'failed';
 	return 'retry';
 }
