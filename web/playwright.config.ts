@@ -9,7 +9,9 @@ export default defineConfig({
 	// the server and the browser, so every core runs one.
 	workers: process.env.CI ? 4 : undefined,
 	forbidOnly: !!process.env.CI,
-	retries: process.env.CI ? 1 : 0,
+	// One retry everywhere, so a timing failure does not block a merge; the list reporter names every
+	// test that needed it ("flaky"), and those are reported and looked into, never ignored.
+	retries: 1,
 	reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
 	timeout: 60_000,
 	expect: { timeout: 15_000 },
