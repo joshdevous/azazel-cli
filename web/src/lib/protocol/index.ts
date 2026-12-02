@@ -6,6 +6,7 @@ export type {
 	TreeList,
 	TreeEntry,
 	FileRange,
+	ToolOutputRange,
 	FileWritten,
 	FoundFiles,
 	TextHits,

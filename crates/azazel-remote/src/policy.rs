@@ -16,6 +16,7 @@ const VIEW: &[&str] = &[
     "ping",
     "get_messages",
     "get_agent_messages",
+    "get_tool_output",
     "get_tree",
     "get_usage",
     "get_theme",
@@ -822,6 +823,12 @@ mod tests {
         assert!(check(Access::View, &sessions, open).is_err());
         assert!(check(Access::View, &sessions, bypass(false)).is_err());
         assert!(check(Access::Control, &sessions, bypass(false)).is_ok());
+    }
+
+    #[test]
+    fn a_view_link_may_read_a_tool_output() {
+        let command = json!({ "type": "get_tool_output", "call_id": "c1" });
+        assert!(check(Access::View, &command, bypass(false)).is_ok());
     }
 
     #[test]

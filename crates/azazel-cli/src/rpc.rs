@@ -971,6 +971,9 @@ impl Session {
             Command::GetAgentMessages { agent, before, limit } => {
                 self.agent_messages(&agent, before.as_deref(), limit).map(Some)
             }
+            Command::GetToolOutput { call_id, offset, len } => {
+                self.tool_output(&call_id, offset, len).map(Some)
+            }
             Command::GetTree => {
                 // The newest prompt's checkpoint counts as rewindable only once its snapshot is in.
                 self.active.checkpoints.settled().await;

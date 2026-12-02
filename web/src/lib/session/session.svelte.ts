@@ -19,6 +19,7 @@ import type {
 	CommandRow,
 	Decision,
 	FileRange,
+	ToolOutputRange,
 	FileWritten,
 	Image,
 	BrowserState,
@@ -474,6 +475,14 @@ export class Session {
 			offset,
 			len: len ?? null,
 			summary: summary || null
+		});
+	}
+	/** A range of the whole text of a tool call the server cut for the page. */
+	toolOutput(callId: string, offset: number) {
+		return this.client.send<ToolOutputRange>({
+			type: 'get_tool_output',
+			call_id: callId,
+			offset
 		});
 	}
 	/** Replaces a file's text; refused with `conflict` when it changed since `base` (its sha256). */

@@ -365,6 +365,61 @@ pub(crate) fn agent_messages_of(
     data(message_page(entries, before, limit)?)
 }
 
+/// Most bytes of a tool's output one `get_tool_output` answers with.
+const TOOL_OUTPUT_PAGE: usize = 256 * 1024;
+
+/// `get_tool_output`: a range of the text the tool call `call_id` returned, as the session stored it.
+pub(crate) fn tool_output_of(
+    session: &SessionStore,
+    call_id: &str,
+    offset: Option<u64>,
+    len: Option<u64>,
+) -> Result<Value, String> {
+    let text = session
+        .entries()
+        .into_iter()
+        .find_map(|entry| match entry.kind {
+            EntryKind::Message { message } => message.content.into_iter().find_map(|block| match block {
+                azazel_ai::Block::ToolResult {
+                    call_id: id, content, ..
+                } if id == call_id => Some(
+                    content
+                        .iter()
+                        .filter_map(|b| match b {
+                            azazel_ai::Block::Text { text } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join(
+                            "
+",
+                        ),
+                ),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .ok_or_else(|| format!("no output for call `{call_id}` in this session"))?;
+    let size = text.len();
+    let mut start = (offset.unwrap_or(0) as usize).min(size);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    let mut end = start
+        .saturating_add((len.unwrap_or(TOOL_OUTPUT_PAGE as u64) as usize).clamp(1, TOOL_OUTPUT_PAGE))
+        .min(size);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    data(azazel_protocol::ToolOutputRange {
+        call_id: call_id.to_string(),
+        size: size as u64,
+        offset: start as u64,
+        len: (end - start) as u64,
+        text: text[start..end].to_string(),
+    })
+}
+
 /// The rows of the tree of `session`.
 pub(crate) fn tree_of(session: &SessionStore) -> Vec<TreeRow> {
     let mut current: HashSet<String> = session.branch(None).into_iter().map(|entry| entry.id).collect();
@@ -614,6 +669,15 @@ impl Session {
         limit: Option<u32>,
     ) -> Result<Value, String> {
         messages_of(&self.active.session, leaf, before, limit)
+    }
+
+    pub(super) fn tool_output(
+        &self,
+        call_id: &str,
+        offset: Option<u64>,
+        len: Option<u64>,
+    ) -> Result<Value, String> {
+        tool_output_of(&self.active.session, call_id, offset, len)
     }
 
     /// The transcript of sub-agent `agent`, a page of it like [`Self::messages`].
@@ -905,6 +969,32 @@ mod tests {
         assert_eq!(
             point("nope"),
             Err("no entry `nope` on the current branch".to_string())
+        );
+    }
+
+    #[test]
+    fn a_tool_output_is_read_in_ranges_that_end_on_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::create(dir.path(), dir.path(), None).unwrap();
+        let text = "é".repeat(10);
+        store.append(EntryKind::Message {
+            message: Message {
+                role: azazel_ai::Role::Tool,
+                content: vec![azazel_ai::Block::tool_result("c1", text.clone(), false)],
+                meta: None,
+            },
+        });
+        let first = tool_output_of(&store, "c1", None, Some(5)).unwrap();
+        assert_eq!(first["size"], 20);
+        assert_eq!(first["len"], 4);
+        assert_eq!(first["text"], "éé");
+        let rest = tool_output_of(&store, "c1", Some(4), Some(1000)).unwrap();
+        assert_eq!(rest["text"], "é".repeat(8));
+        assert_eq!(tool_output_of(&store, "c1", Some(99), None).unwrap()["len"], 0);
+        assert!(
+            tool_output_of(&store, "nope", None, None)
+                .unwrap_err()
+                .contains("no output")
         );
     }
 }

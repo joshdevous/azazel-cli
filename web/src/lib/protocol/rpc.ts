@@ -121,6 +121,12 @@ export type Request1 =
 			limit?: number | null;
 	  }
 	| {
+			type: 'get_tool_output';
+			call_id: string;
+			offset?: number | null;
+			len?: number | null;
+	  }
+	| {
 			type: 'get_agent_messages';
 			agent: string;
 			before?: string | null;
@@ -876,6 +882,7 @@ export interface Rpc {
 	TreeEntry?: TreeEntry;
 	TreeKind?: TreeKind;
 	FileRange?: FileRange;
+	ToolOutputRange?: ToolOutputRange;
 	FileWritten?: FileWritten;
 	FoundFiles?: FoundFiles;
 	TextHits?: TextHits;
@@ -934,6 +941,11 @@ export interface ToolOutput {
 	 * Structured data for display (diffs, exit codes); the model never sees it.
 	 */
 	details?: unknown;
+	/**
+	 * Set by a server that cut the text for a slow link: the size in bytes of the text before it
+	 * was cut. `get_tool_output` returns the whole of it.
+	 */
+	truncated_bytes?: number | null;
 }
 /**
  * One agent of the roster.
@@ -2089,6 +2101,23 @@ export interface FileRange {
 	 */
 	lines?: number | null;
 	sha256?: string | null;
+}
+/**
+ * The data of `get_tool_output`.
+ */
+export interface ToolOutputRange {
+	call_id: string;
+	/**
+	 * The whole text, in bytes.
+	 */
+	size: number;
+	/**
+	 * Where `text` starts and how many bytes it covers; the next range starts at `offset + len`.
+	 * A range ends on a character boundary, so `len` can be a few bytes under what was asked.
+	 */
+	offset: number;
+	len: number;
+	text: string;
 }
 /**
  * The data of `write_file`.

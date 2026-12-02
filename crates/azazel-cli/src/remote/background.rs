@@ -193,7 +193,7 @@ impl Sessions for BackgroundSessions {
                 if text.is_empty() {
                     continue;
                 }
-                let text = if redact { redacted(text) } else { text.to_string() };
+                let text = for_page(text, redact);
                 if frames_tx.send(text).await.is_err() {
                     return;
                 }
@@ -390,6 +390,54 @@ pub(crate) fn redacted(line: &str) -> String {
     frame.to_string()
 }
 
+/// Most bytes of a tool's text the page is sent in a `tool_end`; `get_tool_output` has the rest.
+pub(crate) const PAGE_TOOL_BYTES: usize = 64 * 1024;
+
+/// What a page is sent for `line`: secrets hidden when `redact` is on, then the text of a
+/// `tool_end` cut to [`PAGE_TOOL_BYTES`] with `truncated_bytes` set to its full size. Hiding comes
+/// first so that a secret cut in two is never left half shown.
+pub(crate) fn for_page(line: &str, redact: bool) -> String {
+    let line = if redact { redacted(line) } else { line.to_string() };
+    if line.len() <= PAGE_TOOL_BYTES || !line.contains("\"tool_end\"") {
+        return line;
+    }
+    let Ok(mut frame) = serde_json::from_str::<Value>(&line) else {
+        return line;
+    };
+    if frame["type"] != "tool_end" {
+        return line;
+    }
+    let Some(blocks) = frame["output"]["content"].as_array_mut() else {
+        return line;
+    };
+    let total: usize = blocks
+        .iter()
+        .filter_map(|b| b["text"].as_str())
+        .map(|t| t.len() + 1)
+        .sum::<usize>();
+    let mut budget = PAGE_TOOL_BYTES;
+    for block in blocks.iter_mut() {
+        let Some(text) = block["text"].as_str() else {
+            continue;
+        };
+        if text.len() > budget {
+            let mut end = budget;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            block["text"] = Value::String(text[..end].to_string());
+            budget = 0;
+        } else {
+            budget -= text.len();
+        }
+    }
+    if budget > 0 {
+        return line;
+    }
+    frame["output"]["truncated_bytes"] = serde_json::json!(total.saturating_sub(1));
+    frame.to_string()
+}
+
 /// Whether anything was hidden.
 fn hide(value: &mut Value) -> bool {
     match value {
@@ -409,6 +457,7 @@ fn hide(value: &mut Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn uploads_never_make_a_folder_a_project_of_its_own() {
@@ -451,6 +500,22 @@ mod tests {
         let plain = r#"{"type":"idle"}"#;
         assert_eq!(redacted(plain), plain);
         assert_eq!(redacted("not json"), "not json");
+    }
+
+    #[test]
+    fn a_long_tool_end_is_cut_for_the_page_and_says_how_long_it_was() {
+        let key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH";
+        let long = format!("{}{key}", "é".repeat(PAGE_TOOL_BYTES));
+        let end = json!({"type":"tool_end","agent":"lead","call_id":"c1","output":{"content":[{"type":"text","text":long}],"is_error":false},"duration_ms":1}).to_string();
+        let cut: Value = serde_json::from_str(&for_page(&end, true)).unwrap();
+        let text = cut["output"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.len() <= PAGE_TOOL_BYTES && !text.contains(key) && text.starts_with('é'));
+        assert_eq!(
+            cut["output"]["truncated_bytes"],
+            (PAGE_TOOL_BYTES * 2 + key.len()) as u64
+        );
+        let short = json!({"type":"tool_end","agent":"lead","call_id":"c1","output":{"content":[{"type":"text","text":"ok"}],"is_error":false},"duration_ms":1}).to_string();
+        assert_eq!(for_page(&short, false), short);
     }
 
     #[test]

@@ -382,7 +382,7 @@ pub(crate) fn free_https_port(serve: &str) -> Option<u16> {
     let used: Vec<u16> = serde_json::from_str::<Value>(serve)
         .ok()
         .and_then(|serve| serve["TCP"].as_object().cloned())
-        .map(|tcp| tcp.keys().filter_map(|port| port.parse().ok()).collect())
+        .map(|tcp| tcp.keys().filter_map(|port| port.parse::<u16>().ok()).collect())
         .unwrap_or_default();
     [443, 8443, 10000].into_iter().find(|port| !used.contains(port))
 }
@@ -453,7 +453,7 @@ async fn clear_stale(program: &Path, dir: &Path, serve: &mut String) -> Vec<Stri
             let name = file.ok()?.file_name().into_string().ok()?;
             name.strip_prefix("tailscale-serve-")?
                 .strip_suffix(".json")?
-                .parse()
+                .parse::<u16>()
                 .ok()
         })
         .collect();

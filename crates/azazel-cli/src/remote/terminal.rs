@@ -570,6 +570,7 @@ pub(crate) trait Source: Send + Sync + 'static {
     fn messages(&self, leaf: Option<&str>, before: Option<&str>, limit: Option<u32>)
     -> Result<Value, String>;
     fn agent_messages(&self, agent: &str, before: Option<&str>, limit: Option<u32>) -> Result<Value, String>;
+    fn tool_output(&self, call_id: &str, offset: Option<u64>, len: Option<u64>) -> Result<Value, String>;
     fn tree(&self) -> Result<Value, String>;
     fn tail(&self) -> Vec<MessageRow>;
     fn about(&self) -> About;
@@ -617,6 +618,10 @@ impl Source for LocalSource {
 
     fn agent_messages(&self, agent: &str, before: Option<&str>, limit: Option<u32>) -> Result<Value, String> {
         agent_messages_of(self.team.as_deref(), agent, before, limit)
+    }
+
+    fn tool_output(&self, call_id: &str, offset: Option<u64>, len: Option<u64>) -> Result<Value, String> {
+        crate::rpc::session::tool_output_of(&self.session, call_id, offset, len)
     }
 
     fn tree(&self) -> Result<Value, String> {
@@ -753,11 +758,7 @@ impl TerminalSessions {
     }
 
     fn line(&self, text: String) -> String {
-        if self.redact {
-            super::background::redacted(&text)
-        } else {
-            text
-        }
+        super::background::for_page(&text, self.redact)
     }
 
     fn respond(&self, id: Value, outcome: Result<Value, String>) -> String {
@@ -813,6 +814,7 @@ impl TerminalSessions {
             Command::GetAgentMessages { agent, before, limit } => {
                 self.source.agent_messages(&agent, before.as_deref(), limit)
             }
+            Command::GetToolOutput { call_id, offset, len } => self.source.tool_output(&call_id, offset, len),
             Command::GetTree => self.source.tree(),
             Command::ListTree { .. }
             | Command::ReadFile { .. }
@@ -1808,6 +1810,9 @@ mod tests {
             Ok(json!([]))
         }
         fn agent_messages(&self, _: &str, _: Option<&str>, _: Option<u32>) -> Result<Value, String> {
+            Err("none".into())
+        }
+        fn tool_output(&self, _: &str, _: Option<u64>, _: Option<u64>) -> Result<Value, String> {
             Err("none".into())
         }
         fn tree(&self) -> Result<Value, String> {

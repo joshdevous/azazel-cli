@@ -7,19 +7,47 @@
 	import { highlightCode, loadLanguage } from '$lib/markdown';
 	import { duration } from '$lib/format';
 	import { clip } from '$lib/clip';
+	import { getSession } from '$lib/context';
 	import { Button } from '$lib/components/ui/button';
 	import DiffView from './DiffView.svelte';
 	import * as CodeBlock from '$lib/components/ui/code-block';
 	import { Badge } from '$lib/components/ui/badge';
 
 	let { tool }: { tool: ToolItem } = $props();
+	const session = getSession();
+
+	// The server cut a long output for the page; the rest is fetched in ranges on demand.
+	let full = $state<string | null>(null);
+	let fetching = $state(false);
+	let fetchError = $state('');
+	async function fetchAll() {
+		fetching = true;
+		fetchError = '';
+		try {
+			let text = '';
+			let at = 0;
+			for (;;) {
+				const r = await session.toolOutput(tool.callId, at);
+				if (!r) throw new Error('no answer');
+				text += r.text;
+				at = r.offset + r.len;
+				if (at >= r.size || r.len === 0) break;
+			}
+			full = text;
+		} catch (e) {
+			fetchError = e instanceof Error ? e.message : String(e);
+		} finally {
+			fetching = false;
+		}
+	}
 
 	const input = $derived((tool.input ?? {}) as Record<string, unknown>);
 	const kind = $derived(toolKind(tool.name));
 	const label = $derived(toolLabel(tool.name, tool.input));
 	const diff = $derived(tool.diff ?? previewDiff(tool.name, tool.input));
 	const stats = $derived(diffStats(diff));
-	const body = $derived(tool.output || tool.live);
+	const cut = $derived(tool.truncatedBytes !== undefined && full === null);
+	const body = $derived(full ?? (tool.output || tool.live));
 	// A long output shows its start and its end; the rest is a click away. Clipped before anything is
 	// drawn, so the page never makes a DOM for tens of thousands of lines.
 	let showAll = $state(false);
@@ -137,6 +165,22 @@
 					<span>{clipped.tail}</span>
 				{/if}
 			</CodeBlock.Content>
+			{#if cut}
+				<div
+					class="flex items-center gap-2 border-t px-2.5 py-1.5 font-sans text-xs text-muted-foreground"
+					data-tool-truncated
+				>
+					<span
+						>Cut at {Math.round(body.length / 1024)} KB of {Math.round(
+							(tool.truncatedBytes ?? 0) / 1024
+						)} KB.</span
+					>
+					<Button variant="outline" size="xs" disabled={fetching} onclick={fetchAll}
+						>{fetching ? 'Loading…' : 'Show all'}</Button
+					>
+					{#if fetchError}<span class="text-destructive-text">{fetchError}</span>{/if}
+				</div>
+			{/if}
 			<CodeBlock.CopyButton value={body} aria-label="Copy the output" class={floating} />
 		</div>
 	{:else if running}

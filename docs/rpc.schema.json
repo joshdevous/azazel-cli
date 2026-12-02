@@ -512,6 +512,39 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "get_tool_output"
+            },
+            "call_id": {
+              "type": "string"
+            },
+            "offset": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "len": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "type",
+            "call_id"
+          ],
+          "description": "The whole text a tool call of the lead returned, which a `tool_end` frame of a remote\npage may have cut (`truncated_bytes`). `offset` and `len` are in bytes (`len` defaults to\nand is at most 256 KiB). Answers with [`ToolOutputRange`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "get_agent_messages"
             },
             "agent": {
@@ -3116,6 +3149,15 @@
         },
         "details": {
           "description": "Structured data for display (diffs, exit codes); the model never sees it."
+        },
+        "truncated_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Set by a server that cut the text for a slow link: the size in bytes of the text before it\nwas cut. `get_tool_output` returns the whole of it."
         }
       },
       "required": [
@@ -5217,6 +5259,42 @@
         "invalid_utf8"
       ],
       "description": "The data of `read_file`."
+    },
+    "ToolOutputRange": {
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The whole text, in bytes."
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Where `text` starts and how many bytes it covers; the next range starts at `offset + len`.\nA range ends on a character boundary, so `len` can be a few bytes under what was asked."
+        },
+        "len": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "call_id",
+        "size",
+        "offset",
+        "len",
+        "text"
+      ],
+      "description": "The data of `get_tool_output`."
     },
     "FileWritten": {
       "type": "object",

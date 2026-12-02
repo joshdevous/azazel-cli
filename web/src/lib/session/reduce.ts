@@ -52,6 +52,8 @@ export interface ToolItem {
 	diff?: string;
 	durationMs?: number;
 	imageCount: number;
+	/** The server cut `output` for a slow link: the full size in bytes; `get_tool_output` has the rest. */
+	truncatedBytes?: number;
 }
 export interface NoticeItem {
 	kind: 'notice';
@@ -163,18 +165,21 @@ function toolOutput(output: unknown): {
 	images: number;
 	diff?: string;
 	isError: boolean;
+	truncatedBytes?: number;
 } {
 	const o = (output ?? {}) as {
 		content?: Block[];
 		is_error?: boolean;
 		details?: { diff?: unknown };
+		truncated_bytes?: number | null;
 	};
 	const diff = typeof o.details?.diff === 'string' ? o.details.diff : undefined;
 	return {
 		text: textOf(o.content),
 		images: (o.content ?? []).filter((b) => b.type === 'image').length,
 		diff,
-		isError: !!o.is_error
+		isError: !!o.is_error,
+		truncatedBytes: typeof o.truncated_bytes === 'number' ? o.truncated_bytes : undefined
 	};
 }
 
@@ -458,6 +463,7 @@ export function reduce(m: Model, frame: AnyFrame): Model {
 				output: o.text,
 				diff: o.diff ?? t.diff,
 				imageCount: o.images,
+				truncatedBytes: o.truncatedBytes,
 				durationMs: f.duration_ms as number
 			}));
 		}

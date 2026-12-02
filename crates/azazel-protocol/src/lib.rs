@@ -214,6 +214,16 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+    /// The whole text a tool call of the lead returned, which a `tool_end` frame of a remote
+    /// page may have cut (`truncated_bytes`). `offset` and `len` are in bytes (`len` defaults to
+    /// and is at most 256 KiB). Answers with [`ToolOutputRange`].
+    GetToolOutput {
+        call_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        len: Option<u64>,
+    },
     /// The messages of a sub-agent's transcript, paged like `get_messages`. Answers with a
     /// list of [`MessageRow`], oldest first.
     GetAgentMessages {
@@ -719,6 +729,10 @@ pub struct ToolOutput {
     /// Structured data for display (diffs, exit codes); the model never sees it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Value>,
+    /// Set by a server that cut the text for a slow link: the size in bytes of the text before it
+    /// was cut. `get_tool_output` returns the whole of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated_bytes: Option<u64>,
 }
 
 impl ToolOutput {
@@ -1908,6 +1922,19 @@ pub struct SessionHit {
     pub updated: String,
 }
 
+/// The data of `get_tool_output`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ToolOutputRange {
+    pub call_id: String,
+    /// The whole text, in bytes.
+    pub size: u64,
+    /// Where `text` starts and how many bytes it covers; the next range starts at `offset + len`.
+    /// A range ends on a character boundary, so `len` can be a few bytes under what was asked.
+    pub offset: u64,
+    pub len: u64,
+    pub text: String,
+}
+
 /// The data of `read_file`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FileRange {
@@ -2165,6 +2192,7 @@ pub fn schema() -> Value {
     generator.subschema_for::<Forgotten>();
     generator.subschema_for::<TreeList>();
     generator.subschema_for::<FileRange>();
+    generator.subschema_for::<ToolOutputRange>();
     generator.subschema_for::<FileWritten>();
     generator.subschema_for::<FoundFiles>();
     generator.subschema_for::<TextHits>();
