@@ -1705,3 +1705,64 @@ fn a_mode_set_just_before_the_host_dies_is_the_mode_it_comes_back_in() {
     let row = sandbox.wait_for_state(&id, "interrupted");
     assert_eq!(row["mode"], "manual", "{row}");
 }
+
+#[cfg(unix)]
+#[test]
+fn sigterm_ends_a_busy_host_like_stop_and_leaves_no_entry() {
+    let sandbox =
+        Sandbox::new(&json!({ "lead": [{ "delay_ms": 600_000, "reply": { "text": "too late" } }] }));
+    let id = sandbox.bg(&[], "wait");
+    let row = sandbox.wait_for_state(&id, "working");
+    let pid = row["pid"].as_u64().unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let started = Instant::now();
+    while !sandbox.ps().is_empty() {
+        assert!(
+            started.elapsed() < LIMIT,
+            "the host did not end: {:?}",
+            sandbox.ps()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tool_process_ends_with_the_host_that_was_killed() {
+    let sandbox = Sandbox::new(&json!({ "lead": [{ "reply": { "tool_calls": [
+        { "id": "c1", "name": "shell", "input": { "command": "echo $$ > child.pid; exec sleep 300" } },
+    ] } }] }));
+    let id = sandbox.bg(&["--mode", "auto"], "run it");
+    let row = sandbox.wait_for_state(&id, "working");
+    let file = sandbox.project().join("child.pid");
+    let started = Instant::now();
+    let child = loop {
+        if let Ok(text) = std::fs::read_to_string(&file)
+            && let Ok(pid) = text.trim().parse::<u64>()
+        {
+            break pid;
+        }
+        assert!(started.elapsed() < LIMIT, "the tool never started");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    kill_process(row["pid"].as_u64().unwrap());
+    while Command::new("kill")
+        .args(["-0", &child.to_string()])
+        .output()
+        .unwrap()
+        .status
+        .success()
+    {
+        assert!(
+            started.elapsed() < LIMIT,
+            "the tool process {child} outlived the host"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}

@@ -246,6 +246,7 @@ fn now() -> String {
 pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
     let home = app.paths.home.clone();
     let id = options.id;
+    azazel_core::process::die_with(std::process::id());
     // Everything that can fail does so before the session starts work.
     let prepared = (|| -> Result<(Lock, Listener, String, File), String> {
         running::create_run_dir(&home).map_err(|e| format!("cannot create the run directory: {e}"))?;
@@ -374,6 +375,33 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
     EXIT_OK
 }
 
+/// A message each time the process is asked to end: SIGTERM on Unix, Ctrl+Break or the console
+/// closing on Windows.
+fn terminations() -> mpsc::UnboundedReceiver<()> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    #[cfg(unix)]
+    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        tokio::spawn(async move {
+            while term.recv().await.is_some() {
+                let _ = tx.send(());
+            }
+        });
+    }
+    #[cfg(windows)]
+    if let (Ok(mut brk), Ok(mut close)) = (
+        tokio::signal::windows::ctrl_break(),
+        tokio::signal::windows::ctrl_close(),
+    ) {
+        tokio::spawn(async move {
+            loop {
+                tokio::select! { _ = brk.recv() => {}, _ = close.recv() => {} }
+                let _ = tx.send(());
+            }
+        });
+    }
+    rx
+}
+
 /// Whether a `ui_request` frame asks for an answer.
 fn asks(frame: &Value) -> bool {
     frame["kind"] != "notify"
@@ -393,6 +421,7 @@ impl Host {
         let mut connections = 0u64;
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut terminated = terminations();
         loop {
             tokio::select! {
                 // What the session wrote is logged before anything a client asks next.
@@ -422,8 +451,17 @@ impl Host {
                     }
                 }
                 _ = tick.tick() => self.on_tick(),
+                Some(()) = terminated.recv() => self.terminate(),
             }
         }
+    }
+
+    /// The process was asked to end (SIGTERM, Ctrl+Break, the console closing): what `stop` with
+    /// `now` does, so the session is written and the entry removed.
+    fn terminate(&mut self) {
+        self.stopping = true;
+        self.send(json!({ "type": "abort" }));
+        self.refresh();
     }
 
     /// A trigger happened: its prompt goes to the lead, after what the lead is doing, or to a

@@ -586,6 +586,43 @@ impl std::fmt::Debug for Detached {
     }
 }
 
+/// The process whose death takes the processes started from now on with it (Unix), see
+/// [`die_with`].
+#[cfg(unix)]
+static DIE_WITH: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+
+/// Makes every process [`spawn_program`] starts from now on end when process `pid` is gone, even
+/// when it was killed and could not clean up. Windows needs no call: a job closes with its owner
+/// and kills what is in it.
+pub fn die_with(pid: u32) {
+    #[cfg(unix)]
+    let _ = DIE_WITH.set(pid);
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+/// Runs `program` behind a watcher that kills its process group once the process of [`die_with`]
+/// is gone. There is no safe way to ask the kernel (`PR_SET_PDEATHSIG` needs `unsafe`), so a
+/// shell polls once a second; the watcher ends with the program.
+// shortcut: a polling shell, up to a second late; upgrade when a process must not outlive the host at all
+fn following(program: PathBuf, args: Vec<String>) -> (PathBuf, Vec<String>) {
+    #[cfg(unix)]
+    if let Some(host) = DIE_WITH.get() {
+        let script = format!(
+            "( while kill -0 {host} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 1; done;              kill -0 {host} 2>/dev/null || kill -KILL -- -$$ ) </dev/null >/dev/null 2>&1 &              exec \"$@\""
+        );
+        let mut wrapped = vec![
+            "-c".to_string(),
+            script,
+            "azazel".to_string(),
+            program.display().to_string(),
+        ];
+        wrapped.extend(args);
+        return (PathBuf::from("/bin/sh"), wrapped);
+    }
+    (program, args)
+}
+
 /// Starts `script` in `shell` as the leader of its own process group (Unix) or job (Windows), so
 /// the whole tree can be killed. Output pipes are captured; the tree dies if the handle is dropped.
 pub fn spawn(
@@ -609,6 +646,7 @@ pub fn spawn_program(
     priority: ProcessPriority,
 ) -> io::Result<Box<dyn ChildWrapper>> {
     let (program, args) = lowered(program, args, priority);
+    let (program, args) = following(program, args);
     let mut command = CommandWrap::with_new(&program, |c| {
         c.args(&args)
             .current_dir(cwd)
