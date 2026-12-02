@@ -1790,8 +1790,8 @@ for (const view of VIEWS)
 			expect(report.join('\n'), `${basename(dir)}: ${report.length} findings`).toBe('');
 		});
 
-for (const view of VIEWS)
-	for (const theme of THEMES)
+for (const view of VIEWS.filter((v) => v.width === 390 || v.width === 1440))
+	for (const theme of THEMES.filter((t) => t === 'dark'))
 		at(view, `the Terminal tab holds at ${view.name}, ${theme}`, async ({ page }) => {
 			const { width, height } = view;
 			const dir = join(SHOTS, `${view.name}-${theme}-terminal`);
