@@ -333,14 +333,14 @@
 
 {#snippet side()}
 	<Tabs.Root bind:value={ui.rightTab} class="flex h-full min-h-0 flex-col gap-0">
-		<div class="flex h-14 shrink-0 items-center border-b px-4">
+		<div class="flex h-14 shrink-0 items-center border-b px-3">
 			<!-- The line under the chosen tab is drawn in the accent. -->
-			<!-- Four tabs fill the narrow 1024 px pane; less side padding and a narrower gap keep
-			     them inside it with fonts that run wider (Linux). -->
-			<Tabs.List variant="line" class="max-w-full gap-0.5">
-				<Tabs.Trigger value="agents" class="px-1.5 after:bg-brand">Agents</Tabs.Trigger>
-				<Tabs.Trigger value="usage" class="px-1.5 after:bg-brand">Usage</Tabs.Trigger>
-				<Tabs.Trigger value="browser" class="px-1.5 after:bg-brand">Browser</Tabs.Trigger>
+			<!-- Five tabs fill the narrow 1024 px pane; tight side padding, no gap and a narrower bar padding
+			     keep them inside it with fonts that run wider (Linux). -->
+			<Tabs.List variant="line" class="max-w-full gap-0">
+				<Tabs.Trigger value="agents" class="px-1 after:bg-brand">Agents</Tabs.Trigger>
+				<Tabs.Trigger value="usage" class="px-1 after:bg-brand">Usage</Tabs.Trigger>
+				<Tabs.Trigger value="browser" class="px-1 after:bg-brand">Browser</Tabs.Trigger>
 				{#if app.canReadFiles}
 					<Tooltip.Provider delayDuration={200}>
 						<Tooltip.Root>
@@ -349,7 +349,7 @@
 									<Tabs.Trigger
 										{...props}
 										value="code"
-										class="px-1.5 after:bg-brand"
+										class="px-1 after:bg-brand"
 										aria-label="Code"
 									>
 										<Code />
@@ -361,7 +361,7 @@
 					</Tooltip.Provider>
 				{/if}
 				{#if app.canTerminal}
-					<Tabs.Trigger value="terminal" class="px-1.5 after:bg-brand" aria-label="Terminal">
+					<Tabs.Trigger value="terminal" class="px-1 after:bg-brand" aria-label="Terminal">
 						<SquareTerminal />
 					</Tabs.Trigger>
 				{/if}
