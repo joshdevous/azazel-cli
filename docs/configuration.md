@@ -165,7 +165,7 @@ thinking = "low"
 | `[checkpoints]` | `enabled` | `true` | Snapshot the project before each prompt; see [sessions and checkpoints](sessions-and-checkpoints.md) |
 | | `max_files` | `100000` | Checkpoints turn off for projects with more files than this |
 | | `timeout_ms` | `10000` | Longest one snapshot may take (1000 to 300000); past it checkpoints turn off for the session |
-| | `exclude` | `[".azazel/worktrees/"]` | Patterns, as in `.gitignore`, that checkpoints leave out |
+| | `exclude` | `[".azazel/worktrees/", ".azazel/uploads/"]` | Patterns, as in `.gitignore`, that checkpoints leave out |
 | `[session]` | `auto_name` | `true` | Have the `smol` role name a session after its first reply; see [sessions](sessions-and-checkpoints.md#names) |
 | | `resume` | `"new"` | What the interactive UI opens when no session is named: `new`, or `last` for the most recent session started in this folder, as `-c` does (`--new` starts a new one anyway). Print mode starts a new session unless `-c` or `--session` is given; see [sessions](sessions-and-checkpoints.md#resuming) |
 | | `restore_model` | `true` | A reopened session comes back on the model and thinking level it last used; see [sessions](sessions-and-checkpoints.md#model-and-thinking-level) |

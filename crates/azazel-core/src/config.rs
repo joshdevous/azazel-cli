@@ -218,7 +218,7 @@ config_table!(CheckpointsConfig {
     /// turned off for the session.
     timeout_ms: u64 = 10_000,
     /// Patterns, as in `.gitignore`, that checkpoints leave out.
-    exclude: Vec<String> = vec![".azazel/worktrees/".to_string()],
+    exclude: Vec<String> = vec![".azazel/worktrees/".to_string(), ".azazel/uploads/".to_string()],
 });
 config_table!(TeamConfig {
     max_parallel: usize = 4,

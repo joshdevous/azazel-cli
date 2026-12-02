@@ -526,7 +526,8 @@ and `edit`.
 
 - Files matched by the project's `.gitignore` are neither saved nor restored.
 - So are the patterns of `checkpoints.exclude`, written like `.gitignore` lines. The default leaves out
-  `.azazel/worktrees/` (sub-agent worktrees); a list of your own replaces it. The list is applied each time a
+  `.azazel/worktrees/` (sub-agent worktrees) and `.azazel/uploads/` (files uploaded from the web page, which
+  are not checkpointed, so a rewind keeps them); a list of your own replaces it. The list is applied each time a
   session starts; a file a snapshot already holds stays in the snapshots after it is excluded.
 - Only files under the project root are covered; effects outside it cannot be undone.
 - A prompt that changed no file since the last snapshot takes none of its own: its checkpoint is the snapshot that
@@ -574,7 +575,7 @@ conversation with `/tree` works either way.
 enabled = true
 max_files = 100000
 timeout_ms = 10000                  # longest one git command of a snapshot may take
-exclude = [".azazel/worktrees/"]    # patterns left out, as in .gitignore
+exclude = [".azazel/worktrees/", ".azazel/uploads/"]    # patterns left out, as in .gitignore
 ```
 
 ## Sharing a session
