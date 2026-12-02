@@ -1119,9 +1119,14 @@ fn a_script_adds_a_prompt_part_and_acts_on_the_session() {
         json!({ "outcome": "show", "text": "named by a script | user: first, assistant: one" })
     );
     // The model changes for the lead and the change is recorded; the compaction follows.
-    let switched = client.ok(json!({ "type": "run_command", "name": "switch", "args": "mock/other" }));
-    assert_eq!(switched, json!({ "outcome": "done" }));
-    client.until(|line| line["type"] == "compaction");
+    // The compaction can be announced before the command's response, so look at both.
+    let (before, response) =
+        client.ask(json!({ "type": "run_command", "name": "switch", "args": "mock/other" }));
+    assert_eq!(response["success"], true, "{response}");
+    assert_eq!(response["data"], json!({ "outcome": "done" }));
+    if !before.iter().any(|line| line["type"] == "compaction") {
+        client.until(|line| line["type"] == "compaction");
+    }
     let state = client.state(json!({ "type": "get_state" }));
     assert_eq!(state.chain, ["mock/other", "@default"]);
     let asked = std::time::Instant::now();

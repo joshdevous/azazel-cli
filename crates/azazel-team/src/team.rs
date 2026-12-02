@@ -1088,7 +1088,6 @@ impl Inner {
                     });
                 }
                 AgentEvent::Idle { stop: reason } => {
-                    self.update(&id, |member| member.slot = None);
                     let stopped = reason == StopReason::Aborted || self.stop_requested(&id);
                     let said = std::mem::take(&mut said);
                     let json = typed.as_ref().and_then(|typed| typed.json());
@@ -1112,11 +1111,12 @@ impl Inner {
                         (None, false) => (MemberState::Done, said),
                     };
                     self.finish(&id, state, report, json).await;
+                    self.update(&id, |member| member.slot = None);
                 }
                 AgentEvent::Failed { error } => {
-                    self.update(&id, |member| member.slot = None);
                     self.finish(&id, MemberState::Failed(error.clone()), error, None)
                         .await;
+                    self.update(&id, |member| member.slot = None);
                 }
                 _ => {}
             }
