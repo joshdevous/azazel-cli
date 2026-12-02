@@ -21,7 +21,7 @@ pub const WAIT: Duration = Duration::from_secs(10);
 /// One session, `s1`: what it is sent comes out of `sent`, and `push` makes it say something.
 pub struct Fake {
     sent: mpsc::UnboundedSender<String>,
-    open: Mutex<Vec<mpsc::Sender<String>>>,
+    pub open: Mutex<Vec<mpsc::Sender<String>>>,
     /// The sessions it was asked to start.
     pub started: Mutex<Vec<NewSession>>,
     /// The key bindings it keeps.

@@ -130,3 +130,37 @@ async fn the_devices_list_shows_who_opened_a_terminal() {
     assert!(row["terminal_opened"].as_str().unwrap().contains('T'));
     assert_eq!(row["terminals_opened"], 1);
 }
+
+async fn closed(shell: &std::sync::Arc<crate::common::FakeShell>) -> bool {
+    for _ in 0..100 {
+        if shell.closed.load(Ordering::Relaxed) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn revoking_every_device_closes_the_shell() {
+    let (server, fake) = full().await;
+    let token = pair(&server, Access::Control).await;
+    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    next_json(&mut socket).await;
+    server.revoke_all();
+    assert_eq!(close_code(&mut socket).await, 4401);
+    let shell = fake.shells.lock().unwrap()[0].clone();
+    assert!(closed(&shell).await, "the shell stayed open");
+}
+
+#[tokio::test]
+async fn the_end_of_the_session_closes_the_shell() {
+    let (server, fake) = full().await;
+    let token = pair(&server, Access::Control).await;
+    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    next_json(&mut socket).await;
+    fake.open.lock().unwrap().clear();
+    assert_eq!(close_code(&mut socket).await, 1000);
+    let shell = fake.shells.lock().unwrap()[0].clone();
+    assert!(closed(&shell).await, "the shell stayed open");
+}
