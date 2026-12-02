@@ -248,15 +248,21 @@ impl PendingLogins {
         id
     }
 
-    fn find(&self, id: &str, now: u64) -> Option<(String, Arc<Begun>)> {
+    /// Takes the sign-in `id` out, so that a second `login_finish` for it (a double click) cannot
+    /// send the same code again: a server may revoke what a reused code gave.
+    fn take(&self, id: &str, now: u64) -> Option<Pending> {
         let mut open = crate::rpc::locked(&self.0);
         open.retain(|pending| now.saturating_sub(pending.since) < OPEN_MS);
-        let pending = open.iter().find(|pending| pending.id == id)?;
-        Some((pending.provider.clone(), pending.begun.clone()))
+        let at = open.iter().position(|pending| pending.id == id)?;
+        Some(open.remove(at))
     }
 
-    fn close(&self, id: &str) {
-        crate::rpc::locked(&self.0).retain(|pending| pending.id != id);
+    /// Puts back a sign-in whose finish failed, so that a mistyped address can be sent again.
+    fn put_back(&self, pending: Pending) {
+        let mut open = crate::rpc::locked(&self.0);
+        if !open.iter().any(|other| other.provider == pending.provider) {
+            open.push(pending);
+        }
     }
 }
 
@@ -291,13 +297,24 @@ pub(crate) async fn finish_login(
     code_or_url: &str,
     now: u64,
 ) -> Result<LoginRow, String> {
-    let (provider, begun) = pending.find(id, now).ok_or_else(|| {
-        format!("no sign-in is waiting as `{id}`: one stays open for 10 minutes, so begin it again")
+    let taken = pending.take(id, now).ok_or_else(|| {
+        "no such sign-in is waiting (one stays open for 10 minutes, and is finished once): begin it again"
+            .to_string()
     })?;
-    let provider = find(providers, &provider)?.clone();
-    let login = azazel_ai::oauth::finish(&http_client(), &begun, code_or_url)
-        .await
-        .map_err(|e| format!("login to {} failed: {e}", provider.id))?;
+    let provider = match find(providers, &taken.provider) {
+        Ok(provider) => provider.clone(),
+        Err(e) => {
+            pending.put_back(taken);
+            return Err(e);
+        }
+    };
+    let login = match azazel_ai::oauth::finish(&http_client(), &taken.begun, code_or_url).await {
+        Ok(login) => login,
+        Err(e) => {
+            pending.put_back(taken);
+            return Err(format!("login to {} failed: {e}", provider.id));
+        }
+    };
     // `auth.json` is written under a file lock that is waited for with a blocking call.
     let credentials = Arc::clone(credentials);
     let row = tokio::task::spawn_blocking(move || {
@@ -309,7 +326,6 @@ pub(crate) async fn finish_login(
     })
     .await
     .map_err(|e| format!("the login could not be kept: {e}"))??;
-    pending.close(id);
     Ok(row)
 }
 
@@ -873,16 +889,25 @@ mod tests {
         let pending = PendingLogins::default();
         let first = pending.open("gateway", begun().await, 1_000);
         let other = pending.open("other", begun().await, 2_000);
-        assert!(pending.find(&first, 1_000 + OPEN_MS - 1).is_some());
+        // A sign-in is taken once: a second finish for it finds nothing until it is put back.
+        let taken = pending.take(&first, 1_000 + OPEN_MS - 1).unwrap();
+        assert!(pending.take(&first, 1_000 + OPEN_MS - 1).is_none());
+        pending.put_back(taken);
         // Ten minutes after it was begun it is gone; the one begun later is not.
-        assert!(pending.find(&first, 1_000 + OPEN_MS).is_none());
-        assert!(pending.find(&other, 1_000 + OPEN_MS).is_some());
+        assert!(pending.take(&first, 1_000 + OPEN_MS).is_none());
+        let taken = pending.take(&other, 1_000 + OPEN_MS).unwrap();
+        pending.put_back(taken);
 
         // Beginning again for a provider closes the earlier sign-in.
         let again = pending.open("other", begun().await, 3_000);
-        assert!(pending.find(&other, 3_000).is_none());
-        assert_eq!(pending.find(&again, 3_000).unwrap().0, "other");
-        pending.close(&again);
-        assert!(pending.find(&again, 3_000).is_none());
+        assert!(pending.take(&other, 3_000).is_none());
+        assert_eq!(pending.take(&again, 3_000).unwrap().provider, "other");
+        assert!(pending.take(&again, 3_000).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_without_a_fixed_port_names_a_real_port_in_its_redirect() {
+        let url = begun().await.url;
+        assert!(!url.contains("%3A0%2F") && !url.contains(":0/"), "{url}");
     }
 }

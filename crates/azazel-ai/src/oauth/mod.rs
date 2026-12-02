@@ -1014,13 +1014,19 @@ pub async fn begin(
     let client = settings.client()?;
     let pkce = settings.pkce.then(pkce::Pkce::new);
     let state = pkce::random_token();
-    let redirect = settings.redirect_uri.clone().unwrap_or_else(|| {
-        loopback::redirect_uri(
-            settings.redirect_host(),
-            settings.redirect_port,
-            settings.redirect_path(),
-        )
-    });
+    // Nothing listens for this redirect (the address is brought back by hand), but a sign-in
+    // without a fixed port still needs a real one in it: port 0 is not an address.
+    let port = match settings.redirect_port {
+        0 => std::net::TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|listener| listener.local_addr())
+            .map(|addr| addr.port())
+            .map_err(|e| OAuthError::Config(format!("no free local port for the redirect: {e}")))?,
+        port => port,
+    };
+    let redirect = settings
+        .redirect_uri
+        .clone()
+        .unwrap_or_else(|| loopback::redirect_uri(settings.redirect_host(), port, settings.redirect_path()));
     let challenge = pkce.as_ref().map(|p| p.challenge.as_str());
     let url = authorize_url(&settings, &client.0, challenge, &state, &redirect)?;
     Ok(Begun {
