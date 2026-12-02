@@ -82,6 +82,11 @@ pub fn log_file(home: &Path, id: &str) -> PathBuf {
     run_dir(home).join(format!("{id}.log"))
 }
 
+/// The follow-ups a background session had not handed to the lead, kept for a restart.
+pub fn queue_file(home: &Path, id: &str) -> PathBuf {
+    run_dir(home).join(format!("{id}.queue"))
+}
+
 pub fn err_file(home: &Path, id: &str) -> PathBuf {
     run_dir(home).join(format!("{id}.err"))
 }

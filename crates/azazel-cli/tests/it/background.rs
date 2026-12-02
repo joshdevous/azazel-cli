@@ -972,7 +972,7 @@ fn a_client_resuming_from_last_at_gets_the_frame_at_the_old_cursor_once() {
     let cursor = attached["cursor"].as_u64().unwrap();
     let last_at = attached["last_at"].as_u64().expect("the log holds frames");
     let epoch = attached["epoch"].as_str().unwrap().to_string();
-    assert_eq!(epoch, id);
+    assert!(epoch.starts_with(&id), "{epoch}");
     assert!(last_at < cursor);
     let request = first
         .until(|frame| frame["type"] == "approval_request")
@@ -1003,7 +1003,7 @@ fn a_client_resuming_from_last_at_gets_the_frame_at_the_old_cursor_once() {
         json!({ "replay": "none", "since": last_at, "epoch": "someone-else" }),
     );
     assert_eq!(resumed["gap"], true, "{resumed}");
-    assert_eq!(resumed["epoch"], json!(id));
+    assert_eq!(resumed["epoch"], json!(epoch));
     other.detach();
     sandbox.wait_for_state(&id, "idle");
 }
@@ -1765,4 +1765,86 @@ fn a_tool_process_ends_with_the_host_that_was_killed() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+fn stuck_script() -> Value {
+    json!({ "lead": [{ "delay_ms": 600_000, "reply": { "text": "too late" } }] })
+}
+
+#[test]
+fn a_restarted_host_is_told_apart_from_the_one_before() {
+    let sandbox = Sandbox::new(&stuck_script());
+    let id = sandbox.bg(&["--mode", "auto"], "wait");
+    let row = sandbox.wait_for_state(&id, "working");
+    let (client, attached) = Bridge::attach(&sandbox, &id, "none");
+    let (epoch, last_at) = (attached["epoch"].clone(), attached["last_at"].clone());
+    client.detach();
+    kill_process(row["pid"].as_u64().unwrap());
+    sandbox.wait_for_state(&id, "interrupted");
+    let (client, again) = Bridge::attach_with(&sandbox, &id, json!({ "since": last_at, "epoch": epoch }));
+    assert_ne!(again["epoch"], epoch, "{again}");
+    assert_eq!(again["gap"], true, "{again}");
+    client.detach();
+    sandbox.ok(&["kill", &id]);
+}
+
+#[test]
+fn a_follow_up_not_yet_taken_up_runs_after_a_restart() {
+    let sandbox = Sandbox::new(&stuck_script());
+    let id = sandbox.bg(&["--mode", "auto"], "wait");
+    let row = sandbox.wait_for_state(&id, "working");
+    let (mut client, _) = Bridge::attach(&sandbox, &id, "none");
+    client.send(json!({ "id": "f", "type": "follow_up", "text": "and then the second thing" }));
+    let answer = client.until(|frame| frame["id"] == "f").pop().unwrap();
+    assert_eq!(answer["success"], true, "{answer}");
+    client.detach();
+    kill_process(row["pid"].as_u64().unwrap());
+    sandbox.wait_for_state(&id, "interrupted");
+    std::fs::write(
+        sandbox.dir.path().join("script.json"),
+        json!({ "lead": [{ "reply": { "text": "one" } }, { "reply": { "text": "two" } }] }).to_string(),
+    )
+    .unwrap();
+    let (client, _) = Bridge::attach(&sandbox, &id, "none");
+    let started = Instant::now();
+    while !sandbox
+        .requests()
+        .iter()
+        .any(|request| request.to_string().contains("and then the second thing"))
+    {
+        assert!(started.elapsed() < LIMIT, "the follow-up never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    client.detach();
+    sandbox.wait_for_state(&id, "idle");
+}
+
+#[test]
+fn a_restart_without_model_uses_the_one_of_the_session() {
+    let sandbox = Sandbox::new(&json!({ "scout": [{ "delay_ms": 600_000, "reply": { "text": "late" } }] }));
+    let id = sandbox.bg(&["--mode", "auto", "--model", "mock/scout"], "wait");
+    let row = sandbox.wait_for_state(&id, "working");
+    kill_process(row["pid"].as_u64().unwrap());
+    sandbox.wait_for_state(&id, "interrupted");
+    std::fs::write(
+        sandbox.dir.path().join("script.json"),
+        json!({ "scout": [{ "reply": { "text": "back on scout" } }] }).to_string(),
+    )
+    .unwrap();
+    let (client, _) = Bridge::attach(&sandbox, &id, "none");
+    client.detach();
+    sandbox.wait_for_state(&id, "idle");
+    assert!(sandbox.ok(&["logs", &id]).contains("back on scout"));
+}
+
+#[test]
+fn a_session_file_that_is_not_there_is_created_by_a_host() {
+    let sandbox = Sandbox::new(&stuck_script());
+    let file = sandbox.dir.path().join("mine.jsonl");
+    let mut host = sandbox
+        .azazel(&["--session", file.to_str().unwrap(), "host", "--id", "unit"])
+        .spawn()
+        .unwrap();
+    sandbox.wait_for_state("unit", "idle");
+    assert!(file.is_file());
+    sandbox.ok(&["kill", "unit"]);
+    host.wait().unwrap();
 }

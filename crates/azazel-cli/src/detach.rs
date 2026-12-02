@@ -385,6 +385,15 @@ pub(crate) async fn revive(cli: &Cli, paths: &Paths, entry: &Entry) -> Result<En
     for spec in &cli.model {
         args.extend(["--model".into(), spec.into()]);
     }
+    // Without a model named now, the one the session last used: a home may have no default.
+    if cli.model.is_empty()
+        && !entry.args.iter().any(|arg| arg == "--model")
+        && let Ok(session) = azazel_core::SessionStore::open(&entry.session_file)
+    {
+        for spec in session.last_chain(None).unwrap_or_default() {
+            args.extend(["--model".into(), spec.to_string().into()]);
+        }
+    }
     if let Some(key) = &cli.api_key {
         args.extend(["--api-key".into(), key.into()]);
     }

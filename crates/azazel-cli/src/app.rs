@@ -1577,6 +1577,13 @@ impl App {
     pub fn requested_session(&self, cli: &Cli) -> Result<Open> {
         let dir = self.paths.sessions_dir();
         if let Some(wanted) = &cli.session {
+            // A background session named by a file that is not there yet starts it, so that one
+            // command line is safe to run again.
+            let path = self.paths.cwd.join(wanted);
+            if cli.background() && wanted.ends_with(".jsonl") && !path.exists() {
+                let id = uuid::Uuid::now_v7().to_string();
+                SessionStore::create_at(&path, &id, &self.paths.cwd, None)?;
+            }
             return Ok(Open::File(self.find_session(wanted)?));
         }
         if let Some(wanted) = &cli.fork {

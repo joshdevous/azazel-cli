@@ -349,6 +349,18 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
         host.entry.state = "working".to_string();
         host.send(json!({ "id": PROMPT_ID, "type": "continue_run" }));
     }
+    // Follow-ups the process before this one had not yet handed to the lead.
+    let kept: Vec<Queued> = std::fs::read_to_string(running::queue_file(&home, &id))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    for queued in kept {
+        host.user_input(None, "follow_up", &queued.text, Some(&queued.id));
+        host.take_name(&queued.id);
+        host.send(json!({
+            "id": "azazel-host:requeue", "type": "follow_up", "text": queued.text, "request_id": queued.id
+        }));
+    }
     if let Err(e) = host.entry.write(&home) {
         let e = format!("cannot write the entry of the background session: {e}");
         eprintln!("azazel: {e}");
@@ -367,6 +379,7 @@ pub async fn run(app: Arc<App>, active: Active, options: Options) -> u8 {
         host.serve(listener, frames, watched),
     );
     let _ = std::fs::remove_file(running::entry_file(&home, &id));
+    let _ = std::fs::remove_file(running::queue_file(&home, &id));
     // A named pipe goes with the listener; a socket file may be left when the listener was
     // displaced.
     #[cfg(unix)]
@@ -567,6 +580,7 @@ impl Host {
             kind: kind.to_string(),
             text: text.to_string(),
         });
+        self.save_queue();
         if let Ok(line) = frame.map(|frame| frame.to_string()) {
             self.log(&line);
             self.to_clients(&line, from);
@@ -702,6 +716,9 @@ impl Host {
                     self.run_start = Some(self.input_at.take().unwrap_or(self.log_len));
                 }
                 self.live.on_frame(kind, &frame);
+                if matches!(kind, "agent_start" | "turn_start" | "queue") {
+                    self.save_queue();
+                }
                 if of_lead && !self.live.busy {
                     self.run_start = None;
                 }
@@ -1156,7 +1173,7 @@ impl Host {
         self.drop_closed();
         // The frame a client resumes after must still be in the log, where `since` says, and the
         // numbering it comes from must be this log's: the epoch of a host is its id.
-        let resumed = since.filter(|at| epoch.is_none_or(|e| e == self.entry.id) && self.logged_at(*at));
+        let resumed = since.filter(|at| epoch.is_none_or(|e| e == self.epoch()) && self.logged_at(*at));
         let gap = since.is_some() && resumed.is_none();
         // A `since` the log does not know is a client that missed something.
         let replay = if gap { Replay::Missed } else { replay };
@@ -1189,7 +1206,7 @@ impl Host {
             snapshot: self.snapshot(),
             cursor: self.log_len,
             gap,
-            epoch: Some(self.entry.id.clone()),
+            epoch: Some(self.epoch()),
             last_at: self.last_at,
         };
         self.respond(
@@ -1226,6 +1243,27 @@ impl Host {
                 continue;
             }
             self.to(conn, pending.line.clone());
+        }
+    }
+
+    /// Names this process's numbering of the log. A restarted host has another one, so a client
+    /// that held the old one is told of a gap and drops the message it was folding.
+    fn epoch(&self) -> String {
+        format!("{}.{}", self.entry.id, self.entry.pid)
+    }
+
+    /// Keeps the follow-ups the lead has not taken up in a file beside the log, so that a host
+    /// that dies does not lose them.
+    fn save_queue(&self) {
+        let file = running::queue_file(&self.app.paths.home, &self.entry.id);
+        let kept: Vec<&Queued> = self.live.queue.iter().filter(|q| q.kind == "follow_up").collect();
+        if kept.is_empty() {
+            let _ = std::fs::remove_file(&file);
+        } else if let Err(e) = serde_json::to_string(&kept)
+            .map_err(std::io::Error::other)
+            .and_then(|text| std::fs::write(&file, text))
+        {
+            tracing::warn!("could not keep the queued follow-ups: {e}");
         }
     }
 
