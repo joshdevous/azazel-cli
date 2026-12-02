@@ -34,6 +34,8 @@ const DETACHED: Duration = Duration::from_secs(600);
 const SEND_LIMIT: Duration = Duration::from_secs(30);
 /// The longest input message taken: the page cuts a paste into pieces.
 const INPUT_LIMIT: usize = 64 * 1024;
+/// The longest control message (`resize`, `close`) taken.
+const CONTROL_LIMIT: usize = 1024;
 
 type Key = (String, String);
 
@@ -347,14 +349,14 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
                     Some(Ok(message)) => message,
                 };
                 answer_by = None;
+                if matches!(message, Message::Binary(_) | Message::Text(_)) && !bucket.take(since_epoch(shared.auth.now())) {
+                    close(socket, 4429, "too much input: slow down").await;
+                    return false;
+                }
                 match message {
                     Message::Binary(bytes) => {
                         if bytes.len() > INPUT_LIMIT {
                             close(socket, 1009, "too much input at once").await;
-                            return false;
-                        }
-                        if !bucket.take(since_epoch(shared.auth.now())) {
-                            close(socket, 4429, "too much input: slow down").await;
                             return false;
                         }
                         if !entry.handle.input(&bytes) {
@@ -364,6 +366,10 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
                         }
                     }
                     Message::Text(text) => {
+                        if text.len() > CONTROL_LIMIT {
+                            close(socket, 1009, "the message is too large").await;
+                            return false;
+                        }
                         let Ok(value) = serde_json::from_str::<Value>(text.as_str()) else { continue };
                         match value["type"].as_str() {
                             Some("resize") => {

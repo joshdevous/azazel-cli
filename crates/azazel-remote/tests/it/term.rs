@@ -258,3 +258,45 @@ async fn simultaneous_opens_of_one_terminal_start_one_shell() {
     assert!(sockets.iter().all(Result::is_ok));
     assert_eq!(fake.shells.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn an_oversized_control_message_closes_the_socket() {
+    let (server, _fake) = full().await;
+    let token = pair(&server, Access::Control).await;
+    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    next_json(&mut socket).await;
+    let pad = " ".repeat(2000);
+    socket
+        .send(Message::text(format!(
+            r#"{{"type":"resize","rows":5,"cols":5{pad}}}"#
+        )))
+        .await
+        .unwrap();
+    assert_eq!(close_code(&mut socket).await, 1009);
+}
+
+#[tokio::test]
+async fn control_messages_are_rate_limited_too() {
+    let (server, _fake) = full().await;
+    let token = pair(&server, Access::Control).await;
+    let mut socket = connect_term(server.port(), "s1", &token, "").await.unwrap();
+    next_json(&mut socket).await;
+    // The burst is 400: past it the server closes, and on some systems the client sees the
+    // connection reset instead of the close frame.
+    for _ in 0..450 {
+        if socket
+            .send(Message::text(r#"{"type":"resize","rows":5,"cols":5}"#))
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    loop {
+        match tokio::time::timeout(WAIT, socket.next()).await.expect("a close") {
+            Some(Ok(Message::Close(Some(frame)))) => return assert_eq!(u16::from(frame.code), 4429),
+            Some(Ok(_)) => {}
+            _ => return,
+        }
+    }
+}
