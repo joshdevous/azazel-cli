@@ -131,7 +131,9 @@
 							)} · signed in until {new Date(d.expires).toLocaleString([], {
 								dateStyle: 'medium',
 								timeStyle: 'short'
-							})}"
+							})}{d.terminal_opened
+								? ` · opened a terminal ${ago(d.terminal_opened)} (${d.terminals_opened} in all)`
+								: ''}"
 							class="border-b-0"
 						>
 							{#snippet badges()}

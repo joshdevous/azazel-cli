@@ -46,11 +46,23 @@ pub(crate) struct Entry {
 
 /// The open shells by (device, session).
 #[derive(Default)]
-pub(crate) struct Terms(Mutex<HashMap<Key, Arc<Entry>>>);
+pub(crate) struct Terms(Mutex<HashMap<Key, Arc<Entry>>>, Mutex<HashMap<String, (std::time::SystemTime, u32)>>);
 
 impl Terms {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Arc<Entry>>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Notes that `device` opened a shell, for the devices page.
+    fn note_opened(&self, device: &str, at: std::time::SystemTime) {
+        let mut opened = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        let row = opened.entry(device.to_string()).or_insert((at, 0));
+        *row = (at, row.1 + 1);
+    }
+
+    /// When `device` last opened a shell and how many it has opened.
+    pub(crate) fn opened_by(&self, device: &str) -> Option<(std::time::SystemTime, u32)> {
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).get(device).copied()
     }
 
     fn remove(&self, key: &Key, entry: &Arc<Entry>) {
@@ -132,6 +144,7 @@ pub(crate) async fn run<S>(
                 Ok(handle) => handle,
                 Err(why) => return close(&mut socket, 4500, &why).await,
             };
+            shared.terms.note_opened(&device.id, shared.auth.now());
             let entry = Arc::new(Entry {
                 handle,
                 attached: AtomicUsize::new(0),

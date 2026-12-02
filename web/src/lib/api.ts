@@ -9,6 +9,9 @@ export interface DeviceRow {
 	paired: string;
 	expires: string;
 	current: boolean;
+	/** When this device last opened a terminal, and how many it has opened; absent if none. */
+	terminal_opened?: string;
+	terminals_opened?: number;
 }
 
 /** `GET /api/setup`: only a server with an account (`azazel serve`) answers it. */

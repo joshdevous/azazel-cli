@@ -619,8 +619,9 @@ shortcut ``Ctrl+` `` (action `tab-terminal`) opens it.
 - **What it can see.** It is a normal shell with the environment of the `azazel remote` process, plus
   `TERM=xterm-256color`: everything that process has, API keys in its environment included, and every file your
   user can read. Treat a control link with full access as a login on this machine.
-- **Record.** Each opening is logged by the server (`azazel: device <id> opened a terminal in <folder>`, in the
-  log of `azazel remote`).
+- **Record.** Settings → Devices shows, for each device, when it last opened a terminal and how many it has
+  opened since the server started (`terminal_opened` and `terminals_opened` in `GET /api/devices`). The server
+  also logs each opening (`device <id> opened a terminal in <folder>`) in its tracing output.
 
 ## The Code tab
 

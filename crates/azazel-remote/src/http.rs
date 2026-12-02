@@ -470,13 +470,19 @@ async fn devices(shared: &Shared, req: &Request<Incoming>) -> Res {
         .devices()
         .iter()
         .map(|device| {
-            json!({
+            let mut row = json!({
                 "id": device.id,
                 "access": device.access,
                 "paired": rfc3339(device.paired),
                 "expires": rfc3339(device.expires),
                 "current": device.id == me.id,
-            })
+            });
+            // Who has had a shell on this machine, where the person at it can see.
+            if let Some((at, count)) = shared.terms.opened_by(&device.id) {
+                row["terminal_opened"] = json!(rfc3339(at));
+                row["terminals_opened"] = json!(count);
+            }
+            row
         })
         .collect();
     json_reply(200, json!({ "devices": rows }))
