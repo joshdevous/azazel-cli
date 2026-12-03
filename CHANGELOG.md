@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-03
+
 ### Added
 
 - Port previews: with `remote.full_access`, the page's Preview tab opens a dev server the agent started on the host's localhost (HTTP and its hot-reload WebSocket) in a new tab, through a link that works for one hour and only for that port. See [remote.md](docs/remote.md#previews).
