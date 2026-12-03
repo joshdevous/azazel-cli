@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-03
+
 ### Added
 
 - Model providers over HTTP on `azazel serve`: `GET /api/providers`, `PUT /api/providers/{id}/key`, `DELETE /api/providers/{id}` and a two-step browser sign-in, for a page to use. See [models-and-logins.md](docs/models-and-logins.md#signing-in-on-a-server).
