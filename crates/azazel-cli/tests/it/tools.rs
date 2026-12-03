@@ -1120,7 +1120,7 @@ fn job_kill_stops_a_background_script_and_the_lead_is_told() {
     let script = json!({ "lead": [
         { "reply": { "tool_calls": [{ "id": "t1", "name": "eval", "input": {
             "language": "luau",
-            "code": "while true do tools.read({ path = 'a.txt' }) end",
+            "code": "while true do end",
             "background": true
         } }] } },
         { "reply": { "tool_calls": [{ "id": "t2", "name": "job", "input": { "action": "kill", "id": "lua-1" } }] } },
