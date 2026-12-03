@@ -81,7 +81,7 @@
 				<!-- The clamp is on the text, not on the padded box: a clamped box still lays out the
 				     lines it leaves out, and the top of the fourth showed in the padding below the third. -->
 				<blockquote
-					class="rounded-xl bg-secondary px-3 py-2 text-sm leading-relaxed text-secondary-foreground"
+					class="rounded-bubble bg-selected px-4 py-2.5 text-sm leading-relaxed text-foreground"
 				>
 					<p class="line-clamp-3">{ui.rewind.text}</p>
 				</blockquote>
@@ -121,7 +121,7 @@
 		<ul class="-mx-2.5 grid grid-cols-1 gap-0.5" aria-label="Prompts">
 			{#each prompts as p (p.id)}
 				<li>
-					<Item.Root size="xs" class="w-full flex-nowrap text-left hover:bg-muted">
+					<Item.Root size="xs" class="w-full flex-nowrap text-left hover:bg-accent">
 						{#snippet child({ props })}
 							<button
 								type="button"

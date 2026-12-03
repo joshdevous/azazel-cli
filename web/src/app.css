@@ -14,135 +14,255 @@
 @custom-variant data-vertical (&:where([data-orientation='vertical']));
 
 /*
- * The tokens of sin-api (src/routes/layout.css there) in Cloudroom's spirit: Geist monochrome, one
- * ink over one canvas. --canvas is the page and --ink is the text; every neutral grey is the ink
- * mixed into the canvas by a fixed share (color-mix, in OKLab, where lightness moves linearly, so
- * src/lib/theme.ts reproduces each grey exactly). Cards and popovers are the canvas itself: they are
- * lifted by a hairline border and a shadow, not by a lighter fill. Only --composer, the box the
- * message is typed in, is a surface lifted off the page; in light it is white, lighter than the
- * canvas, which the ink cannot reach, so it is the one grey that is a literal.
+ * The tokens of the Azazel design handover (tokens.css there), under shadcn names: `:root` is light,
+ * `.dark` on <html> is dark (the default: app.html starts with it). Every colour is a literal; no
+ * grey is derived from another.
  *
- * One accent (emerald, --brand) for focus, what is running or chosen, and meter fills.
- * --destructive is the only other hue of the interface, as a fill and a mark; --destructive-text is
- * the same red as words. --success and --warning already are text colours (--brand is the fill of
- * the emerald). Text has three tiers: --foreground, --muted-foreground, and --recede-foreground for
- * the settled machinery of finished turns. Shape rule: status badges are pills, everything else
- * derives from --radius.
+ * How the names are used:
+ *   --primary        ember, as a fill: the main button, a switch that is on, a running dot, a meter;
+ *   --primary-text   ember as words, or a 1px line that carries meaning;
+ *   --accent         a hovered row, the highlighted item of a menu;
+ *   --muted          the quiet surface;
+ *   --selected       the chosen row and the person's own message;
+ *   --sunken         code, fields and the terminal;
+ *   --label          section labels and the settled machinery of finished turns;
+ *   --success, --warning, --destructive  status only, as words and as marks.
+ * Text has three tiers: --foreground, --muted-foreground, --label.
  *
- * Code is the one exception: --syn-* colours syntax inside code blocks only.
- *
- * Light is `:root`, dark is `.dark` on <html> (the default: app.html starts with it). "Match
- * terminal" sets the same variables inline from the terminal's theme (src/lib/theme.ts), after a
- * contrast check per pair. The values are mirrored in src/lib/theme.ts (TOKENS, INK_MIX);
+ * "Match terminal" sets the same variables inline from the terminal's theme (src/lib/theme.ts), after
+ * a contrast check per pair. The values are mirrored in src/lib/theme.ts (TOKENS);
  * tests/unit/theme.test.ts fails when the two drift apart or a pair drops under its floor.
+ *
+ * The faces are served by the page itself; their licences (OFL) are static/fonts/LICENSE-*.txt.
  */
+@font-face {
+	font-family: 'Inter Variable';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('./lib/fonts/inter-latin-wght-normal.woff2') format('woff2-variations');
+}
+@font-face {
+	font-family: 'JetBrains Mono Variable';
+	font-style: normal;
+	font-weight: 100 800;
+	font-display: swap;
+	src: url('./lib/fonts/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+}
+
 :root {
-	--radius: 0.375rem;
-	--brand: oklch(0.6 0.15 162);
-	--canvas: oklch(0.985 0 0);
-	--ink: oklch(0.145 0 0);
-	--background: var(--canvas);
-	--foreground: var(--ink);
-	--card: var(--canvas);
-	--card-foreground: var(--ink);
-	--popover: var(--canvas);
-	--popover-foreground: var(--ink);
-	--primary: var(--ink);
-	--primary-foreground: var(--canvas);
-	--secondary: color-mix(in oklab, var(--ink) 3%, var(--canvas));
-	--secondary-foreground: var(--ink);
-	--muted: color-mix(in oklab, var(--ink) 3%, var(--canvas));
-	--muted-foreground: oklch(0.5 0 0);
-	--recede-foreground: oklch(0.54 0 0);
-	--accent: color-mix(in oklab, var(--ink) 5.4%, var(--canvas));
-	--accent-foreground: var(--ink);
-	--composer: oklch(1 0 0);
-	--destructive: oklch(0.58 0.22 27);
-	--destructive-text: oklch(0.5 0.2 27);
-	--border: oklch(0 0 0 / 9%);
-	--input: oklch(0 0 0 / 12%);
-	--ring: oklch(0.6 0.15 162);
-	--chart-1: var(--brand);
-	--chart-2: oklch(0.36 0 0);
-	--chart-3: oklch(0.48 0 0);
-	--chart-4: oklch(0.62 0 0);
-	--chart-5: oklch(0.8 0 0);
-	--sidebar: color-mix(in oklab, var(--ink) 1.8%, var(--canvas));
-	--sidebar-foreground: var(--ink);
-	--sidebar-primary: var(--ink);
-	--sidebar-primary-foreground: var(--canvas);
-	--sidebar-accent: color-mix(in oklab, var(--ink) 6.5%, var(--canvas));
-	--sidebar-accent-foreground: var(--ink);
-	--sidebar-border: oklch(0 0 0 / 9%);
-	--sidebar-ring: oklch(0.6 0.15 162);
-	--syn-text: oklch(0.3 0 0);
-	--syn-key: oklch(0.5 0.12 162);
-	--syn-string: oklch(0.5 0.09 70);
-	--syn-number: oklch(0.54 0.14 40);
-	--syn-keyword: oklch(0.5 0.13 255);
-	--syn-fn: oklch(0.46 0.1 220);
+	/* shadcn core */
+	--background: #fafafa;
+	--foreground: #171717;
+	--card: #ffffff;
+	--card-foreground: #171717;
+	--popover: #ffffff;
+	--popover-foreground: #171717;
+	--primary: #ff7a1a;
+	--primary-foreground: #1a0d03;
+	--secondary: #ebebeb;
+	--secondary-foreground: #171717;
+	--muted: #f0f0f0;
+	--muted-foreground: #525252;
+	--accent: #e8e8e8; /* hover, highlighted menu item */
+	--accent-foreground: #171717;
+	--destructive: #c93b3f;
+	--border: #e2e2e2;
+	--input: #d0d0d0;
+	--ring: #c2410c;
+
+	/* shadcn sidebar */
+	--sidebar: #f4f4f4;
+	--sidebar-foreground: #171717;
+	--sidebar-primary: #ff7a1a;
+	--sidebar-primary-foreground: #1a0d03;
+	--sidebar-accent: #ebebeb;
+	--sidebar-accent-foreground: #171717;
+	--sidebar-border: #e2e2e2;
+	--sidebar-ring: #c2410c;
+
+	/* shadcn charts: the context bar segments */
+	--chart-1: #8a8a8a; /* system */
+	--chart-2: #5e5e5e; /* tools */
+	--chart-3: #2e2e2e; /* memory and rules */
+	--chart-4: #e8590c; /* messages */
+	--chart-5: #e2e2e2; /* free */
+
+	/* Azazel extras */
+	--selected: #ebebeb; /* active row, user bubble */
+	--sunken: #efefef; /* code, inputs, terminal */
+	--label: #5e5e5e; /* section labels */
+	--primary-text: #c2410c; /* ember as text or a 1px line that carries meaning */
+	--success: #177a4f;
+	--warning: #8a6100;
+	--selection: #ffd9bf;
+	--scrim: rgba(23, 23, 23, 0.4);
+
+	/* diff */
+	--diff-added: #e3f3ea;
+	--diff-added-foreground: #0f5c3a;
+	--diff-removed: #fbe6e6;
+	--diff-removed-foreground: #9f2a2e;
+	--diff-changed: #fbf1d9;
+
+	/* syntax */
+	--syntax-keyword: #6b3fbf;
+	--syntax-string: #17694a;
+	--syntax-number: #9a4a00;
+	--syntax-comment: #666666;
+	--syntax-function: #1f5fbf;
+	--syntax-type: #0f6b78;
+	--syntax-variable: #262626;
+	--syntax-punctuation: #5c5c5c;
+
+	/* terminal */
+	--terminal-background: #efefef;
+	--terminal-foreground: #262626;
+	--terminal-cursor: #171717;
+	--terminal-selection: #d0d0d0;
+	--ansi-black: #171717;
+	--ansi-red: #c93b3f;
+	--ansi-green: #177a4f;
+	--ansi-yellow: #8a6100;
+	--ansi-blue: #1f5fbf;
+	--ansi-magenta: #7a4fc4;
+	--ansi-cyan: #0f7482;
+	--ansi-white: #5c5c5c;
+	--ansi-bright-black: #8f8f8f;
+	--ansi-bright-red: #a82c30;
+	--ansi-bright-green: #0f5c3a;
+	--ansi-bright-yellow: #6b4b00;
+	--ansi-bright-blue: #174a99;
+	--ansi-bright-magenta: #5f3aa3;
+	--ansi-bright-cyan: #0b5a66;
+	--ansi-bright-white: #171717;
+
+	/* shape */
+	--radius: 0.5rem; /* 8px: rows, buttons, inputs */
+
+	/* control heights: one per size */
+	--control-sm: 2rem; /* 32px */
+	--control: 2.25rem; /* 36px */
+	--control-touch: 2.75rem; /* 44px */
+
+	/* layout */
+	--header-height: 3.25rem; /* 52px */
+	--sidebar-width: 16.5rem; /* 264px */
+	--sidebar-rail-width: 3.5rem; /* 56px, from 769 to 1100px with a pane open */
+	--pane-width: 21.25rem; /* 340px */
+	--terminal-height: 17.5rem; /* 280px */
+	--chat-column: 30rem; /* 480px beside a wide pane */
+	--chat-measure: 45rem; /* 720px of text */
+
+	/* The 12.5px of a section label. `text-label` is the colour, so this size has no utility of its
+	   own: write it as text-(length:--text-label). */
+	--text-label: 0.78125rem;
 
 	/*
-	 * What this page adds to sin-api's tokens, and why:
-	 *   --success  the emerald at text strength: --brand is 3.4:1 on the light ground, enough for a
-	 *              ring or a meter but not for a word or a small mark on a hovered row;
-	 *   --warning  amber, "this needs you": a waiting session, a queued message, a cold cache;
-	 *   --recede-foreground  finished turns: the tool steps and the figures under a reply;
-	 *   --destructive-text   red as words, on every surface including a wash;
+	 * What this page adds to the handover's tokens, and why:
 	 *   --text-scale  Settings > General > Text size: every rem follows it;
-	 *   --shadow-ring, --shadow-drop  the hairline and the soft drop of every shadow below.
+	 *   --shadow-ring, --shadow-drop  the hairline and the drop of every shadow below.
 	 */
-	--success: oklch(0.5 0.12 162);
-	--warning: oklch(0.5 0.11 70);
 	--text-scale: 100%;
-	--shadow-ring: color-mix(in oklab, var(--ink) 9%, transparent);
-	--shadow-drop: oklch(0 0 0 / 6%);
+	--shadow-ring: var(--border);
+	--shadow-drop: rgba(0, 0, 0, 0.14);
 }
 
 .dark {
-	--brand: oklch(0.7 0.15 162);
-	--canvas: oklch(0.145 0 0);
-	--ink: oklch(0.96 0 0);
-	--secondary: color-mix(in oklab, var(--ink) 8%, var(--canvas));
-	--muted: color-mix(in oklab, var(--ink) 8%, var(--canvas));
-	--muted-foreground: oklch(0.66 0 0);
-	--recede-foreground: oklch(0.62 0 0);
-	--accent: color-mix(in oklab, var(--ink) 11.7%, var(--canvas));
-	--composer: color-mix(in oklab, var(--ink) 5%, var(--canvas));
-	--destructive: oklch(0.64 0.21 25);
-	--destructive-text: oklch(0.72 0.17 22);
-	--border: oklch(1 0 0 / 9%);
-	--input: oklch(1 0 0 / 12%);
-	--ring: oklch(0.7 0.15 162);
-	--chart-2: oklch(0.8 0 0);
-	--chart-3: oklch(0.62 0 0);
-	--chart-4: oklch(0.48 0 0);
-	--chart-5: oklch(0.36 0 0);
-	--sidebar: color-mix(in oklab, var(--ink) 1.8%, var(--canvas));
-	--sidebar-accent: color-mix(in oklab, var(--ink) 9.2%, var(--canvas));
-	--sidebar-border: oklch(1 0 0 / 9%);
-	--sidebar-ring: oklch(0.7 0.15 162);
-	--syn-text: oklch(0.86 0 0);
-	--syn-key: oklch(0.78 0.12 162);
-	--syn-string: oklch(0.84 0.08 85);
-	--syn-number: oklch(0.8 0.11 50);
-	--syn-keyword: oklch(0.78 0.09 250);
-	--syn-fn: oklch(0.84 0.07 210);
+	--background: #1e1e1e;
+	--foreground: #ededed;
+	--card: #222222;
+	--card-foreground: #ededed;
+	--popover: #232323;
+	--popover-foreground: #ededed;
+	--primary: #ff7a1a;
+	--primary-foreground: #1a0d03;
+	--secondary: #2a2a2a;
+	--secondary-foreground: #ededed;
+	--muted: #262626;
+	--muted-foreground: #a8a8a8;
+	--accent: #303030;
+	--accent-foreground: #ededed;
+	--destructive: #f2777a;
+	--border: #2c2c2c;
+	--input: #3a3a3a;
+	--ring: #ff9a52;
 
-	--success: oklch(0.7 0.15 162);
-	--warning: oklch(0.8 0.13 80);
-	--shadow-ring: color-mix(in oklab, var(--ink) 12%, transparent);
-	--shadow-drop: oklch(0 0 0 / 45%);
+	--sidebar: #1a1a1a;
+	--sidebar-foreground: #ededed;
+	--sidebar-primary: #ff7a1a;
+	--sidebar-primary-foreground: #1a0d03;
+	--sidebar-accent: #2a2a2a;
+	--sidebar-accent-foreground: #ededed;
+	--sidebar-border: #2c2c2c;
+	--sidebar-ring: #ff9a52;
+
+	--chart-1: #5c5c5c;
+	--chart-2: #8f8f8f;
+	--chart-3: #d6d6d6;
+	--chart-4: #ff7a1a;
+	--chart-5: #2c2c2c;
+
+	--selected: #2a2a2a;
+	--sunken: #171717;
+	--label: #8f8f8f;
+	--primary-text: #ff7a1a;
+	--success: #4cc38a;
+	--warning: #e5b454;
+	--selection: #4a3220;
+	--scrim: rgba(0, 0, 0, 0.6);
+
+	--diff-added: #1c2823;
+	--diff-added-foreground: #8fddb8;
+	--diff-removed: #2d2121;
+	--diff-removed-foreground: #f2a0a2;
+	--diff-changed: #2c271d;
+
+	--syntax-keyword: #c4a7f5;
+	--syntax-string: #8fddb8;
+	--syntax-number: #f0a868;
+	--syntax-comment: #8f8f8f;
+	--syntax-function: #8fb4f5;
+	--syntax-type: #5cc8d6;
+	--syntax-variable: #d6d6d6;
+	--syntax-punctuation: #a8a8a8;
+
+	--terminal-background: #171717;
+	--terminal-foreground: #d6d6d6;
+	--terminal-cursor: #ededed;
+	--terminal-selection: #3a3a3a;
+	--ansi-black: #1e1e1e;
+	--ansi-red: #f2777a;
+	--ansi-green: #4cc38a;
+	--ansi-yellow: #e5b454;
+	--ansi-blue: #6ca8ff;
+	--ansi-magenta: #c4a7f5;
+	--ansi-cyan: #5cc8d6;
+	--ansi-white: #c9c9c9;
+	--ansi-bright-black: #5c5c5c;
+	--ansi-bright-red: #f7a1a3;
+	--ansi-bright-green: #7fddb0;
+	--ansi-bright-yellow: #f0cb82;
+	--ansi-bright-blue: #9cc4ff;
+	--ansi-bright-magenta: #d9c4fa;
+	--ansi-bright-cyan: #8adde7;
+	--ansi-bright-white: #ededed;
+
+	--shadow-drop: rgba(0, 0, 0, 0.4);
 }
 
 @theme inline {
-	--font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
-	--font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+	/* shadcn's sizes on the 8px base: sm 4px, md 6px, lg 8px (rows, buttons, fields), xl 12px (boxes). */
 	--radius-sm: calc(var(--radius) - 4px);
 	--radius-md: calc(var(--radius) - 2px);
 	--radius-lg: var(--radius);
-	--radius-xl: calc(var(--radius) + 4px);
-	--color-brand: var(--brand);
+	--radius-xl: var(--radius-box);
+
+	/* One height per size of control: h-control-sm (32px), h-control (36px), h-control-touch (44px). */
+	--spacing-control-sm: var(--control-sm);
+	--spacing-control: var(--control);
+	--spacing-control-touch: var(--control-touch);
+
 	--color-background: var(--background);
 	--color-foreground: var(--foreground);
 	--color-card: var(--card);
@@ -151,6 +271,7 @@
 	--color-popover-foreground: var(--popover-foreground);
 	--color-primary: var(--primary);
 	--color-primary-foreground: var(--primary-foreground);
+	--color-primary-text: var(--primary-text);
 	--color-secondary: var(--secondary);
 	--color-secondary-foreground: var(--secondary-foreground);
 	--color-muted: var(--muted);
@@ -174,17 +295,25 @@
 	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
 	--color-sidebar-border: var(--sidebar-border);
 	--color-sidebar-ring: var(--sidebar-ring);
+	--color-selected: var(--selected);
+	--color-sunken: var(--sunken);
+	--color-label: var(--label);
 	--color-success: var(--success);
 	--color-warning: var(--warning);
-	--color-composer: var(--composer);
-	--color-recede-foreground: var(--recede-foreground);
-	--color-destructive-text: var(--destructive-text);
+	--color-selection: var(--selection);
+	--color-scrim: var(--scrim);
+	--color-diff-added: var(--diff-added);
+	--color-diff-added-foreground: var(--diff-added-foreground);
+	--color-diff-removed: var(--diff-removed);
+	--color-diff-removed-foreground: var(--diff-removed-foreground);
+	--color-diff-changed: var(--diff-changed);
+	--color-terminal: var(--terminal-background);
+	--color-terminal-foreground: var(--terminal-foreground);
 
-	/* Elevation is a hairline ring plus a soft drop. */
+	/* Elevation is a hairline ring plus a drop. */
 	--shadow-xs: 0 0 0 1px var(--shadow-ring), 0 1px 1px var(--shadow-drop);
 	--shadow-sm: 0 0 0 1px var(--shadow-ring), 0 1px 3px var(--shadow-drop);
-	--shadow-md: 0 0 0 1px var(--shadow-ring), 0 4px 12px var(--shadow-drop);
-	--shadow-message: 0 0 0 1px var(--shadow-ring), 0 1px 2px var(--shadow-drop);
+	--shadow-md: 0 0 0 1px var(--shadow-ring), 0 12px 32px var(--shadow-drop);
 	--shadow-lift: 0 0 0 1px var(--shadow-ring), 0 -4px 16px var(--shadow-drop);
 
 	/* Motion; durations are used as duration-(--duration-base). */
@@ -194,27 +323,46 @@
 	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-/* Not `inline`: the utilities must read var(--text-*), or the phone override below changes nothing.
-   Type: the small print up to body text. */
-@theme {
+/* Not `inline`: the utilities must read the variables, or the phone override below changes nothing,
+   and the terminal reads --font-mono. `static`: every one is written out, used by a class or not.
+   The named radii of the handover (rounded-box, rounded-menu, rounded-dialog, rounded-bubble,
+   rounded-pill) and its type scale: 12px small print, 13px secondary, 14px interface, 15px chat,
+   17px titles, 20px page titles. */
+@theme static {
+	--radius-box: 0.75rem;
+	--radius-menu: 0.875rem;
+	--radius-dialog: 1rem;
+	--radius-bubble: 1.25rem;
+	--radius-pill: 999px;
+	--font-sans: 'Inter Variable', Inter, system-ui, sans-serif;
+	--font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
 	--text-xs: 0.75rem;
 	--text-xs--line-height: 1rem;
 	--text-sm: 0.8125rem;
 	--text-sm--line-height: 1.25rem;
-	--text-base: 0.9375rem;
-	--text-base--line-height: 1.375rem;
+	--text-base: 0.875rem;
+	--text-base--line-height: 1.25rem;
+	--text-chat: 0.9375rem;
+	--text-chat--line-height: 1.5rem;
+	--text-title: 1.0625rem;
+	--text-title--line-height: 1.5rem;
+	--text-page: 1.25rem;
+	--text-page--line-height: 1.75rem;
 }
 
-/* A phone: larger text, set on the tokens so that md: classes still resolve. text-base stays 16px,
-   which keeps iOS from zooming into the composer. */
+/* A phone: larger text, set on the tokens so that md: classes still resolve. text-base is 16px
+   there, which keeps iOS from zooming into the composer. */
 @media (max-width: 767px) and (pointer: coarse) {
 	:root {
 		--text-xs: 0.8125rem;
 		--text-xs--line-height: 1.125rem;
+		--text-label: 0.8125rem;
 		--text-sm: 0.9375rem;
 		--text-sm--line-height: 1.375rem;
 		--text-base: 1rem;
 		--text-base--line-height: 1.5rem;
+		--text-chat: 1rem;
+		--text-chat--line-height: 1.625rem;
 	}
 }
 
@@ -244,6 +392,9 @@
 	[role='button']:not(:disabled) {
 		cursor: pointer;
 	}
+	::selection {
+		background-color: var(--selection);
+	}
 }
 
 @layer components {
@@ -269,7 +420,7 @@
 	 * (a code block is ui/code-block, a table is ui/table, a link is underlined ink).
 	 */
 	.md {
-		@apply text-sm leading-relaxed text-foreground;
+		@apply text-chat text-foreground;
 		overflow-wrap: anywhere;
 	}
 	.md > * + * {
@@ -286,14 +437,14 @@
 		margin-top: 0;
 	}
 	.md h1 {
-		@apply text-lg;
+		@apply text-page;
 	}
 	.md h2 {
-		@apply text-base;
+		@apply text-title;
 	}
 	.md h3,
 	.md h4 {
-		@apply text-sm;
+		@apply text-chat;
 	}
 	.md ul,
 	.md ol {
@@ -328,13 +479,13 @@
 		@apply my-6 border-t;
 	}
 	.md code {
-		@apply rounded-sm bg-muted px-1 py-0.5 font-mono text-xs;
+		@apply rounded-sm bg-sunken px-1 py-0.5 font-mono text-sm;
 	}
 	.md pre {
-		@apply overflow-x-auto rounded-lg border border-input px-3 py-2.5 font-mono text-xs leading-5 dark:bg-input/30;
+		@apply overflow-x-auto rounded-box border bg-sunken px-3 py-2.5 font-mono text-xs leading-5;
 		scrollbar-width: thin;
 		scrollbar-color: var(--input) transparent;
-		color: var(--syn-text);
+		color: var(--syntax-variable);
 	}
 	.md pre code {
 		@apply bg-transparent p-0;
@@ -352,41 +503,51 @@
 		@apply h-8 py-0 font-medium whitespace-nowrap text-muted-foreground;
 	}
 
-	/* Token classes of highlight.js, on sin-api's --syn-* colours. */
+	/* Token classes of highlight.js, on the syntax-* tokens. */
 	.hljs-comment,
 	.hljs-quote {
-		color: var(--muted-foreground);
+		color: var(--syntax-comment);
 		font-style: italic;
 	}
 	.hljs-keyword,
 	.hljs-selector-tag,
 	.hljs-literal {
-		color: var(--syn-keyword);
+		color: var(--syntax-keyword);
 	}
-	.hljs-built_in,
 	.hljs-title,
 	.hljs-section,
-	.hljs-name,
-	.hljs-type {
-		color: var(--syn-fn);
+	.hljs-name {
+		color: var(--syntax-function);
+	}
+	.hljs-built_in,
+	.hljs-type,
+	.hljs-attr,
+	.hljs-attribute,
+	.hljs-property {
+		color: var(--syntax-type);
 	}
 	.hljs-string,
-	.hljs-regexp,
-	.hljs-addition {
-		color: var(--syn-string);
+	.hljs-regexp {
+		color: var(--syntax-string);
 	}
 	.hljs-number,
 	.hljs-symbol,
 	.hljs-bullet {
-		color: var(--syn-number);
+		color: var(--syntax-number);
 	}
-	.hljs-attr,
-	.hljs-attribute,
-	.hljs-property {
-		color: var(--syn-key);
+	.hljs-variable,
+	.hljs-params {
+		color: var(--syntax-variable);
+	}
+	.hljs-punctuation,
+	.hljs-operator {
+		color: var(--syntax-punctuation);
+	}
+	.hljs-addition {
+		color: var(--diff-added-foreground);
 	}
 	.hljs-deletion {
-		color: var(--destructive);
+		color: var(--diff-removed-foreground);
 	}
 }
 
@@ -516,7 +677,7 @@
 /* Find: the current match is drawn with the Custom Highlight API; without it the row is marked. */
 ::highlight(find-current) {
 	background-color: var(--warning);
-	color: var(--canvas);
+	color: var(--background);
 }
 @supports not selector(::highlight(x)) {
 	[data-found] {

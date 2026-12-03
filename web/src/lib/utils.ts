@@ -1,5 +1,16 @@
 import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+import { extendTailwindMerge } from 'tailwind-merge';
+
+// The sizes and radii src/app.css adds to Tailwind's: without them `text-chat` is taken for a colour
+// and `rounded-menu` does not replace `rounded-lg`.
+const twMerge = extendTailwindMerge({
+	extend: {
+		theme: {
+			text: ['chat', 'title', 'page'],
+			radius: ['box', 'menu', 'dialog', 'bubble', 'pill']
+		}
+	}
+});
 
 export function cn(...inputs: ClassValue[]) {
 	return twMerge(clsx(inputs));

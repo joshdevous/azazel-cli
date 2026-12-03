@@ -75,7 +75,8 @@
 								>
 							{:else}
 								<span class="truncate text-xs text-muted-foreground"
-									>needs <code class="font-mono">{profileLogins(p).join(', ')}</code></span
+									>needs <code class="font-mono leading-none">{profileLogins(p).join(', ')}</code
+									></span
 								>
 							{/if}
 						</span>

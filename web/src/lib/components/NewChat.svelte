@@ -155,7 +155,7 @@
 							<li class="flex items-center gap-0.5">
 								<Button
 									variant="ghost"
-									class="min-w-0 flex-1 justify-start font-normal aria-[current=true]:bg-muted"
+									class="min-w-0 flex-1 justify-start font-normal aria-[current=true]:bg-selected"
 									aria-current={f.path === cwd.trim() ? 'true' : undefined}
 									disabled={!f.startable}
 									onclick={() => (cwd = f.path)}
@@ -181,7 +181,7 @@
 									>
 								{:else if (listing?.folders ?? []).some(canOpen)}
 									<!-- The place of the button, kept so that the badges of every row end on one line. -->
-									<span class="size-7 shrink-0" aria-hidden="true"></span>
+									<span class="size-(--control-sm) shrink-0" aria-hidden="true"></span>
 								{/if}
 							</li>
 						{:else}
@@ -226,8 +226,7 @@
 						...modes.map((m) => ({
 							value: m,
 							label: m,
-							class:
-								m === 'bypass' ? 'text-destructive-text data-[state=on]:text-destructive-text' : ''
+							class: m === 'bypass' ? 'text-destructive data-[state=on]:text-destructive' : ''
 						}))
 					]}
 				/>

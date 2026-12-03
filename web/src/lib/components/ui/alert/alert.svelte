@@ -7,7 +7,7 @@
 			variant: {
 				default: 'bg-card text-card-foreground',
 				destructive:
-					'text-destructive-text bg-card *:data-[slot=alert-description]:text-destructive-text *:[svg]:text-current'
+					'text-destructive bg-card *:data-[slot=alert-description]:text-destructive *:[svg]:text-current'
 			}
 		},
 		defaultVariants: {

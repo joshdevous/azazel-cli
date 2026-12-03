@@ -517,7 +517,7 @@
 								<!-- The person's own message: no component is a chat bubble, so this is the secondary
 						     surface at the card's radius. -->
 								<div
-									class="max-w-[86%] rounded-xl bg-secondary px-3 py-2 text-secondary-foreground shadow-message md:max-w-[78%]"
+									class="max-w-[86%] rounded-bubble bg-selected px-4 py-2.5 text-chat text-foreground md:max-w-[78%]"
 								>
 									{#if item.previews?.length}
 										<div class="mb-2 flex flex-wrap justify-end gap-2" data-previews>
@@ -630,7 +630,7 @@
 										{#if item.tokens}
 											<!-- What the turn cost: beside the icons, shown with them on hover or focus. -->
 											<span
-												class="num ml-2 text-xs text-recede-foreground opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 pointer-coarse:hidden"
+												class="num ml-2 text-xs text-label opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 pointer-coarse:hidden"
 												data-turn-meta
 												>{tokens(item.tokens.input)} in · {tokens(item.tokens.output)} out{item.model
 													? ` · ${item.model}`

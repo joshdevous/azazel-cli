@@ -601,7 +601,7 @@
 				</Command.Root>
 			{/if}
 
-			<InputGroup.Root class="bg-composer shadow-lift dark:bg-composer">
+			<InputGroup.Root class="bg-card shadow-lift">
 				{#if editing}
 					<InputGroup.Addon align="block-start" class="border-b text-xs font-normal" data-editing>
 						<Pencil class="size-3.5" />
@@ -679,7 +679,7 @@
 								: voice.state === 'failed'
 									? `${voice.error} Try again`
 									: 'Dictate'}
-							class={cn('-ml-1 shrink-0', voice.state === 'recording' && 'text-destructive-text')}
+							class={cn('-ml-1 shrink-0', voice.state === 'recording' && 'text-destructive')}
 							aria-label={voice.state === 'recording' ? 'Stop recording' : 'Dictate'}
 							aria-pressed={voice.state === 'recording'}
 							data-voice={voice.state}
@@ -710,7 +710,7 @@
 							variant="outline"
 							class={cn(
 								'relative shrink-0 touch-none overflow-hidden select-none',
-								holding && 'text-destructive-text'
+								holding && 'text-destructive'
 							)}
 							aria-label="Stop the agent"
 							data-holding={holding ? '' : undefined}
@@ -739,7 +739,7 @@
 						type="submit"
 						text={label}
 						variant="default"
-						class="-mr-1 shrink-0"
+						class="-mr-1 shrink-0 bg-primary text-primary-foreground hover:bg-primary/85"
 						aria-label={label}
 						disabled={!canControl || sending || (!text.trim() && !images.length)}><ArrowUp /></Tip
 					>

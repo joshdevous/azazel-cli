@@ -2,8 +2,6 @@
 	// The frame of the app, as sin-api's admin shell: Sidebar.Provider, the sidebar (a rail of icons
 	// when folded, a sheet on a phone) and the inset with the page; and what floats over it
 	// (settings, search, pairing, toasts).
-	import '@fontsource-variable/geist';
-	import '@fontsource-variable/geist-mono';
 	import '../app.css';
 	import { onMount, type Snippet } from 'svelte';
 	import { navigating, page } from '$app/state';
@@ -164,7 +162,7 @@
 			aria-label="Loading"
 			data-load-bar
 		>
-			<div class="load-bar h-full w-full bg-brand"></div>
+			<div class="load-bar h-full w-full bg-primary"></div>
 		</div>
 	{/if}
 	{#if page.url.pathname === '/login'}

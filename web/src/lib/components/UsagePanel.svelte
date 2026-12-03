@@ -18,7 +18,7 @@
 	const done = $derived(todo.filter((t) => t.status === 'done').length);
 	// The fill of a meter: the accent, amber when it runs high, red when it is nearly full or refused.
 	const FILL = {
-		ok: '[&>[data-slot=progress-indicator]]:bg-brand',
+		ok: '[&>[data-slot=progress-indicator]]:bg-primary',
 		high: '[&>[data-slot=progress-indicator]]:bg-warning',
 		full: '[&>[data-slot=progress-indicator]]:bg-destructive'
 	};
@@ -115,7 +115,7 @@
 									{#if t.status === 'done'}
 										<CircleCheck class="size-4 text-success" />
 									{:else if t.status === 'in_progress'}
-										<CircleDot class="size-4 text-brand" />
+										<CircleDot class="size-4 text-primary-text" />
 									{:else}
 										<Circle class="size-4 text-muted-foreground" />
 									{/if}

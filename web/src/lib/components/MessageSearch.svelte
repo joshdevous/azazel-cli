@@ -112,7 +112,7 @@
 		<ul class="-mx-2.5 grid grid-cols-1 gap-0.5" aria-label="Messages">
 			{#each hits as h (h.session_id + h.entry_id)}
 				<li>
-					<Item.Root size="xs" class="w-full flex-nowrap text-left hover:bg-muted">
+					<Item.Root size="xs" class="w-full flex-nowrap text-left hover:bg-accent">
 						{#snippet child({ props })}
 							<button
 								type="button"

@@ -94,7 +94,7 @@
 		<ul class="-mx-2.5 grid grid-cols-1 gap-0.5" aria-label="Earlier sessions">
 			{#each shown as s (s.id)}
 				<li>
-					<Item.Root size="xs" class="w-full flex-nowrap text-left hover:bg-muted">
+					<Item.Root size="xs" class="w-full flex-nowrap text-left hover:bg-accent">
 						{#snippet child({ props })}
 							<button type="button" {...props} disabled={!!busy} onclick={() => void pick(s)}>
 								<Item.Content class="min-w-0">

@@ -5,16 +5,7 @@ import { api, ApiError, pairSecret, setUnauthorizedHandler } from '$lib/api';
 import { loginUrl } from '$lib/login';
 import { forgetReturn, rememberReturn, safeNext, takeReturn } from '$lib/return-path';
 import type { Me, TerminalTheme } from '$lib/protocol';
-import {
-	ACCENTS,
-	accentVars,
-	DEFAULT_ACCENT,
-	MAPPED_VARS,
-	mapTheme,
-	toHex,
-	type Accent,
-	type Mapped
-} from '$lib/theme';
+import { MAPPED_VARS, mapTheme, toHex, TOKENS, type Mapped } from '$lib/theme';
 
 export type Auth = 'checking' | 'pairing' | 'ok' | 'needs-link' | 'login' | 'error';
 export type ThemeChoice = 'terminal' | 'dark' | 'light';
@@ -26,13 +17,12 @@ export type ThinkingView = 'follow' | 'show' | 'hide';
 export const THEMES: { value: ThemeChoice; label: string; hint: string }[] = [
 	{ value: 'terminal', label: 'Match terminal', hint: 'The colours of the azazel theme in use' },
 	{ value: 'dark', label: 'Dark', hint: 'Neutral greys on a dark ground' },
-	{ value: 'light', label: 'Light', hint: 'The same, on white' }
+	{ value: 'light', label: 'Light', hint: 'The same, on a light ground' }
 ];
 const TEXT_SCALE: Record<TextSize, string> = { small: '93.75%', default: '100%', large: '112.5%' };
 
 const KEYS = {
 	theme: 'azazel-theme',
-	accent: 'azazel-accent',
 	terminal: 'azazel-terminal-theme',
 	text: 'azazel-text-size',
 	enter: 'azazel-enter',
@@ -67,8 +57,6 @@ class App {
 	error = $state<string | null>(null);
 
 	theme = $state<ThemeChoice>('dark');
-	/** The colour of focus, of what is running or chosen and of the meters, in the dark and light themes. */
-	accent = $state<Accent>(DEFAULT_ACCENT);
 	/** The terminal's theme, as the last session reported it; kept so the next visit starts in it. */
 	terminal = $state.raw<TerminalTheme | null>(null);
 	/** What "Match terminal" made of it: which variables it set and which fell back. */
@@ -82,11 +70,8 @@ class App {
 	/** Reads the stored choices and paints; called once, before the first frame. */
 	applyTheme() {
 		this.theme = oneOf(read(KEYS.theme), ['terminal', 'dark', 'light'] as const, 'dark');
-		this.accent = oneOf(
-			read(KEYS.accent),
-			ACCENTS.map((a) => a.value),
-			DEFAULT_ACCENT
-		);
+		// Versions before the ember design kept an accent colour here; there is one accent now.
+		store('azazel-accent', null);
 		this.textSize = oneOf(read(KEYS.text), ['small', 'default', 'large'] as const, 'default');
 		this.enter = oneOf(read(KEYS.enter), ['auto', 'send', 'newline'] as const, 'auto');
 		this.notify = read(KEYS.notify) === '1';
@@ -102,11 +87,6 @@ class App {
 	setTheme(t: ThemeChoice) {
 		this.theme = t;
 		store(KEYS.theme, t);
-		this.paint();
-	}
-	setAccent(a: Accent) {
-		this.accent = a;
-		store(KEYS.accent, a === DEFAULT_ACCENT ? null : a);
 		this.paint();
 	}
 	/** A session told us the terminal's theme (`get_theme`, or a `theme` frame when it changes). */
@@ -164,11 +144,9 @@ class App {
 		el.classList.toggle('light', light);
 		el.classList.toggle('dark', !light);
 		for (const v of MAPPED_VARS) el.style.removeProperty(v);
-		// A matched terminal theme brings its own accent; the dark and light themes take the chosen one.
-		const vars = mapped ? mapped.vars : accentVars(this.accent, light);
-		for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v);
+		for (const [k, v] of Object.entries(mapped?.vars ?? {})) el.style.setProperty(k, v);
 		el.style.setProperty('--text-scale', TEXT_SCALE[this.textSize]);
-		const canvas = mapped ? toHex(mapped.palette.background) : light ? '#fafafa' : '#0a0a0a';
+		const canvas = mapped ? toHex(mapped.palette.background) : TOKENS.background[light ? 0 : 1];
 		document.querySelector('meta[name=theme-color]')?.setAttribute('content', canvas);
 	}
 

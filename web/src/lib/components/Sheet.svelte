@@ -71,15 +71,17 @@
 				<ChevronLeft />
 			</Button>
 		{:else if attention}
-			<span class="grid h-7 shrink-0 place-items-center"><StateDot state="waiting for you" /></span>
+			<span class="grid h-(--control-sm) shrink-0 place-items-center"
+				><StateDot state="waiting for you" /></span
+			>
 		{/if}
 		<div class="min-w-0 flex-1">
 			{#if kind === 'dialog'}
-				<Dialog.Title class="truncate leading-7">{title}</Dialog.Title>
+				<Dialog.Title class="truncate leading-(--control-sm)">{title}</Dialog.Title>
 				{#if subtitle}<Dialog.Description class="truncate text-xs">{subtitle}</Dialog.Description
 					>{/if}
 			{:else if kind === 'drawer'}
-				<Drawer.Title class="truncate leading-7">{title}</Drawer.Title>
+				<Drawer.Title class="truncate leading-(--control-sm)">{title}</Drawer.Title>
 				{#if subtitle}<Drawer.Description class="truncate text-xs">{subtitle}</Drawer.Description
 					>{/if}
 			{:else}
@@ -89,7 +91,7 @@
 					role="heading"
 					aria-level={2}
 					tabindex={-1}
-					class="truncate leading-7 outline-none"
+					class="truncate leading-(--control-sm) outline-none"
 				>
 					{title}
 				</Card.Title>

@@ -35,7 +35,7 @@ const tool = (id: string, status: ToolItem['status']): ToolItem => ({
 function receded(items: Item[], busy: boolean) {
 	const { container } = render(Transcript, { items, busy });
 	return [...container.querySelectorAll('[data-steps]')].map((row) =>
-		row.querySelector('button')?.className.includes('text-recede-foreground')
+		row.querySelector('button')?.className.includes('text-label')
 	);
 }
 

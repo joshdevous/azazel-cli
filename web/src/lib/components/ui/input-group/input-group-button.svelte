@@ -8,7 +8,7 @@
 				xs: "h-6 gap-1 rounded-[calc(var(--radius)_-_3px)] px-1.5 [&>svg:not([class*='size-'])]:size-3.5",
 				sm: '',
 				'icon-xs': 'size-6 rounded-[calc(var(--radius)_-_3px)] p-0 has-[>svg]:p-0',
-				'icon-sm': 'size-8 p-0 has-[>svg]:p-0'
+				'icon-sm': 'size-(--control-sm) p-0 has-[>svg]:p-0'
 			}
 		},
 		defaultVariants: {

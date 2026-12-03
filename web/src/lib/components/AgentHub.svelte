@@ -84,7 +84,7 @@
 				>
 					<Item.Root
 						size="xs"
-						class="min-w-0 flex-1 flex-nowrap items-start hover:bg-muted aria-[current=page]:bg-muted"
+						class="min-w-0 flex-1 flex-nowrap items-start hover:bg-accent aria-[current=page]:bg-selected"
 					>
 						{#snippet child({ props })}
 							<a {...props} href={href(m.id)} aria-current={active === m.id ? 'page' : undefined}>

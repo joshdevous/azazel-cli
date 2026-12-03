@@ -45,8 +45,8 @@
 	);
 	const SIGN = { add: '+', del: '−', ctx: ' ', hunk: ' ', meta: ' ' } as const;
 	const LINE = {
-		add: 'border-success bg-success/10',
-		del: 'border-destructive bg-destructive/10',
+		add: 'border-success bg-diff-added',
+		del: 'border-destructive bg-diff-removed',
 		ctx: 'border-transparent text-muted-foreground',
 		hunk: 'border-transparent text-muted-foreground select-none',
 		meta: ''
@@ -94,7 +94,7 @@
 			>
 			<span class="num ml-auto shrink-0 text-xs"
 				><span class="text-success">+{stats.add}</span>
-				<span class="text-destructive-text">−{stats.del}</span></span
+				<span class="text-destructive">−{stats.del}</span></span
 			>
 		</CodeBlock.Header>
 		{@render rows()}

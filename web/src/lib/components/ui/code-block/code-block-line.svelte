@@ -6,8 +6,8 @@
 		variants: {
 			variant: {
 				default: '',
-				added: "bg-muted after:content-['+']",
-				removed: "bg-destructive/10 after:text-destructive after:content-['−']",
+				added: "bg-diff-added after:text-diff-added-foreground after:content-['+']",
+				removed: "bg-diff-removed after:text-diff-removed-foreground after:content-['−']",
 				highlighted: 'bg-muted'
 			}
 		},

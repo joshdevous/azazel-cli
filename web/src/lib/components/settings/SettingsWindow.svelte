@@ -83,7 +83,7 @@
 			{#if showList}
 				<div class="flex min-h-0 shrink-0 flex-col bg-sidebar max-md:w-full md:w-56 md:border-r">
 					<div class="flex h-14 shrink-0 items-center justify-between px-4">
-						<Dialog.Title class="leading-7">Settings</Dialog.Title>
+						<Dialog.Title class="leading-(--control-sm)">Settings</Dialog.Title>
 						{#if !viewport.wide}
 							<Button
 								variant="ghost"
@@ -129,7 +129,10 @@
 								onclick={back}><ChevronLeft /></Button
 							>
 						{/if}
-						<h2 id="settings-title" class="min-w-0 flex-1 truncate text-sm leading-7 font-medium">
+						<h2
+							id="settings-title"
+							class="min-w-0 flex-1 truncate text-sm leading-(--control-sm) font-medium"
+						>
 							{title}
 						</h2>
 						<Button

@@ -536,7 +536,7 @@
 						</InputGroup.Root>
 					</div>
 					{#if bad}
-						<p class="text-xs text-destructive-text" role="alert">
+						<p class="text-xs text-destructive" role="alert">
 							Enter a web address, such as example.com.
 						</p>
 					{/if}

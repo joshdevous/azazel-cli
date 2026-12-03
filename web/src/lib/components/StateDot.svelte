@@ -30,8 +30,8 @@
 	aria-hidden="true"
 >
 	{#if kind === 'working'}
-		<span class="absolute size-2 animate-ping rounded-full bg-brand opacity-60"></span>
-		<span class="size-2 rounded-full bg-brand"></span>
+		<span class="absolute size-2 animate-ping rounded-full bg-primary opacity-60"></span>
+		<span class="size-2 rounded-full bg-primary"></span>
 	{:else if kind === 'waiting'}
 		<span class="size-2 rounded-full bg-warning ring-2 ring-warning/30"></span>
 	{:else if kind === 'failed'}
@@ -39,11 +39,11 @@
 	{:else if kind === 'done'}
 		<span class="size-2 rounded-full bg-success"></span>
 	{:else if kind === 'agents'}
-		<span class="absolute size-3 animate-ping rounded-full border-[1.5px] border-brand opacity-60"
+		<span class="absolute size-3 animate-ping rounded-full border-[1.5px] border-primary opacity-60"
 		></span>
-		<span class="size-2 rounded-full bg-brand"></span>
+		<span class="size-2 rounded-full bg-primary"></span>
 	{:else if kind === 'unread'}
-		<span class="size-2 rounded-full bg-brand ring-2 ring-brand/30"></span>
+		<span class="size-2 rounded-full bg-primary ring-2 ring-primary/30"></span>
 	{:else if kind === 'queued'}
 		<span class="size-2 rounded-full border-[1.5px] border-muted-foreground"></span>
 	{:else}

@@ -6,6 +6,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import type { Session } from '$lib/session/session.svelte';
 	import { termUrl } from '$lib/api';
+	import { app } from '$lib/app.svelte';
 	import { KEYS, applyCtrl, onClose } from '$lib/terminal';
 	import { Button } from '$lib/components/ui/button';
 	import type { Terminal } from '@xterm/xterm';
@@ -29,13 +30,22 @@
 
 	const css = (name: string, fallback: string) =>
 		getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+	const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const;
+	/** xterm's theme from the terminal-* and ansi-* tokens, as the page has them now. */
 	function colours() {
-		return {
-			background: css('--background', '#000'),
-			foreground: css('--foreground', '#ccc'),
-			cursor: css('--brand', '#3c9'),
-			selectionBackground: css('--muted', '#555')
+		const theme: Record<string, string> = {
+			background: css('--terminal-background', '#000'),
+			foreground: css('--terminal-foreground', '#ccc'),
+			cursor: css('--terminal-cursor', '#ccc'),
+			cursorAccent: css('--terminal-background', '#000'),
+			selectionBackground: css('--terminal-selection', '#555')
 		};
+		for (const name of ANSI) {
+			const bright = `bright${name[0].toUpperCase()}${name.slice(1)}`;
+			theme[name] = css(`--ansi-${name}`, '');
+			theme[bright] = css(`--ansi-bright-${name}`, '');
+		}
+		return theme;
 	}
 
 	function send(data: string) {
@@ -127,10 +137,10 @@
 			import('@xterm/addon-fit')
 		]);
 		// xterm measures its cells once, so the page's mono font has to be there first.
-		await document.fonts.load("13px 'Geist Mono Variable'").catch(() => {});
+		await document.fonts.load("13px 'JetBrains Mono Variable'").catch(() => {});
 		if (!host || gone) return;
 		term = new Terminal({
-			fontFamily: "'Geist Mono Variable', ui-monospace, monospace",
+			fontFamily: css('--font-mono', "'JetBrains Mono Variable', ui-monospace, monospace"),
 			fontSize: 13,
 			cursorBlink: true,
 			scrollback: 2000,
@@ -168,6 +178,11 @@
 			term?.focus();
 		}
 	});
+	// The theme changed (Settings > General, or the terminal's own arrived): the screen follows.
+	$effect(() => {
+		void [app.theme, app.light, app.mapped];
+		if (term) term.options.theme = colours();
+	});
 	async function paste() {
 		try {
 			const text = await navigator.clipboard.readText();
@@ -191,7 +206,7 @@
 </script>
 
 <section aria-label="Terminal" class="flex h-full min-h-0 flex-col" data-terminal>
-	<div class="min-h-0 flex-1 bg-background p-1">
+	<div class="min-h-0 flex-1 bg-terminal p-1">
 		<div bind:this={host} class="h-full w-full font-mono" data-terminal-screen></div>
 	</div>
 	{#if note || status !== 'open'}

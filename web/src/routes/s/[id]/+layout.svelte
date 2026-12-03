@@ -212,7 +212,7 @@
 			{/if}
 			<Button variant="link" size="xs" class="px-0" href="/">Back to the list</Button>
 		{:else}
-			<span class="text-destructive-text">This device was signed out.</span>
+			<span class="text-destructive">This device was signed out.</span>
 			<Button variant="link" size="xs" class="px-0" onclick={() => app.init()}>Check again</Button>
 		{/if}
 	</div>
@@ -339,9 +339,9 @@
 			<!-- Six tabs fill the narrow 1024 px pane; tight side padding, no gap and a narrower bar padding
 			     keep them inside it with fonts that run wider (Linux). -->
 			<Tabs.List variant="line" class="max-w-full gap-0">
-				<Tabs.Trigger value="agents" class="px-0.5 after:bg-brand">Agents</Tabs.Trigger>
-				<Tabs.Trigger value="usage" class="px-0.5 after:bg-brand">Usage</Tabs.Trigger>
-				<Tabs.Trigger value="browser" class="px-0.5 after:bg-brand">Browser</Tabs.Trigger>
+				<Tabs.Trigger value="agents" class="px-0.5 after:bg-primary">Agents</Tabs.Trigger>
+				<Tabs.Trigger value="usage" class="px-0.5 after:bg-primary">Usage</Tabs.Trigger>
+				<Tabs.Trigger value="browser" class="px-0.5 after:bg-primary">Browser</Tabs.Trigger>
 				{#if app.canReadFiles}
 					<Tooltip.Provider delayDuration={200}>
 						<Tooltip.Root>
@@ -350,7 +350,7 @@
 									<Tabs.Trigger
 										{...props}
 										value="code"
-										class="px-0 after:bg-brand"
+										class="px-0 after:bg-primary"
 										aria-label="Code"
 									>
 										<Code />
@@ -362,10 +362,10 @@
 					</Tooltip.Provider>
 				{/if}
 				{#if app.canTerminal}
-					<Tabs.Trigger value="terminal" class="px-0 after:bg-brand" aria-label="Terminal">
+					<Tabs.Trigger value="terminal" class="px-0 after:bg-primary" aria-label="Terminal">
 						<SquareTerminal />
 					</Tabs.Trigger>
-					<Tabs.Trigger value="preview" class="px-0 after:bg-brand" aria-label="Preview">
+					<Tabs.Trigger value="preview" class="px-0 after:bg-primary" aria-label="Preview">
 						<ExternalLink />
 					</Tabs.Trigger>
 				{/if}

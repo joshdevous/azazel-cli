@@ -53,11 +53,6 @@ export function composite(over: Rgb, alpha: number, under: Rgb): Rgb {
 	return [0, 1, 2].map((i) => over[i] * alpha + under[i] * (1 - alpha)) as Rgb;
 }
 
-/** OKLCH (as CSS writes it: lightness 0..1, chroma, hue in degrees) to sRGB, clipped to gamut. */
-export function oklch(l: number, c: number, h: number): Rgb {
-	const rad = (h * Math.PI) / 180;
-	return oklab(l, c * Math.cos(rad), c * Math.sin(rad));
-}
 function oklab(L: number, a: number, b: number): Rgb {
 	const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
 	const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
@@ -67,6 +62,10 @@ function oklab(L: number, a: number, b: number): Rgb {
 		fromLinear(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
 		fromLinear(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s)
 	].map((v) => Math.max(0, Math.min(255, v))) as Rgb;
+}
+/** OKLab lightness, 0 to 1. */
+export function lightness(rgb: Rgb): number {
+	return toOklab(rgb)[0];
 }
 function toOklab(rgb: Rgb): [number, number, number] {
 	const [r, g, b] = rgb.map(toLinear);
@@ -84,285 +83,145 @@ export function shift(rgb: Rgb, delta: number): Rgb {
 	const [L, a, b] = toOklab(rgb);
 	return oklab(Math.max(0, Math.min(1, L + delta)), a, b);
 }
-export function mix(a: Rgb, b: Rgb, t: number): Rgb {
-	return composite(b, t, a);
-}
-/** `color-mix(in oklab, ink pct%, canvas)`: what the stylesheet makes of the two anchors. */
-export function inkMix(ink: Rgb, canvas: Rgb, pct: number): Rgb {
-	const [a, b] = [toOklab(ink), toOklab(canvas)];
-	const t = pct / 100;
-	return oklab(b[0] + t * (a[0] - b[0]), b[1] + t * (a[1] - b[1]), b[2] + t * (a[2] - b[2]));
-}
 
 // --- the built-in tokens -----------------------------------------------------------------------
 
-/** `[l, c, h]` or `[l, c, h, alpha]`, as `src/app.css` writes them. */
-export type Lch = [number, number, number] | [number, number, number, number];
-
-const grey = (light: number, dark: number): [Lch, Lch] => [
-	[light, 0, 0],
-	[dark, 0, 0]
-];
-
-/** The page and the text, which every neutral of `src/app.css` is made from: [light, dark] lightness. */
-const CANVAS = [0.985, 0.145];
-const INK = [0.145, 0.96];
-
 /**
- * A grey that is the ink mixed into the canvas, `[light %, dark %]`, as CSS writes
- * `color-mix(in oklab, var(--ink) N%, var(--canvas))`. Two greys mix linearly in OKLab lightness, so
- * this is exact.
+ * Every colour of `src/app.css` that is a plain hex value, as [light (`:root`), dark (`.dark`)]:
+ * the tokens of the design handover. tests/unit/theme.test.ts reads app.css and fails when the two
+ * differ, in either direction.
  */
-export function inkOver(pct: [number, number]): [Lch, Lch] {
-	const at = (side: 0 | 1): Lch => [
-		Math.round((CANVAS[side] + (pct[side] / 100) * (INK[side] - CANVAS[side])) * 1e5) / 1e5,
-		0,
-		0
-	];
-	return [at(0), at(1)];
-}
-
-/** The share of ink in each neutral that `src/app.css` derives in both modes, `[light %, dark %]`. */
-export const INK_MIX: Record<string, [number, number]> = {
-	secondary: [3, 8],
-	muted: [3, 8],
-	accent: [5.4, 11.7],
-	'sidebar-accent': [6.5, 9.2],
-	sidebar: [1.8, 1.8]
-};
-/**
- * The neutral that is derived in dark only: in light the composer is white, lighter than the
- * canvas, which no share of ink reaches, so the stylesheet writes that one out.
- */
-export const INK_MIX_DARK: Record<string, number> = { composer: 5 };
-
-/**
- * The tokens of `src/app.css` that the contrast check needs, as [light (`:root`), dark (`.dark`)].
- * They are sin-api's, re-derived from `canvas` and `ink`, plus `success`, `warning`,
- * `recede-foreground` and `destructive-text`. tests/unit/theme.test.ts reads app.css and fails when
- * these and the stylesheet differ.
- */
-export const TOKENS: Record<string, [Lch, Lch]> = {
-	canvas: grey(CANVAS[0], CANVAS[1]),
-	ink: grey(INK[0], INK[1]),
-	background: grey(CANVAS[0], CANVAS[1]),
-	card: grey(CANVAS[0], CANVAS[1]),
-	popover: grey(CANVAS[0], CANVAS[1]),
-	sidebar: inkOver(INK_MIX.sidebar),
-	composer: [[1, 0, 0], inkOver([0, INK_MIX_DARK.composer])[1]],
-	muted: inkOver(INK_MIX.muted),
-	secondary: inkOver(INK_MIX.secondary),
-	accent: inkOver(INK_MIX.accent),
-	'sidebar-accent': inkOver(INK_MIX['sidebar-accent']),
-	foreground: grey(INK[0], INK[1]),
-	'secondary-foreground': grey(INK[0], INK[1]),
-	'muted-foreground': grey(0.5, 0.66),
-	'recede-foreground': grey(0.54, 0.62),
-	primary: grey(INK[0], INK[1]),
-	'primary-foreground': grey(CANVAS[0], CANVAS[1]),
-	border: [
-		[0, 0, 0, 0.09],
-		[1, 0, 0, 0.09]
-	],
-	input: [
-		[0, 0, 0, 0.12],
-		[1, 0, 0, 0.12]
-	],
-	brand: [
-		[0.6, 0.15, 162],
-		[0.7, 0.15, 162]
-	],
-	ring: [
-		[0.6, 0.15, 162],
-		[0.7, 0.15, 162]
-	],
-	success: [
-		[0.5, 0.12, 162],
-		[0.7, 0.15, 162]
-	],
-	warning: [
-		[0.5, 0.11, 70],
-		[0.8, 0.13, 80]
-	],
-	destructive: [
-		[0.58, 0.22, 27],
-		[0.64, 0.21, 25]
-	],
-	'destructive-text': [
-		[0.5, 0.2, 27],
-		[0.72, 0.17, 22]
-	],
-	'syn-text': grey(0.3, 0.86),
-	'syn-key': [
-		[0.5, 0.12, 162],
-		[0.78, 0.12, 162]
-	],
-	'syn-string': [
-		[0.5, 0.09, 70],
-		[0.84, 0.08, 85]
-	],
-	'syn-number': [
-		[0.54, 0.14, 40],
-		[0.8, 0.11, 50]
-	],
-	'syn-keyword': [
-		[0.5, 0.13, 255],
-		[0.78, 0.09, 250]
-	],
-	'syn-fn': [
-		[0.46, 0.1, 220],
-		[0.84, 0.07, 210]
-	]
+export const TOKENS: Record<string, [string, string]> = {
+	background: ['#fafafa', '#1e1e1e'],
+	foreground: ['#171717', '#ededed'],
+	card: ['#ffffff', '#222222'],
+	'card-foreground': ['#171717', '#ededed'],
+	popover: ['#ffffff', '#232323'],
+	'popover-foreground': ['#171717', '#ededed'],
+	primary: ['#ff7a1a', '#ff7a1a'],
+	'primary-foreground': ['#1a0d03', '#1a0d03'],
+	secondary: ['#ebebeb', '#2a2a2a'],
+	'secondary-foreground': ['#171717', '#ededed'],
+	muted: ['#f0f0f0', '#262626'],
+	'muted-foreground': ['#525252', '#a8a8a8'],
+	accent: ['#e8e8e8', '#303030'],
+	'accent-foreground': ['#171717', '#ededed'],
+	destructive: ['#c93b3f', '#f2777a'],
+	border: ['#e2e2e2', '#2c2c2c'],
+	input: ['#d0d0d0', '#3a3a3a'],
+	ring: ['#c2410c', '#ff9a52'],
+	sidebar: ['#f4f4f4', '#1a1a1a'],
+	'sidebar-foreground': ['#171717', '#ededed'],
+	'sidebar-primary': ['#ff7a1a', '#ff7a1a'],
+	'sidebar-primary-foreground': ['#1a0d03', '#1a0d03'],
+	'sidebar-accent': ['#ebebeb', '#2a2a2a'],
+	'sidebar-accent-foreground': ['#171717', '#ededed'],
+	'sidebar-border': ['#e2e2e2', '#2c2c2c'],
+	'sidebar-ring': ['#c2410c', '#ff9a52'],
+	'chart-1': ['#8a8a8a', '#5c5c5c'],
+	'chart-2': ['#5e5e5e', '#8f8f8f'],
+	'chart-3': ['#2e2e2e', '#d6d6d6'],
+	'chart-4': ['#e8590c', '#ff7a1a'],
+	'chart-5': ['#e2e2e2', '#2c2c2c'],
+	selected: ['#ebebeb', '#2a2a2a'],
+	sunken: ['#efefef', '#171717'],
+	label: ['#5e5e5e', '#8f8f8f'],
+	'primary-text': ['#c2410c', '#ff7a1a'],
+	success: ['#177a4f', '#4cc38a'],
+	warning: ['#8a6100', '#e5b454'],
+	selection: ['#ffd9bf', '#4a3220'],
+	'diff-added': ['#e3f3ea', '#1c2823'],
+	'diff-added-foreground': ['#0f5c3a', '#8fddb8'],
+	'diff-removed': ['#fbe6e6', '#2d2121'],
+	'diff-removed-foreground': ['#9f2a2e', '#f2a0a2'],
+	'diff-changed': ['#fbf1d9', '#2c271d'],
+	'syntax-keyword': ['#6b3fbf', '#c4a7f5'],
+	'syntax-string': ['#17694a', '#8fddb8'],
+	'syntax-number': ['#9a4a00', '#f0a868'],
+	'syntax-comment': ['#666666', '#8f8f8f'],
+	'syntax-function': ['#1f5fbf', '#8fb4f5'],
+	'syntax-type': ['#0f6b78', '#5cc8d6'],
+	'syntax-variable': ['#262626', '#d6d6d6'],
+	'syntax-punctuation': ['#5c5c5c', '#a8a8a8'],
+	'terminal-background': ['#efefef', '#171717'],
+	'terminal-foreground': ['#262626', '#d6d6d6'],
+	'terminal-cursor': ['#171717', '#ededed'],
+	'terminal-selection': ['#d0d0d0', '#3a3a3a'],
+	'ansi-black': ['#171717', '#1e1e1e'],
+	'ansi-red': ['#c93b3f', '#f2777a'],
+	'ansi-green': ['#177a4f', '#4cc38a'],
+	'ansi-yellow': ['#8a6100', '#e5b454'],
+	'ansi-blue': ['#1f5fbf', '#6ca8ff'],
+	'ansi-magenta': ['#7a4fc4', '#c4a7f5'],
+	'ansi-cyan': ['#0f7482', '#5cc8d6'],
+	'ansi-white': ['#5c5c5c', '#c9c9c9'],
+	'ansi-bright-black': ['#8f8f8f', '#5c5c5c'],
+	'ansi-bright-red': ['#a82c30', '#f7a1a3'],
+	'ansi-bright-green': ['#0f5c3a', '#7fddb0'],
+	'ansi-bright-yellow': ['#6b4b00', '#f0cb82'],
+	'ansi-bright-blue': ['#174a99', '#9cc4ff'],
+	'ansi-bright-magenta': ['#5f3aa3', '#d9c4fa'],
+	'ansi-bright-cyan': ['#0b5a66', '#8adde7'],
+	'ansi-bright-white': ['#171717', '#ededed']
 };
 
 export type Palette = Record<string, Rgb>;
 
-/** The built-in theme as opaque colours; the alpha hairlines are left out (see `TOKENS`). */
+/** The built-in theme, light or dark. */
 export function builtin(light: boolean): Palette {
 	const out: Palette = {};
-	for (const [name, pair] of Object.entries(TOKENS)) {
-		const v = pair[light ? 0 : 1];
-		if (v.length === 3) out[name] = oklch(v[0], v[1], v[2]);
-	}
+	for (const [name, pair] of Object.entries(TOKENS))
+		out[name] = parseHex(pair[light ? 0 : 1]) as Rgb;
 	return out;
-}
-
-// --- the accent --------------------------------------------------------------------------------
-
-/**
- * The accents Settings > General offers, as [light, dark]. Each is drawn as a focus ring, a meter
- * fill and the mark of what is running, so each reaches 3:1 on every surface those sit on
- * (tests/unit/theme.test.ts). Emerald is the one `src/app.css` writes out; the others are set on
- * the root over it.
- */
-export const ACCENTS = [
-	{ value: 'emerald', label: 'Emerald', tone: TOKENS.brand },
-	{
-		value: 'blue',
-		label: 'Blue',
-		tone: [
-			[0.56, 0.19, 258],
-			[0.7, 0.15, 255]
-		]
-	},
-	{
-		value: 'violet',
-		label: 'Violet',
-		tone: [
-			[0.56, 0.21, 295],
-			[0.72, 0.15, 295]
-		]
-	},
-	{
-		value: 'rose',
-		label: 'Rose',
-		tone: [
-			[0.58, 0.2, 12],
-			[0.72, 0.16, 12]
-		]
-	},
-	{
-		value: 'orange',
-		label: 'Orange',
-		tone: [
-			[0.6, 0.16, 45],
-			[0.75, 0.15, 55]
-		]
-	},
-	{
-		value: 'amber',
-		label: 'Amber',
-		tone: [
-			[0.58, 0.12, 78],
-			[0.8, 0.14, 85]
-		]
-	},
-	// The text colour itself: black on the light ground, white on the dark one.
-	{ value: 'neutral', label: 'Neutral', tone: TOKENS.primary }
-] as const satisfies readonly { value: string; label: string; tone: readonly [Lch, Lch] }[];
-export type Accent = (typeof ACCENTS)[number]['value'];
-export const DEFAULT_ACCENT: Accent = 'emerald';
-
-/** The variables an accent sets: the accent itself and the focus rings. All are in `MAPPED_VARS`. */
-export const ACCENT_VARS = ['brand', 'ring', 'sidebar-ring'];
-
-/** A token as CSS writes it. */
-export const css = (v: Lch | readonly number[]): string =>
-	`oklch(${v[0]} ${v[1]} ${v[2]}${v.length === 4 ? ` / ${v[3]}` : ''})`;
-
-const toneOf = (accent: Accent, light: boolean): Lch =>
-	(ACCENTS.find((a) => a.value === accent) ?? ACCENTS[0]).tone[light ? 0 : 1] as Lch;
-
-/** The accent as a CSS colour, in the light or the dark theme. */
-export const accentColor = (accent: Accent, light: boolean): string => css(toneOf(accent, light));
-
-/** What to set on the root for an accent; nothing for the default, which the stylesheet holds. */
-export function accentVars(accent: Accent, light: boolean): Record<string, string> {
-	if (accent === DEFAULT_ACCENT) return {};
-	const value = accentColor(accent, light);
-	return Object.fromEntries(ACCENT_VARS.map((v) => [`--${v}`, value]));
-}
-
-/** The built-in theme with an accent, as opaque colours, for the contrast check. */
-export function withAccent(accent: Accent, light: boolean): Palette {
-	const [l, c, h] = toneOf(accent, light);
-	const p = builtin(light);
-	p.brand = p.ring = oklch(l, c, h);
-	return p;
 }
 
 // --- what has to be readable -------------------------------------------------------------------
 
 export const TEXT_FLOOR = 4.5;
 export const CONTROL_FLOOR = 3;
+/**
+ * Where the handover's tokens stop short of the two floors above, held to what they do reach so
+ * that nothing slips further:
+ *   WASH_FLOOR   a status word (`success`, `destructive`, `primary-text`) or a `label` on a hovered
+ *                or chosen row and on a sunken field: 4.1 to 4.4:1 in one theme or the other;
+ *   EMBER_FLOOR  the ember fill against what is around it: 2.2 to 2.6:1 in the light theme. What is
+ *                written on it (`primary-foreground`) reads at 7:1, and the focus ring is `ring`.
+ */
+export const WASH_FLOOR = 4;
+export const EMBER_FLOOR = 2;
 
-/**
- * The surfaces running text and glyphs sit on. A hovered or chosen row is one of them too: in this
- * system a wash is an opaque step (`muted`, `accent`, `sidebar-accent`), not an alpha layer.
- */
-export const SURFACES = [
-	'background',
-	'card',
-	'popover',
-	'sidebar',
-	'composer',
-	'muted',
-	'secondary',
-	'accent',
-	'sidebar-accent'
-];
-/**
- * Where `recede-foreground` is written: the page, a card, a dialog, the sidebar and the composer.
- * Not on a wash: a row recedes only at rest; hovered or open, it takes the button's own colour.
- */
-const PLAIN = ['background', 'card', 'popover', 'sidebar', 'composer'];
+/** The surfaces a row of text may sit on at rest. */
+export const PLAIN = ['background', 'card', 'popover', 'sidebar'];
+/** A hovered row (`accent`), a chosen one (`selected`, `sidebar-accent`, `secondary`), a quiet or sunken box. */
+export const WASHES = ['muted', 'secondary', 'accent', 'sidebar-accent', 'selected', 'sunken'];
+/** Everything running text and glyphs are drawn on. */
+export const SURFACES = [...PLAIN, ...WASHES];
+/** The colours of code: highlight.js, the editor and the diff. */
+export const SYNTAX = Object.keys(TOKENS).filter((t) => t.startsWith('syntax-'));
+const STATUS = ['success', 'destructive', 'primary-text'];
 
 const on = (fgs: string[], bgs: string[], floor: number) =>
 	fgs.flatMap((t) => bgs.map((s): [string, string, number] => [t, s, floor]));
 
 /** Every pair the page relies on: `[what is drawn, what it is drawn on, the floor]`. */
 export const PAIRS: [string, string, number][] = [
-	...on(['foreground', 'muted-foreground', 'success', 'warning'], SURFACES, TEXT_FLOOR),
-	...on(['recede-foreground'], PLAIN, TEXT_FLOOR),
-	// red as words, on every surface including a wash; `destructive` is the fill and the mark
-	...on(['destructive-text'], SURFACES, TEXT_FLOOR),
-	...on(['destructive'], ['background', 'card', 'popover'], TEXT_FLOOR),
+	...on(['foreground', 'muted-foreground', 'warning'], SURFACES, TEXT_FLOOR),
+	...on(['label', ...STATUS], PLAIN, TEXT_FLOOR),
+	...on(['label', ...STATUS], WASHES, WASH_FLOOR),
 	['secondary-foreground', 'secondary', TEXT_FLOOR],
+	['accent-foreground', 'accent', TEXT_FLOOR],
 	['primary-foreground', 'primary', TEXT_FLOOR],
-	// code is drawn on the page and on a card
-	...on(
-		['syn-text', 'syn-key', 'syn-string', 'syn-number', 'syn-keyword', 'syn-fn'],
-		['background', 'card'],
-		TEXT_FLOOR
-	),
-	// controls: the focus ring, a filled button against the page, a status mark, a meter on its track
-	...on(['ring', 'primary'], ['background', 'card', 'popover', 'sidebar'], CONTROL_FLOOR),
-	...on(
-		['success', 'warning', 'destructive'],
-		['background', 'card', 'popover', 'sidebar', 'sidebar-accent'],
-		CONTROL_FLOOR
-	),
-	...on(['brand'], ['background', 'card', 'muted'], CONTROL_FLOOR)
+	// code: in a block and a field, on a card, on the page, and on an added or a removed line
+	...on(SYNTAX, ['sunken', 'card', 'background', 'diff-added', 'diff-removed'], TEXT_FLOOR),
+	['diff-added-foreground', 'diff-added', TEXT_FLOOR],
+	['diff-removed-foreground', 'diff-removed', TEXT_FLOOR],
+	['foreground', 'diff-changed', TEXT_FLOOR],
+	['foreground', 'selection', TEXT_FLOOR],
+	['terminal-foreground', 'terminal-background', TEXT_FLOOR],
+	// controls: the focus ring and a status mark against what is around them
+	...on(['ring'], PLAIN, CONTROL_FLOOR),
+	...on(['success', 'warning', 'destructive'], [...PLAIN, 'sidebar-accent'], CONTROL_FLOOR),
+	...on(['primary'], [...PLAIN, 'muted'], EMBER_FLOOR)
 ];
 
 /** The pairs of `p` under their floor. */
@@ -377,48 +236,48 @@ export function failures(p: Palette): { fg: string; bg: string; ratio: number; f
 
 // --- the mapping ------------------------------------------------------------------------------
 
-/** How far each surface sits from the page in lightness (OKLab), [light, dark]: sin-api's ladder. */
-const LADDER: Record<string, [number, number]> = {
-	// the canvas itself: a card and a popover are lifted by a border and a shadow, not by a fill
-	card: [0, 0],
-	popover: [0, 0],
-	// the one surface lifted off the page
-	composer: [0.015, 0.041],
-	sidebar: [-0.015, 0.015],
-	muted: [-0.025, 0.065],
-	secondary: [-0.025, 0.065],
-	accent: [-0.045, 0.095],
-	'sidebar-accent': [-0.055, 0.075]
-};
+/** The surfaces that keep their distance from the page when a terminal theme moves the page. */
+const LADDER = [
+	'card',
+	'popover',
+	'sidebar',
+	'muted',
+	'secondary',
+	'accent',
+	'sidebar-accent',
+	'selected',
+	'sunken'
+];
 
 /**
- * Terminal role -> the variables it sets. Roles the page has no token for (code_bg, the diff
- * colours, thinking, bash, the mode colours) are not mapped: a diff line is a tint of
- * `success` or `destructive`, a code block sits on the page.
+ * Terminal role -> the variables it sets. What the terminal has no role for keeps the built-in
+ * value of the dark or the light theme: the colours of code (`syntax-*`), the terminal panel
+ * (`terminal-*`, `ansi-*`), the charts, the text selection and the scrim.
  */
 const ROLE_VARS: Record<string, string[]> = {
-	text: ['foreground', 'secondary-foreground', 'primary'],
-	muted: ['muted-foreground', 'recede-foreground'],
-	accent: ['brand', 'ring'],
+	text: ['foreground', 'secondary-foreground', 'accent-foreground'],
+	muted: ['muted-foreground', 'label'],
+	accent: ['primary', 'primary-text', 'ring'],
 	success: ['success'],
 	warning: ['warning'],
-	error: ['destructive', 'destructive-text'],
-	// the person's own message
-	user_bg: ['secondary'],
+	error: ['destructive'],
+	// the person's own message, and the chosen row
+	user_bg: ['secondary', 'selected'],
 	user_text: ['secondary-foreground'],
-	// a hovered or chosen row
-	selected_bg: ['accent', 'sidebar-accent']
+	// a hovered row
+	selected_bg: ['accent', 'sidebar-accent'],
+	code_bg: ['sunken'],
+	diff_add: ['diff-added-foreground'],
+	diff_del: ['diff-removed-foreground'],
+	diff_add_bg: ['diff-added'],
+	diff_del_bg: ['diff-removed']
 };
 
-/** Variables that hold the same colour as another: sin-api writes each out, so each is set. */
+/** Variables that hold the same colour as another: the stylesheet writes each out, so each is set. */
 const FOLLOWERS: Record<string, string[]> = {
-	// the anchors the derived greys are mixed from, so that tokens the terminal does not set follow it
-	background: ['canvas'],
 	foreground: [
-		'ink',
 		'card-foreground',
 		'popover-foreground',
-		'accent-foreground',
 		'sidebar-foreground',
 		'sidebar-accent-foreground'
 	],
@@ -434,7 +293,7 @@ export interface Mapped {
 	fellBack: string[];
 	/** Whether the built-in light or dark theme is the base. */
 	light: boolean;
-	/** The palette the page ends up with (opaque tokens only), for checking and for tests. */
+	/** The palette the page ends up with, for checking and for tests. */
 	palette: Palette;
 }
 
@@ -454,13 +313,20 @@ export function mapTheme(theme: ThemeInput | null | undefined): Mapped {
 	const surface = parseHex(theme.roles.surface);
 	if (surface) {
 		wanted.background = surface;
-		for (const [name, d] of Object.entries(LADDER)) wanted[name] = shift(surface, d[light ? 0 : 1]);
+		// Each surface as far from the terminal's page as the built-in one is from the built-in page.
+		const page = lightness(base.background);
+		for (const name of LADDER) wanted[name] = shift(surface, lightness(base[name]) - page);
 	}
 	for (const [role, vars] of Object.entries(ROLE_VARS)) {
 		const c = parseHex(theme.roles[role]);
 		if (c) for (const v of vars) wanted[v] = c;
 	}
-	if (wanted.foreground && wanted.background) wanted['primary-foreground'] = wanted.background;
+	// What is written on the accent fill: the terminal's page or its text, whichever reads better.
+	if (wanted.primary) {
+		const fill = wanted.primary;
+		const [a, b] = [wanted.background ?? base.background, wanted.foreground ?? base.foreground];
+		wanted['primary-foreground'] = contrast(a, fill) >= contrast(b, fill) ? a : b;
+	}
 
 	// Start from everything asked for, then give up one variable at a time until every pair holds:
 	// of a failing pair, the side drawn (the text, the edge) goes first, its surface second.
@@ -472,32 +338,12 @@ export function mapTheme(theme: ThemeInput | null | undefined): Mapped {
 		fellBack.add(name);
 		return true;
 	};
-	// A token the page does not set is computed there from `--canvas` and `--ink` (the greys are
-	// mixes of them, the card is the canvas, the primary is the ink), and those are the terminal's
-	// when it set them. So a grey that was reverted, or never asked for, is measured as that
-	// computation and not as the built-in value.
-	const side = light ? 0 : 1;
-	const kept = (name: string) => name in wanted && !fellBack.has(name);
-	const settle = () => {
-		const canvas = kept('background') ? p.background : base.background;
-		const ink = kept('foreground') ? p.foreground : base.foreground;
-		for (const name of ['card', 'popover', 'primary-foreground']) if (!kept(name)) p[name] = canvas;
-		for (const name of ['primary', 'secondary-foreground']) if (!kept(name)) p[name] = ink;
-		p.canvas = canvas;
-		p.ink = ink;
-		for (const name of [...Object.keys(INK_MIX), ...Object.keys(INK_MIX_DARK)]) {
-			const pct = INK_MIX[name]?.[side] ?? (side === 1 ? INK_MIX_DARK[name] : undefined);
-			if (!kept(name) && pct !== undefined) p[name] = inkMix(ink, canvas, pct);
-		}
-	};
 	for (let guard = 0; guard < 200; guard++) {
-		settle();
 		const bad = failures(p);
 		if (!bad.length) break;
-		const f = bad[0];
-		if (!revert(f.fg) && !revert(f.bg)) break;
+		// The first pair that still has a side to give up; a pair with none left ends the search.
+		if (!bad.some((f) => revert(f.fg) || revert(f.bg))) break;
 	}
-	settle();
 	if (failures(p).length) return { vars: {}, fellBack: Object.keys(wanted), light, palette: base };
 
 	const vars: Record<string, string> = {};
@@ -522,7 +368,7 @@ export const MAPPED_VARS: string[] = [
 	...new Set([
 		'background',
 		'primary-foreground',
-		...Object.keys(LADDER),
+		...LADDER,
 		...Object.values(ROLE_VARS).flat(),
 		...Object.values(FOLLOWERS).flat(),
 		'border',
@@ -539,26 +385,21 @@ export const PREVIEW_TOKENS = [
 	'sidebar',
 	'sidebar-accent',
 	'card',
-	'secondary',
 	'foreground',
 	'muted-foreground',
 	'border',
-	'brand'
+	'primary'
 ] as const;
 export type Preview = Record<(typeof PREVIEW_TOKENS)[number], string>;
 
 /**
- * A theme as CSS colours: the built-in light or dark one with the accent in use, or what
- * "Match terminal" made of the terminal's theme (which brings its own accent).
+ * A theme as CSS colours: the built-in light or dark one, or what "Match terminal" made of the
+ * terminal's theme.
  */
-export function preview(light: boolean, accent: Accent, mapped?: Mapped | null): Preview {
+export function preview(light: boolean, mapped?: Mapped | null): Preview {
 	const out = {} as Preview;
 	const side = mapped ? mapped.light : light;
-	for (const name of PREVIEW_TOKENS) out[name] = css(TOKENS[name][side ? 0 : 1]);
-	if (!mapped) return { ...out, brand: accentColor(accent, light) };
-	for (const name of PREVIEW_TOKENS) {
-		const set = mapped.vars[`--${name}`];
-		if (set) out[name] = set;
-	}
+	for (const name of PREVIEW_TOKENS)
+		out[name] = mapped?.vars[`--${name}`] ?? TOKENS[name][side ? 0 : 1];
 	return out;
 }

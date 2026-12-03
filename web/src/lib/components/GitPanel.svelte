@@ -66,7 +66,7 @@
 		untracked: 'New'
 	};
 	const TONE: Record<FileState, string> = {
-		conflicted: 'text-destructive-text',
+		conflicted: 'text-destructive',
 		partial: 'text-warning',
 		unstaged: 'text-muted-foreground',
 		staged: 'text-success',
@@ -261,12 +261,12 @@ ${shown.body}`
 	const LANE = 14;
 	const x = (lane: number) => LANE / 2 + lane * LANE;
 	const COLORS = [
-		'var(--brand)',
-		'var(--chart-1)',
+		'var(--primary)',
+		'var(--success)',
 		'var(--chart-2)',
-		'var(--chart-3)',
-		'var(--chart-4)',
-		'var(--chart-5)'
+		'var(--warning)',
+		'var(--chart-1)',
+		'var(--chart-3)'
 	];
 	// Lanes past this are not drawn, so the row keeps room for the subject.
 	const MAX_LANES = 8;

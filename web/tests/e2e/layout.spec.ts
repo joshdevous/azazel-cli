@@ -18,7 +18,7 @@
 //   the lines a box is clamped to, and only code, diffs and tables scroll sideways, inside their
 //   own box;
 // - overlap: the parts of a row do not cover each other;
-// - font: text is set in Geist, code in Geist Mono, and both fonts are loaded.
+// - font: text is set in Inter, code in JetBrains Mono, and both fonts are loaded.
 //
 // What rectangles cannot say, and so is not measured here:
 // - where the ink of a glyph sits inside its line box. A text's box is its line box, which is what
@@ -118,17 +118,6 @@ function at(view: View, title: string, body: Parameters<typeof test>[2]) {
 		test(title, body);
 	});
 }
-/** The accents of Settings > General, the default one last so that it is the one left chosen. */
-const ACCENTS = [
-	['blue', 'Blue'],
-	['violet', 'Violet'],
-	['rose', 'Rose'],
-	['orange', 'Orange'],
-	['amber', 'Amber'],
-	['neutral', 'Neutral'],
-	['emerald', 'Emerald']
-] as const;
-
 const MARKDOWN = [
 	'## All done',
 	'',
@@ -645,7 +634,7 @@ function audit(scope: string): Measured {
 		const set = el.closest(
 			'pre, code, samp, .font-mono, .num, .font-sans, [data-slot=code-block-content]'
 		);
-		const want = set && !set.matches('.font-sans') ? 'Geist Mono Variable' : 'Geist Variable';
+		const want = set && !set.matches('.font-sans') ? 'JetBrains Mono Variable' : 'Inter Variable';
 		if (family !== want) found.add(`font: ${name(el)} is set in ${family}, not ${want}`);
 
 		for (const n of own) {
@@ -685,7 +674,7 @@ function audit(scope: string): Measured {
 			}
 		}
 	}
-	for (const font of ['Geist Variable', 'Geist Mono Variable'])
+	for (const font of ['Inter Variable', 'JetBrains Mono Variable'])
 		if (!document.fonts.check(`14px "${font}"`)) found.add(`font: ${font} is not loaded`);
 
 	return { rows, actions, marks, kinds: kinds.size, texts, findings: [...found].sort() };
@@ -696,9 +685,9 @@ async function settle(page: Page) {
 	await page.evaluate(async () => {
 		const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
 		// A face is fetched when text uses it; a screen with no code on it (a coarse pointer hides the
-		// key hints) would leave Geist Mono unrequested, and the font check below would call it missing.
+		// key hints) would leave JetBrains Mono unrequested, and the font check below would call it missing.
 		await Promise.all(
-			['Geist Variable', 'Geist Mono Variable'].map((f) => document.fonts.load(`14px "${f}"`))
+			['Inter Variable', 'JetBrains Mono Variable'].map((f) => document.fonts.load(`14px "${f}"`))
 		);
 		await document.fonts.ready;
 		for (let quiet = 0; quiet < 3;) {
@@ -1107,23 +1096,27 @@ for (const view of VIEWS)
 				await capture('tool-failed');
 				await toggle(2, false);
 
-				/** Whether what `sel` is painted with (`prop`) is the accent as it stands. */
-				const inAccent = (sel: string, prop: 'color' | 'backgroundColor') =>
+				/** Whether what `sel` is painted with (`prop`) is ember: the fill, or ember as words. */
+				const inAccent = (
+					sel: string,
+					prop: 'color' | 'backgroundColor',
+					token = prop === 'color' ? '--primary-text' : '--primary'
+				) =>
 					page.evaluate(
-						([sel, prop]) => {
+						([sel, prop, token]) => {
 							const el = Array.from(document.querySelectorAll<HTMLElement>(sel)).find((e) =>
 								e.checkVisibility()
 							);
 							if (!el) return `${sel} is not on screen`;
 							const probe = document.createElement('i');
-							probe.style.color = 'var(--brand)';
+							probe.style.color = `var(${token})`;
 							document.body.append(probe);
 							const want = getComputedStyle(probe).color;
 							probe.remove();
 							const got = getComputedStyle(el)[prop as 'color'];
 							return got === want ? '' : `${sel} is ${got}, the accent is ${want}`;
 						},
-						[sel, prop]
+						[sel, prop, token]
 					);
 
 				// The right pane (a sheet on a phone): usage, with its meter and the plan in the accent.
@@ -1140,7 +1133,7 @@ for (const view of VIEWS)
 					expect(
 						await inAccent('[data-usage] [data-slot=progress-indicator]', 'backgroundColor')
 					).toBe('');
-					expect(await inAccent('[data-usage] li svg.text-brand', 'color')).toBe('');
+					expect(await inAccent('[data-usage] li svg.text-primary-text', 'color')).toBe('');
 
 					// Closed from the top bar, its width runs to nothing; it is not gone at once.
 					const widths = await page.evaluate(async () => {
@@ -1336,27 +1329,12 @@ for (const view of VIEWS)
 						expect(themes[1].ground, 'the dark and the light picture differ').not.toBe(
 							themes[2].ground
 						);
-						// The accents: each is chosen, drawn in every place the accent is, and measured.
-						const accents = win.locator('[data-accents]');
-						await accents.scrollIntoViewIfNeeded();
-						await expect(accents.getByRole('radio')).toHaveCount(ACCENTS.length);
-						for (const [value, label] of ACCENTS) {
-							const swatch = accents.getByRole('radio', { name: label });
-							await swatch.click();
-							await expect(swatch).toHaveAttribute('aria-checked', 'true');
-							await page.mouse.move(width - 2, 2);
-							expect(await inAccent(`[data-swatch="${value}"]`, 'backgroundColor')).toBe('');
-							// The picture of the theme in use shows the accent that was just chosen.
-							expect(
-								await inAccent(
-									`[data-theme-card=${theme}] [data-preview-accent]`,
-									'backgroundColor'
-								),
-								`${value} in the picture of the ${theme} theme`
-							).toBe('');
-							await capture(`accent-${value}`);
-						}
-						await accents.getByRole('radio', { name: 'Emerald' }).click();
+						// One accent, ember: the picture of the theme in use draws it, and nothing offers another.
+						await expect(win.locator('[data-accents]')).toHaveCount(0);
+						expect(
+							await inAccent(`[data-theme-card=${theme}] [data-preview-accent]`, 'backgroundColor'),
+							`ember in the picture of the ${theme} theme`
+						).toBe('');
 						await win.locator('[data-pane=general]').evaluate((el) => {
 							for (let p: Element | null = el; p; p = p.parentElement) p.scrollTop = 0;
 						});
@@ -2152,7 +2130,7 @@ function browserHolds(b: BrowserBoxes, state: string, fill: boolean, fills = fal
 		before = button.right;
 	}
 	// The button that opens the browser: in the empty state, in the middle of it, as tall as any
-	// button with a word on it (32px).
+	// button with a word on it (36px, the default control).
 	if (b.open) {
 		const empty = b.parts.empty;
 		expect(
@@ -2166,7 +2144,7 @@ function browserHolds(b: BrowserBoxes, state: string, fill: boolean, fills = fal
 			Math.abs(b.open.left + b.open.width / 2 - (empty.left + empty.width / 2)),
 			said('Open is in the middle')
 		).toBeLessThanOrEqual(1);
-		expect(Math.abs(b.open.height - 32), said('Open is 32px tall')).toBeLessThan(near);
+		expect(Math.abs(b.open.height - 36), said('Open is 36px tall')).toBeLessThan(near);
 		expect(b.open.width, said('Open is at least 6rem wide')).toBeGreaterThanOrEqual(96 - near);
 	}
 	const picture = b.parts.picture;
@@ -2961,7 +2939,7 @@ for (const view of [...VIEWS, TALL[0]])
 		);
 
 // The tokens as the browser resolves them: the type scale at a desk and on a phone (a coarse
-// pointer under 768px), the recede tier of a finished turn against the full tier of a live one,
+// pointer under 768px), the label tier of a finished turn against the full tier of a live one,
 // and the shimmer of live state in place of a spinner.
 
 /** What the browser makes of a colour written as CSS, so that two spellings can be compared. */
@@ -3018,7 +2996,7 @@ for (const theme of THEMES) {
 			page
 		}) => {
 			await withSessions(page, theme, async ({ stack, done, busy }) => {
-				const recede = await colourOf(page, 'var(--recede-foreground)');
+				const recede = await colourOf(page, 'var(--label)');
 				const muted = await colourOf(page, 'var(--muted-foreground)');
 				expect(recede).not.toBe(muted);
 

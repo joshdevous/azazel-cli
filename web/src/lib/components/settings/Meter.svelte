@@ -16,7 +16,7 @@
 			? '[&>[data-slot=progress-indicator]]:bg-destructive'
 			: pct > 65
 				? '[&>[data-slot=progress-indicator]]:bg-warning'
-				: '[&>[data-slot=progress-indicator]]:bg-brand'
+				: '[&>[data-slot=progress-indicator]]:bg-primary'
 	);
 </script>
 

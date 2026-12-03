@@ -27,14 +27,14 @@ describe('a run of tool calls', () => {
 			tools: [tool('a', 'shell', 'error'), tool('b', 'shell', 'running')]
 		});
 		expect(label(container).className).toContain('shimmer');
-		expect(label(container).className).not.toContain('text-destructive-text');
+		expect(label(container).className).not.toContain('text-destructive');
 	});
 
 	it('is red once every call has ended and one failed', () => {
 		const { container } = render(ToolSteps, {
 			tools: [tool('a', 'shell', 'error'), tool('b', 'shell', 'done')]
 		});
-		expect(label(container).className).toContain('text-destructive-text');
+		expect(label(container).className).toContain('text-destructive');
 	});
 
 	it('says "running" to a screen reader while a call runs, whatever its kind', () => {
@@ -47,6 +47,6 @@ describe('a run of tool calls', () => {
 			tools: [tool('a', 'shell', 'done'), tool('b', 'read', 'done')],
 			settled: true
 		});
-		expect(label(container).className).not.toContain('text-recede-foreground');
+		expect(label(container).className).not.toContain('text-label');
 	});
 });

@@ -2,31 +2,28 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-	ACCENT_VARS,
-	ACCENTS,
-	accentVars,
 	builtin,
-	composite,
 	contrast,
 	CONTROL_FLOOR,
+	EMBER_FLOOR,
 	failures,
-	INK_MIX,
-	INK_MIX_DARK,
-	inkMix,
-	inkOver,
+	lightness,
 	luminance,
 	mapTheme,
 	MAPPED_VARS,
-	oklch,
 	PAIRS,
 	parseHex,
+	PLAIN,
 	preview,
 	PREVIEW_TOKENS,
+	shift,
 	SURFACES,
+	SYNTAX,
 	TEXT_FLOOR,
 	toHex,
 	TOKENS,
-	withAccent,
+	WASH_FLOOR,
+	WASHES,
 	type Rgb,
 	type ThemeInput
 } from '$lib/theme';
@@ -100,171 +97,126 @@ describe('the built-in themes', () => {
 	const css = readFileSync(resolve(process.cwd(), 'src', 'app.css'), 'utf8').replace(/\r/g, '');
 	const block = (re: RegExp) => (re.exec(css) as RegExpExecArray)[1];
 	const SIDES = [block(/^:root \{([\s\S]*?)^\}/m), block(/^\.dark \{([\s\S]*?)^\}/m)];
-	const num = (v: string) => (v.endsWith('%') ? Number(v.slice(0, -1)) / 100 : Number(v));
-	const MIX = /^color-mix\(in oklab, var\(--ink\) ([\d.]+)%, var\(--canvas\)\)$/;
+	/** Every `--name: #rrggbb;` of a block. */
+	const hexes = (text: string) =>
+		Object.fromEntries(
+			[...text.matchAll(/(?<![\w-])--([\w-]+):\s*(#[0-9a-fA-F]{6});/g)].map((m) => [
+				m[1],
+				m[2].toLowerCase()
+			])
+		);
 
-	const decl = (name: string) => new RegExp(String.raw`(?<![\w-])--${name}:\s*([^;]+);`);
-
-	/** What a custom property of app.css is in one mode (0 light, 1 dark), as oklch numbers. */
-	function tokenValue(name: string, side: 0 | 1): number[] {
-		const m = decl(name).exec(SIDES[side]) ?? decl(name).exec(SIDES[0]);
-		if (!m) throw new Error(`--${name} is not in app.css`);
-		const v = m[1].trim();
-		const ref = /^var\(--([\w-]+)\)$/.exec(v);
-		if (ref) return tokenValue(ref[1], side);
-		const mix = MIX.exec(v);
-		if (mix) {
-			const [lc, li] = [tokenValue('canvas', side)[0], tokenValue('ink', side)[0]];
-			return [lc + (Number(mix[1]) / 100) * (li - lc), 0, 0];
-		}
-		const o = /^oklch\(([^)]+)\)$/.exec(v);
-		if (!o) throw new Error(`--${name}: ${v} is neither oklch, color-mix nor var`);
-		return o[1]
-			.split(/[\s/]+/)
-			.filter(Boolean)
-			.map(num);
-	}
-	/** The ink share `color-mix` writes for a token in one mode, or null when it is not a mix. */
-	function share(name: string, side: 0 | 1): number | null {
-		const m = decl(name).exec(SIDES[side]);
-		const mix = m && MIX.exec(m[1].trim());
-		return mix ? Number(mix[1]) : null;
-	}
-
-	it('mirror the tokens of app.css', () => {
+	it('mirror the tokens of app.css, both ways', () => {
+		const [light, dark] = SIDES.map(hexes);
+		// The dark theme writes every colour out: none is inherited from the light one.
+		expect(Object.keys(dark).sort()).toEqual(Object.keys(light).sort());
+		expect(Object.keys(TOKENS).sort()).toEqual(Object.keys(light).sort());
 		for (const [name, pair] of Object.entries(TOKENS))
-			for (const side of [0, 1] as const) {
-				const want = pair[side];
-				const got = tokenValue(name, side);
-				expect(got.length, `--${name}`).toBe(want.length);
-				got.forEach((v, i) =>
-					expect(v, `--${name} ${side ? 'dark' : 'light'}`).toBeCloseTo(want[i], 4)
-				);
-			}
+			expect([light[name], dark[name]], `--${name}`).toEqual(pair);
 	});
-	it('write the ink share of every derived neutral as theme.ts holds it', () => {
-		for (const [name, pct] of Object.entries(INK_MIX))
-			expect([share(name, 0), share(name, 1)], name).toEqual(pct);
-		for (const [name, pct] of Object.entries(INK_MIX_DARK)) {
-			expect(share(name, 0), `${name} light is a literal`).toBeNull();
-			expect(share(name, 1), name).toBe(pct);
-		}
-		expect(inkOver([3, 8])[0][0]).toBeCloseTo(0.985 + 0.03 * (0.145 - 0.985), 4);
+	it('are literal colours: no grey is derived from another', () => {
+		for (const side of SIDES) expect(side).not.toMatch(/color-mix|oklch|--canvas|--ink/);
+		// hairlines too: a border is a colour of its own, not the text at a low alpha
+		for (const name of ['border', 'input', 'sidebar-border'])
+			for (const v of TOKENS[name]) expect(v, name).toMatch(/^#[0-9a-f]{6}$/);
 	});
-	it('are neutral greys derived from one canvas and one ink, an emerald accent, alpha hairlines', () => {
-		const p = builtin(false);
-		expect(toHex(p.background)).toBe(toHex(oklch(0.145, 0, 0)));
-		expect(toHex(p.card)).toBe(toHex(p.background));
-		expect(toHex(p.popover)).toBe(toHex(p.background));
-		expect(toHex(p.foreground)).toBe(toHex(p.ink));
-		expect(TOKENS.border).toEqual([
-			[0, 0, 0, 0.09],
-			[1, 0, 0, 0.09]
-		]);
-		expect(TOKENS.input).toEqual([
-			[0, 0, 0, 0.12],
-			[1, 0, 0, 0.12]
-		]);
-		expect(TOKENS.ring).toEqual(TOKENS.brand);
-		for (const s of SURFACES) for (const v of TOKENS[s]) expect(v[1], s).toBe(0);
-		// every grey between the anchors, in both modes, is either mixed from them or a named literal
-		for (const side of [0, 1] as const)
-			for (const name of ['secondary', 'muted', 'accent', 'sidebar-accent']) {
-				const L = TOKENS[name][side][0];
-				const [lo, hi] = [TOKENS.canvas[side][0], TOKENS.ink[side][0]].sort((x, y) => x - y);
-				expect(L, name).toBeGreaterThan(lo);
-				expect(L, name).toBeLessThan(hi);
-			}
-		// a card and a popover are the page; only the composer is lifted off it
-		expect(TOKENS.card).toEqual(TOKENS.background);
-		expect(TOKENS.popover).toEqual(TOKENS.background);
-		expect(TOKENS.composer).not.toEqual(TOKENS.background);
-	});
-	it('has a recede tier between the text and the page, and red words that read on a wash', () => {
+	it('are ember on warm-neutral greys, with a hover, a chosen and a sunken surface', () => {
+		expect(TOKENS.primary).toEqual(['#ff7a1a', '#ff7a1a']);
 		for (const light of [false, true]) {
 			const p = builtin(light);
-			const [fg, bg, rec, mut] = [
-				luminance(p.foreground),
-				luminance(p.background),
-				luminance(p['recede-foreground']),
-				luminance(p['muted-foreground'])
-			];
-			const [hi, lo] = fg > bg ? [fg, bg] : [bg, fg];
-			expect(rec, 'recede is between foreground and background').toBeGreaterThan(lo);
-			expect(rec).toBeLessThan(hi);
-			expect(rec).not.toBeCloseTo(mut, 4);
-			// the recede tier is quieter than the muted one, whichever way the page leans
-			expect(Math.abs(rec - bg)).toBeLessThan(Math.abs(mut - bg));
-			for (const s of SURFACES)
-				expect(
-					contrast(p['destructive-text'], p[s]),
-					`destructive-text on ${s}`
-				).toBeGreaterThanOrEqual(TEXT_FLOOR);
-			// the fill need not reach 4.5:1 on a wash: that is what destructive-text is for
-			expect(PAIRS.some(([f, b]) => f === 'destructive' && b === 'accent')).toBe(false);
+			const page = lightness(p.background);
+			// a hovered and a chosen row lean the same way from the page; a sunken box is darker
+			// than the page in both themes
+			const sign = Math.sign(lightness(p.accent) - page);
+			expect(Math.sign(lightness(p.selected) - page)).toBe(sign);
+			expect(lightness(p.sunken)).toBeLessThan(page);
+			// a hovered row is a step further from the page than a chosen one, so hovering the
+			// chosen row still shows
+			expect(Math.abs(lightness(p.accent) - page)).toBeGreaterThan(
+				Math.abs(lightness(p.selected) - page)
+			);
+			expect(toHex(p['sidebar-accent'])).toBe(toHex(p.selected));
+			// the focus ring is an ember of its own, at 3:1 on the page
+			expect(contrast(p.ring, p.background)).toBeGreaterThanOrEqual(CONTROL_FLOOR);
+			expect(toHex(p['sidebar-ring'])).toBe(toHex(p.ring));
 		}
 	});
-	it('keep every text pair at 4.5:1 and every control pair at 3:1, dark and light', () => {
+	it('have three tiers of text, the label the quietest', () => {
+		for (const light of [false, true]) {
+			const p = builtin(light);
+			const bg = luminance(p.background);
+			const far = (name: string) => Math.abs(luminance(p[name]) - bg);
+			expect(far('foreground')).toBeGreaterThan(far('muted-foreground'));
+			expect(far('muted-foreground')).toBeGreaterThan(far('label'));
+			expect(far('label')).toBeGreaterThan(0);
+		}
+	});
+	it('keep every pair at its floor, dark and light', () => {
 		expect(TEXT_FLOOR).toBe(4.5);
 		expect(CONTROL_FLOOR).toBe(3);
-		expect(PAIRS.length).toBeGreaterThan(70);
+		expect(PAIRS.length).toBeGreaterThan(120);
 		expect(failures(builtin(false))).toEqual([]);
 		expect(failures(builtin(true))).toEqual([]);
 	});
-	it('keep text readable on a hovered or chosen row of every surface', () => {
-		// A wash is an opaque step of the ladder here, so it is a surface like any other.
-		for (const wash of ['muted', 'accent', 'sidebar-accent'])
-			for (const t of ['foreground', 'muted-foreground', 'success', 'warning'])
-				expect(
-					PAIRS.some(([fg, bg, f]) => fg === t && bg === wash && f === TEXT_FLOOR),
-					`${t} on ${wash}`
-				).toBe(true);
+	it('hold body text and code to 4.5:1 on every surface they are drawn on', () => {
+		const has = (fg: string, bg: string) =>
+			PAIRS.some(([f, b, floor]) => f === fg && b === bg && floor === TEXT_FLOOR);
+		for (const s of SURFACES)
+			for (const t of ['foreground', 'muted-foreground', 'warning'])
+				expect(has(t, s), `${t} on ${s}`).toBe(true);
+		for (const s of PLAIN)
+			for (const t of ['label', 'success', 'destructive', 'primary-text'])
+				expect(has(t, s), `${t} on ${s}`).toBe(true);
+		expect(SYNTAX.length).toBe(8);
+		for (const t of SYNTAX)
+			for (const s of ['sunken', 'card', 'background', 'diff-added', 'diff-removed'])
+				expect(has(t, s), `${t} on ${s}`).toBe(true);
 	});
-	it('keep text readable on the fill of a field and of a code block', () => {
-		// `dark:bg-input/30`: the hairline colour at 30% over the surface the control sits on.
-		const bad: string[] = [];
-		for (const light of [false, true]) {
+	it('name exactly the pairs the handover leaves under 4.5:1 and 3:1', () => {
+		// What WASH_FLOOR and EMBER_FLOOR let through. A token that changes moves this list: a pair
+		// that leaves it is good news, a pair that joins it is a decision to make, not to miss.
+		const under = (light: boolean) => {
 			const p = builtin(light);
-			const [l, c, h, a] = TOKENS.input[light ? 0 : 1] as [number, number, number, number];
-			for (const s of ['background', 'card', 'popover', 'sidebar']) {
-				const under = composite(oklch(l, c, h), a * 0.3, p[s]);
-				for (const t of [
-					'foreground',
-					'muted-foreground',
-					'syn-text',
-					'syn-key',
-					'syn-string',
-					'syn-number',
-					'syn-keyword',
-					'syn-fn'
-				]) {
-					const ratio = contrast(p[t], under);
-					if (ratio < TEXT_FLOOR)
-						bad.push(`${light ? 'light' : 'dark'} ${t} on input/30 over ${s}: ${ratio.toFixed(2)}`);
-				}
+			return PAIRS.filter(([fg, bg, floor]) => {
+				const strict =
+					floor === WASH_FLOOR ? TEXT_FLOOR : floor === EMBER_FLOOR ? CONTROL_FLOOR : floor;
+				return contrast(p[fg], p[bg]) < strict;
+			})
+				.map(([fg, bg]) => `${fg} on ${bg}`)
+				.sort();
+		};
+		expect({ dark: under(false), light: under(true) }).toMatchInlineSnapshot(`
+			{
+			  "dark": [
+			    "label on accent",
+			    "label on secondary",
+			    "label on selected",
+			    "label on sidebar-accent",
+			  ],
+			  "light": [
+			    "destructive on accent",
+			    "destructive on muted",
+			    "destructive on secondary",
+			    "destructive on selected",
+			    "destructive on sidebar-accent",
+			    "destructive on sunken",
+			    "primary on background",
+			    "primary on card",
+			    "primary on muted",
+			    "primary on popover",
+			    "primary on sidebar",
+			    "primary-text on accent",
+			    "primary-text on secondary",
+			    "primary-text on selected",
+			    "primary-text on sidebar-accent",
+			    "success on accent",
+			    "success on secondary",
+			    "success on selected",
+			    "success on sidebar-accent",
+			  ],
 			}
-		}
-		expect(bad).toEqual([]);
-	});
-	it('draw the focus ring and a filled button at 3:1 on what is around them', () => {
-		// The edge of a field at rest is sin-api's 12% hairline, which is quieter than 3:1 by design;
-		// what marks a control is its fill, its label and, with the keyboard, this ring.
-		for (const light of [false, true])
-			for (const bg of ['background', 'card', 'popover', 'sidebar'])
-				for (const fg of ['ring', 'primary'])
-					expect(
-						contrast(builtin(light)[fg], builtin(light)[bg]),
-						`${light ? 'light' : 'dark'} ${fg} on ${bg}`
-					).toBeGreaterThanOrEqual(CONTROL_FLOOR);
-	});
-	it('keep the ring at 3:1 when a terminal theme is matched', () => {
-		for (const t of [TOKYO, PAPER]) {
-			const { palette } = mapTheme(t);
-			for (const bg of ['background', 'card', 'popover', 'sidebar'])
-				expect(contrast(palette.ring, palette[bg]), `${t.name} ${bg}`).toBeGreaterThanOrEqual(
-					CONTROL_FLOOR
-				);
-		}
+		`);
+		for (const w of WASHES) expect(SURFACES).toContain(w);
 	});
 	it('notice a pair that is too faint', () => {
 		const bad = failures({ ...builtin(false), foreground: hex('#333333') });
@@ -277,62 +229,62 @@ describe('mapping a terminal theme', () => {
 		expect(mapTheme(null).vars).toEqual({});
 		expect(mapTheme(undefined).fellBack).toEqual([]);
 	});
-	it('takes a readable theme as it is', () => {
+	it('takes the page, the text and the accent of a readable theme', () => {
 		const m = mapTheme(TOKYO);
 		expect(m.light).toBe(false);
-		expect(m.fellBack).toEqual([]);
 		expect(m.vars['--background']).toBe('#1a1b26');
 		expect(m.vars['--foreground']).toBe('#c0caf5');
 		expect(m.vars['--sidebar-foreground']).toBe('#c0caf5');
+		expect(m.vars['--muted-foreground']).toBe('#9aa5ce');
+		expect(m.vars['--primary']).toBe('#7aa2f7');
+		expect(m.vars['--sidebar-primary']).toBe('#7aa2f7');
+		expect(m.vars['--ring']).toBe('#7aa2f7');
+		expect(m.vars['--destructive']).toBe('#f7768e');
+		expect(failures(m.palette)).toEqual([]);
+	});
+	it("maps the terminal's own rows: the message, a hovered row, code and the diff", () => {
+		const m = mapTheme(TOKYO);
+		expect(m.vars['--selected']).toBe('#292e42');
 		expect(m.vars['--secondary']).toBe('#292e42');
 		expect(m.vars['--accent']).toBe('#283457');
-		expect(m.vars['--ring']).toBe('#7aa2f7');
-		expect(failures(m.palette)).toEqual([]);
+		expect(m.vars['--sunken']).toBe('#16161e');
+		expect(m.vars['--diff-removed']).toBe('#37222c');
+		// Its added-line fill is too bright for a comment in the page's code colours (4.2:1), so
+		// that one stays the built-in.
+		expect(m.fellBack).toEqual(['diff-added']);
+		expect(m.vars['--diff-added']).toBeUndefined();
 	});
-	it('sets the anchors and the red and recede text from the terminal', () => {
+	it('writes on the accent in whichever of the page and the text reads better', () => {
 		const m = mapTheme(TOKYO);
-		expect(m.vars['--canvas']).toBe('#1a1b26');
-		expect(m.vars['--ink']).toBe('#c0caf5');
-		expect(m.vars['--destructive-text']).toBe('#f7768e');
-		expect(m.vars['--recede-foreground']).toBe('#9aa5ce');
+		expect(m.vars['--primary-foreground']).toBe('#1a1b26');
+		expect(contrast(m.palette['primary-foreground'], m.palette.primary)).toBeGreaterThanOrEqual(
+			TEXT_FLOOR
+		);
 	});
-	it('measures a grey the page computes from the mapped anchors, not the built-in one', () => {
-		// Text but no surface: the page mixes the terminal's ink into its own canvas.
-		const m = mapTheme({ name: 'ink only', light: false, roles: { text: '#c0caf5' } });
-		expect(m.vars['--ink']).toBe('#c0caf5');
-		expect(m.vars['--canvas']).toBeUndefined();
-		expect(toHex(m.palette.ink)).toBe('#c0caf5');
-		expect(toHex(m.palette.canvas)).toBe(toHex(builtin(false).canvas));
-		const want = inkMix(hex('#c0caf5'), builtin(false).canvas, INK_MIX.muted[1]);
-		expect(toHex(m.palette.muted)).toBe(toHex(want));
-		expect(toHex(m.palette.muted)).not.toBe(toHex(builtin(false).muted));
-		expect(toHex(m.palette.primary)).toBe('#c0caf5');
+	it('keeps each surface as far from the terminal page as the built-in one is from its own', () => {
+		const m = mapTheme({ name: 'page only', light: false, roles: { surface: '#1a1b26' } });
+		const base = builtin(false);
+		expect(m.vars['--background']).toBe('#1a1b26');
+		for (const name of ['card', 'sidebar', 'muted', 'accent', 'selected', 'sunken']) {
+			if (m.fellBack.includes(name)) continue;
+			const want = lightness(base[name]) - lightness(base.background);
+			const got = lightness(m.palette[name]) - lightness(m.palette.background);
+			expect(got, name).toBeCloseTo(want, 2);
+		}
+		expect(m.vars['--card']).toBeDefined();
+		expect(toHex(shift(hex('#1a1b26'), 0))).toBe('#1a1b26');
 		expect(failures(m.palette)).toEqual([]);
 	});
-	it('measures a surface that went back as the mix the page draws', () => {
-		// The person's message fill is as bright as the text on it: it cannot stay, so `secondary`
-		// is the mapped ink over the mapped paper, as the stylesheet writes it, not sin-api's grey.
-		const m = mapTheme({
-			name: 'glare',
-			light: false,
-			roles: { ...TOKYO.roles, user_bg: '#c0caf5', user_text: '#c0caf5' }
-		});
-		expect(m.fellBack).toContain('secondary');
-		expect(m.vars['--secondary']).toBeUndefined();
-		const want = inkMix(m.palette.ink, m.palette.canvas, INK_MIX.secondary[1]);
-		expect(toHex(m.palette.canvas)).toBe('#1a1b26');
-		expect(toHex(m.palette.secondary)).toBe(toHex(want));
-		expect(toHex(m.palette.secondary)).not.toBe(toHex(builtin(false).secondary));
-		expect(failures(m.palette)).toEqual([]);
-	});
-	it('sets the red words only when the terminal red reads on every surface', () => {
-		const m = mapTheme(PAPER);
-		expect(m.vars['--destructive-text']).toBeUndefined();
-		expect(toHex(m.palette['destructive-text'])).toBe(toHex(builtin(true)['destructive-text']));
+	it('leaves the colours of code, the terminal panel and the charts as the theme has them', () => {
+		const m = mapTheme(TOKYO);
+		for (const v of Object.keys(m.vars))
+			expect(v, v).not.toMatch(/^--(syntax|terminal|ansi|chart|selection|scrim)/);
 	});
 	it('only sets variables that leaving the theme clears again', () => {
-		const m = mapTheme(TOKYO);
-		expect(Object.keys(m.vars).filter((k) => !MAPPED_VARS.includes(k))).toEqual([]);
+		for (const t of [TOKYO, PAPER]) {
+			const m = mapTheme(t);
+			expect(Object.keys(m.vars).filter((k) => !MAPPED_VARS.includes(k))).toEqual([]);
+		}
 	});
 	it('falls back to the built-in token for colours too pale to read', () => {
 		const m = mapTheme(PAPER);
@@ -341,7 +293,27 @@ describe('mapping a terminal theme', () => {
 		expect(m.fellBack).toContain('destructive');
 		expect(m.vars['--warning']).toBeUndefined();
 		expect(m.vars['--destructive']).toBeUndefined();
+		expect(toHex(m.palette.destructive)).toBe(TOKENS.destructive[0]);
 		expect(failures(m.palette)).toEqual([]);
+	});
+	it('gives up a message fill as bright as the text on it', () => {
+		const m = mapTheme({
+			name: 'glare',
+			light: false,
+			roles: { ...TOKYO.roles, user_bg: '#c0caf5', user_text: '#c0caf5' }
+		});
+		expect(m.vars['--selected']).toBeUndefined();
+		expect(m.vars['--secondary']).toBeUndefined();
+		expect(failures(m.palette)).toEqual([]);
+	});
+	it('keeps the ring at 3:1 when a terminal theme is matched', () => {
+		for (const t of [TOKYO, PAPER]) {
+			const { palette } = mapTheme(t);
+			for (const bg of PLAIN)
+				expect(contrast(palette.ring, palette[bg]), `${t.name} ${bg}`).toBeGreaterThanOrEqual(
+					CONTROL_FLOOR
+				);
+		}
 	});
 	it('never leaves text unreadable, whatever the terminal sends', () => {
 		const m = mapTheme({
@@ -360,93 +332,18 @@ describe('mapping a terminal theme', () => {
 	});
 });
 
-describe('the accents', () => {
-	// Where PAIRS holds a ring and the accent to the control floor: the page, a card, a dialog, the
-	// sidebar, and the track of a meter.
-	const GROUNDS = ['background', 'card', 'popover', 'sidebar', 'muted'];
-	// Emerald is sin-api's token, kept value for value: on the light theme it is 2.9:1 on a chosen
-	// sidebar row and a little outside sRGB. The accents this page adds are held to more.
-	const ADDED = ACCENTS.filter((a) => a.value !== 'emerald');
-
-	it('offers emerald first, as the stylesheet writes it', () => {
-		expect(ACCENTS[0].value).toBe('emerald');
-		expect(accentVars('emerald', true)).toEqual({});
-		expect(accentVars('emerald', false)).toEqual({});
-		expect(new Set(ACCENTS.map((a) => a.value)).size).toBe(ACCENTS.length);
-	});
-
-	for (const a of ACCENTS)
-		for (const light of [true, false]) {
-			const side = light ? 'light' : 'dark';
-			it(`${a.value} reaches ${CONTROL_FLOOR}:1 where a control is drawn (${side})`, () => {
-				const p = withAccent(a.value, light);
-				for (const ground of GROUNDS)
-					expect(
-						contrast(p.brand, p[ground]),
-						`${a.value} on ${ground} (${side})`
-					).toBeGreaterThanOrEqual(CONTROL_FLOOR);
-				expect(p.ring).toEqual(p.brand);
-				// The theme still holds as a whole with this accent in it.
-				expect(failures(p)).toEqual([]);
-			});
-		}
-
-	for (const a of ADDED)
-		for (const light of [true, false]) {
-			const side = light ? 'light' : 'dark';
-			it(`${a.value} reaches ${CONTROL_FLOOR}:1 on a hovered or chosen row too (${side})`, () => {
-				const p = withAccent(a.value, light);
-				for (const ground of SURFACES)
-					expect(
-						contrast(p.brand, p[ground]),
-						`${a.value} on ${ground} (${side})`
-					).toBeGreaterThanOrEqual(CONTROL_FLOOR);
-			});
-			it(`${a.value} is a colour a screen can show (${side})`, () => {
-				// In gamut: nothing is clipped on the way to sRGB, so what is checked is what is drawn.
-				const [l, c, h] = a.tone[light ? 0 : 1];
-				const rad = (h * Math.PI) / 180;
-				const A = c * Math.cos(rad);
-				const B = c * Math.sin(rad);
-				const L = (l + 0.3963377774 * A + 0.2158037573 * B) ** 3;
-				const M = (l - 0.1055613458 * A - 0.0638541728 * B) ** 3;
-				const S = (l - 0.0894841775 * A - 1.291485548 * B) ** 3;
-				for (const v of [
-					4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S,
-					-1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S,
-					-0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S
-				]) {
-					expect(v).toBeGreaterThanOrEqual(-0.002);
-					expect(v).toBeLessThanOrEqual(1.002);
-				}
-			});
-		}
-
-	it('sets the accent and both focus rings, and only variables that leaving a theme clears', () => {
-		const vars = accentVars('violet', false);
-		expect(Object.keys(vars).sort()).toEqual(ACCENT_VARS.map((v) => `--${v}`).sort());
-		expect(new Set(Object.values(vars)).size).toBe(1);
-		for (const v of Object.keys(vars)) expect(MAPPED_VARS).toContain(v);
-		expect(accentVars('violet', true)['--brand']).not.toBe(vars['--brand']);
-	});
-
-	it('has the first chart colour follow the accent in the stylesheet', () => {
-		const sheet = readFileSync(resolve(__dirname, '../../src/app.css'), 'utf8');
-		expect(sheet).toMatch(/--chart-1:\s*var\(--brand\)/);
-	});
-
-	it("draws a theme card with that theme's colours and the accent in use", () => {
-		const dark = preview(false, 'rose');
-		const light = preview(true, 'rose');
-		for (const t of PREVIEW_TOKENS) expect(dark[t]).toMatch(/^oklch\(/);
-		expect(dark.background).not.toBe(light.background);
-		expect(dark.brand).toBe(accentVars('rose', false)['--brand']);
-		expect(light.brand).toBe(accentVars('rose', true)['--brand']);
+describe('the theme cards of the settings', () => {
+	it("draw a theme in that theme's colours, ember among them", () => {
+		const dark = preview(false);
+		const light = preview(true);
+		for (const t of PREVIEW_TOKENS) expect(dark[t], t).toMatch(/^(#[0-9a-f]{6}|rgba\()/);
+		expect(dark.background).toBe(TOKENS.background[1]);
+		expect(light.background).toBe(TOKENS.background[0]);
+		expect(dark.primary).toBe('#ff7a1a');
 		// A matched terminal theme is drawn in its own colours, its accent among them.
 		const mapped = mapTheme(TOKYO);
-		const term = preview(false, 'rose', mapped);
+		const term = preview(false, mapped);
 		expect(term.background).toBe(mapped.vars['--background']);
-		expect(term.brand).toBe(mapped.vars['--brand']);
-		expect(term.brand).not.toBe(dark.brand);
+		expect(term.primary).toBe('#7aa2f7');
 	});
 });

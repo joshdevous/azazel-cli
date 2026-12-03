@@ -1,14 +1,13 @@
 <script lang="ts">
-	// What this browser keeps for itself: the theme and its accent, the text size, what Enter does,
+	// What this browser keeps for itself: the theme, the text size, what Enter does,
 	// whether thinking is shown, and notifications.
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { Switch } from '$lib/components/ui/switch';
 	import * as NativeSelect from '$lib/components/ui/native-select';
 	import * as RadioGroup from '$lib/components/ui/radio-group';
-	import * as ToggleGroup from '$lib/components/ui/toggle-group';
 	import * as Field from '$lib/components/ui/field';
 	import { app, THEMES, type EnterKey, type TextSize, type ThemeChoice } from '$lib/app.svelte';
-	import { ACCENTS, accentColor, mapTheme, preview, type Accent, type Preview } from '$lib/theme';
+	import { mapTheme, preview, type Preview } from '$lib/theme';
 	import { toasts } from '$lib/toasts.svelte';
 	import { onMount } from 'svelte';
 	import { disablePush, enablePush, pushState, pushSupported } from '$lib/push';
@@ -27,16 +26,14 @@
 	];
 	const canNotify = typeof Notification !== 'undefined';
 	const fellBack = $derived(app.mapped?.fellBack.length ?? 0);
-	// Each theme card draws the page small, in that theme's own colours and the accent in use.
+	// Each theme card draws the page small, in that theme's own colours.
 	// "Match terminal" is drawn as the terminal's theme once a session has reported it.
 	const terminal = $derived(app.terminal ? mapTheme(app.terminal) : null);
 	const pictures = $derived<Record<ThemeChoice, Preview>>({
-		terminal: preview(false, app.accent, terminal),
-		dark: preview(false, app.accent),
-		light: preview(true, app.accent)
+		terminal: preview(false, terminal),
+		dark: preview(false),
+		light: preview(true)
 	});
-	// A matched terminal theme brings its own accent, so the choice waits for the dark or light theme.
-	const ownAccent = $derived(app.theme === 'terminal' && !!app.mapped);
 
 	// null: this server sends no push (or the browser cannot receive it).
 	let pushed = $state<boolean | null>(null);
@@ -101,7 +98,7 @@
 							class="mt-auto flex h-4 items-center justify-end rounded-sm border px-1"
 							style="background: {c.card}; border-color: {c.border}"
 						>
-							<span class="size-2 rounded-full" style="background: {c.brand}" data-preview-accent
+							<span class="size-2 rounded-full" style="background: {c.primary}" data-preview-accent
 							></span>
 						</span>
 					</span>
@@ -131,47 +128,6 @@
 			{/if}
 		</p>
 	{/if}
-</Section>
-
-<Section title="Accent">
-	<Row
-		label="Accent colour"
-		hint={ownAccent
-			? "Match terminal uses the terminal theme's own accent."
-			: 'Focus, what is running or chosen, and the meters.'}
-		id="set-accent"
-		orientation="responsive"
-	>
-		<ToggleGroup.Root
-			type="single"
-			variant="outline"
-			spacing={1}
-			aria-labelledby="set-accent"
-			disabled={ownAccent}
-			data-accents
-			bind:value={
-				() => app.accent,
-				(v) => {
-					if (v && v !== app.accent) app.setAccent(v as Accent);
-				}
-			}
-		>
-			{#each ACCENTS as a (a.value)}
-				<ToggleGroup.Item
-					value={a.value}
-					aria-label={a.label}
-					title={a.label}
-					class="px-0 data-[state=on]:border-ring"
-				>
-					<span
-						class="size-4 rounded-full"
-						style="background: {accentColor(a.value, app.light)}"
-						data-swatch={a.value}
-					></span>
-				</ToggleGroup.Item>
-			{/each}
-		</ToggleGroup.Root>
-	</Row>
 </Section>
 
 <Section title="Reading">

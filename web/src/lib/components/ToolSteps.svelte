@@ -58,10 +58,10 @@
 				{...props}
 				variant="ghost"
 				class="-mx-2 w-[calc(100%+1rem)] justify-start gap-2 px-2 font-normal {settled && !running
-					? 'text-recede-foreground'
+					? 'text-label'
 					: 'text-muted-foreground'}"
 			>
-				<RowIcon class={running ? 'text-brand' : failures ? 'text-destructive' : ''} />
+				<RowIcon class={running ? 'text-primary-text' : failures ? 'text-destructive' : ''} />
 				<!-- One call: the verb, then what it worked on, which gives way first. A run: its words alone. -->
 				<!-- At rest the label takes the row's colour, which recedes in a settled turn; on hover it
 				     follows the button to the ink, so it is never dim on the wash. -->
@@ -71,7 +71,7 @@
 						: ''} {running
 						? 'shimmer'
 						: failures
-							? 'text-destructive-text'
+							? 'text-destructive'
 							: settled
 								? ''
 								: 'text-foreground'}"
@@ -87,7 +87,7 @@
 				{#if oneStats && (oneStats.add || oneStats.del)}
 					<span class="num flex shrink-0 gap-1.5 text-xs"
 						>{#if oneStats.add}<span class="text-success">+{oneStats.add}</span
-							>{/if}{#if oneStats.del}<span class="text-destructive-text">−{oneStats.del}</span
+							>{/if}{#if oneStats.del}<span class="text-destructive">−{oneStats.del}</span
 							>{/if}</span
 					>
 				{/if}

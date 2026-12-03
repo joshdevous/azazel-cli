@@ -123,7 +123,7 @@ describe('how tall a turn is expected to be', () => {
 
 describe('how many characters fit a line', () => {
 	it('follows the width of the column and the size of the type', () => {
-		// 13px type in Geist is about 7.2px a character; 15px on a phone is wider.
+		// 13px type in the sans face is about 7.2px a character; 15px on a phone is wider.
 		expect(charsPerLine(704, 13)).toBeGreaterThan(charsPerLine(358, 13));
 		expect(charsPerLine(358, 15)).toBeLessThan(charsPerLine(358, 13));
 		expect(charsPerLine(358, 15)).toBeGreaterThan(30);

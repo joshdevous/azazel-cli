@@ -9,27 +9,28 @@ import { tags as t } from '@lezer/highlight';
 const style = HighlightStyle.define([
 	{
 		tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword],
-		color: 'var(--syn-keyword)'
+		color: 'var(--syntax-keyword)'
 	},
-	{ tag: [t.string, t.regexp, t.special(t.string)], color: 'var(--syn-string)' },
-	{ tag: [t.number, t.bool, t.null, t.atom], color: 'var(--syn-number)' },
-	{ tag: [t.propertyName, t.attributeName, t.tagName, t.typeName], color: 'var(--syn-key)' },
+	{ tag: [t.string, t.regexp, t.special(t.string)], color: 'var(--syntax-string)' },
+	{ tag: [t.number, t.bool, t.null, t.atom], color: 'var(--syntax-number)' },
+	{ tag: [t.propertyName, t.attributeName, t.tagName, t.typeName], color: 'var(--syntax-type)' },
 	{
 		tag: [t.function(t.variableName), t.function(t.propertyName), t.definition(t.variableName)],
-		color: 'var(--syn-fn)'
+		color: 'var(--syntax-function)'
 	},
 	{
 		tag: [t.comment, t.lineComment, t.blockComment],
-		color: 'var(--muted-foreground)',
+		color: 'var(--syntax-comment)',
 		fontStyle: 'italic'
-	}
+	},
+	{ tag: [t.punctuation, t.bracket, t.operator], color: 'var(--syntax-punctuation)' }
 ]);
 
 const theme = EditorView.theme({
 	'&': {
 		height: '100%',
 		fontSize: '12px',
-		color: 'var(--syn-text)',
+		color: 'var(--syntax-variable)',
 		backgroundColor: 'transparent'
 	},
 	'.cm-scroller': { fontFamily: 'var(--font-mono, ui-monospace, monospace)', overflow: 'auto' },

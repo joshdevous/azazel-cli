@@ -102,7 +102,7 @@
 			{#if stats && (stats.add || stats.del)}
 				<span class="num flex gap-1.5"
 					>{#if stats.add}<span class="text-success">+{stats.add}</span>{/if}{#if stats.del}<span
-							class="text-destructive-text">−{stats.del}</span
+							class="text-destructive">−{stats.del}</span
 						>{/if}</span
 				>
 			{/if}
@@ -139,7 +139,7 @@
 			<CodeBlock.Content
 				code={hidden ? undefined : body}
 				class="{TALL} pt-2.5! focus-visible:inset-ring-2 focus-visible:inset-ring-ring/50 {failed
-					? 'text-destructive-text'
+					? 'text-destructive'
 					: 'text-muted-foreground'}"
 				aria-label={failed ? 'Error' : tool.output ? 'Output' : 'Output so far'}
 				data-clipped={hidden || undefined}
@@ -172,7 +172,7 @@
 						>{fetching ? 'Loading…' : 'Show all'}</Button
 					>
 					{#if session.busy}<span>Available when the turn ends.</span>{/if}
-					{#if fetchError}<span class="text-destructive-text">{fetchError}</span>{/if}
+					{#if fetchError}<span class="text-destructive">{fetchError}</span>{/if}
 				</div>
 			{/if}
 			<CodeBlock.CopyButton value={body} aria-label="Copy the output" class={floating} />

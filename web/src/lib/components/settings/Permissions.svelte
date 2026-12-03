@@ -83,7 +83,7 @@
 					<Field.Field orientation="horizontal">
 						<RadioGroup.Item value={m} id="perm-mode-{m}" />
 						<Field.Content>
-							<Field.Title class="font-mono text-xs {m === 'bypass' ? 'text-destructive-text' : ''}"
+							<Field.Title class="font-mono text-xs {m === 'bypass' ? 'text-destructive' : ''}"
 								>{m}</Field.Title
 							>
 							<Field.Description class="text-xs">{ABOUT[m]}</Field.Description>
