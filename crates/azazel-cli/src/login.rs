@@ -298,8 +298,10 @@ pub(crate) async fn finish_login(
     now: u64,
 ) -> Result<LoginRow, String> {
     let taken = pending.take(id, now).ok_or_else(|| {
-        "no such sign-in is waiting (one stays open for 10 minutes, and is finished once): begin it again"
-            .to_string()
+        let shown: String = id.chars().take(64).collect();
+        format!(
+            "no sign-in is waiting as `{shown}`: one stays open for 10 minutes and is finished once, so begin it again"
+        )
     })?;
     let provider = match find(providers, &taken.provider) {
         Ok(provider) => provider.clone(),
