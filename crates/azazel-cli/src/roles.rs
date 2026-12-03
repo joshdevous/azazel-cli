@@ -126,7 +126,7 @@ pub fn list(place: &Place<'_>) -> Roles {
     }
 }
 
-const ORDER: [&str; 20] = [
+const ORDER: [&str; 21] = [
     "default",
     "smol",
     "slow",
@@ -134,6 +134,7 @@ const ORDER: [&str; 20] = [
     "vision",
     "verify",
     "memory",
+    "review",
     "judge",
     "lead",
     "scout",

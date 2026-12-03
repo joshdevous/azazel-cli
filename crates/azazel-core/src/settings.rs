@@ -377,6 +377,8 @@ settings! {
             "Offer agents skill_write, which creates, patches and archives the skills they made. Skills you wrote, pinned ones and built-in ones are never changed.";
         "skills.stale_days": Number, "Stale after (days)",
             "azazel skills list --stale shows skills nobody has used for this many days; 0 shows none.";
+        "skills.archive_days": Number, "Archive after (days)",
+            "Skills an agent or a review made that nobody has used for this many days move to .archive, at start and with azazel skills curate; 0 archives none.";
     }
     Tools / "Tools" {
         "tools.disabled": List, "Disabled tools", "Tool names withheld from every agent.";
