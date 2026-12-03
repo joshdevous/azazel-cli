@@ -34,7 +34,7 @@ fn wait_for_memory(client: &Client, wanted: &str) {
     }
 }
 
-fn review_args<'a>(role: &'a str) -> [&'a str; 6] {
+fn review_args(role: &str) -> [&str; 6] {
     [
         "--set",
         "review.enabled=true",
