@@ -32,7 +32,9 @@
 
 <section aria-label="Preview" class="grid gap-3 p-4" data-preview>
 	<p class="text-sm text-muted-foreground">
-		Open a server the agent started on this machine. Start it with a relative base (Vite: <code class="font-mono">--base ./</code>).
+		Open a server the agent started on this machine. Start it with a relative base (Vite: <code
+			class="font-mono">--base ./</code
+		>).
 	</p>
 	<form class="flex gap-2" onsubmit={open}>
 		<Input
