@@ -1464,7 +1464,7 @@ async fn a_sign_in_is_begun_over_rpc_and_ended_with_the_address_the_browser_ende
         }));
         assert_eq!(
             wrong,
-            "login to gateway failed: the redirect does not belong to this login"
+            "login to gateway: the address does not belong to this sign-in"
         );
         assert_eq!(client.ok(json!({ "type": "get_logins" })), json!([]));
 
