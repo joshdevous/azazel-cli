@@ -77,6 +77,20 @@ In the TUI:
 
 See [settings](tui.md#settings).
 
+### Signing in on a server
+
+A page on `azazel serve` (or on `azazel remote` with `remote.full_access`) can set up providers without a terminal on the machine. Every route needs a control session, the `X-Azazel: 1` header and, for a change, an `Origin` of the server's own page; nothing it answers contains a key or a token.
+
+| Route | Does |
+|---|---|
+| `GET /api/providers` | `{"providers": [{"id", "name", "signed_in", "account"}]}` for the providers that take a key or a login. `signed_in` is true for a stored key or login and for a key from the environment; `account` is the label of a login that is not the default one. |
+| `PUT /api/providers/{id}/key` | Body `{"key": "…"}` (at most 4096 characters). Stores it in `auth.json` of the home folder as `azazel login {id}` does and answers `204`. A key from the environment still wins over it. |
+| `DELETE /api/providers/{id}` | Forgets the stored key or login of the default account; `204`. |
+| `POST /api/providers/{id}/login` | Starts a browser sign-in as `login_begin` does: `{"id", "url"}`. Open `url`, sign in, and send what the browser ends up at. |
+| `POST /api/providers/{id}/login/finish` | Body `{"login_id", "code_or_url"}`; as `login_finish`: answers the sign-in's row (no tokens). A sign-in is finished once and stays open for 10 minutes. |
+
+Only sign-ins that end with a code or address brought back from the browser work here; a device-code sign-in needs `azazel login` on the machine. On `azazel remote` these routes answer `403` without `remote.full_access`, because a new sign-in replaces the one every session on the machine uses. See [hosted](hosted.md).
+
 ### Reading sign-ins from a program
 
 ```sh

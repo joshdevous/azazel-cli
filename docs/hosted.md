@@ -235,6 +235,10 @@ throwaway account, waits for it to be healthy, signs in over HTTP and checks `/a
 `azazel update` is refused when `AZAZEL_IN_CONTAINER` is set. Rebuild the image (no image is published) and start
 it again with `docker compose up -d --build`; `/data` keeps everything.
 
+## Model providers
+
+The page sets up model providers (an API key, or a browser sign-in finished by pasting the code) through `/api/providers`; see [Signing in on a server](models-and-logins.md#signing-in-on-a-server). Keys go into `auth.json` of `/data` and are never sent back.
+
 ## Settings
 
 The `[serve]` keys are in [configuration](configuration.md#features).

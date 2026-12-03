@@ -284,6 +284,9 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             Err(res) => *res,
         },
         (Method::PUT, "/api/keys") => set_keys(shared, req).await,
+        (_, p) if p == "/api/providers" || p.starts_with("/api/providers/") => {
+            providers(shared, req, &p["/api/providers".len()..]).await
+        }
         (Method::POST, "/api/links") => links(shared, req).await,
         (Method::POST, "/api/folders") => folders(shared, req).await,
         (Method::POST, "/api/history") => history(shared, req).await,
@@ -668,6 +671,95 @@ pub fn valid_key(id: &str, combo: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"./,;'[]\\=-".contains(&b));
     let combo_ok = combo.is_empty() || key == "escape" || key == "enter" || function || plain;
     id_ok && combo_ok
+}
+
+#[derive(Deserialize)]
+struct KeyBody {
+    key: String,
+}
+
+#[derive(Deserialize)]
+struct FinishBody {
+    login_id: String,
+    code_or_url: String,
+}
+
+/// Model providers: the list, an API key, forgetting, and the browser sign-in in two steps. They
+/// change what every session on the server pays with, so they need the owner: a control device of
+/// a server that allows what the terminal can (`full_access`, always so for `azazel serve`).
+async fn providers(shared: &Arc<Shared>, req: Request<Incoming>, rest: &str) -> Res {
+    let get = req.method() == Method::GET;
+    match signed_in(shared, &req, !get).await {
+        Ok((_, device)) if device.access == Access::Control => {}
+        Ok(_) => return error(403, "this is a view link: providers need a control link"),
+        Err(res) => return *res,
+    }
+    if !shared.grants.full_access {
+        return error(403, "it needs `remote.full_access`");
+    }
+    let rest = rest.to_string();
+    let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
+    let id = parts.first().copied().unwrap_or_default();
+    if !id.is_empty()
+        && (id.len() > 64
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+    {
+        return error(400, "that is not a provider id");
+    }
+    let method = req.method().clone();
+    match (method, parts.as_slice()) {
+        (Method::GET, [""]) => match shared.sessions.providers().await {
+            Ok(rows) => json_reply(200, json!({ "providers": rows })),
+            Err(why) => start_error(why),
+        },
+        (Method::PUT, [_, "key"]) => {
+            let bytes = match body(req).await {
+                Ok(bytes) => bytes,
+                Err(res) => return *res,
+            };
+            let Ok(KeyBody { key }) = serde_json::from_slice::<KeyBody>(&bytes) else {
+                return error(400, "send {\"key\": \"…\"}");
+            };
+            if key.len() > 4096 {
+                return error(400, "that key is too long");
+            }
+            match shared.sessions.set_provider_key(id, &key).await {
+                Ok(()) => reply(204, "application/json", Bytes::new()),
+                Err(why) => start_error(why),
+            }
+        }
+        (Method::DELETE, [_]) => match shared.sessions.remove_provider(id).await {
+            Ok(()) => reply(204, "application/json", Bytes::new()),
+            Err(why) => start_error(why),
+        },
+        (Method::POST, [_, "login"]) => match shared.sessions.provider_login(id).await {
+            Ok(begun) => json_reply(200, json!(begun)),
+            Err(why) => start_error(why),
+        },
+        (Method::POST, [_, "login", "finish"]) => {
+            let bytes = match body(req).await {
+                Ok(bytes) => bytes,
+                Err(res) => return *res,
+            };
+            let Ok(done) = serde_json::from_slice::<FinishBody>(&bytes) else {
+                return error(400, "send {\"login_id\": \"…\", \"code_or_url\": \"…\"}");
+            };
+            if done.code_or_url.len() > 8192 {
+                return error(400, "that code is too long");
+            }
+            match shared
+                .sessions
+                .provider_login_finish(&done.login_id, &done.code_or_url)
+                .await
+            {
+                Ok(row) => json_reply(200, json!(row)),
+                Err(why) => start_error(why),
+            }
+        }
+        _ => error(404, "no such route"),
+    }
 }
 
 /// Changes some of the page's key bindings for every device, one entry at a time, so a page that

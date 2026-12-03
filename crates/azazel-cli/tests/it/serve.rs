@@ -495,3 +495,120 @@ fn an_untrusted_workspace_needs_trust_and_its_session_does_not_inherit_the_admin
     }
     assert!(!seen.contains(PASSWORD));
 }
+
+/// A key set through the route lands in `auth.json` and in no response; the list shows it; a
+/// code-paste sign-in against a stand-in authorisation server works; delete forgets both.
+#[tokio::test(flavor = "multi_thread")]
+async fn providers_take_a_key_and_a_pasted_code_and_never_echo_them() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let auth = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "at-secret", "refresh_token": "rt-secret", "expires_in": 3600
+        })))
+        .mount(&auth)
+        .await;
+    let sandbox = Sandbox::new();
+    let uri = auth.uri();
+    let home = sandbox.dir.path().join("home");
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            "[providers.gateway]\napi = \"openai-chat\"\nbase_url = \"{uri}/v1\"\n\n\
+             [providers.gateway.oauth]\nflow = \"pkce\"\nclient_id = \"app-1\"\n\
+             authorize_url = \"{uri}/authorize\"\ntoken_url = \"{uri}/token\"
+"
+        ),
+    )
+    .unwrap();
+    let server = sandbox.server(&[], USER, PASSWORD);
+    let origin = format!("http://127.0.0.1:{}", server.port);
+    let (status, token) = server.login(USER, PASSWORD);
+    assert_eq!(status, 200);
+    let bearer = format!("Bearer {}", token.unwrap());
+    let headers = [
+        ("X-Azazel", "1"),
+        ("Origin", origin.as_str()),
+        ("Authorization", bearer.as_str()),
+    ];
+    let signed = [("Authorization", bearer.as_str())];
+    let auth_file = home.join("auth.json");
+    let stored = || -> serde_json::Value {
+        std::fs::read(&auth_file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    };
+    let row = |text: &str, id: &str| -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(text).unwrap()["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap()
+            .clone()
+    };
+
+    // Not signed in, or without the header: refused.
+    assert_eq!(server.request("GET", "/api/providers", &[], "").0, 401);
+    let no_header = [("Origin", origin.as_str()), ("Authorization", bearer.as_str())];
+    let body = r#"{"key":"sk-very-secret"}"#;
+    assert_eq!(
+        server
+            .request("PUT", "/api/providers/openai/key", &no_header, body)
+            .0,
+        403
+    );
+
+    let (status, text) = server.request("GET", "/api/providers", &signed, "");
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(row(&text, "openai")["signed_in"], false);
+
+    let (status, text) = server.request("PUT", "/api/providers/openai/key", &headers, body);
+    assert_eq!((status, text.as_str()), (204, ""));
+    assert_eq!(stored()["openai"]["key"], "sk-very-secret");
+    let (_, text) = server.request("GET", "/api/providers", &signed, "");
+    assert_eq!(row(&text, "openai")["signed_in"], true);
+    assert!(!text.contains("sk-very-secret"));
+    assert_eq!(
+        server.request("PUT", "/api/providers/nope/key", &headers, body).0,
+        400
+    );
+
+    // Sign in with a pasted code.
+    let (status, text) = server.request("POST", "/api/providers/gateway/login", &headers, "");
+    assert_eq!(status, 200, "{text}");
+    let begun: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        begun["url"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{uri}/authorize"))
+    );
+    let finish = serde_json::json!({ "login_id": begun["id"], "code_or_url": "the-code" }).to_string();
+    let (status, text) = server.request("POST", "/api/providers/gateway/login/finish", &headers, &finish);
+    assert_eq!(status, 200, "{text}");
+    assert!(!text.contains("secret"), "{text}");
+    assert_eq!(stored()["gateway"]["refresh"], "rt-secret");
+    // Finished once.
+    assert_eq!(
+        server
+            .request("POST", "/api/providers/gateway/login/finish", &headers, &finish)
+            .0,
+        400
+    );
+    let (_, text) = server.request("GET", "/api/providers", &signed, "");
+    assert_eq!(row(&text, "gateway")["signed_in"], true);
+    assert!(!text.contains("secret"));
+
+    for id in ["openai", "gateway"] {
+        let (status, _) = server.request("DELETE", &format!("/api/providers/{id}"), &headers, "");
+        assert_eq!(status, 204, "{id}");
+        assert!(stored().get(id).is_none(), "{id}");
+    }
+    let (_, text) = server.request("GET", "/api/providers", &signed, "");
+    assert_eq!(row(&text, "openai")["signed_in"], false);
+}

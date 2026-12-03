@@ -8,7 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use azazel_core::Paths;
 use azazel_remote::{
-    Conn, Folders, Kind, NewSession, SavedSession, SessionInfo, Sessions, StartError, TermHandle,
+    Conn, Folders, Kind, NewSession, ProviderRow, SavedSession, SessionInfo, Sessions, StartError, TermHandle,
 };
 use clap::Parser;
 use serde_json::Value;
@@ -44,6 +44,8 @@ pub struct BackgroundSessions {
     resuming: tokio::sync::Mutex<()>,
     /// Held while the key bindings are read, changed and written.
     keys_file: tokio::sync::Mutex<()>,
+    /// Browser sign-ins that wait for their code.
+    logins: crate::login::PendingLogins,
     /// The shells of browsers' terminals; apart from the agents' own, so that they share no cap.
     terminals: Arc<azazel_tools::Terminals>,
     /// The config and credentials speech-to-text uses, read once when the server starts (the
@@ -73,7 +75,35 @@ impl TermHandle for Shell {
     }
 }
 
+/// The provider `id`, or why there is none.
+fn pick(
+    providers: Vec<azazel_ai::providers::presets::ProviderConfig>,
+    id: &str,
+) -> Result<azazel_ai::providers::presets::ProviderConfig, StartError> {
+    providers
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| StartError::Invalid(format!("`{id}` is not a provider that takes a key or a login")))
+}
+
 impl BackgroundSessions {
+    /// The providers and the credentials file, read afresh so that a changed configuration counts.
+    fn provider_setup(
+        &self,
+    ) -> Result<
+        (
+            Vec<azazel_ai::providers::presets::ProviderConfig>,
+            azazel_ai::Credentials,
+        ),
+        StartError,
+    > {
+        let config = azazel_core::config::Config::load(&self.paths, &self.load)
+            .map_err(|e| StartError::Failed(e.to_string()))?
+            .config;
+        let providers = crate::login::key_providers(&config).map_err(StartError::Failed)?;
+        Ok((providers, crate::app::credentials(&self.paths, false)))
+    }
+
     pub fn new(
         paths: Paths,
         redact: bool,
@@ -99,6 +129,7 @@ impl BackgroundSessions {
             owned: std::sync::Mutex::default(),
             resuming: tokio::sync::Mutex::new(()),
             keys_file: tokio::sync::Mutex::new(()),
+            logins: crate::login::PendingLogins::default(),
             terminals: Arc::new(azazel_tools::Terminals::new(logs).for_browser()),
             #[cfg(feature = "voice")]
             speech,
@@ -342,6 +373,85 @@ impl Sessions for BackgroundSessions {
         tokio::task::spawn_blocking(move || rules.folders(under.as_deref()))
             .await
             .map_err(|e| StartError::Failed(e.to_string()))?
+    }
+
+    async fn providers(&self) -> Result<Vec<ProviderRow>, StartError> {
+        let (providers, credentials) = self.provider_setup()?;
+        tokio::task::spawn_blocking(move || {
+            let stored = credentials.load();
+            let logins = credentials.logins();
+            providers
+                .into_iter()
+                .map(|p| {
+                    let account = logins
+                        .iter()
+                        .find(|l| l.provider == p.id && l.label != "default")
+                        .map(|l| l.label.clone());
+                    let signed_in = stored.contains_key(&p.id)
+                        || logins.iter().any(|l| l.provider == p.id)
+                        || credentials.source(&p).is_some();
+                    ProviderRow {
+                        id: p.id,
+                        name: p.name,
+                        signed_in,
+                        account,
+                    }
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| StartError::Failed(e.to_string()))
+    }
+
+    async fn set_provider_key(&self, provider: &str, key: &str) -> Result<(), StartError> {
+        let (providers, credentials) = self.provider_setup()?;
+        let provider = pick(providers, provider)?;
+        let key = key.to_string();
+        tokio::task::spawn_blocking(move || crate::login::store_key(&credentials, &provider, &key, None))
+            .await
+            .map_err(|e| StartError::Failed(e.to_string()))?
+            .map(|_| ())
+            .map_err(StartError::Invalid)
+    }
+
+    async fn remove_provider(&self, provider: &str) -> Result<(), StartError> {
+        let (providers, credentials) = self.provider_setup()?;
+        let provider = pick(providers, provider)?;
+        tokio::task::spawn_blocking(move || crate::login::forget_key(&credentials, &provider.id))
+            .await
+            .map_err(|e| StartError::Failed(e.to_string()))?
+            .map(|_| ())
+            .map_err(StartError::Invalid)
+    }
+
+    async fn provider_login(&self, provider: &str) -> Result<azazel_protocol::LoginBegun, StartError> {
+        let (providers, _) = self.provider_setup()?;
+        crate::login::begin_login(
+            &self.logins,
+            &providers,
+            provider,
+            azazel_ai::credentials::now_ms(),
+        )
+        .await
+        .map_err(StartError::Invalid)
+    }
+
+    async fn provider_login_finish(
+        &self,
+        id: &str,
+        code_or_url: &str,
+    ) -> Result<azazel_protocol::LoginRow, StartError> {
+        let (providers, credentials) = self.provider_setup()?;
+        crate::login::finish_login(
+            &self.logins,
+            &Arc::new(credentials),
+            &providers,
+            id,
+            code_or_url,
+            azazel_ai::credentials::now_ms(),
+        )
+        .await
+        .map_err(StartError::Invalid)
     }
 
     async fn keys(&self) -> Result<BTreeMap<String, String>, StartError> {

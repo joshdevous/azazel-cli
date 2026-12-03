@@ -284,12 +284,58 @@ pub trait Sessions: Send + Sync + 'static {
     ) -> Result<Arc<dyn TermHandle>, String> {
         Err("terminals are not available from here".to_string())
     }
+    /// The model providers that take a key or a sign-in, and whether each has a credential. Never
+    /// a key or a token.
+    async fn providers(&self) -> Result<Vec<ProviderRow>, StartError> {
+        Err(StartError::Refused(
+            "providers cannot be set up from here".to_string(),
+        ))
+    }
+    /// Stores an API key for `provider`.
+    async fn set_provider_key(&self, _provider: &str, _key: &str) -> Result<(), StartError> {
+        Err(StartError::Refused(
+            "providers cannot be set up from here".to_string(),
+        ))
+    }
+    /// Forgets the stored key or sign-in of `provider`.
+    async fn remove_provider(&self, _provider: &str) -> Result<(), StartError> {
+        Err(StartError::Refused(
+            "providers cannot be set up from here".to_string(),
+        ))
+    }
+    /// Starts the browser sign-in of `provider` (as `login_begin`).
+    async fn provider_login(&self, _provider: &str) -> Result<azazel_protocol::LoginBegun, StartError> {
+        Err(StartError::Refused(
+            "providers cannot be set up from here".to_string(),
+        ))
+    }
+    /// Ends the sign-in `id` with the code or address the browser ended up with (as `login_finish`).
+    async fn provider_login_finish(
+        &self,
+        _id: &str,
+        _code_or_url: &str,
+    ) -> Result<azazel_protocol::LoginRow, StartError> {
+        Err(StartError::Refused(
+            "providers cannot be set up from here".to_string(),
+        ))
+    }
     /// Starts a session and answers with its id.
     async fn start(&self, _new: NewSession) -> Result<String, StartError> {
         Err(StartError::Refused(
             "new sessions cannot be started from here".to_string(),
         ))
     }
+}
+
+/// One row of `GET /api/providers`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProviderRow {
+    pub id: String,
+    pub name: String,
+    pub signed_in: bool,
+    /// The account of a sign-in that is not the default one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 /// Who may sign in.
