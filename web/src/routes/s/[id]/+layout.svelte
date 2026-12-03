@@ -350,7 +350,7 @@
 									<Tabs.Trigger
 										{...props}
 										value="code"
-										class="px-0.5 after:bg-brand"
+										class="px-0 after:bg-brand"
 										aria-label="Code"
 									>
 										<Code />
@@ -362,10 +362,10 @@
 					</Tooltip.Provider>
 				{/if}
 				{#if app.canTerminal}
-					<Tabs.Trigger value="terminal" class="px-0.5 after:bg-brand" aria-label="Terminal">
+					<Tabs.Trigger value="terminal" class="px-0 after:bg-brand" aria-label="Terminal">
 						<SquareTerminal />
 					</Tabs.Trigger>
-					<Tabs.Trigger value="preview" class="px-0.5 after:bg-brand" aria-label="Preview">
+					<Tabs.Trigger value="preview" class="px-0 after:bg-brand" aria-label="Preview">
 						<ExternalLink />
 					</Tabs.Trigger>
 				{/if}
