@@ -75,6 +75,23 @@ impl TermHandle for Shell {
     }
 }
 
+fn login_error(e: crate::login::LoginError) -> StartError {
+    match e {
+        crate::login::LoginError::Invalid(text) => StartError::Invalid(text),
+        crate::login::LoginError::Failed(text) => StartError::Failed(text),
+    }
+}
+
+/// A key or login that could not be written or forgotten: the detail (a path, an OS error) goes to
+/// the log, not to the browser. "There is nothing stored" is the caller's to know, so it is 400.
+fn failed_write(e: String) -> StartError {
+    if e.starts_with("there is no stored") {
+        return StartError::Invalid(e);
+    }
+    tracing::warn!("providers: {e}");
+    StartError::Failed("the credentials file could not be updated; see the server's log".to_string())
+}
+
 /// The provider `id`, or why there is none.
 fn pick(
     providers: Vec<azazel_ai::providers::presets::ProviderConfig>,
@@ -88,7 +105,7 @@ fn pick(
 
 impl BackgroundSessions {
     /// The providers and the credentials file, read afresh so that a changed configuration counts.
-    fn provider_setup(
+    async fn provider_setup(
         &self,
     ) -> Result<
         (
@@ -97,11 +114,24 @@ impl BackgroundSessions {
         ),
         StartError,
     > {
-        let config = azazel_core::config::Config::load(&self.paths, &self.load)
-            .map_err(|e| StartError::Failed(e.to_string()))?
-            .config;
-        let providers = crate::login::key_providers(&config).map_err(StartError::Failed)?;
-        Ok((providers, crate::app::credentials(&self.paths, false)))
+        let (paths, load) = (self.paths.clone(), self.load.clone());
+        tokio::task::spawn_blocking(move || {
+            let config = azazel_core::config::Config::load(&paths, &load)
+                .map_err(|e| {
+                    tracing::warn!("providers: the configuration could not be read: {e}");
+                    StartError::Failed(
+                        "the configuration could not be read; see the server's log".to_string(),
+                    )
+                })?
+                .config;
+            let providers = crate::login::key_providers(&config).map_err(|e| {
+                tracing::warn!("providers: {e}");
+                StartError::Failed("the providers could not be listed; see the server's log".to_string())
+            })?;
+            Ok((providers, crate::app::credentials(&paths, false)))
+        })
+        .await
+        .map_err(|e| StartError::Failed(e.to_string()))?
     }
 
     pub fn new(
@@ -376,7 +406,7 @@ impl Sessions for BackgroundSessions {
     }
 
     async fn providers(&self) -> Result<Vec<ProviderRow>, StartError> {
-        let (providers, credentials) = self.provider_setup()?;
+        let (providers, credentials) = self.provider_setup().await?;
         tokio::task::spawn_blocking(move || {
             let stored = credentials.load();
             let logins = credentials.logins();
@@ -389,7 +419,14 @@ impl Sessions for BackgroundSessions {
                         .map(|l| l.label.clone());
                     let signed_in = stored.contains_key(&p.id)
                         || logins.iter().any(|l| l.provider == p.id)
-                        || credentials.source(&p).is_some();
+                        || p.api_key_env
+                            .iter()
+                            .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+                        || p.api_key_command.is_some()
+                        || p.api_key.is_some()
+                        || credentials
+                            .source(&p)
+                            .is_some_and(|s| !s.starts_with("auth.json"));
                     ProviderRow {
                         id: p.id,
                         name: p.name,
@@ -404,28 +441,31 @@ impl Sessions for BackgroundSessions {
     }
 
     async fn set_provider_key(&self, provider: &str, key: &str) -> Result<(), StartError> {
-        let (providers, credentials) = self.provider_setup()?;
+        let (providers, credentials) = self.provider_setup().await?;
         let provider = pick(providers, provider)?;
         let key = key.to_string();
+        if key.trim().is_empty() {
+            return Err(StartError::Invalid("no key given".to_string()));
+        }
         tokio::task::spawn_blocking(move || crate::login::store_key(&credentials, &provider, &key, None))
             .await
             .map_err(|e| StartError::Failed(e.to_string()))?
             .map(|_| ())
-            .map_err(StartError::Invalid)
+            .map_err(failed_write)
     }
 
     async fn remove_provider(&self, provider: &str) -> Result<(), StartError> {
-        let (providers, credentials) = self.provider_setup()?;
+        let (providers, credentials) = self.provider_setup().await?;
         let provider = pick(providers, provider)?;
         tokio::task::spawn_blocking(move || crate::login::forget_key(&credentials, &provider.id))
             .await
             .map_err(|e| StartError::Failed(e.to_string()))?
             .map(|_| ())
-            .map_err(StartError::Invalid)
+            .map_err(failed_write)
     }
 
     async fn provider_login(&self, provider: &str) -> Result<azazel_protocol::LoginBegun, StartError> {
-        let (providers, _) = self.provider_setup()?;
+        let (providers, _) = self.provider_setup().await?;
         crate::login::begin_login(
             &self.logins,
             &providers,
@@ -433,25 +473,27 @@ impl Sessions for BackgroundSessions {
             azazel_ai::credentials::now_ms(),
         )
         .await
-        .map_err(StartError::Invalid)
+        .map_err(login_error)
     }
 
     async fn provider_login_finish(
         &self,
+        provider: &str,
         id: &str,
         code_or_url: &str,
     ) -> Result<azazel_protocol::LoginRow, StartError> {
-        let (providers, credentials) = self.provider_setup()?;
+        let (providers, credentials) = self.provider_setup().await?;
         crate::login::finish_login(
             &self.logins,
             &Arc::new(credentials),
             &providers,
             id,
             code_or_url,
+            Some(provider),
             azazel_ai::credentials::now_ms(),
         )
         .await
-        .map_err(StartError::Invalid)
+        .map_err(login_error)
     }
 
     async fn keys(&self) -> Result<BTreeMap<String, String>, StartError> {

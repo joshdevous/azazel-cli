@@ -390,12 +390,24 @@ fn pending_logins(app: &App) -> Result<Arc<crate::login::PendingLogins>, String>
 pub(crate) async fn login_begin(app: &App, provider: &str) -> Result<LoginBegun, String> {
     let pending = pending_logins(app)?;
     let providers = crate::login::key_providers(&app.config)?;
-    crate::login::begin_login(&pending, &providers, provider, now_ms()).await
+    crate::login::begin_login(&pending, &providers, provider, now_ms())
+        .await
+        .map_err(crate::login::LoginError::into_text)
 }
 
 /// `login_finish`: ends a sign-in `login_begin` started.
 pub(crate) async fn login_finish(app: &App, id: &str, code_or_url: &str) -> Result<LoginRow, String> {
     let pending = pending_logins(app)?;
     let providers = crate::login::key_providers(&app.config)?;
-    crate::login::finish_login(&pending, &app.credentials, &providers, id, code_or_url, now_ms()).await
+    crate::login::finish_login(
+        &pending,
+        &app.credentials,
+        &providers,
+        id,
+        code_or_url,
+        None,
+        now_ms(),
+    )
+    .await
+    .map_err(crate::login::LoginError::into_text)
 }

@@ -7,5 +7,6 @@ mod accounts;
 mod common;
 mod http;
 mod preview;
+mod providers;
 mod socket;
 mod term;

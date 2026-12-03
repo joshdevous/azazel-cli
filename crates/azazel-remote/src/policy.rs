@@ -415,6 +415,16 @@ pub fn terminal_allowed(access: Access, grants: Grants) -> Result<(), String> {
     }
 }
 
+/// Whether a device may set up model providers (keys and sign-ins): what every session on the
+/// machine pays with, so it is held to the terminal's rule.
+pub fn providers_allowed(access: Access, grants: Grants) -> Result<(), String> {
+    match (access, grants.full_access) {
+        (Access::View, _) => Err("this is a view link: providers need a control link".to_string()),
+        (_, false) => Err("providers need `remote.full_access`".to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// Whether a device may open the servers the agent started on this machine (`/preview/{port}/`):
 /// a page served from there reaches whatever the host's localhost does, so it is held to the
 /// terminal's rule.
@@ -465,6 +475,13 @@ mod tests {
             full_access: true,
             ..Grants::default()
         }
+    }
+
+    #[test]
+    fn providers_need_a_control_device_and_full_access() {
+        assert!(providers_allowed(Access::Control, full()).is_ok());
+        assert!(providers_allowed(Access::Control, Grants::default()).is_err());
+        assert!(providers_allowed(Access::View, full()).is_err());
     }
 
     /// The configuration's own gate, as the server is started with.

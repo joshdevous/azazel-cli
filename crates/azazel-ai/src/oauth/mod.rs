@@ -514,7 +514,14 @@ async fn read_answer(response: reqwest::Response) -> Result<Value, OAuthError> {
             description: description.to_string(),
         });
     }
-    if !status.is_success() || !body.is_object() {
+    // The body of a success may hold tokens (a form-encoded answer is not JSON): never show it.
+    if status.is_success() && !body.is_object() {
+        return Err(OAuthError::Protocol(format!(
+            "HTTP {}: the answer is not a JSON object",
+            status.as_u16()
+        )));
+    }
+    if !status.is_success() {
         let shown: String = text.chars().take(200).collect();
         return Err(OAuthError::Protocol(format!("HTTP {}: {shown}", status.as_u16())));
     }

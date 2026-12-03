@@ -37,6 +37,8 @@ impl Sandbox {
             .env_remove("AZAZEL_ADMIN_USER")
             .env_remove("AZAZEL_ADMIN_PASSWORD")
             .env_remove("AZAZEL_ADMIN_PASSWORD_FILE")
+            .env_remove("OPENAI_API_KEY")
+            .env_remove("ANTHROPIC_API_KEY")
             .arg("--cwd")
             .arg(self.dir.path().join("project"))
             .args(["--set", "session.auto_name=false", "--no-memory"])
@@ -611,4 +613,66 @@ async fn providers_take_a_key_and_a_pasted_code_and_never_echo_them() {
     }
     let (_, text) = server.request("GET", "/api/providers", &signed, "");
     assert_eq!(row(&text, "openai")["signed_in"], false);
+}
+
+/// What an authorisation server answers to a bad code never reaches the browser: not its error text
+/// and not the tokens of a form-encoded success.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_sign_in_shows_fixed_text_not_the_servers_answer() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let auth = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_string("MARKER-BODY-400"))
+        .up_to_n_times(1)
+        .mount(&auth)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "access_token=TOKEN-MARKER&refresh_token=R",
+            "application/x-www-form-urlencoded",
+        ))
+        .mount(&auth)
+        .await;
+    let sandbox = Sandbox::new();
+    let uri = auth.uri();
+    let home = sandbox.dir.path().join("home");
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            "[providers.gateway]
+api = \"openai-chat\"
+base_url = \"{uri}/v1\"
+
+             [providers.gateway.oauth]
+flow = \"pkce\"
+client_id = \"app-1\"
+             authorize_url = \"{uri}/authorize\"
+token_url = \"{uri}/token\"
+"
+        ),
+    )
+    .unwrap();
+    let server = sandbox.server(&[], USER, PASSWORD);
+    let origin = format!("http://127.0.0.1:{}", server.port);
+    let bearer = format!("Bearer {}", server.login(USER, PASSWORD).1.unwrap());
+    let headers = [
+        ("X-Azazel", "1"),
+        ("Origin", origin.as_str()),
+        ("Authorization", bearer.as_str()),
+    ];
+    let (_, text) = server.request("POST", "/api/providers/gateway/login", &headers, "");
+    let begun: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let finish = serde_json::json!({ "login_id": begun["id"], "code_or_url": "c" }).to_string();
+    for _ in 0..2 {
+        let (status, text) = server.request("POST", "/api/providers/gateway/login/finish", &headers, &finish);
+        assert!(status == 400 || status == 500, "{status} {text}");
+        assert!(!text.contains("MARKER") && !text.contains("TOKEN"), "{text}");
+    }
+    // A sign-in begun for one provider is not finished as another.
+    let (status, _) = server.request("POST", "/api/providers/openai/login/finish", &headers, &finish);
+    assert_eq!(status, 400);
 }

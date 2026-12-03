@@ -266,6 +266,58 @@ impl PendingLogins {
     }
 }
 
+/// Why a browser sign-in step failed: `Invalid` is the caller's to correct, `Failed` the server's
+/// or the provider's. The text is fixed: what an authorisation server answered is never in it, as
+/// that answer may hold tokens and goes to a browser.
+#[derive(Debug)]
+pub(crate) enum LoginError {
+    Invalid(String),
+    Failed(String),
+}
+
+impl LoginError {
+    pub(crate) fn into_text(self) -> String {
+        match self {
+            LoginError::Invalid(text) | LoginError::Failed(text) => text,
+        }
+    }
+}
+
+/// Fixed text for an authorisation server's failure; the detail goes to the log without secrets.
+fn oauth_text(provider: &str, what: &str, e: &azazel_ai::oauth::OAuthError) -> LoginError {
+    use azazel_ai::oauth::OAuthError;
+    match e {
+        OAuthError::Refused { code, .. } => {
+            let code: String = code
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .take(40)
+                .collect();
+            LoginError::Invalid(format!(
+                "{what} {provider}: the authorisation server refused ({code})"
+            ))
+        }
+        OAuthError::Network(_) => {
+            tracing::warn!("sign-in to {provider}: authorisation server not reachable");
+            LoginError::Failed(format!(
+                "{what} {provider}: could not reach the authorisation server"
+            ))
+        }
+        OAuthError::Protocol(text) => {
+            // The text starts with the status (`HTTP 502: ...`); the rest is the server's.
+            let status: String = text.chars().take_while(|c| *c != ':').take(12).collect();
+            tracing::warn!("sign-in to {provider}: unexpected answer ({status})");
+            LoginError::Failed(format!(
+                "{what} {provider}: the authorisation server answered {status}"
+            ))
+        }
+        OAuthError::State => LoginError::Invalid(format!(
+            "{what} {provider}: the address does not belong to this sign-in"
+        )),
+        _ => LoginError::Invalid(format!("{what} {provider}: it could not be completed")),
+    }
+}
+
 /// `login_begin`: starts the browser sign-in of `provider` and answers with the page and the id
 /// `login_finish` is given. `now` is in Unix milliseconds.
 pub(crate) async fn begin_login(
@@ -273,14 +325,17 @@ pub(crate) async fn begin_login(
     providers: &[ProviderConfig],
     provider: &str,
     now: u64,
-) -> Result<LoginBegun, String> {
-    let provider = find(providers, provider)?;
-    let Some((settings, given)) = chosen_sign_in(provider, false, None)? else {
-        return Err(format!("{} takes an API key, not a sign-in", provider.id));
+) -> Result<LoginBegun, LoginError> {
+    let provider = find(providers, provider).map_err(LoginError::Invalid)?;
+    let Some((settings, given)) = chosen_sign_in(provider, false, None).map_err(LoginError::Invalid)? else {
+        return Err(LoginError::Invalid(format!(
+            "{} takes an API key, not a sign-in",
+            provider.id
+        )));
     };
     let begun = azazel_ai::oauth::begin(&http_client(), &settings, &given)
         .await
-        .map_err(|e| format!("login to {} could not start: {e}", provider.id))?;
+        .map_err(|e| oauth_text(&provider.id, "login to", &e))?;
     let url = begun.url.clone();
     let id = pending.open(&provider.id, begun, now);
     Ok(LoginBegun { id, url })
@@ -295,26 +350,33 @@ pub(crate) async fn finish_login(
     providers: &[ProviderConfig],
     id: &str,
     code_or_url: &str,
+    only: Option<&str>,
     now: u64,
-) -> Result<LoginRow, String> {
+) -> Result<LoginRow, LoginError> {
     let taken = pending.take(id, now).ok_or_else(|| {
         let shown: String = id.chars().take(64).collect();
-        format!(
+        LoginError::Invalid(format!(
             "no sign-in is waiting as `{shown}`: one stays open for 10 minutes and is finished once, so begin it again"
-        )
+        ))
     })?;
+    if only.is_some_and(|only| only != taken.provider) {
+        let why = format!("that sign-in is not for {}", only.unwrap_or_default());
+        pending.put_back(taken);
+        return Err(LoginError::Invalid(why));
+    }
     let provider = match find(providers, &taken.provider) {
         Ok(provider) => provider.clone(),
         Err(e) => {
             pending.put_back(taken);
-            return Err(e);
+            return Err(LoginError::Invalid(e));
         }
     };
     let login = match azazel_ai::oauth::finish(&http_client(), &taken.begun, code_or_url).await {
         Ok(login) => login,
         Err(e) => {
+            let why = oauth_text(&provider.id, "login to", &e);
             pending.put_back(taken);
-            return Err(format!("login to {} failed: {e}", provider.id));
+            return Err(why);
         }
     };
     // `auth.json` is written under a file lock that is waited for with a blocking call.
@@ -327,7 +389,14 @@ pub(crate) async fn finish_login(
             .ok_or_else(|| format!("the login to {} was not kept", provider.id))
     })
     .await
-    .map_err(|e| format!("the login could not be kept: {e}"))??;
+    .map_err(|e| {
+        tracing::warn!("keeping a login failed: {e}");
+        LoginError::Failed("the login could not be kept".to_string())
+    })?
+    .map_err(|e| {
+        tracing::warn!("keeping a login failed: {e}");
+        LoginError::Failed("the login could not be kept".to_string())
+    })?;
     Ok(row)
 }
 

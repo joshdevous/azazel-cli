@@ -1158,6 +1158,10 @@ fn tell(out: &mpsc::Sender<String>, redact: bool) -> impl Fn(String, bool) + Sen
     }
 }
 
+fn providers_here() -> StartError {
+    StartError::Refused("providers cannot be set up from here".to_string())
+}
+
 #[async_trait]
 impl Sessions for TerminalSessions {
     async fn uploads_folder(&self, cwd: &str) -> Option<(PathBuf, String)> {
@@ -1167,6 +1171,46 @@ impl Sessions for TerminalSessions {
             _ => return None,
         };
         super::background::uploads_folder(&home, cwd)
+    }
+
+    async fn providers(&self) -> Result<Vec<azazel_remote::ProviderRow>, StartError> {
+        match &self.background {
+            Some(background) => background.providers().await,
+            None => Err(providers_here()),
+        }
+    }
+
+    async fn set_provider_key(&self, provider: &str, key: &str) -> Result<(), StartError> {
+        match &self.background {
+            Some(background) => background.set_provider_key(provider, key).await,
+            None => Err(providers_here()),
+        }
+    }
+
+    async fn remove_provider(&self, provider: &str) -> Result<(), StartError> {
+        match &self.background {
+            Some(background) => background.remove_provider(provider).await,
+            None => Err(providers_here()),
+        }
+    }
+
+    async fn provider_login(&self, provider: &str) -> Result<azazel_protocol::LoginBegun, StartError> {
+        match &self.background {
+            Some(background) => background.provider_login(provider).await,
+            None => Err(providers_here()),
+        }
+    }
+
+    async fn provider_login_finish(
+        &self,
+        provider: &str,
+        id: &str,
+        code_or_url: &str,
+    ) -> Result<azazel_protocol::LoginRow, StartError> {
+        match &self.background {
+            Some(background) => background.provider_login_finish(provider, id, code_or_url).await,
+            None => Err(providers_here()),
+        }
     }
 
     #[cfg(feature = "voice")]

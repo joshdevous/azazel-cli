@@ -690,12 +690,12 @@ struct FinishBody {
 async fn providers(shared: &Arc<Shared>, req: Request<Incoming>, rest: &str) -> Res {
     let get = req.method() == Method::GET;
     match signed_in(shared, &req, !get).await {
-        Ok((_, device)) if device.access == Access::Control => {}
-        Ok(_) => return error(403, "this is a view link: providers need a control link"),
+        Ok((_, device)) => {
+            if let Err(why) = crate::policy::providers_allowed(device.access, shared.grants) {
+                return error(403, &why);
+            }
+        }
         Err(res) => return *res,
-    }
-    if !shared.grants.full_access {
-        return error(403, "it needs `remote.full_access`");
     }
     let rest = rest.to_string();
     let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
@@ -751,7 +751,7 @@ async fn providers(shared: &Arc<Shared>, req: Request<Incoming>, rest: &str) -> 
             }
             match shared
                 .sessions
-                .provider_login_finish(&done.login_id, &done.code_or_url)
+                .provider_login_finish(id, &done.login_id, &done.code_or_url)
                 .await
             {
                 Ok(row) => json_reply(200, json!(row)),

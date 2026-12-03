@@ -309,9 +309,10 @@ pub trait Sessions: Send + Sync + 'static {
             "providers cannot be set up from here".to_string(),
         ))
     }
-    /// Ends the sign-in `id` with the code or address the browser ended up with (as `login_finish`).
+    /// Ends the sign-in `id` of `provider` with the code or address the browser ended up with (as `login_finish`).
     async fn provider_login_finish(
         &self,
+        _provider: &str,
         _id: &str,
         _code_or_url: &str,
     ) -> Result<azazel_protocol::LoginRow, StartError> {
