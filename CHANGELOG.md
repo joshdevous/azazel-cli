@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-03
+
 ### Changed
 
 - `azazel remote` serves its web page with Brotli to browsers that accept it, and with gzip to the rest.
