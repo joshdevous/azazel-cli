@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-03
+
 ### Added
 
 - Skill curator: `azazel skills curate [--dry-run]` lists skills nobody used for `skills.stale_days` and, with `skills.archive_days` set, archives unused skills an agent or a review made (pinned and your own are never touched). It also runs at start, at most once a day per skills folder, and uses no model.
