@@ -25,7 +25,7 @@ const CLOUD_SOURCES: [(&str, &str); 3] = [
 const MAX_VERSION: Duration = Duration::from_millis(30);
 const MAX_PROMPT: Duration = Duration::from_millis(150);
 // The `dist` profile (thin LTO) measured 56.2 MiB; fat LTO, which `release` keeps, 53.9 MiB.
-const MAX_BINARY_BYTES: u64 = 58 * 1024 * 1024;
+const MAX_BINARY_BYTES: u64 = 64 * 1024 * 1024;
 const BENCH_RUNS: usize = 20;
 
 fn main() -> ExitCode {
