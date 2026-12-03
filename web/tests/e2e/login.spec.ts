@@ -179,8 +179,8 @@ test('the code step: switch, wrong code, Back', async ({ page, hosted }) => {
 	await page.getByLabel('User name').fill('o');
 	await page.getByLabel('Password').fill('p');
 	await page.getByRole('button', { name: 'Sign in' }).click();
-	await expect(page.getByLabel('Code')).toBeVisible();
-	await page.getByLabel('Code').fill('000000');
+	await expect(page.getByLabel('Code', { exact: true })).toBeVisible();
+	await page.getByLabel('Code', { exact: true }).fill('000000');
 	await page.getByRole('button', { name: 'Verify' }).click();
 	await expect(page.getByRole('alert')).toContainText('That code is wrong or has expired.');
 	await page.getByRole('button', { name: 'Back' }).click();

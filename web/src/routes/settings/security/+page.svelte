@@ -222,7 +222,10 @@
 				{#if recovery.length}
 					<Alert.Root>
 						<Alert.Description>
-							<p class="mb-2">Keep these recovery codes somewhere safe. Each works once, and they are not shown again.</p>
+							<p class="mb-2">
+								Keep these recovery codes somewhere safe. Each works once, and they are not shown
+								again.
+							</p>
 							<ul aria-label="Recovery codes" class="grid grid-cols-2 gap-1 font-mono text-sm">
 								{#each recovery as c (c)}<li>{c}</li>{/each}
 							</ul>
@@ -291,7 +294,9 @@
 							</div>
 						</form>
 					{:else}
-						<div><Button variant="outline" onclick={() => (turningOff = true)}>Turn off…</Button></div>
+						<div>
+							<Button variant="outline" onclick={() => (turningOff = true)}>Turn off…</Button>
+						</div>
 					{/if}
 				{:else if starting}
 					<form onsubmit={startTotp} class="grid gap-4">

@@ -15,8 +15,8 @@ describe('the sign-in form', () => {
 		expect(await signIn('o', 'p', undefined, false, ok)).toEqual({ kind: 'ok' });
 		expect(await signIn('o', 'p', ' 123456 ', false, ok)).toEqual({ kind: 'ok' });
 		expect(seen).toEqual([
-			['o', 'p', undefined],
-			['o', 'p', '123456']
+			['o', 'p', undefined, false],
+			['o', 'p', '123456', false]
 		]);
 	});
 	it('asks for the code when the server does', async () => {

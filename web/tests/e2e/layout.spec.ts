@@ -3927,11 +3927,11 @@ for (const view of VIEWS)
 				await page.getByLabel('Password').fill('p');
 				await stub(401, { needs_totp: true, error: 'code' });
 				await page.getByRole('button', { name: 'Sign in' }).click();
-				await expect(page.getByLabel('Code')).toBeVisible();
+				await expect(page.getByLabel('Code', { exact: true })).toBeVisible();
 				await capture('code');
 				await page.unroute('**/api/login');
 				await stub(401, { error: 'bad' });
-				await page.getByLabel('Code').fill('000000');
+				await page.getByLabel('Code', { exact: true }).fill('000000');
 				await page.getByRole('button', { name: 'Verify' }).click();
 				await expect(page.getByRole('alert')).toBeVisible();
 				await capture('wrong-code');
