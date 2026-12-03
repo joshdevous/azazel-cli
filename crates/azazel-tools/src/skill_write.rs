@@ -135,7 +135,18 @@ impl SkillWriteTool {
                 text.clone(),
                 name.clone(),
             );
-            move || create_blocking(&registry, &state, &lock, &dir, &file, &text, &name, CreatedBy::Agent)
+            move || {
+                create_blocking(
+                    &registry,
+                    &state,
+                    &lock,
+                    &dir,
+                    &file,
+                    &text,
+                    &name,
+                    CreatedBy::Agent,
+                )
+            }
         };
         tokio::task::spawn_blocking(job)
             .await
@@ -513,12 +524,32 @@ mod tests {
         // Somebody else made the folder after the caller looked.
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "theirs").unwrap();
-        let err = create_blocking(&f.registry, &state, &f.lock, &dir, &file, SKILL, "taken", CreatedBy::Agent).unwrap_err();
+        let err = create_blocking(
+            &f.registry,
+            &state,
+            &f.lock,
+            &dir,
+            &file,
+            SKILL,
+            "taken",
+            CreatedBy::Agent,
+        )
+        .unwrap_err();
         assert!(err.contains("exists already"), "{err}");
         assert!(dir.join("notes.txt").is_file());
         // A state file that is not valid stops the update before the closure runs.
         std::fs::write(&state, "{ not json").unwrap();
-        let err = create_blocking(&f.registry, &state, &f.lock, &dir, &file, SKILL, "taken", CreatedBy::Agent).unwrap_err();
+        let err = create_blocking(
+            &f.registry,
+            &state,
+            &f.lock,
+            &dir,
+            &file,
+            SKILL,
+            "taken",
+            CreatedBy::Agent,
+        )
+        .unwrap_err();
         assert!(err.contains("not valid"), "{err}");
         assert!(dir.join("notes.txt").is_file());
     }

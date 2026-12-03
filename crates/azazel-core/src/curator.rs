@@ -13,7 +13,10 @@ const DAY: i64 = 86_400;
 /// When a skill was last in use: its last use, else when it was made, else its file's age.
 pub fn last_active(skill: &Skill, state: &SkillState, used: &UsageEntry) -> Option<i64> {
     used.last_used.or(state.entry(&skill.name).created).or_else(|| {
-        let modified = std::fs::metadata(skill.dir.join("SKILL.md")).ok()?.modified().ok()?;
+        let modified = std::fs::metadata(skill.dir.join("SKILL.md"))
+            .ok()?
+            .modified()
+            .ok()?;
         i64::try_from(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()
     })
 }
@@ -128,7 +131,11 @@ mod tests {
     fn make(tmp: &Path, name: &str) {
         let dir = tmp.join("skills").join(name);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("SKILL.md"), format!("---\nname: {name}\ndescription: d\n---\nbody\n")).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: d\n---\nbody\n"),
+        )
+        .unwrap();
     }
 
     /// Skills `mine` (user), `made` (agent), `kept` (agent, pinned), all last used `idle` days ago.
@@ -155,7 +162,15 @@ mod tests {
         };
         let at = Some(NOW - idle * DAY);
         let usage = ["mine", "made", "kept"]
-            .map(|n| (n.to_string(), UsageEntry { uses: 1, last_used: at }))
+            .map(|n| {
+                (
+                    n.to_string(),
+                    UsageEntry {
+                        uses: 1,
+                        last_used: at,
+                    },
+                )
+            })
             .into();
         (root, usage)
     }
@@ -167,7 +182,13 @@ mod tests {
         c
     }
 
-    fn run(root: &SkillRoot, usage: &BTreeMap<String, UsageEntry>, c: &SkillsConfig, now: i64, when: When) -> CurateReport {
+    fn run(
+        root: &SkillRoot,
+        usage: &BTreeMap<String, UsageEntry>,
+        c: &SkillsConfig,
+        now: i64,
+        when: When,
+    ) -> CurateReport {
         let lock = root.path.join("lock");
         curate(std::slice::from_ref(root), |_| lock.clone(), usage, c, now, when)
     }
@@ -202,16 +223,34 @@ mod tests {
         let (root, usage) = setup(tmp.path(), 100);
         let c = cfg(60, 90);
         assert_eq!(run(&root, &usage, &c, NOW, When::Daily).archived, ["made"]);
-        assert_eq!(SkillState::load(&tmp.path().join(skill_state::FILE)).curated(), Some(NOW));
+        assert_eq!(
+            SkillState::load(&tmp.path().join(skill_state::FILE)).curated(),
+            Some(NOW)
+        );
         make(tmp.path(), "later");
         let text = std::fs::read_to_string(tmp.path().join("skills/later/SKILL.md")).unwrap();
-        SkillState::update(&tmp.path().join(skill_state::FILE), &root.path.join("lock"), |s| {
-            s.set_created("later", CreatedBy::Agent, 0);
-            s.seal("later", &text);
-        })
+        SkillState::update(
+            &tmp.path().join(skill_state::FILE),
+            &root.path.join("lock"),
+            |s| {
+                s.set_created("later", CreatedBy::Agent, 0);
+                s.seal("later", &text);
+            },
+        )
         .unwrap();
-        let usage: BTreeMap<String, UsageEntry> = [("later".to_string(), UsageEntry { uses: 1, last_used: Some(0) })].into();
-        assert!(run(&root, &usage, &c, NOW + DAY - 1, When::Daily).archived.is_empty());
+        let usage: BTreeMap<String, UsageEntry> = [(
+            "later".to_string(),
+            UsageEntry {
+                uses: 1,
+                last_used: Some(0),
+            },
+        )]
+        .into();
+        assert!(
+            run(&root, &usage, &c, NOW + DAY - 1, When::Daily)
+                .archived
+                .is_empty()
+        );
         assert_eq!(run(&root, &usage, &c, NOW + DAY, When::Daily).archived, ["later"]);
     }
 }

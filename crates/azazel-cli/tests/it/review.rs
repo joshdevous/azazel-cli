@@ -35,7 +35,14 @@ fn wait_for_memory(client: &Client, wanted: &str) {
 }
 
 fn review_args<'a>(role: &'a str) -> [&'a str; 6] {
-    ["--set", "review.enabled=true", "--set", "session.auto_name=false", "--set", role]
+    [
+        "--set",
+        "review.enabled=true",
+        "--set",
+        "session.auto_name=false",
+        "--set",
+        role,
+    ]
 }
 
 #[test]
@@ -46,9 +53,14 @@ fn a_review_saves_a_memory_leaves_the_session_alone_and_never_runs_twice_at_once
         "lead": [three_calls(), text("done"), text("again")],
         "review": [review],
     });
-    let mut client = Client::start_with(&script, &review_args("roles.review=[\"mock/review\"]"), false, |project| {
-        std::fs::write(project.join("a.txt"), "x").unwrap();
-    });
+    let mut client = Client::start_with(
+        &script,
+        &review_args("roles.review=[\"mock/review\"]"),
+        false,
+        |project| {
+            std::fs::write(project.join("a.txt"), "x").unwrap();
+        },
+    );
     client.prompt("look around");
     wait_for_memory(&client, "Releases are tagged from main");
     // A second prompt with fewer calls than the minimum starts no review: the queue has one step.
@@ -64,7 +76,10 @@ fn a_review_saves_a_memory_leaves_the_session_alone_and_never_runs_twice_at_once
         }
     }
     assert!(session_text.contains("look around"));
-    assert!(!session_text.contains("Releases are tagged"), "the review reached the session file");
+    assert!(
+        !session_text.contains("Releases are tagged"),
+        "the review reached the session file"
+    );
     assert!(!session_text.contains("review the work of a coding agent"));
     assert_eq!(client.requests().len(), 4, "lead x3 and one review");
 }
@@ -76,9 +91,14 @@ fn a_review_on_the_leads_model_starts_with_the_leads_messages() {
         text("done"),
         text("{\"memories\": [], \"skills\": []}"),
     ] });
-    let mut client = Client::start_with(&script, &review_args("roles.review=[\"mock/lead\"]"), false, |project| {
-        std::fs::write(project.join("a.txt"), "x").unwrap();
-    });
+    let mut client = Client::start_with(
+        &script,
+        &review_args("roles.review=[\"mock/lead\"]"),
+        false,
+        |project| {
+            std::fs::write(project.join("a.txt"), "x").unwrap();
+        },
+    );
     client.prompt("look around");
     let start = Instant::now();
     while client.requests().len() < 3 {
