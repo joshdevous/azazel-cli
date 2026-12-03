@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-03
+
 ### Changed
 
 - The web page of `azazel remote` has a new look: ember on warm greys in the dark and light themes, Inter and JetBrains Mono served by the page itself, 36px controls with 8px corners, and the Azazel wordmark and app icon. Settings > General no longer offers an accent colour; "Match terminal" still takes the terminal theme's page, text, accent and status colours.
