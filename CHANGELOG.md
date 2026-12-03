@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-03
+
 ### Added
 
 - Two-step sign-in for `azazel serve`: turn on an authenticator-app code from the security page (QR code, 10 single-use recovery codes); sign-in takes `totp` or `recovery`. See [hosted.md](docs/hosted.md#two-step-sign-in).
