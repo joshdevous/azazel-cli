@@ -18,7 +18,10 @@ async fn upstream() -> u16 {
             tokio::spawn(async move {
                 let mut peek = [0u8; 2048];
                 let n = stream.peek(&mut peek).await.unwrap();
-                if String::from_utf8_lossy(&peek[..n]).to_ascii_lowercase().contains("upgrade: websocket") {
+                if String::from_utf8_lossy(&peek[..n])
+                    .to_ascii_lowercase()
+                    .contains("upgrade: websocket")
+                {
                     let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
                     while let Some(Ok(message)) = socket.next().await {
                         if message.is_text() && socket.send(message).await.is_err() {
@@ -61,79 +64,191 @@ fn auth(token: &str) -> String {
     format!("Bearer {token}")
 }
 
+/// Mints a preview path for `port` as the device of `token`.
+async fn mint(server: &Server, token: &str, port: u16) -> Answer {
+    let bearer = auth(token);
+    request(
+        server.port(),
+        "POST",
+        "/api/preview",
+        &[("Authorization", &bearer), ("X-Azazel", "1")],
+        &format!("{{\"port\":{port}}}"),
+    )
+    .await
+}
+
+async fn cap_path(server: &Server, token: &str, port: u16) -> String {
+    let answer = mint(server, token, port).await;
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    answer.json()["url"].as_str().unwrap().to_string()
+}
+
 #[tokio::test]
-async fn a_control_device_gets_the_previewed_page_without_its_credentials() {
+async fn a_cap_shows_the_page_with_only_allowed_headers_and_no_cookie() {
     let (server, up) = (full().await, upstream().await);
     let token = pair(&server, Access::Control).await;
-    let bearer = auth(&token);
-    let cookie = format!("azazel_device={token}; azazel_preview={token}; mine=2");
-    let path = format!("/preview/{up}/app?x=1");
-    let headers = [("Authorization", bearer.as_str()), ("Cookie", cookie.as_str()), ("X-Azazel", "1")];
+    let path = format!("{}app?x=1", cap_path(&server, &token, up).await);
+    let cookie = format!("azazel_device={token}; mine=2");
+    let headers = [
+        ("Cookie", cookie.as_str()),
+        ("X-Forwarded-For", "9.9.9.9"),
+        ("Cf-Connecting-Ip", "9.9.9.9"),
+        ("Accept", "text/html"),
+    ];
     let answer = request(server.port(), "GET", &path, &headers, "").await;
     assert_eq!(answer.status, 200);
     let seen = answer.text().to_ascii_lowercase();
-    assert!(seen.starts_with("get /preview/"), "{seen}");
-    assert!(seen.contains("mine=2"), "{seen}");
-    assert!(!seen.contains(&token.to_ascii_lowercase()), "{seen}");
-    assert!(!seen.contains("authorization") && !seen.contains("x-azazel"), "{seen}");
-    assert!(seen.contains(&format!("host: 127.0.0.1:{up}")), "{seen}");
-    assert!(answer.headers["content-security-policy"].starts_with("sandbox "));
-    let set = &answer.headers["set-cookie"];
-    assert!(set.starts_with("azazel_preview=") && set.contains("Path=/preview/"), "{set}");
-    assert!(!answer.headers.values().any(|v| v.contains("theirs=1")));
-}
-
-#[tokio::test]
-async fn the_preview_cookie_signs_in_only_under_preview() {
-    let (server, up) = (full().await, upstream().await);
-    let token = pair(&server, Access::Control).await;
-    let cookie = format!("azazel_preview={token}");
-    let ok = request(server.port(), "GET", &format!("/preview/{up}/"), &[("Cookie", &cookie)], "").await;
-    assert_eq!(ok.status, 200);
-    let api = request(server.port(), "GET", "/api/me", &[("Cookie", &cookie)], "").await;
-    assert_eq!(api.status, 401);
-}
-
-#[tokio::test]
-async fn previews_refuse_view_links_anonymous_callers_and_servers_without_full_access() {
-    let (server, up) = (full().await, upstream().await);
-    let path = format!("/preview/{up}/");
-    let view = pair(&server, Access::View).await;
-    let v = auth(&view);
-    assert_eq!(request(server.port(), "GET", &path, &[("Authorization", &v)], "").await.status, 403);
-    assert_eq!(request(server.port(), "GET", &path, &[], "").await.status, 401);
-    let (plain, _) = {
-        let (fake, _r) = Fake::new();
-        (Server::start(options(), fake.clone()).await.unwrap(), fake)
-    };
-    let token = pair(&plain, Access::Control).await;
-    let t = auth(&token);
-    assert_eq!(request(plain.port(), "GET", &path, &[("Authorization", &t)], "").await.status, 403);
-}
-
-#[tokio::test]
-async fn a_request_cannot_choose_the_host_or_the_servers_own_port() {
-    let (server, _up) = (full().await, upstream().await);
-    let token = pair(&server, Access::Control).await;
-    let t = auth(&token);
-    let h = [("Authorization", t.as_str())];
-    for path in ["/preview/example.com/", "/preview/10.0.0.1:80/", "/preview/0/", "/preview/65536/", "/preview/@evil.com/"] {
-        assert_eq!(request(server.port(), "GET", path, &h, "").await.status, 400, "{path}");
+    assert!(seen.contains("accept: text/html"), "{seen}");
+    for hidden in [
+        "cookie",
+        "authorization",
+        "x-azazel",
+        "x-forwarded",
+        "cf-",
+        "origin",
+    ] {
+        assert!(!seen.contains(hidden), "{hidden} reached the upstream: {seen}");
     }
-    let own = format!("/preview/{}/", server.port());
-    assert_eq!(request(server.port(), "GET", &own, &h, "").await.status, 400);
+    assert!(seen.contains(&format!("host: 127.0.0.1:{up}")), "{seen}");
+    let h = &answer.headers;
+    assert!(h["content-security-policy"].starts_with("sandbox "));
+    assert_eq!(h["x-frame-options"], "DENY");
+    assert_eq!(h["access-control-allow-origin"], "*");
+    for dropped in ["set-cookie", "clear-site-data", "x-secret"] {
+        assert!(!h.contains_key(dropped), "{dropped} came back");
+    }
 }
 
 #[tokio::test]
-async fn a_websocket_is_passed_through() {
+async fn a_preview_is_never_signed_in_by_the_cookie_or_a_bearer_token() {
     let (server, up) = (full().await, upstream().await);
     let token = pair(&server, Access::Control).await;
-    let mut req = format!("ws://127.0.0.1:{}/preview/{up}/hmr", server.port())
+    let bearer = auth(&token);
+    let cookie = format!("azazel_device={token}");
+    let path = format!("/preview/{up}/");
+    let h = [("Authorization", bearer.as_str()), ("Cookie", cookie.as_str())];
+    assert_eq!(request(server.port(), "GET", &path, &h, "").await.status, 401);
+    let wrong = format!("/preview/{up}/not-a-cap/");
+    let answer = request(server.port(), "GET", &wrong, &h, "").await;
+    assert_eq!(answer.status, 401);
+    assert!(answer.headers["content-security-policy"].starts_with("sandbox "));
+}
+
+#[tokio::test]
+async fn a_cap_is_for_its_port_and_dies_with_its_device() {
+    let (server, up) = (full().await, upstream().await);
+    let other = upstream().await;
+    let token = pair(&server, Access::Control).await;
+    let path = cap_path(&server, &token, up).await;
+    let swapped = path.replace(&format!("/{up}/"), &format!("/{other}/"));
+    assert_eq!(request(server.port(), "GET", &swapped, &[], "").await.status, 403);
+    assert_eq!(request(server.port(), "GET", &path, &[], "").await.status, 200);
+    let bearer = auth(&token);
+    let out = request(
+        server.port(),
+        "DELETE",
+        "/api/devices",
+        &[("Authorization", &bearer), ("X-Azazel", "1")],
+        "",
+    )
+    .await;
+    assert_eq!(out.status, 204);
+    assert_eq!(request(server.port(), "GET", &path, &[], "").await.status, 401);
+}
+
+#[tokio::test]
+async fn a_page_of_this_server_cannot_load_a_preview_as_a_script() {
+    let (server, up) = (full().await, upstream().await);
+    let token = pair(&server, Access::Control).await;
+    let path = cap_path(&server, &token, up).await;
+    let bad = [("Sec-Fetch-Site", "same-origin"), ("Sec-Fetch-Dest", "script")];
+    assert_eq!(request(server.port(), "GET", &path, &bad, "").await.status, 403);
+    let framed = [("Sec-Fetch-Site", "same-origin"), ("Sec-Fetch-Dest", "iframe")];
+    assert_eq!(
+        request(server.port(), "GET", &path, &framed, "").await.status,
+        200
+    );
+}
+
+#[tokio::test]
+async fn minting_refuses_view_links_anonymous_callers_servers_without_full_access_and_bad_ports() {
+    let (server, up) = (full().await, upstream().await);
+    let view = pair(&server, Access::View).await;
+    assert_eq!(mint(&server, &view, up).await.status, 403);
+    let anonymous = request(
+        server.port(),
+        "POST",
+        "/api/preview",
+        &[("X-Azazel", "1")],
+        "{\"port\":80}",
+    )
+    .await;
+    assert_eq!(anonymous.status, 401);
+    let (fake, _r) = Fake::new();
+    let plain = Server::start(options(), fake).await.unwrap();
+    let control = pair(&plain, Access::Control).await;
+    assert_eq!(mint(&plain, &control, up).await.status, 403);
+    let token = pair(&server, Access::Control).await;
+    for port in [0, server.port()] {
+        assert_eq!(mint(&server, &token, port).await.status, 400, "{port}");
+    }
+    let bearer = auth(&token);
+    let text = request(
+        server.port(),
+        "POST",
+        "/api/preview",
+        &[("Authorization", &bearer), ("X-Azazel", "1")],
+        "{\"port\":\"+80\"}",
+    )
+    .await;
+    assert_eq!(text.status, 400);
+    assert_eq!(
+        request(server.port(), "GET", "/preview/+80/x/", &[], "")
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        request(server.port(), "GET", "/preview/example.com/x/", &[], "")
+            .await
+            .status,
+        400
+    );
+}
+
+async fn socket_for(server: &Server, path: &str) -> Socket {
+    let req = format!("ws://127.0.0.1:{}{path}hmr", server.port())
         .into_client_request()
         .unwrap();
-    req.headers_mut().insert("authorization", auth(&token).parse().unwrap());
-    let (mut socket, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    tokio_tungstenite::connect_async(req).await.unwrap().0
+}
+
+#[tokio::test]
+async fn a_websocket_is_passed_through_and_closed_when_the_device_is_signed_out() {
+    let (server, up) = (full().await, upstream().await);
+    let token = pair(&server, Access::Control).await;
+    let path = cap_path(&server, &token, up).await;
+    let mut socket = socket_for(&server, &path).await;
     socket.send(Message::text("hello")).await.unwrap();
-    let echo = tokio::time::timeout(WAIT, socket.next()).await.unwrap().unwrap().unwrap();
+    let echo = tokio::time::timeout(WAIT, socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     assert_eq!(echo, Message::text("hello"));
+    let bearer = auth(&token);
+    request(
+        server.port(),
+        "DELETE",
+        "/api/devices",
+        &[("Authorization", &bearer), ("X-Azazel", "1")],
+        "",
+    )
+    .await;
+    loop {
+        match tokio::time::timeout(WAIT, socket.next()).await.expect("closed") {
+            None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+            Some(Ok(_)) => {}
+        }
+    }
 }

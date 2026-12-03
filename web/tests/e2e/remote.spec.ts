@@ -2005,3 +2005,43 @@ test('the manifest is served and the service worker registers', async ({ page, a
 	const scope = await page.evaluate(async () => (await navigator.serviceWorker.ready).scope);
 	expect(scope).toMatch(/\/$/);
 });
+
+test('the Preview tab opens a dev server whose module script and fetch run in the sandbox', async ({
+	page,
+	context
+}) => {
+	const { createServer } = await import('node:http');
+	const upstream = createServer((req, res) => {
+		if (req.url?.endsWith('/main.js')) {
+			res.writeHead(200, { 'content-type': 'text/javascript' });
+			res.end(
+				"const r = await fetch('./data.json'); const d = await r.json(); document.title = 'module ' + d.ok;"
+			);
+		} else if (req.url?.endsWith('/data.json')) {
+			res.writeHead(200, { 'content-type': 'application/json' });
+			res.end('{"ok":"ran"}');
+		} else {
+			res.writeHead(200, { 'content-type': 'text/html' });
+			res.end('<!doctype html><title>start</title><script type="module" src="./main.js"></script>');
+		}
+	});
+	await new Promise<void>((done) => upstream.listen(0, '127.0.0.1', done));
+	const port = (upstream.address() as { port: number }).port;
+	const stack = new Stack();
+	stack.config = FULL;
+	try {
+		await stack.start('auto', false);
+		await page.goto(stack.pair);
+		await page.locator('[data-session-list]:visible a').first().click();
+		await page.waitForURL(/\/s\/[^/]+$/);
+		await page.getByRole('tab', { name: 'Preview' }).click();
+		await page.getByRole('textbox', { name: 'Port to preview' }).fill(String(port));
+		const opened = context.waitForEvent('page');
+		await page.getByRole('button', { name: 'Open' }).click();
+		const tab = await opened;
+		await expect(tab).toHaveTitle('module ran');
+	} finally {
+		await stack.stop();
+		upstream.close();
+	}
+});

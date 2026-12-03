@@ -5,16 +5,34 @@
 
 	let port = $state('');
 	const valid = $derived(/^\d{1,5}$/.test(port) && +port >= 1 && +port <= 65535);
-	function open(e: SubmitEvent) {
+	let error = $state('');
+	async function open(e: SubmitEvent) {
 		e.preventDefault();
-		if (valid) window.open(`/preview/${+port}/`, '_blank', 'noopener');
+		if (!valid) return;
+		error = '';
+		// Opened before the request, so that a popup blocker sees the click.
+		const tab = window.open('about:blank', '_blank');
+		if (tab) tab.opener = null;
+		try {
+			const res = await fetch('/api/preview', {
+				method: 'POST',
+				headers: { 'X-Azazel': '1', 'Content-Type': 'application/json' },
+				body: JSON.stringify({ port: +port })
+			});
+			const body = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+			if (!res.ok || !body.url) throw new Error(body.error ?? `${res.status} ${res.statusText}`);
+			if (tab) tab.location.href = body.url;
+			else window.open(body.url, '_blank', 'noopener');
+		} catch (err) {
+			tab?.close();
+			error = err instanceof Error ? err.message : String(err);
+		}
 	}
 </script>
 
 <section aria-label="Preview" class="grid gap-3 p-4" data-preview>
 	<p class="text-sm text-muted-foreground">
-		Open a server the agent started on this machine. Start it with the base path
-		<code class="font-mono">/preview/&lt;port&gt;/</code> (Vite: <code class="font-mono">--base</code>).
+		Open a server the agent started on this machine. Start it with a relative base (Vite: <code class="font-mono">--base ./</code>).
 	</p>
 	<form class="flex gap-2" onsubmit={open}>
 		<Input
@@ -26,4 +44,5 @@
 		/>
 		<Button type="submit" disabled={!valid}>Open</Button>
 	</form>
+	{#if error}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
 </section>

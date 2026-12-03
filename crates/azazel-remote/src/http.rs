@@ -41,7 +41,11 @@ pub(crate) async fn handle(
     peer: IpAddr,
     place: Arc<Place>,
     req: Request<Incoming>,
-) -> Res {
+) -> Response<crate::preview::Body> {
+    // A preview is reached by its capability in the path alone, and answers with headers of its own.
+    if req.uri().path().starts_with("/preview/") {
+        return crate::preview::handle(&shared, place, req).await;
+    }
     let is_api = req.uri().path() == "/api" || req.uri().path().starts_with("/api/");
     // Only an answer no shared cache may keep carries the cookie: the API (`no-store`) and the
     // document that starts the page. Looking the session up slides it, so a request that the
@@ -66,16 +70,14 @@ pub(crate) async fn handle(
     }
     headers.insert("x-content-type-options", value("nosniff"));
     headers.insert("referrer-policy", value("no-referrer"));
-    if !headers.contains_key("content-security-policy") {
-        headers.insert("content-security-policy", value(CSP));
-    }
+    headers.insert("content-security-policy", value(CSP));
     if shared.speaks_https() {
         headers.insert("strict-transport-security", value("max-age=31536000"));
     }
     if is_api {
         headers.insert(CACHE_CONTROL, value("no-store"));
     }
-    res
+    crate::preview::lift(res)
 }
 
 /// The `Set-Cookie` that gives the cookie of this request the new lifetime of its session, when
@@ -121,7 +123,7 @@ fn reply(status: u16, content_type: &str, body: impl Into<Bytes>) -> Res {
     res
 }
 
-fn json_reply(status: u16, body: Value) -> Res {
+pub(crate) fn json_reply(status: u16, body: Value) -> Res {
     reply(status, "application/json", body.to_string())
 }
 
@@ -142,11 +144,7 @@ fn token(shared: &Shared, req: &Request<Incoming>) -> Option<(String, bool)> {
     let cookies = header(req, COOKIE)?;
     cookies.split(';').find_map(|part| {
         let (name, content) = part.trim().split_once('=')?;
-        // The preview cookie is the same token, kept to `/preview/` so that a sandboxed page's own
-        // requests can carry it (see `preview`).
-        let named = name == cookie_name
-            || (name == crate::preview::COOKIE && req.uri().path().starts_with("/preview/"));
-        (named && !content.is_empty()).then(|| (content.to_string(), true))
+        (name == cookie_name && !content.is_empty()).then(|| (content.to_string(), true))
     })
 }
 
@@ -195,11 +193,6 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
     let path = req.uri().path().to_string();
     if path == "/health" && req.method() == Method::GET && shared.accounts.is_some() {
         return json_reply(200, json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }));
-    }
-    if path.starts_with("/preview/") {
-        let host = header(&req, HOST).unwrap_or_default().to_ascii_lowercase();
-        let secure = shared.secure(&host, forwarded_https);
-        return crate::preview::handle(shared, place, secure, req).await;
     }
     if !(path == "/api" || path.starts_with("/api/")) {
         return page(&req);
@@ -295,6 +288,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (Method::POST, "/api/uploads") => upload(shared, req).await,
         (Method::POST, "/api/transcribe") => transcribe(shared, req).await,
         (Method::POST, "/api/sessions") => start(shared, req).await,
+        (Method::POST, "/api/preview") => crate::preview::mint(shared, req).await,
         (Method::GET, "/api/push") => push_state(shared, &req).await,
         (Method::POST, "/api/push") => push_subscribe(shared, req).await,
         (Method::DELETE, "/api/push") => push_unsubscribe(shared, &req).await,
@@ -323,7 +317,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             _,
             "/api/pair" | "/api/me" | "/api/sessions" | "/api/links" | "/api/logout" | "/api/folders"
             | "/api/history" | "/api/search" | "/api/uploads" | "/api/transcribe" | "/api/devices"
-            | "/api/keys" | "/api/push",
+            | "/api/keys" | "/api/push" | "/api/preview",
         ) => error(405, "that route does not take this method"),
         (_, p) if p.starts_with("/api/ws/") || p.starts_with("/api/term/") => {
             error(405, "that route does not take this method")
@@ -382,7 +376,7 @@ fn page(req: &Request<Incoming>) -> Res {
 /// Seconds a client has to send the whole body of a request.
 const BODY_WAIT: Duration = Duration::from_secs(10);
 
-async fn body(req: Request<Incoming>) -> Result<Bytes, Box<Res>> {
+pub(crate) async fn body(req: Request<Incoming>) -> Result<Bytes, Box<Res>> {
     body_up_to(req, BODY_LIMIT, BODY_WAIT).await
 }
 
@@ -596,7 +590,10 @@ async fn push_unsubscribe(shared: &Shared, req: &Request<Incoming>) -> Res {
 }
 
 /// A device that may start sessions: signed in with control access.
-async fn controller(shared: &Shared, req: &Request<Incoming>) -> Result<crate::auth::Device, Box<Res>> {
+pub(crate) async fn controller(
+    shared: &Shared,
+    req: &Request<Incoming>,
+) -> Result<crate::auth::Device, Box<Res>> {
     let (_, device) = signed_in(shared, req, true).await?;
     if device.access != Access::Control {
         return Err(Box::new(error(

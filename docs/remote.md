@@ -272,7 +272,8 @@ page does goes through the routes below.
 | `PUT /api/keys` | a control device | Changes some of them, one entry at a time: `{"keys": {"new-chat": "mod+j", "stop": "", "sidebar": null}}` sets, unbinds or restores the default. Only keys the page can record are accepted; at most 20 entries. Answers with all of them. They are kept in `web-keys.json` in the home folder. |
 | `GET /api/ws/{id}` | a device | Upgrades to a WebSocket on one session. |
 | `GET /api/term/{id}?rows=&cols=` | a control device, `remote.full_access` | Upgrades to a WebSocket carrying a shell in the session's folder (see [The Terminal tab](#the-terminal-tab)). |
-| `/preview/{port}/...` | a control device, `remote.full_access` | Passes any method and WebSocket upgrades to a server on this machine's localhost (see [Previews](#previews)). |
+| `POST /api/preview` | a control device, `remote.full_access` | `{"port": 5173}` answers `{"url": "/preview/5173/<cap>/"}` (see [Previews](#previews)). Needs `X-Azazel: 1`. |
+| `/preview/{port}/{cap}/...` | the cap in the path | Passes any method and WebSocket upgrades to that port of this machine's localhost. |
 
 `azazel serve` ([hosted](hosted.md)) has an account instead of pairing links, and the routes below. On it
 `/api/pair`, `/api/links` and `/api/devices` answer `404`, and `/api/account/…`, `/api/login` and `/api/setup`
@@ -620,13 +621,15 @@ Tabs of the page in one browser talk to each other through a `BroadcastChannel`.
 
 ## Previews
 
-`/preview/{port}/...` shows a dev server the agent started on the computer running `azazel remote` (a Vite app on 5173, say), including its WebSocket for hot reload. The Preview tab of the page asks for a port and opens it in a new tab.
+`/preview/{port}/{cap}/...` shows a dev server the agent started on the computer running `azazel remote` (a Vite app on 5173, say), including its WebSocket for hot reload. The Preview tab of the page asks for a port, gets a link from `POST /api/preview` and opens it in a new tab.
 
 - **Who may.** The terminal's rule: only a control link, and only with `remote.full_access` on (a previewed page reaches whatever the host's localhost does). A view link gets `403`, an unsigned request `401`. No separate setting exists.
-- **Where to.** Only `127.0.0.1`, then `::1`, on the port in the path (1 to 65535, not the server's own). The host never comes from the request. Nothing listening gives `502`.
-- **Base path.** The path is passed on whole, so start the server with `/preview/{port}/` as its base (`vite --base /preview/5173/`). A redirect to `/x` is rewritten to `/preview/{port}/x`.
-- **Credentials.** The sign-in cookie, `Authorization`, `X-Azazel`, `Origin` and `Referer` are not passed on, and the upstream's `Set-Cookie` is dropped. The page is served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups` (no `allow-same-origin`) and `X-Frame-Options: DENY`, so it runs in an opaque origin and cannot read the remote page's storage or call its API as you. Because such a page is cross-site, the answer sets a cookie `azazel_preview` for `/preview/` only, which signs in nothing else.
-- **Limits.** Request bodies up to 10 MiB, responses up to 32 MiB (held in memory, so no streaming), 5 s to connect, 30 s to answer, 16 connections per device.
+- **The cap.** The link carries an unguessable token bound to your device and that port. It lasts an hour (or until the device signs out, is revoked or expires, or the server stops) and is the only credential under `/preview/`: the sign-in cookie and bearer tokens are ignored there and no cookie is ever set, so another website cannot use your sign-in against a preview. A cap for another port, an unknown or expired one is refused (`403`, `401`).
+- **Where to.** Only `127.0.0.1`, then `::1`, on the port in the path (digits, 1 to 65535, not the server's own). The host never comes from the request. Nothing listening gives `502`.
+- **Base path.** The path is passed on whole, so start the server with `/preview/{port}/{cap}/` as its base or, better, a relative one (`vite --base ./`). A redirect to `/x` is rewritten to `/preview/{port}/{cap}/x`.
+- **Headers.** The server gets only content, caching, `Accept*`, `User-Agent`, `Range` and WebSocket handshake headers: no `Cookie`, `Authorization`, `X-Azazel`, `Origin`, `Forwarded` or `X-Forwarded-*`. Back come only `Content-*`, caching, `Location`, `Vary` and the handshake; `Set-Cookie`, `Clear-Site-Data`, `Service-Worker-Allowed` and the like are dropped.
+- **Isolation.** Every answer has `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups` (no `allow-same-origin`: the page runs in an opaque origin and cannot read this page's storage or call its API), `X-Frame-Options: DENY` and `Access-Control-Allow-Origin: *` without credentials, so module scripts and `fetch` work. A request that this server's own page makes for a script, style or worker of a preview is refused.
+- **Limits.** Bodies stream both ways, up to 64 MiB in and 256 MiB out; 5 s to connect, 30 s to the answer's headers (event streams may run on); 16 connections per device and 64 in all. A WebSocket closes when the device signs out, the cap expires, the server stops or it is idle for 10 minutes.
 
 ## The Terminal tab
 

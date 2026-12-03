@@ -1,148 +1,398 @@
-//! `/preview/{port}/...`: a server the agent started on this machine's localhost, shown through
-//! this one. Plain requests and WebSocket upgrades (hot reload) are passed on.
+//! `/preview/{port}/{cap}/...`: a server the agent started on this machine's localhost, shown
+//! through this one. Plain requests (streamed both ways) and WebSocket upgrades (hot reload).
 //!
-//! The target host is never read from the request: it is `127.0.0.1`, then `::1`, and only the
-//! port comes from the path. The remote server's own port is refused. Only a control device may
-//! use it, and only on a server with `remote.full_access` (what a page served from there can reach
-//! is what a terminal can reach). The path is passed on whole, `/preview/{port}/...`, so the
-//! previewed server must be started with that base path (`vite --base /preview/5173/`).
+//! Access is a capability in the path and nothing else: `POST /api/preview {port}` (a control
+//! device, `remote.full_access`) mints an unguessable `cap` bound to that device and port, valid for
+//! an hour and dead once the device signs out, is revoked or expires. A request under `/preview/`
+//! is never authenticated by the sign-in cookie or a bearer token, and no cookie is ever set, so
+//! another site cannot ride on the device's credentials; it would need the cap.
 //!
-//! The previewed page is served with `Content-Security-Policy: sandbox ...` without
-//! `allow-same-origin`: it runs in an opaque origin and cannot read the remote page's storage or
-//! call its API with the sign-in. Because a request of such a page is cross-site, the browser would
-//! not send it the `SameSite=Strict` sign-in cookie, so the first navigation also sets a cookie of
-//! its own for `/preview/` only (it is accepted only on these routes). Neither cookie, nor an
-//! `Authorization` header, nor `X-Azazel` reaches the previewed server, and its `Set-Cookie` is dropped.
+//! The target host is fixed (`127.0.0.1`, then `::1`); only the port comes from the path. Request
+//! and response headers pass through allowlists. Every answer carries
+//! `Content-Security-Policy: sandbox ...` without `allow-same-origin`, so the page runs in an
+//! opaque origin and cannot script this one, and `Access-Control-Allow-Origin: *` (without
+//! credentials) so that module scripts and `fetch` from that opaque origin work.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::task::{Context, Poll};
+use std::time::{Duration, SystemTime};
 
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::Incoming;
-use hyper::header::{HOST, HeaderName, ORIGIN, SET_COOKIE};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use bytes::Bytes;
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Empty, Limited};
+use hyper::body::{Frame, Incoming};
+use hyper::header::HeaderValue;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use serde::Deserialize;
+use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio_util::sync::CancellationToken;
 
-use crate::http::{Res, error, header, signed_in};
+use crate::http::{Res, body, controller, error, header, json_reply};
 use crate::server::{Place, Shared};
 
-/// The cookie that carries a device's token to the pages it previews.
-pub(crate) const COOKIE: &str = "azazel_preview";
-/// Connections (requests in flight and open WebSockets) one device may hold to previews.
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) type Body = BoxBody<Bytes, BoxError>;
+
+const CAP_TTL: Duration = Duration::from_secs(3600);
+const CAPS_PER_DEVICE: usize = 32;
+/// Connections (requests in flight and open WebSockets) one device may hold to previews, and all together.
 const PER_DEVICE: usize = 16;
-const REQUEST_LIMIT: usize = 10 * 1024 * 1024;
-const RESPONSE_LIMIT: usize = 32 * 1024 * 1024;
+const IN_ALL: usize = 64;
+const REQUEST_LIMIT: usize = 64 * 1024 * 1024;
+const RESPONSE_LIMIT: usize = 256 * 1024 * 1024;
 const CONNECT: Duration = Duration::from_secs(5);
-const ANSWER: Duration = Duration::from_secs(30);
+/// How long the previewed server may take to answer with headers; a request with a body may still
+/// be sending it, which counts too. The body that follows is not timed (event streams).
+const HEADERS: Duration = Duration::from_secs(30);
+const HEADERS_WITH_BODY: Duration = Duration::from_secs(300);
+const SOCKET_IDLE: Duration = Duration::from_secs(600);
+const SOCKET_WRITE: Duration = Duration::from_secs(30);
 const SANDBOX: &str = "sandbox allow-scripts allow-forms allow-popups";
-const HOP: [&str; 9] = [
-    "connection",
-    "keep-alive",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "proxy-connection",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-];
+
+struct Cap {
+    device: String,
+    port: u16,
+    expires: SystemTime,
+    cancel: CancellationToken,
+}
 
 #[derive(Default)]
-pub(crate) struct Previews(Mutex<HashMap<String, usize>>);
+pub(crate) struct Previews {
+    caps: Mutex<HashMap<String, Cap>>,
+    /// Open connections: per device, and in all.
+    held: Mutex<(HashMap<String, usize>, usize)>,
+}
 
 struct Slot(Arc<Previews>, String);
 
+type Found = (String, SystemTime, CancellationToken);
+
 impl Previews {
-    fn acquire(this: &Arc<Previews>, device: &str) -> Option<Slot> {
-        let mut held = this.0.lock().unwrap_or_else(|e| e.into_inner());
-        let count = held.entry(device.to_string()).or_insert(0);
-        if *count >= PER_DEVICE {
+    fn mint(
+        &self,
+        device: &str,
+        port: u16,
+        expires: SystemTime,
+        cancel: CancellationToken,
+        now: SystemTime,
+    ) -> Option<String> {
+        let mut caps = self.caps.lock().unwrap_or_else(|e| e.into_inner());
+        caps.retain(|_, cap| cap.expires > now && !cap.cancel.is_cancelled());
+        if caps.values().filter(|cap| cap.device == device).count() >= CAPS_PER_DEVICE {
             return None;
         }
-        *count += 1;
+        let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+        caps.insert(
+            token.clone(),
+            Cap {
+                device: device.to_string(),
+                port,
+                expires,
+                cancel,
+            },
+        );
+        Some(token)
+    }
+
+    /// The cap if it is known, unexpired, its device still signed in, and for `port`.
+    fn lookup(&self, token: &str, port: u16, now: SystemTime) -> Result<Found, u16> {
+        let caps = self.caps.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(cap) = caps.get(token) else {
+            return Err(401);
+        };
+        if cap.expires <= now || cap.cancel.is_cancelled() {
+            return Err(401);
+        }
+        if cap.port != port {
+            return Err(403);
+        }
+        Ok((cap.device.clone(), cap.expires, cap.cancel.clone()))
+    }
+
+    fn acquire(this: &Arc<Previews>, device: &str) -> Option<Slot> {
+        let mut held = this.held.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = held.0.get(device).copied().unwrap_or(0);
+        if mine >= PER_DEVICE || held.1 >= IN_ALL {
+            return None;
+        }
+        held.0.insert(device.to_string(), mine + 1);
+        held.1 += 1;
         Some(Slot(this.clone(), device.to_string()))
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let mut held = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(count) = held.get_mut(&self.1) {
+        let mut held = self.0.held.lock().unwrap_or_else(|e| e.into_inner());
+        held.1 = held.1.saturating_sub(1);
+        if let Some(count) = held.0.get_mut(&self.1) {
             *count -= 1;
             if *count == 0 {
-                held.remove(&self.1);
+                held.0.remove(&self.1);
             }
         }
     }
 }
 
-fn value(text: &str) -> hyper::header::HeaderValue {
-    hyper::header::HeaderValue::from_str(text).unwrap_or_else(|_| hyper::header::HeaderValue::from_static(""))
+/// A body that keeps the connection's places until it ends.
+struct Held {
+    inner: Body,
+    _keep: (Arc<Place>, Slot),
 }
 
-pub(crate) async fn handle(
-    shared: &Arc<Shared>,
-    place: Arc<Place>,
-    secure: bool,
-    req: Request<Incoming>,
-) -> Res {
-    // A page of another site must not be able to use the Strict cookie; "null" is a sandboxed page,
-    // which is what a preview itself is.
-    if let Some(origin) = header(&req, ORIGIN)
-        && origin != "null"
-        && !shared.origin_ok(origin)
-    {
-        return error(403, "that origin is not one of this server's pages");
+impl hyper::body::Body for Held {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+        Pin::new(&mut self.inner).poll_frame(cx)
     }
-    let (token, device) = match signed_in(shared, &req, false).await {
-        Ok(found) => found,
+
+    fn is_end_stream(&self) -> bool {
+        hyper::body::Body::is_end_stream(&self.inner)
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        hyper::body::Body::size_hint(&self.inner)
+    }
+}
+
+fn empty() -> Body {
+    Empty::new()
+        .map_err(|never| -> BoxError { match never {} })
+        .boxed()
+}
+
+/// An answer of the rest of the server, as a body of this module's kind.
+pub(crate) fn lift(res: Res) -> Response<Body> {
+    res.map(|body| body.map_err(|never| -> BoxError { match never {} }).boxed())
+}
+
+fn value(text: &str) -> HeaderValue {
+    HeaderValue::from_str(text).unwrap_or_else(|_| HeaderValue::from_static(""))
+}
+
+/// A port as the path writes it: digits only, 1 to 65535, not this server's own.
+fn port_of(text: &str, own: u16) -> Option<u16> {
+    if text.is_empty() || text.len() > 5 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok().filter(|port| *port != 0 && *port != own)
+}
+
+#[derive(Deserialize)]
+struct MintBody {
+    port: u16,
+}
+
+/// `POST /api/preview {"port": 5173}`: the path the page opens.
+pub(crate) async fn mint(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
+    let device = match controller(shared, &req).await {
+        Ok(device) => device,
         Err(res) => return *res,
     };
     if let Err(why) = crate::policy::preview_allowed(device.access, shared.grants) {
         return error(403, &why);
     }
+    let bytes = match body(req).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    let Ok(MintBody { port }) = serde_json::from_slice(&bytes) else {
+        return error(400, "send {\"port\": <number>}");
+    };
+    let Some(port) = port_of(&port.to_string(), shared.port) else {
+        return error(
+            400,
+            "a preview port is a number from 1 to 65535 other than this server's own",
+        );
+    };
+    let now = shared.auth.now();
+    let expires = (now + CAP_TTL).min(device.expires);
+    match shared
+        .previews
+        .mint(&device.id, port, expires, device.cancel.clone(), now)
+    {
+        Some(cap) => json_reply(200, json!({ "url": format!("/preview/{port}/{cap}/") })),
+        None => error(429, "too many previews open: wait for one to expire"),
+    }
+}
+
+pub(crate) async fn handle(
+    shared: &Arc<Shared>,
+    place: Arc<Place>,
+    req: Request<Incoming>,
+) -> Response<Body> {
+    let mut res = serve(shared, place, req).await;
+    let headers = res.headers_mut();
+    headers.insert("content-security-policy", value(SANDBOX));
+    headers.insert("x-frame-options", value("DENY"));
+    headers.insert("access-control-allow-origin", value("*"));
+    headers.insert("referrer-policy", value("no-referrer"));
+    headers.insert("x-content-type-options", value("nosniff"));
+    if !headers.contains_key("cache-control") {
+        headers.insert("cache-control", value("no-store"));
+    }
+    res
+}
+
+fn plain(status: u16, message: &str) -> Response<Body> {
+    lift(error(status, message))
+}
+
+async fn serve(shared: &Arc<Shared>, place: Arc<Place>, mut req: Request<Incoming>) -> Response<Body> {
+    // The remote page itself must not load a preview as its own script, style or worker.
+    if header(&req, "sec-fetch-site") == Some("same-origin")
+        && matches!(
+            header(&req, "sec-fetch-dest"),
+            Some("script" | "worker" | "sharedworker" | "serviceworker" | "style")
+        )
+    {
+        return plain(403, "a preview cannot be loaded by this server's own pages");
+    }
     let path = req.uri().path().to_string();
-    let rest = &path["/preview/".len()..];
-    let port = rest.split_once('/').map_or(rest, |(port, _)| port);
-    let port = match port.parse::<u16>() {
-        Ok(port) if port != 0 && port != shared.port => port,
-        _ => {
-            return error(
-                400,
-                "a preview port is a number from 1 to 65535 other than this server's own",
+    let mut parts = path["/preview/".len()..].splitn(3, '/');
+    let (port, cap, after) = (parts.next().unwrap_or_default(), parts.next(), parts.next());
+    let Some(port) = port_of(port, shared.port) else {
+        return plain(
+            400,
+            "a preview port is a number from 1 to 65535 other than this server's own",
+        );
+    };
+    let Some(cap) = cap.filter(|cap| !cap.is_empty()) else {
+        return plain(401, "a preview needs the link the page made for it");
+    };
+    let (device, expires, cancel) = match shared.previews.lookup(cap, port, shared.auth.now()) {
+        Ok(found) => found,
+        Err(status) => {
+            return plain(
+                status,
+                "that preview link is not valid: open the preview again from the page",
             );
         }
     };
-    if !rest.contains('/') {
-        let mut res = Response::new(Full::default());
-        *res.status_mut() = StatusCode::PERMANENT_REDIRECT;
-        res.headers_mut()
-            .insert("location", value(&format!("/preview/{port}/")));
+    // A preflight carries no credentials and is answered here.
+    if req.method() == Method::OPTIONS && header(&req, "access-control-request-method").is_some() {
+        let mut res = Response::new(empty());
+        *res.status_mut() = StatusCode::NO_CONTENT;
+        let headers = res.headers_mut();
+        headers.insert("access-control-allow-methods", value("*"));
+        headers.insert("access-control-allow-headers", value("*"));
+        headers.insert("access-control-max-age", value("600"));
         return res;
     }
-    let Some(slot) = Previews::acquire(&shared.previews, &device.id) else {
-        return error(429, "too many preview connections open");
-    };
-    let mut res = forward(port, place, slot, req).await;
-    res.headers_mut()
-        .insert("content-security-policy", value(SANDBOX));
-    res.headers_mut().insert("x-frame-options", value("DENY"));
-    if res.status() != StatusCode::SWITCHING_PROTOCOLS {
-        res.headers_mut().append(
-            SET_COOKIE,
-            value(&format!(
-                "{COOKIE}={token}; HttpOnly; Path=/preview/; {}",
-                if secure {
-                    "SameSite=None; Secure"
-                } else {
-                    "SameSite=Lax"
-                }
-            )),
-        );
+    if after.is_none() {
+        let mut to = format!("{path}/");
+        if let Some(query) = req.uri().query() {
+            to = format!("{to}?{query}");
+        }
+        let mut res = Response::new(empty());
+        *res.status_mut() = StatusCode::PERMANENT_REDIRECT;
+        res.headers_mut().insert("location", value(&to));
+        return res;
     }
+    let Some(slot) = Previews::acquire(&shared.previews, &device) else {
+        return plain(429, "too many preview connections open");
+    };
+    // Only a GET may upgrade.
+    let upgrade = *req.method() == Method::GET
+        && header(&req, "upgrade").is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
+    let client_side = upgrade.then(|| hyper::upgrade::on(&mut req));
+    let (parts, incoming) = req.into_parts();
+    let has_body = !matches!(parts.method, Method::GET | Method::HEAD)
+        || parts
+            .headers
+            .get("content-length")
+            .is_some_and(|v| v.as_bytes() != b"0");
+    let mut out = Request::builder()
+        .method(parts.method.clone())
+        .uri(parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string());
+    for (name, v) in &parts.headers {
+        if passes_request(name.as_str(), upgrade) {
+            out = out.header(name, v);
+        }
+    }
+    out = out.header("host", format!("127.0.0.1:{port}"));
+    let Ok(out) = out.body(Limited::new(incoming, REQUEST_LIMIT)) else {
+        return plain(400, "that request cannot be passed on");
+    };
+    let Some(stream) = connect(port).await else {
+        return plain(502, "nothing is listening on that port of this machine");
+    };
+    let Ok((mut sender, conn)) =
+        hyper::client::conn::http1::handshake::<_, Limited<Incoming>>(TokioIo::new(stream)).await
+    else {
+        return plain(502, "the server on that port did not answer as HTTP");
+    };
+    tokio::spawn(conn.with_upgrades());
+    let wait = if has_body { HEADERS_WITH_BODY } else { HEADERS };
+    let Ok(Ok(mut answer)) = tokio::time::timeout(wait, sender.send_request(out)).await else {
+        return plain(502, "the server on that port did not answer in time");
+    };
+    let status = answer.status();
+    let upgraded = status == StatusCode::SWITCHING_PROTOCOLS;
+    let mut headers = hyper::HeaderMap::new();
+    for (name, v) in answer.headers() {
+        let n = name.as_str();
+        if !passes_response(n, upgraded && upgrade) {
+            continue;
+        }
+        // A redirect to a path of the server's own root stays under the preview.
+        if n == "location"
+            && let Ok(text) = v.to_str()
+            && text.starts_with('/')
+            && !text.starts_with("//")
+        {
+            let prefix = format!("/preview/{port}/{cap}");
+            if !text.starts_with(&format!("{prefix}/")) {
+                headers.append(name, value(&format!("{prefix}{text}")));
+                continue;
+            }
+        }
+        headers.append(name, v.clone());
+    }
+    if upgraded {
+        let (Some(client), true) = (client_side, upgrade) else {
+            return plain(502, "the server on that port upgraded a request that did not ask");
+        };
+        let upstream = hyper::upgrade::on(&mut answer);
+        let (shared, all) = (shared.clone(), shared.cancel.clone());
+        tokio::spawn(async move {
+            let _keep = (place, slot);
+            let (Ok(client), Ok(upstream)) = (client.await, upstream.await) else {
+                return;
+            };
+            let left = expires.duration_since(shared.auth.now()).unwrap_or_default();
+            splice(TokioIo::new(client), TokioIo::new(upstream), cancel, all, left).await;
+        });
+        let mut res = Response::new(empty());
+        *res.status_mut() = status;
+        *res.headers_mut() = headers;
+        return res;
+    }
+    let inner = Limited::new(answer.into_body(), RESPONSE_LIMIT)
+        .map_err(|e| -> BoxError { e })
+        .boxed();
+    let mut res = Response::new(
+        Held {
+            inner,
+            _keep: (place, slot),
+        }
+        .boxed(),
+    );
+    *res.status_mut() = status;
+    *res.headers_mut() = headers;
     res
 }
 
@@ -157,117 +407,132 @@ async fn connect(port: u16) -> Option<TcpStream> {
     None
 }
 
-fn bad_gateway(why: &str) -> Res {
-    error(502, why)
+/// What the previewed server is told of a request: content and caching headers, `Accept*`,
+/// `User-Agent` and, for a WebSocket, its handshake. Nothing that identifies the device or the
+/// path the request came by (`Cookie`, `Authorization`, `Forwarded`, `X-Forwarded-*`, `Cf-*`).
+fn passes_request(name: &str, upgrade: bool) -> bool {
+    matches!(
+        name,
+        "content-type"
+            | "content-length"
+            | "content-encoding"
+            | "accept"
+            | "accept-encoding"
+            | "accept-language"
+            | "user-agent"
+            | "cache-control"
+            | "pragma"
+            | "if-none-match"
+            | "if-modified-since"
+            | "if-match"
+            | "if-unmodified-since"
+            | "if-range"
+            | "range"
+    ) || (upgrade
+        && matches!(
+            name,
+            "connection"
+                | "upgrade"
+                | "sec-websocket-key"
+                | "sec-websocket-version"
+                | "sec-websocket-protocol"
+                | "sec-websocket-extensions"
+        ))
 }
 
-async fn forward(port: u16, place: Arc<Place>, slot: Slot, mut req: Request<Incoming>) -> Res {
-    let upgrade = header(&req, "upgrade").is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
-    let own_cookie = |name: &str| name == COOKIE || name.starts_with("azazel_");
-    let mut out = Request::builder()
-        .method(req.method().clone())
-        .uri(req.uri().path_and_query().map_or("/", |p| p.as_str()).to_string());
-    for (name, v) in req.headers() {
-        let n = name.as_str();
-        let dropped = n == "host"
-            || n == "authorization"
-            || n == "x-azazel"
-            || n == "origin"
-            || n == "referer"
-            || n == "content-length"
-            || n == "cookie"
-            || (HOP.contains(&n) && !(upgrade && (n == "connection" || n == "upgrade")));
-        if !dropped {
-            out = out.header(name, v);
+/// What of an answer reaches the browser: `Content-*` (not the policy), caching, `Location`,
+/// `Vary`, and the WebSocket handshake. Cookies, `Clear-Site-Data`, service-worker, reporting,
+/// `Alt-Svc`, HSTS and upstream CSP or CORS headers are dropped.
+fn passes_response(name: &str, upgrade: bool) -> bool {
+    (name.starts_with("content-") && !name.starts_with("content-security-policy"))
+        || matches!(
+            name,
+            "cache-control" | "etag" | "last-modified" | "expires" | "location" | "vary" | "accept-ranges"
+        )
+        || (upgrade
+            && matches!(
+                name,
+                "connection"
+                    | "upgrade"
+                    | "sec-websocket-accept"
+                    | "sec-websocket-protocol"
+                    | "sec-websocket-extensions"
+            ))
+}
+
+/// Copies both ways until one side ends, the device is signed out, the server stops, the cap
+/// expires or nothing moved for [`SOCKET_IDLE`].
+async fn splice<A, B>(
+    mut a: A,
+    mut b: B,
+    device: CancellationToken,
+    server: CancellationToken,
+    left: Duration,
+) where
+    A: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    B: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let (mut from_a, mut from_b) = (vec![0u8; 16 * 1024], vec![0u8; 16 * 1024]);
+    let end = tokio::time::sleep(left);
+    tokio::pin!(end);
+    let idle = tokio::time::sleep(SOCKET_IDLE);
+    tokio::pin!(idle);
+    loop {
+        tokio::select! {
+            _ = device.cancelled() => return,
+            _ = server.cancelled() => return,
+            _ = &mut end => return,
+            _ = &mut idle => return,
+            read = a.read(&mut from_a) => match read {
+                Ok(n) if n > 0 => {
+                    if !write(&mut b, &from_a[..n]).await { return }
+                    idle.as_mut().reset(tokio::time::Instant::now() + SOCKET_IDLE);
+                }
+                _ => return,
+            },
+            read = b.read(&mut from_b) => match read {
+                Ok(n) if n > 0 => {
+                    if !write(&mut a, &from_b[..n]).await { return }
+                    idle.as_mut().reset(tokio::time::Instant::now() + SOCKET_IDLE);
+                }
+                _ => return,
+            },
         }
     }
-    // The other cookies are the previewed site's own.
-    let cookies: Vec<&str> = req
-        .headers()
-        .get_all("cookie")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .map(str::trim)
-        .filter(|part| !part.is_empty() && !own_cookie(part.split_once('=').map_or(*part, |(n, _)| n)))
-        .collect();
-    if !cookies.is_empty() {
-        out = out.header("cookie", cookies.join("; "));
+}
+
+async fn write<W: tokio::io::AsyncWrite + Unpin>(to: &mut W, bytes: &[u8]) -> bool {
+    matches!(
+        tokio::time::timeout(SOCKET_WRITE, to.write_all(bytes)).await,
+        Ok(Ok(()))
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cap_works_for_its_port_until_it_expires_or_its_device_is_cancelled() {
+        let previews = Previews::default();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        let cancel = CancellationToken::new();
+        let cap = previews
+            .mint("d", 5173, now + CAP_TTL, cancel.clone(), now)
+            .unwrap();
+        assert!(previews.lookup(&cap, 5173, now).is_ok());
+        assert_eq!(previews.lookup(&cap, 3000, now).err(), Some(403));
+        assert_eq!(previews.lookup("nope", 5173, now).err(), Some(401));
+        assert_eq!(previews.lookup(&cap, 5173, now + CAP_TTL).err(), Some(401));
+        cancel.cancel();
+        assert_eq!(previews.lookup(&cap, 5173, now).err(), Some(401));
     }
-    out = out.header(HOST, format!("127.0.0.1:{port}"));
-    let client_side = if upgrade && *req.method() == Method::GET {
-        Some(hyper::upgrade::on(&mut req))
-    } else {
-        None
-    };
-    let body = match Limited::new(req.into_body(), REQUEST_LIMIT).collect().await {
-        Ok(body) => body.to_bytes(),
-        Err(_) => return error(413, "the request body is too large for a preview"),
-    };
-    let Ok(out) = out.body(Full::new(body)) else {
-        return error(400, "that request cannot be passed on");
-    };
-    let Some(stream) = connect(port).await else {
-        return bad_gateway("nothing is listening on that port of this machine");
-    };
-    let Ok((mut sender, conn)) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await else {
-        return bad_gateway("the server on that port did not answer as HTTP");
-    };
-    tokio::spawn(conn.with_upgrades());
-    let Ok(Ok(mut answer)) = tokio::time::timeout(ANSWER, sender.send_request(out)).await else {
-        return bad_gateway("the server on that port did not answer in time");
-    };
-    let (status, headers) = (answer.status(), std::mem::take(answer.headers_mut()));
-    let mut res = Response::new(Full::default());
-    *res.status_mut() = status;
-    let own = [
-        SET_COOKIE.as_str(),
-        "content-security-policy",
-        "x-frame-options",
-        "content-length",
-    ];
-    let is_upgrade = status == StatusCode::SWITCHING_PROTOCOLS;
-    let names: Vec<HeaderName> = headers.keys().cloned().collect();
-    for name in names {
-        let n = name.as_str();
-        if own.contains(&n) || (HOP.contains(&n) && !(is_upgrade && (n == "connection" || n == "upgrade"))) {
-            continue;
+
+    #[test]
+    fn ports_are_digits_only() {
+        assert_eq!(port_of("5173", 80), Some(5173));
+        for bad in ["+80", "0", "65536", "", "80", "1e3", "-1", "007777"] {
+            assert_eq!(port_of(bad, 80), None, "{bad}");
         }
-        for v in headers.get_all(&name) {
-            // A redirect to a path of the server's own root stays under the preview.
-            if n == "location"
-                && let Ok(text) = v.to_str()
-                && text.starts_with('/')
-                && !text.starts_with("//")
-                && !text.starts_with(&format!("/preview/{port}/"))
-            {
-                res.headers_mut()
-                    .append(&name, value(&format!("/preview/{port}{text}")));
-                continue;
-            }
-            res.headers_mut().append(&name, v.clone());
-        }
-    }
-    if is_upgrade {
-        let upstream = hyper::upgrade::on(&mut answer);
-        if let Some(client) = client_side {
-            tokio::spawn(async move {
-                // Keep the connection's places for as long as the socket is open.
-                let _keep = (place, slot);
-                let (Ok(client), Ok(upstream)) = (client.await, upstream.await) else {
-                    return;
-                };
-                let (mut client, mut upstream) = (TokioIo::new(client), TokioIo::new(upstream));
-                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
-            });
-        }
-        return res;
-    }
-    match tokio::time::timeout(ANSWER, Limited::new(answer.into_body(), RESPONSE_LIMIT).collect()).await {
-        Ok(Ok(body)) => {
-            *res.body_mut() = Full::new(body.to_bytes());
-            res
-        }
-        _ => bad_gateway("the response of that server was too large or did not finish"),
     }
 }
