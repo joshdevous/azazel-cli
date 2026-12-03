@@ -338,7 +338,9 @@ fn page(req: &Request<Incoming>) -> Res {
         let accepts = |coding: &str| {
             accepted.split(',').any(|part| {
                 let mut pieces = part.split(';');
-                pieces.next().is_some_and(|name| name.trim().eq_ignore_ascii_case(coding))
+                pieces
+                    .next()
+                    .is_some_and(|name| name.trim().eq_ignore_ascii_case(coding))
                     && !pieces.any(|param| matches!(param.trim().replace(' ', "").as_str(), "q=0" | "q=0.0"))
             })
         };
