@@ -176,10 +176,11 @@ mod tests {
     }
 
     fn cfg(stale: u32, archive: u32) -> SkillsConfig {
-        let mut c = SkillsConfig::default();
-        c.stale_days = stale;
-        c.archive_days = archive;
-        c
+        SkillsConfig {
+            stale_days: stale,
+            archive_days: archive,
+            ..Default::default()
+        }
     }
 
     fn run(

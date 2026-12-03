@@ -243,6 +243,7 @@ impl SkillWriteTool {
 /// under the lock (`create_dir` fails when the folder is there), so two creates of one name
 /// cannot both win, and the folder is removed again only when this call made it: never on a lock
 /// timeout, a state file that is not valid or a name somebody else took.
+#[allow(clippy::too_many_arguments)]
 pub fn create_blocking(
     registry: &SkillRegistry,
     state: &Path,
