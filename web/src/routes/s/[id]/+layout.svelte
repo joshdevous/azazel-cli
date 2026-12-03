@@ -334,7 +334,7 @@
 
 {#snippet side()}
 	<Tabs.Root bind:value={ui.rightTab} class="flex h-full min-h-0 flex-col gap-0">
-		<div class="flex h-14 shrink-0 items-center border-b px-2">
+		<div class="flex h-14 shrink-0 items-center border-b px-1">
 			<!-- The line under the chosen tab is drawn in the accent. -->
 			<!-- Six tabs fill the narrow 1024 px pane; tight side padding, no gap and a narrower bar padding
 			     keep them inside it with fonts that run wider (Linux). -->
