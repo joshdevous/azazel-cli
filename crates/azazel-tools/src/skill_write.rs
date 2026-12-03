@@ -22,7 +22,7 @@ pub const NAME: &str = "skill_write";
 
 use azazel_core::skills::AGENT_KEYS as ALLOWED_KEYS;
 
-fn check_keys(text: &str) -> Result<(), String> {
+pub fn check_keys(text: &str) -> Result<(), String> {
     let (yaml, _) = frontmatter::split(text).ok_or("missing frontmatter")?;
     let meta = frontmatter::parse(yaml)?;
     match meta.keys().find(|key| !ALLOWED_KEYS.contains(&key.as_str())) {
@@ -135,7 +135,7 @@ impl SkillWriteTool {
                 text.clone(),
                 name.clone(),
             );
-            move || create_blocking(&registry, &state, &lock, &dir, &file, &text, &name)
+            move || create_blocking(&registry, &state, &lock, &dir, &file, &text, &name, CreatedBy::Agent)
         };
         tokio::task::spawn_blocking(job)
             .await
@@ -232,7 +232,7 @@ impl SkillWriteTool {
 /// under the lock (`create_dir` fails when the folder is there), so two creates of one name
 /// cannot both win, and the folder is removed again only when this call made it: never on a lock
 /// timeout, a state file that is not valid or a name somebody else took.
-fn create_blocking(
+pub fn create_blocking(
     registry: &SkillRegistry,
     state: &Path,
     lock: &Path,
@@ -240,6 +240,7 @@ fn create_blocking(
     file: &Path,
     text: &str,
     name: &str,
+    by: CreatedBy,
 ) -> Result<(), String> {
     let exists = format!("a skill named `{name}` exists already; patch it or pick another name");
     let mut made_dir = false;
@@ -258,7 +259,7 @@ fn create_blocking(
         })?;
         made_dir = true;
         write_atomic(file, text.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
-        state.set_created(name, CreatedBy::Agent, skill_state::now());
+        state.set_created(name, by, skill_state::now());
         state.seal(name, text);
         Ok::<(), String>(())
     });
@@ -279,7 +280,7 @@ fn create_blocking(
 /// since the caller looked is honoured. The old text goes back only when this call wrote the file
 /// and the state then could not be saved; a lock that timed out or a state file that is not valid
 /// never reached the write, and what is in the file is somebody else's.
-fn patch_blocking(
+pub fn patch_blocking(
     state: &Path,
     lock: &Path,
     source: &SkillSource,
@@ -512,12 +513,12 @@ mod tests {
         // Somebody else made the folder after the caller looked.
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "theirs").unwrap();
-        let err = create_blocking(&f.registry, &state, &f.lock, &dir, &file, SKILL, "taken").unwrap_err();
+        let err = create_blocking(&f.registry, &state, &f.lock, &dir, &file, SKILL, "taken", CreatedBy::Agent).unwrap_err();
         assert!(err.contains("exists already"), "{err}");
         assert!(dir.join("notes.txt").is_file());
         // A state file that is not valid stops the update before the closure runs.
         std::fs::write(&state, "{ not json").unwrap();
-        let err = create_blocking(&f.registry, &state, &f.lock, &dir, &file, SKILL, "taken").unwrap_err();
+        let err = create_blocking(&f.registry, &state, &f.lock, &dir, &file, SKILL, "taken", CreatedBy::Agent).unwrap_err();
         assert!(err.contains("not valid"), "{err}");
         assert!(dir.join("notes.txt").is_file());
     }
@@ -537,6 +538,7 @@ mod tests {
             &dir.join("SKILL.md"),
             SKILL,
             "fresh",
+            CreatedBy::Agent,
         );
         assert!(done.is_err());
         assert!(!dir.exists());

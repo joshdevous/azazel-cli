@@ -1111,6 +1111,7 @@ impl App {
         if memory_on {
             let memory = azazel_memory::MemoryExt::open(&paths, &config, credentials.clone())
                 .map_err(|e| anyhow!("memory: {e} (set `[memory] enabled = false` to start without it)"))?;
+            memory.set_attended(!cli.unattended);
             registry.load(&memory)?;
         }
         if !memory_on {

@@ -223,6 +223,7 @@ settings! {
         "roles.vision": Role, "vision", "Work that needs to see images.";
         "roles.judge": Role, "judge", "Quick judgements: `classify` in scripts.";
         "roles.memory": Role, "memory", "Extracting memories.";
+        "roles.review": Role, "review", "The review after a turn.";
     }
     Models / "Switching and advice" {
         "tui.favourites": List, "Favourite models",
@@ -530,6 +531,11 @@ settings! {
     Sessions / "Memory" {
         "memory.enabled": Switch, "Memory", "Project memory and its tools.";
         "memory.auto_extract": Switch, "Save memories from conversations", "Extract memories at session end and after compaction.";
+        "review.enabled": Switch, "Review after each turn",
+            "After a turn with enough tool calls, ask the review role what is worth keeping.";
+        "review.memory": Switch, "Review saves memories", "Save what the review finds as memories.";
+        "review.skills": Switch, "Review writes skills", "Let the review create and patch skills.";
+        "review.min_tool_calls": Number, "Review after this many calls", "Tool calls a turn needs before it is reviewed.";
         "memory.auto_index": Switch, "Index the project", "Refresh the code index in the background.";
     }
     Sessions / "Context and rules" {

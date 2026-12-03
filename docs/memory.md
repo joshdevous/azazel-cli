@@ -120,6 +120,19 @@ export` still lists them) and the number merged is logged. A memory without a du
 
 `/memory auto off` turns extraction off for the current session only.
 
+## Review after each turn
+
+With `review.enabled = true` (off by default), the end of a prompt that made at least `review.min_tool_calls`
+(3) tool calls starts one background request with no tools on the `@review` role (`@smol` unless set). It
+saves what you said or a tool result showed as memories (`review.memory`), and with `review.skills = true`
+creates or patches skills, never ones you wrote or pinned. Secrets are masked first. It never runs in a run
+nobody watches (`-p`, `azazel goal`, schedules), never twice at once, and writes nothing into the session; a
+one-line notice says what it saved. While `review.memory` is on, session-end extraction skips the session.
+
+Cost: on another model the request holds only that prompt (tool results cut to 1,500 characters) and the
+titles of saved memories, a few thousand tokens. Set `roles.review = ["@default"]` to run on the lead's model
+and reuse its cached prefix; the request then adds the instruction and the reply. `/cost` lists it as `review`.
+
 ## Search: lexical and hybrid
 
 Without `[embeddings]`, search is full-text only (SQLite FTS5, BM25 ranking): the query is reduced to its

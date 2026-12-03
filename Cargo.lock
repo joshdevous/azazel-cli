@@ -1183,6 +1183,8 @@ dependencies = [
  "azazel-agent",
  "azazel-ai",
  "azazel-core",
+ "azazel-tools",
+ "azazel-tui",
  "blake3",
  "globset",
  "ignore",

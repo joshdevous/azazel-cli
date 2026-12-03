@@ -43,6 +43,7 @@ mod roles;
 mod rpc;
 mod rpc_session;
 mod rules_and_safety;
+mod review;
 mod run_resources;
 mod schedule;
 mod scripted;

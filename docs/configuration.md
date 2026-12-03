@@ -110,6 +110,7 @@ thinking = "low"
 | | `smol`, `slow`, `verify`, `vision` | `["@default"]` | Chains for cheap work, hard work, the checker and image input |
 | | `plan` | `["@slow"]` | Chain for planning |
 | | `memory` | `["@smol"]` | Chain for memory extraction |
+| | `review` | `["@smol"]` | Chain for the [review after each turn](memory.md#review-after-each-turn) |
 | | `judge` | `["@smol"]` | Chain for `classify` in scripts |
 | | `lead`, `coder`, `tester`, `researcher`, `designer`, `artist` | `["@default"]` | The lead's chain, and the chain of the built-in agent of that name, so each can have its own model; see [roles](models-and-logins.md#roles) |
 | | `scout` | `["@smol"]` | The `scout` agent's chain |
@@ -251,6 +252,10 @@ thinking = "low"
 | | `max_spawns_per_turn` | `50` | Most sub-agents (`task`) started in one prompt; `0` is no limit |
 | | `stop_unattended` | `true` | In a run nobody watches (`-p`, `azazel goal`, `azazel mcp serve`, schedule and trigger runs), a call the loop guard refuses for a repeated failure or a cycle ends the run as failed; the first refusal only warns; interactive clients (TUI, ACP, RPC, the remote page) and any session with a client attached are never stopped |
 | | `runaway` | `true` | Stop a reply that repeats a block of 200 characters or more three times in a row, and ask again |
+| `[review]` | `enabled` | `false` | After a prompt that made `min_tool_calls` calls, ask the `review` role what is worth keeping; never in a run nobody watches. See [memory](memory.md#review-after-each-turn) |
+| | `memory` | `true` | The review saves memories; while it does, the session-end extraction skips the session |
+| | `skills` | `false` | The review may create and patch skills the way `skill_write` does |
+| | `min_tool_calls` | `3` | Tool calls a prompt must make before it is reviewed |
 | `[skills]` | `agent_write` | `true` | Offer agents the `skill_write` tool, which creates, patches and archives the project skills they made; it asks for approval like `write`. Skills you wrote, pinned skills and built-in ones are never changed by it; see [skills](skills-and-commands.md#skills-agents-write) |
 | | `stale_days` | `60` | `azazel skills list --stale` shows your skills nobody has used for this many days; `0` shows none |
 | | `archive_days` | `0` | At start (at most once a day per skills folder) and with `azazel skills curate`, skills an agent or a review made that nobody has used for this many days move to `.archive`; pinned and your own skills never do; `0` archives none |
@@ -455,7 +460,7 @@ Gated settings: `hooks`, `roles`, `profiles`, `providers`, `permissions.allow`, 
 is `bypass`, `lsp`, `debug.adapters`, `verify.commands`,
 `tools.shell`, `tools.format`, `tools.format_on_write`, `tools.check`, `tools.scan`, `tools.eval`, `browser.path`, `editor.command`,
 `voice.record_command`, `voice.stt_command`, `voice.stt`, `voice.play_command`, `advisor`, `telemetry`, `statusline.command`,
-`triggers.mode`, `triggers.github_authors`, `triggers.slack_users`, `triggers.slack_url`, `remote`, `skills.agent_write`, `serve`.
+`triggers.mode`, `triggers.github_authors`, `triggers.slack_users`, `triggers.slack_url`, `remote`, `skills.agent_write`, `review.enabled`, `review.skills`, `serve`.
 
 The interactive UI asks once per project, before it starts: `Trust this project? Its config can run commands.
 [y/N]`. The answer is stored in `~/.azazel/trust.json`. In the UI, `/trust` shows the decision and what it

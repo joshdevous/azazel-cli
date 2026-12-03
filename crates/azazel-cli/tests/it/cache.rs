@@ -13,8 +13,8 @@ use crate::common::call;
 use serde_json::{Value, json};
 
 /// An `azazel rpc` process answering from a script, and the lines it writes.
-struct Client {
-    dir: tempfile::TempDir,
+pub(crate) struct Client {
+    pub(crate) dir: tempfile::TempDir,
     child: Child,
     stdin: Option<ChildStdin>,
     lines: Receiver<String>,
@@ -23,7 +23,17 @@ struct Client {
 
 impl Client {
     /// Starts in a project that `prepare` has filled.
-    fn start(script: &Value, args: &[&str], prepare: impl FnOnce(&std::path::Path)) -> Client {
+    pub(crate) fn start(script: &Value, args: &[&str], prepare: impl FnOnce(&std::path::Path)) -> Client {
+        Client::start_with(script, args, true, prepare)
+    }
+
+    /// Like `start`; `no_memory` false keeps the memory feature on.
+    pub(crate) fn start_with(
+        script: &Value,
+        args: &[&str],
+        no_memory: bool,
+        prepare: impl FnOnce(&std::path::Path),
+    ) -> Client {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("project");
         std::fs::create_dir_all(project.join(".git")).unwrap();
@@ -38,7 +48,8 @@ impl Client {
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENAI_API_KEY")
             // The namer would take a reply of the script for itself.
-            .args(["--no-memory", "--set", "session.auto_name=false"])
+            .args(no_memory.then_some("--no-memory"))
+            .args(["--set", "session.auto_name=false"])
             .args(args)
             .args(["rpc", "--cwd"])
             .arg(&project)
@@ -65,12 +76,12 @@ impl Client {
         }
     }
 
-    fn project(&self) -> PathBuf {
+    pub(crate) fn project(&self) -> PathBuf {
         self.dir.path().join("project")
     }
 
     /// Every request the scripted provider received, in order.
-    fn requests(&self) -> Vec<Value> {
+    pub(crate) fn requests(&self) -> Vec<Value> {
         std::fs::read_to_string(self.dir.path().join("requests.jsonl"))
             .unwrap_or_default()
             .lines()
@@ -99,7 +110,7 @@ impl Client {
     }
 
     /// The data of a command that must succeed.
-    fn ok(&mut self, mut command: Value) -> Value {
+    pub(crate) fn ok(&mut self, mut command: Value) -> Value {
         self.next_id += 1;
         let id = self.next_id;
         command["id"] = id.into();
@@ -112,7 +123,7 @@ impl Client {
     }
 
     /// Sends a prompt and reads to the end of its run.
-    fn prompt(&mut self, text: &str) -> Vec<Value> {
+    pub(crate) fn prompt(&mut self, text: &str) -> Vec<Value> {
         self.ok(json!({ "type": "prompt", "text": text }));
         let (events, idle) = self.until(|line| line["type"] == "idle" || line["type"] == "failed");
         assert_eq!(idle["type"], "idle", "{idle}");

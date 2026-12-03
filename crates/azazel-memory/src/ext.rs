@@ -19,6 +19,7 @@ use azazel_core::{
 use serde_json::Value;
 
 use crate::extract::extract;
+use crate::review::{Review, SkillTarget};
 use crate::store::{MemoryRow, MemoryStore, Scope};
 use crate::tools::{ForgetTool, SaveTool, SearchTool, SemanticSearchTool, describe};
 
@@ -60,6 +61,7 @@ struct State {
     scheduled: Mutex<HashMap<PathBuf, u64>>,
     /// Held while an extraction runs, so two never store the same thing.
     extraction: tokio::sync::Mutex<()>,
+    review: Arc<Review>,
 }
 
 impl State {
@@ -187,6 +189,10 @@ impl State {
         if !self.extracting.load(Ordering::Relaxed) {
             return false;
         }
+        // The review after each prompt saves what extraction would; the session is done with.
+        if self.review.saves_memories() {
+            return true;
+        }
         if azazel_core::limits::reached(&ctx.services) {
             tracing::info!("memory extraction skipped: the run's cost limit is reached");
             return false;
@@ -276,6 +282,12 @@ impl EventHandler for Handler {
                 ..
             } if WRITING_TOOLS.contains(&tool.as_str()) => state.call_finished(call_id, output.is_error),
             Event::SessionEnd => state.session_ended(ctx).await,
+            Event::Stop {
+                agent,
+                stop_hook_active: false,
+            } => state
+                .review
+                .after_prompt(state.store.clone(), ctx.services.clone(), agent.clone()),
             Event::PostCompact { agent } if agent.depth == 0 => {
                 let (state, ctx) = (state.clone(), ctx.clone());
                 tokio::spawn(async move { state.extract(&ctx).await });
@@ -499,6 +511,17 @@ impl MemoryExt {
                 calls: Mutex::default(),
                 scheduled: Mutex::default(),
                 extraction: tokio::sync::Mutex::new(()),
+                review: Arc::new(Review::new(
+                    config.review.clone(),
+                    SkillTarget {
+                        root: paths.project_dir().join("skills"),
+                        state: paths.project_dir().join(azazel_core::skill_state::FILE),
+                        lock: azazel_core::skill_state::lock_file(
+                            paths,
+                            &paths.project_dir().join(azazel_core::skill_state::FILE),
+                        ),
+                    },
+                )),
             }),
         })
     }
@@ -510,6 +533,11 @@ impl MemoryExt {
             u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
             Ordering::Relaxed,
         );
+    }
+
+    /// Whether somebody may be watching the run; the review never runs in one nobody watches.
+    pub fn set_attended(&self, attended: bool) {
+        self.state.review.set_attended(attended);
     }
 
     /// The stores, for the command line.
@@ -543,6 +571,7 @@ impl Extension for MemoryExt {
         for kind in [
             EventKind::SessionStart,
             EventKind::SessionEnd,
+            EventKind::Stop,
             EventKind::UserPrompt,
             EventKind::PostCompact,
             EventKind::ToolCall,

@@ -452,7 +452,7 @@ impl MemoryStore {
 
     /// The memory in force in `scope` that says what `text` says, if any: the full-text and vector
     /// search find the candidates, [`similar`] decides.
-    async fn similar_in(&self, scope: Scope, text: &str) -> Result<Option<MemoryRow>, String> {
+    pub(crate) async fn similar_in(&self, scope: Scope, text: &str) -> Result<Option<MemoryRow>, String> {
         Ok(self
             .search(text, SIMILAR_CANDIDATES, Some(scope))
             .await?

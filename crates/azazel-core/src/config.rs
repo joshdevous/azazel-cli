@@ -403,6 +403,18 @@ config_table!(MemoryConfig {
     auto_extract: bool = true,
     auto_index: bool = true
 });
+config_table!(ReviewConfig {
+    /// After a prompt that made at least `min_tool_calls` calls, ask the `review` role what is
+    /// worth keeping. Never in a run nobody watches.
+    enabled: bool = false,
+    /// Save what the review finds as memories. While this and `enabled` are on, the extraction at
+    /// the end of a session skips the session.
+    memory: bool = true,
+    /// Let the review create and patch skills the way an agent does (`skill_write`).
+    skills: bool = false,
+    /// Calls to tools a prompt must make before it is reviewed.
+    min_tool_calls: u32 = 3,
+});
 config_table!(WebConfig {
     search: String = "auto".to_string(),
     searxng_url: String = String::new(),
@@ -999,6 +1011,7 @@ pub struct Config {
     pub compaction: CompactionConfig,
     pub tools: ToolsConfig,
     pub memory: MemoryConfig,
+    pub review: ReviewConfig,
     /// Absent means lexical search only.
     pub embeddings: Option<EmbeddingsConfig>,
     pub web: WebConfig,
@@ -1055,6 +1068,7 @@ impl Default for Config {
             ("plan".to_string(), role(&["slow"])),
             ("verify".to_string(), role(&["default"])),
             ("memory".to_string(), role(&["smol"])),
+            ("review".to_string(), role(&["smol"])),
             ("vision".to_string(), role(&["default"])),
             // Quick structured judgements: `classify` in scripts.
             ("judge".to_string(), role(&["smol"])),
@@ -1086,6 +1100,7 @@ impl Default for Config {
             compaction: CompactionConfig::default(),
             tools: ToolsConfig::default(),
             memory: MemoryConfig::default(),
+            review: ReviewConfig::default(),
             embeddings: None,
             web: WebConfig::default(),
             remote: RemoteConfig::default(),
@@ -1125,7 +1140,8 @@ impl Default for Config {
 }
 
 /// Top-level tables; an `AZAZEL_<TABLE>__<KEY>` environment variable overrides a key in one of them.
-pub const TABLES: [&str; 46] = [
+pub const TABLES: [&str; 47] = [
+    "review",
     "roles",
     "providers",
     "models",
@@ -1708,7 +1724,7 @@ pub fn concatenates(path: &[String]) -> bool {
 /// What a project's configuration may set only once the project is trusted, as `(table, key)`; no
 /// key means the whole table. Each of these names a program to run or widens permissions.
 /// `permissions.mode` joins them when it is `bypass`; see [`gated_settings`].
-const TRUST_GATED: [(&str, Option<&str>); 31] = [
+const TRUST_GATED: [(&str, Option<&str>); 33] = [
     ("hooks", None),
     // They choose which models, and so which providers and accounts, the work is sent to.
     ("roles", None),
@@ -1746,6 +1762,9 @@ const TRUST_GATED: [(&str, Option<&str>); 31] = [
     // Lets agents write skills into the project's `.azazel/skills`; a project must not turn it on
     // for itself.
     ("skills", Some("agent_write")),
+    // They let a model write memories and skills after a turn without anyone asking.
+    ("review", Some("enabled")),
+    ("review", Some("skills")),
     // A project must not open ports.
     ("remote", None),
     // A project must not decide who reaches a server, where its certificate is, or where it works.

@@ -6,6 +6,7 @@ mod embed;
 mod ext;
 mod extract;
 mod index;
+mod review;
 mod search;
 mod store;
 mod tools;
