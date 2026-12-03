@@ -39,8 +39,15 @@ async fn upstream() -> u16 {
                     }
                     raw.extend_from_slice(&buf[..n]);
                 }
+                if raw.starts_with(b"GET /slow") {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc")
+                        .await;
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    return;
+                }
                 let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nSet-Cookie: theirs=1; Path=/\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nSet-Cookie: theirs=1; Path=/\r\nClear-Site-Data: \"cookies\"\r\nStrict-Transport-Security: max-age=1\r\nService-Worker-Allowed: /\r\nX-Secret: s\r\nLocation: /root\r\nConnection: close\r\n\r\n",
                     raw.len()
                 );
                 let _ = stream.write_all(head.as_bytes()).await;
@@ -113,8 +120,23 @@ async fn a_cap_shows_the_page_with_only_allowed_headers_and_no_cookie() {
     let h = &answer.headers;
     assert!(h["content-security-policy"].starts_with("sandbox "));
     assert_eq!(h["x-frame-options"], "DENY");
+    assert_eq!(h["cache-control"], "private, no-store");
+    assert!(
+        h["location"].starts_with("/preview/") && h["location"].ends_with("/root"),
+        "{}",
+        h["location"]
+    );
+    // The previewed server never sees the cap or the prefix.
+    assert!(seen.starts_with("get /app?x=1 "), "{seen}");
+    assert!(!seen.contains("/preview/"), "{seen}");
     assert_eq!(h["access-control-allow-origin"], "*");
-    for dropped in ["set-cookie", "clear-site-data", "x-secret"] {
+    for dropped in [
+        "set-cookie",
+        "clear-site-data",
+        "x-secret",
+        "strict-transport-security",
+        "service-worker-allowed",
+    ] {
         assert!(!h.contains_key(dropped), "{dropped} came back");
     }
 }
@@ -163,7 +185,7 @@ async fn a_page_of_this_server_cannot_load_a_preview_as_a_script() {
     let path = cap_path(&server, &token, up).await;
     let bad = [("Sec-Fetch-Site", "same-origin"), ("Sec-Fetch-Dest", "script")];
     assert_eq!(request(server.port(), "GET", &path, &bad, "").await.status, 403);
-    let framed = [("Sec-Fetch-Site", "same-origin"), ("Sec-Fetch-Dest", "iframe")];
+    let framed = [("Sec-Fetch-Site", "same-origin"), ("Sec-Fetch-Dest", "document")];
     assert_eq!(
         request(server.port(), "GET", &path, &framed, "").await.status,
         200
@@ -251,4 +273,39 @@ async fn a_websocket_is_passed_through_and_closed_when_the_device_is_signed_out(
             Some(Ok(_)) => {}
         }
     }
+}
+
+#[tokio::test]
+async fn upgrade_on_a_post_is_not_passed_on() {
+    let (server, up) = (full().await, upstream().await);
+    let token = pair(&server, Access::Control).await;
+    let path = cap_path(&server, &token, up).await;
+    let h = [("Upgrade", "websocket"), ("Connection", "Upgrade")];
+    let answer = request(server.port(), "POST", &path, &h, "x").await;
+    assert_eq!(answer.status, 200);
+    assert!(!answer.text().to_ascii_lowercase().contains("upgrade"));
+}
+
+#[tokio::test]
+async fn a_stream_is_cut_when_the_device_is_signed_out() {
+    let (server, up) = (full().await, upstream().await);
+    let token = pair(&server, Access::Control).await;
+    let path = cap_path(&server, &token, up).await;
+    let url = format!("{path}slow");
+    let port = server.port();
+    let reading = tokio::spawn(async move { request(port, "GET", &url, &[], "").await });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let bearer = auth(&token);
+    request(
+        port,
+        "DELETE",
+        "/api/devices",
+        &[("Authorization", &bearer), ("X-Azazel", "1")],
+        "",
+    )
+    .await;
+    tokio::time::timeout(WAIT, reading)
+        .await
+        .expect("cut off")
+        .unwrap();
 }

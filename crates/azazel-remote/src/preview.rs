@@ -31,10 +31,12 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
 
+use crate::auth::Device;
 use crate::http::{Res, body, controller, error, header, json_reply};
 use crate::server::{Place, Shared};
 
@@ -53,12 +55,14 @@ const CONNECT: Duration = Duration::from_secs(5);
 /// be sending it, which counts too. The body that follows is not timed (event streams).
 const HEADERS: Duration = Duration::from_secs(30);
 const HEADERS_WITH_BODY: Duration = Duration::from_secs(300);
+/// How often a long answer or a socket asks whether its sign-in still stands.
+const RECHECK: Duration = Duration::from_secs(15);
 const SOCKET_IDLE: Duration = Duration::from_secs(600);
 const SOCKET_WRITE: Duration = Duration::from_secs(30);
 const SANDBOX: &str = "sandbox allow-scripts allow-forms allow-popups";
 
 struct Cap {
-    device: String,
+    device: Device,
     port: u16,
     expires: SystemTime,
     cancel: CancellationToken,
@@ -73,12 +77,12 @@ pub(crate) struct Previews {
 
 struct Slot(Arc<Previews>, String);
 
-type Found = (String, SystemTime, CancellationToken);
+type Found = (Device, SystemTime, CancellationToken);
 
 impl Previews {
     fn mint(
         &self,
-        device: &str,
+        device: &Device,
         port: u16,
         expires: SystemTime,
         cancel: CancellationToken,
@@ -86,14 +90,15 @@ impl Previews {
     ) -> Option<String> {
         let mut caps = self.caps.lock().unwrap_or_else(|e| e.into_inner());
         caps.retain(|_, cap| cap.expires > now && !cap.cancel.is_cancelled());
-        if caps.values().filter(|cap| cap.device == device).count() >= CAPS_PER_DEVICE {
+        if caps.values().filter(|cap| cap.device.id == device.id).count() >= CAPS_PER_DEVICE {
             return None;
         }
         let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+        // Kept as a digest, as the sign-ins are: the table holds nothing that opens a preview.
         caps.insert(
-            token.clone(),
+            hash(&token),
             Cap {
-                device: device.to_string(),
+                device: device.clone(),
                 port,
                 expires,
                 cancel,
@@ -105,7 +110,7 @@ impl Previews {
     /// The cap if it is known, unexpired, its device still signed in, and for `port`.
     fn lookup(&self, token: &str, port: u16, now: SystemTime) -> Result<Found, u16> {
         let caps = self.caps.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(cap) = caps.get(token) else {
+        let Some(cap) = caps.get(&hash(token)) else {
             return Err(401);
         };
         if cap.expires <= now || cap.cancel.is_cancelled() {
@@ -142,10 +147,12 @@ impl Drop for Slot {
     }
 }
 
-/// A body that keeps the connection's places until it ends.
+/// A body that keeps the connection's places until it ends, or until `stop` is cancelled (the
+/// device signed out, the cap expired, the server stopped), which cuts a stream off.
 struct Held {
     inner: Body,
-    _keep: (Arc<Place>, Slot),
+    stop: Pin<Box<tokio_util::sync::WaitForCancellationFutureOwned>>,
+    _keep: (Arc<Place>, Slot, tokio_util::sync::DropGuard),
 }
 
 impl hyper::body::Body for Held {
@@ -156,6 +163,9 @@ impl hyper::body::Body for Held {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+        if self.stop.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Some(Err("the preview ended".into())));
+        }
         Pin::new(&mut self.inner).poll_frame(cx)
     }
 
@@ -166,6 +176,43 @@ impl hyper::body::Body for Held {
     fn size_hint(&self) -> hyper::body::SizeHint {
         hyper::body::Body::size_hint(&self.inner)
     }
+}
+
+/// Cancels the returned token when the device's cap or sign-in ends, the server stops, or the
+/// token's last guard is dropped. The sign-in is asked again every [`RECHECK`], as another process
+/// may revoke it.
+fn watch(
+    shared: &Arc<Shared>,
+    device: Device,
+    cancel: CancellationToken,
+    left: Duration,
+) -> CancellationToken {
+    let stop = CancellationToken::new();
+    let (task, shared) = (stop.clone(), shared.clone());
+    tokio::spawn(async move {
+        let end = tokio::time::sleep(left);
+        tokio::pin!(end);
+        loop {
+            tokio::select! {
+                _ = task.cancelled() => return,
+                _ = cancel.cancelled() => break,
+                _ = shared.cancel.cancelled() => break,
+                _ = &mut end => break,
+                _ = tokio::time::sleep(RECHECK) => {
+                    let now = shared.auth.now();
+                    if shared.expiry_of(&device).await.is_none_or(|ends| ends <= now) {
+                        break;
+                    }
+                }
+            }
+        }
+        task.cancel();
+    });
+    stop
+}
+
+fn hash(secret: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(secret.as_bytes()))
 }
 
 fn empty() -> Body {
@@ -222,9 +269,12 @@ pub(crate) async fn mint(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     let expires = (now + CAP_TTL).min(device.expires);
     match shared
         .previews
-        .mint(&device.id, port, expires, device.cancel.clone(), now)
+        .mint(&device, port, expires, device.cancel.clone(), now)
     {
-        Some(cap) => json_reply(200, json!({ "url": format!("/preview/{port}/{cap}/") })),
+        Some(cap) => {
+            tracing::info!("preview opened: device {} port {port}", device.id);
+            json_reply(200, json!({ "url": format!("/preview/{port}/{cap}/") }))
+        }
         None => error(429, "too many previews open: wait for one to expire"),
     }
 }
@@ -241,9 +291,7 @@ pub(crate) async fn handle(
     headers.insert("access-control-allow-origin", value("*"));
     headers.insert("referrer-policy", value("no-referrer"));
     headers.insert("x-content-type-options", value("nosniff"));
-    if !headers.contains_key("cache-control") {
-        headers.insert("cache-control", value("no-store"));
-    }
+    headers.insert("cache-control", value("private, no-store"));
     res
 }
 
@@ -254,10 +302,7 @@ fn plain(status: u16, message: &str) -> Response<Body> {
 async fn serve(shared: &Arc<Shared>, place: Arc<Place>, mut req: Request<Incoming>) -> Response<Body> {
     // The remote page itself must not load a preview as its own script, style or worker.
     if header(&req, "sec-fetch-site") == Some("same-origin")
-        && matches!(
-            header(&req, "sec-fetch-dest"),
-            Some("script" | "worker" | "sharedworker" | "serviceworker" | "style")
-        )
+        && !matches!(header(&req, "sec-fetch-dest"), Some("document" | "empty"))
     {
         return plain(403, "a preview cannot be loaded by this server's own pages");
     }
@@ -273,7 +318,7 @@ async fn serve(shared: &Arc<Shared>, place: Arc<Place>, mut req: Request<Incomin
     let Some(cap) = cap.filter(|cap| !cap.is_empty()) else {
         return plain(401, "a preview needs the link the page made for it");
     };
-    let (device, expires, cancel) = match shared.previews.lookup(cap, port, shared.auth.now()) {
+    let (device, expires, cap_cancel) = match shared.previews.lookup(cap, port, shared.auth.now()) {
         Ok(found) => found,
         Err(status) => {
             return plain(
@@ -282,6 +327,17 @@ async fn serve(shared: &Arc<Shared>, place: Arc<Place>, mut req: Request<Incomin
             );
         }
     };
+    // Another process may have revoked the sign-in without this one's token being cancelled.
+    if shared
+        .expiry_of(&device)
+        .await
+        .is_none_or(|ends| ends <= shared.auth.now())
+    {
+        return plain(
+            401,
+            "that preview link is not valid: open the preview again from the page",
+        );
+    }
     // A preflight carries no credentials and is answered here.
     if req.method() == Method::OPTIONS && header(&req, "access-control-request-method").is_some() {
         let mut res = Response::new(empty());
@@ -302,13 +358,15 @@ async fn serve(shared: &Arc<Shared>, place: Arc<Place>, mut req: Request<Incomin
         res.headers_mut().insert("location", value(&to));
         return res;
     }
-    let Some(slot) = Previews::acquire(&shared.previews, &device) else {
+    let Some(slot) = Previews::acquire(&shared.previews, &device.id) else {
         return plain(429, "too many preview connections open");
     };
     // Only a GET may upgrade.
+    let left = expires.duration_since(shared.auth.now()).unwrap_or_default();
     let upgrade = *req.method() == Method::GET
         && header(&req, "upgrade").is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
     let client_side = upgrade.then(|| hyper::upgrade::on(&mut req));
+    let after = after.unwrap_or_default().to_string();
     let (parts, incoming) = req.into_parts();
     let has_body = !matches!(parts.method, Method::GET | Method::HEAD)
         || parts
@@ -317,7 +375,10 @@ async fn serve(shared: &Arc<Shared>, place: Arc<Place>, mut req: Request<Incomin
             .is_some_and(|v| v.as_bytes() != b"0");
     let mut out = Request::builder()
         .method(parts.method.clone())
-        .uri(parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string());
+        .uri(match parts.uri.query() {
+            Some(query) => format!("/{after}?{query}"),
+            None => format!("/{after}"),
+        });
     for (name, v) in &parts.headers {
         if passes_request(name.as_str(), upgrade) {
             out = out.header(name, v);
@@ -367,27 +428,28 @@ async fn serve(shared: &Arc<Shared>, place: Arc<Place>, mut req: Request<Incomin
             return plain(502, "the server on that port upgraded a request that did not ask");
         };
         let upstream = hyper::upgrade::on(&mut answer);
-        let (shared, all) = (shared.clone(), shared.cancel.clone());
+        let stop = watch(shared, device, cap_cancel, left);
         tokio::spawn(async move {
             let _keep = (place, slot);
             let (Ok(client), Ok(upstream)) = (client.await, upstream.await) else {
                 return;
             };
-            let left = expires.duration_since(shared.auth.now()).unwrap_or_default();
-            splice(TokioIo::new(client), TokioIo::new(upstream), cancel, all, left).await;
+            splice(TokioIo::new(client), TokioIo::new(upstream), stop).await;
         });
         let mut res = Response::new(empty());
         *res.status_mut() = status;
         *res.headers_mut() = headers;
         return res;
     }
+    let stop = watch(shared, device, cap_cancel, left);
     let inner = Limited::new(answer.into_body(), RESPONSE_LIMIT)
         .map_err(|e| -> BoxError { e })
         .boxed();
     let mut res = Response::new(
         Held {
             inner,
-            _keep: (place, slot),
+            stop: Box::pin(stop.clone().cancelled_owned()),
+            _keep: (place, slot, stop.drop_guard()),
         }
         .boxed(),
     );
@@ -447,7 +509,7 @@ fn passes_response(name: &str, upgrade: bool) -> bool {
     (name.starts_with("content-") && !name.starts_with("content-security-policy"))
         || matches!(
             name,
-            "cache-control" | "etag" | "last-modified" | "expires" | "location" | "vary" | "accept-ranges"
+            "etag" | "last-modified" | "expires" | "location" | "vary" | "accept-ranges"
         )
         || (upgrade
             && matches!(
@@ -460,28 +522,19 @@ fn passes_response(name: &str, upgrade: bool) -> bool {
             ))
 }
 
-/// Copies both ways until one side ends, the device is signed out, the server stops, the cap
-/// expires or nothing moved for [`SOCKET_IDLE`].
-async fn splice<A, B>(
-    mut a: A,
-    mut b: B,
-    device: CancellationToken,
-    server: CancellationToken,
-    left: Duration,
-) where
+/// Copies both ways until one side ends, `stop` is cancelled (the device signed out, the cap
+/// expired, the server stopped) or nothing moved for [`SOCKET_IDLE`].
+async fn splice<A, B>(mut a: A, mut b: B, stop: CancellationToken)
+where
     A: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     B: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let (mut from_a, mut from_b) = (vec![0u8; 16 * 1024], vec![0u8; 16 * 1024]);
-    let end = tokio::time::sleep(left);
-    tokio::pin!(end);
     let idle = tokio::time::sleep(SOCKET_IDLE);
     tokio::pin!(idle);
     loop {
         tokio::select! {
-            _ = device.cancelled() => return,
-            _ = server.cancelled() => return,
-            _ = &mut end => return,
+            _ = stop.cancelled() => return,
             _ = &mut idle => return,
             read = a.read(&mut from_a) => match read {
                 Ok(n) if n > 0 => {
@@ -517,8 +570,15 @@ mod tests {
         let previews = Previews::default();
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
         let cancel = CancellationToken::new();
+        let device = Device {
+            id: "d".into(),
+            access: crate::Access::Control,
+            paired: now,
+            expires: now + CAP_TTL,
+            cancel: cancel.clone(),
+        };
         let cap = previews
-            .mint("d", 5173, now + CAP_TTL, cancel.clone(), now)
+            .mint(&device, 5173, now + CAP_TTL, cancel.clone(), now)
             .unwrap();
         assert!(previews.lookup(&cap, 5173, now).is_ok());
         assert_eq!(previews.lookup(&cap, 3000, now).err(), Some(403));
