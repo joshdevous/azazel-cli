@@ -602,7 +602,7 @@ A bad flag value exits with status 2: an unknown tool, a model name that matches
 | `azazel schedule` | `add`, `list`, `rm`, `pause`, `resume`, `run` | Run prompts at a time or when something happens; see [schedules](background-and-remote.md#schedules) |
 | `azazel mcp` | `list`, `add`, `remove`, `login`, `logout`, `approve`, `reject`, `serve`, `import` | Manage MCP servers, or serve azazel as one; see [MCP](mcp.md) |
 | `azazel pkg` | `add`, `list`, `update`, `remove` | Install and manage packages; see [packages](packages.md) |
-| `azazel skills` | `add`, `list`, `remove`, `pin`, `unpin`, `archive`, `restore` | Install, list and lock skills, and move them to and from the archive; see [packages](packages.md#azazel-skills) and [skills agents write](skills-and-commands.md#skills-agents-write) |
+| `azazel skills` | `add`, `list`, `remove`, `pin`, `unpin`, `archive`, `restore`, `curate` | Install, list and lock skills, move them to and from the archive, and archive unused agent-made ones (`curate [--dry-run]`); see [packages](packages.md#azazel-skills) and [skills agents write](skills-and-commands.md#skills-agents-write) |
 | `azazel browser` | `open` | Show the agents' browser profile in a window to sign in to sites: `azazel browser open [URL]`; see [signing in](web-and-browser.md#signing-in) |
 | `azazel lsp` | `list`, `install` | List the language servers and install the ones azazel can; see [installing servers](lsp.md#installing-servers) |
 | `azazel rules` | `list`, `test` | Show the rule files of the project and test one; see [rules](rules.md) |
