@@ -4,7 +4,7 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 use azazel_core::packages::{Added, CODE_PROMPT, Contributions, Packages, registry, resolve};
-use azazel_core::skill_state::{self, SkillState, UsageEntry};
+use azazel_core::skill_state::{self, SkillState};
 use azazel_core::skills::{self, Skill, SkillRoot, discover, listing, standard_roots};
 use azazel_core::{Config, LoadOptions, Paths};
 
@@ -215,18 +215,6 @@ fn day(seconds: i64) -> String {
         .unwrap_or_default()
 }
 
-/// When a skill was last in use: its last use, else when it was made, else its file's age.
-fn last_active(skill: &Skill, state: &SkillState, used: &UsageEntry) -> Option<i64> {
-    let entry = state.entry(&skill.name);
-    used.last_used.or(entry.created).or_else(|| {
-        let modified = std::fs::metadata(skill.dir.join("SKILL.md"))
-            .ok()?
-            .modified()
-            .ok()?;
-        i64::try_from(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()
-    })
-}
-
 /// The state of the skills of one root, which is the user's own when it has a state file.
 fn state_of(skill: &Skill) -> Option<SkillState> {
     skill_state::path_for_skill(skill).map(|path| SkillState::load(&path))
@@ -247,7 +235,7 @@ fn list_skills(store: &Packages, paths: &Paths, stale: bool) -> Result<String, S
         let used = usage.get(&skill.name).cloned().unwrap_or_default();
         let is_stale = state.as_ref().is_some_and(|state| {
             config.skills.stale_days > 0
-                && last_active(skill, state, &used).is_some_and(|at| now - at > limit)
+                && azazel_core::curator::last_active(skill, state, &used).is_some_and(|at| now - at > limit)
         });
         if stale && !is_stale {
             continue;
@@ -347,6 +335,22 @@ fn restore_skill(paths: &Paths, store: &Packages, name: &str) -> Result<String, 
     Ok(format!("restored {name} to {}", back.display()))
 }
 
+fn curate_skills(paths: &Paths, store: &Packages, dry_run: bool) -> Result<String, String> {
+    use azazel_core::curator::{When, curate};
+    let config = load_config(paths)?;
+    let roots = standard_roots(paths, config.compat.claude, &store.load());
+    let when = if dry_run { When::DryRun } else { When::Now };
+    let report = curate(
+        &roots,
+        |state| skill_state::lock_file(paths, state),
+        &skill_state::usage(&paths.skill_usage_file()),
+        &config.skills,
+        skill_state::now(),
+        when,
+    );
+    Ok(report.text(dry_run))
+}
+
 /// `azazel skills ...`: the same store, addressed by what most packages are for.
 pub fn run_skills(action: &SkillsAction, paths: &Paths) -> u8 {
     let store = Packages::new(paths);
@@ -358,5 +362,6 @@ pub fn run_skills(action: &SkillsAction, paths: &Paths) -> u8 {
         SkillsAction::Unpin { name } => pin_skill(paths, &store, name, false),
         SkillsAction::Archive { name } => archive_skill(paths, &store, name),
         SkillsAction::Restore { name } => restore_skill(paths, &store, name),
+        SkillsAction::Curate { dry_run } => curate_skills(paths, &store, *dry_run),
     })
 }

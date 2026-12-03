@@ -975,6 +975,15 @@ impl App {
             true => Vec::new(),
             false => standard_roots(&paths, compat, &packages),
         };
+        // Once a day per root, at no cost: marks nothing unless `skills.archive_days` is set.
+        azazel_core::curator::curate(
+            &skill_roots,
+            |state| azazel_core::skill_state::lock_file(&paths, state),
+            &azazel_core::skill_state::usage(&paths.skill_usage_file()),
+            &config.skills,
+            azazel_core::skill_state::now(),
+            azazel_core::curator::When::Daily,
+        );
         skill_roots.extend(run.skill_roots.iter().cloned());
         if !cli.skips(Discovery::Skills) || !skill_roots.is_empty() {
             registry.load(&SkillsExt {

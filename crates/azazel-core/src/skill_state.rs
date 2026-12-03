@@ -62,6 +62,8 @@ struct Stored {
     skills: BTreeMap<String, SkillEntry>,
     /// By the name of the archived folder.
     parked: BTreeMap<String, Parked>,
+    /// When the curator last ran on this root, in seconds since the Unix epoch.
+    curated: Option<i64>,
 }
 
 /// How often a skill was used.
@@ -298,6 +300,16 @@ impl SkillState {
             }
             Ok(out)
         })
+    }
+
+    /// When the curator last ran on the skills this file describes.
+    pub fn curated(&self) -> Option<i64> {
+        self.stored.curated
+    }
+
+    pub fn set_curated(&mut self, now: i64) {
+        self.stored.curated = Some(now);
+        self.changed = true;
     }
 
     /// What is known of `name`; a skill the file does not list is the user's.

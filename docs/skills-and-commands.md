@@ -189,6 +189,7 @@ name it as `skill_write`, with a path such as `skill_write(.azazel/skills/**)`.
 azazel skills list [--stale]       # who made each skill, uses, last use; --stale: unused for skills.stale_days
 azazel skills pin <name>           # agents may not change or archive it; claims a skill an agent made that was changed by hand
 azazel skills unpin <name>
+azazel skills curate [--dry-run]  # mark stale skills, archive unused agent-made ones (skills.archive_days)
 azazel skills archive <name>       # a skill of this project or of your home
 azazel skills restore <name>       # the newest archived copy, unless a skill of that name is back
 ```

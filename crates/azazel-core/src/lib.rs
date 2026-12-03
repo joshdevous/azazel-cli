@@ -11,6 +11,7 @@ pub mod commands;
 pub mod config;
 pub mod config_keys;
 pub mod context;
+pub mod curator;
 pub mod ext;
 pub mod frontmatter;
 pub mod hooks;

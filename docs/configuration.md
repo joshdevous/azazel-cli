@@ -253,6 +253,7 @@ thinking = "low"
 | | `runaway` | `true` | Stop a reply that repeats a block of 200 characters or more three times in a row, and ask again |
 | `[skills]` | `agent_write` | `true` | Offer agents the `skill_write` tool, which creates, patches and archives the project skills they made; it asks for approval like `write`. Skills you wrote, pinned skills and built-in ones are never changed by it; see [skills](skills-and-commands.md#skills-agents-write) |
 | | `stale_days` | `60` | `azazel skills list --stale` shows your skills nobody has used for this many days; `0` shows none |
+| | `archive_days` | `0` | At start (at most once a day per skills folder) and with `azazel skills curate`, skills an agent or a review made that nobody has used for this many days move to `.archive`; pinned and your own skills never do; `0` archives none |
 | `[schedule]` | `register` | `true` | Hand [schedules](background-and-remote.md#schedules) to the system's scheduler (Task Scheduler, cron, launchd). Off, they run only when `azazel schedule run --due` is called |
 | | `poll_secs` | `60` | Seconds between two looks at the CI runs for a [`ci-failure` trigger](background-and-remote.md#triggers) |
 | | `loop_max` | `50` | Rounds after which [`/loop`](tui.md#loops) with an interval or a condition stops by itself; `0` is no limit |

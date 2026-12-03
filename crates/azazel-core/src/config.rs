@@ -280,6 +280,9 @@ config_table!(SkillsConfig {
     agent_write: bool = true,
     /// `azazel skills list --stale` shows skills nobody has used for this many days; 0 shows none.
     stale_days: u32 = 60,
+    /// At start (once a day) and with `azazel skills curate`, move skills an agent or a review made
+    /// that nobody has used for this many days to `.archive`; 0 archives none. Pinned skills stay.
+    archive_days: u32 = 0,
 });
 /// The tools `[tools] defer` names by default: every MCP tool, and built-in tools most sessions
 /// never call, together some 6k tokens of every request.

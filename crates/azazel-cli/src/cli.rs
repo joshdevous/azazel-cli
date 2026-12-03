@@ -57,6 +57,12 @@ pub enum SkillsAction {
     Archive { name: String },
     /// Move an archived skill back
     Restore { name: String },
+    /// Mark skills nobody uses as stale and archive unused agent-made ones (`skills.archive_days`)
+    Curate {
+        /// Show what would be archived and change nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
