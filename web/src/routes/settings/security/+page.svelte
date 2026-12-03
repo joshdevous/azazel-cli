@@ -32,9 +32,11 @@
 	let setup = $state<{ secret: string; uri: string; qr: boolean[][] } | null>(null);
 	let totpCode = $state('');
 	let totpPassword = $state('');
+	let totpStopCode = $state('');
 	let totpProblem = $state<string | null>(null);
 	let recovery = $state<string[]>([]);
 	let turningOff = $state(false);
+	let starting = $state(false);
 
 	// The server draws the code's modules; one path makes the whole image, so no library is loaded.
 	const qrPath = (m: boolean[][]) =>
@@ -48,11 +50,15 @@
 			totpProblem = e instanceof ApiError ? e.message : String(e);
 		}
 	}
-	const startTotp = () =>
-		totpAct(async () => {
-			setup = await api.totpStart();
+	const startTotp = (e: SubmitEvent) => {
+		e.preventDefault();
+		return totpAct(async () => {
+			setup = await api.totpStart(totpPassword);
+			totpPassword = '';
 			totpCode = '';
+			starting = false;
 		});
+	};
 	const confirmTotp = (e: SubmitEvent) => {
 		e.preventDefault();
 		return totpAct(async () => {
@@ -65,8 +71,8 @@
 	const stopTotp = (e: SubmitEvent) => {
 		e.preventDefault();
 		return totpAct(async () => {
-			await api.totpStop(totpPassword);
-			totpPassword = '';
+			await api.totpStop(totpPassword, totpStopCode);
+			totpPassword = totpStopCode = '';
 			totpOn = turningOff = false;
 			toasts.push('Two-step sign-in is off.', 'success');
 		});
@@ -268,6 +274,15 @@
 									bind:value={totpPassword}
 								/>
 							</Field.Field>
+							<Field.Field>
+								<Field.Label for="totp-stop-code">Code or recovery code</Field.Label>
+								<Input
+									id="totp-stop-code"
+									autocomplete="one-time-code"
+									required
+									bind:value={totpStopCode}
+								/>
+							</Field.Field>
 							<div class="flex gap-2">
 								<Button type="submit" variant="destructive">Turn off</Button>
 								<Button type="button" variant="outline" onclick={() => (turningOff = false)}
@@ -278,8 +293,27 @@
 					{:else}
 						<div><Button variant="outline" onclick={() => (turningOff = true)}>Turn off…</Button></div>
 					{/if}
+				{:else if starting}
+					<form onsubmit={startTotp} class="grid gap-4">
+						<Field.Field>
+							<Field.Label for="totp-start-pw">Password</Field.Label>
+							<Input
+								id="totp-start-pw"
+								type="password"
+								autocomplete="current-password"
+								required
+								bind:value={totpPassword}
+							/>
+						</Field.Field>
+						<div class="flex gap-2">
+							<Button type="submit">Continue</Button>
+							<Button type="button" variant="outline" onclick={() => (starting = false)}
+								>Cancel</Button
+							>
+						</div>
+					</form>
 				{:else}
-					<div><Button onclick={startTotp}>Turn on…</Button></div>
+					<div><Button onclick={() => (starting = true)}>Turn on…</Button></div>
 				{/if}
 			</Card.Content>
 		</Card.Root>

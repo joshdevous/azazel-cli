@@ -743,7 +743,14 @@ fn code_now(h: &Hosted, secret: &[u8]) -> String {
 async fn two_step_sign_in_is_turned_on_with_a_code_and_recovery_codes_work_once() {
     let h = hosted(&[]).await;
     let token = token(&h).await;
-    let started = two_step(&h, &token, "POST", "/api/account/totp", serde_json::json!({})).await;
+    let started = two_step(
+        &h,
+        &token,
+        "POST",
+        "/api/account/totp",
+        serde_json::json!({ "password": PASSWORD }),
+    )
+    .await;
     assert_eq!(started.status, 200, "{}", started.text());
     let secret = base32_decode(started.json()["secret"].as_str().unwrap());
     assert!(
@@ -838,12 +845,12 @@ async fn two_step_sign_in_is_turned_on_with_a_code_and_recovery_codes_work_once(
         &token,
         "DELETE",
         "/api/account/totp",
-        serde_json::json!({ "password": "not the password" }),
+        serde_json::json!({ "password": "not the password", "code": recovery[2] }),
     )
     .await;
     assert_eq!(refused.status, 403);
-    assert!(h.accounts.has_totp());
-    let off = two_step(
+    // The password alone is not enough, and neither is a wrong code.
+    let bare = two_step(
         &h,
         &token,
         "DELETE",
@@ -851,6 +858,140 @@ async fn two_step_sign_in_is_turned_on_with_a_code_and_recovery_codes_work_once(
         serde_json::json!({ "password": PASSWORD }),
     )
     .await;
+    assert_eq!(bare.status, 400);
+    let bad = two_step(
+        &h,
+        &token,
+        "DELETE",
+        "/api/account/totp",
+        serde_json::json!({ "password": PASSWORD, "code": "nope" }),
+    )
+    .await;
+    assert_eq!(bad.status, 400);
+    assert!(h.accounts.has_totp());
+    let off = two_step(
+        &h,
+        &token,
+        "DELETE",
+        "/api/account/totp",
+        serde_json::json!({ "password": PASSWORD, "code": recovery[2] }),
+    )
+    .await;
     assert_eq!(off.status, 204, "{}", off.text());
     assert!(!h.accounts.has_totp());
+}
+
+async fn start(h: &Hosted, token: &str, password: &str) -> Answer {
+    two_step(
+        h,
+        token,
+        "POST",
+        "/api/account/totp",
+        serde_json::json!({ "password": password }),
+    )
+    .await
+}
+
+async fn confirm(h: &Hosted, token: &str, code: &str) -> Answer {
+    two_step(
+        h,
+        token,
+        "POST",
+        "/api/account/totp/confirm",
+        serde_json::json!({ "code": code }),
+    )
+    .await
+}
+
+fn secret_of(a: &Answer) -> Vec<u8> {
+    base32_decode(a.json()["secret"].as_str().unwrap())
+}
+
+#[tokio::test]
+async fn starting_needs_the_password_and_a_later_start_replaces_the_secret() {
+    let h = hosted(&["127.0.0.1"]).await;
+    let token = token(&h).await;
+    assert_eq!(start(&h, &token, "not the password").await.status, 403);
+    // Nothing was handed out: there is nothing to confirm.
+    assert_eq!(confirm(&h, &token, "123456").await.status, 400);
+    let first = secret_of(&start(&h, &token, PASSWORD).await);
+    let second = secret_of(&start(&h, &token, PASSWORD).await);
+    assert_ne!(first, second);
+    assert_eq!(confirm(&h, &token, &code_now(&h, &first)).await.status, 400);
+    assert_eq!(confirm(&h, &token, &code_now(&h, &second)).await.status, 200);
+    // On: starting again is refused.
+    assert_eq!(start(&h, &token, PASSWORD).await.status, 409);
+}
+
+#[tokio::test]
+async fn a_secret_not_confirmed_within_ten_minutes_is_refused() {
+    let h = hosted(&[]).await;
+    let token = token(&h).await;
+    let secret = secret_of(&start(&h, &token, PASSWORD).await);
+    h.clock.advance(Duration::from_secs(11 * 60));
+    assert_eq!(confirm(&h, &token, &code_now(&h, &secret)).await.status, 400);
+    assert!(!h.accounts.has_totp());
+}
+
+#[tokio::test]
+async fn turning_two_step_on_or_off_signs_the_other_sessions_out() {
+    let h = hosted(&["127.0.0.1"]).await;
+    let mine = login(&h, USER, PASSWORD, &[("X-Forwarded-For", "10.1.1.1")])
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let other = login(&h, USER, PASSWORD, &[("X-Forwarded-For", "10.1.1.2")])
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let secret = secret_of(&start(&h, &mine, PASSWORD).await);
+    let done = confirm(&h, &mine, &code_now(&h, &secret)).await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    let codes = done.json()["recovery"].clone();
+    assert_eq!(account_status(&h, &mine).await, 200);
+    assert_eq!(account_status(&h, &other).await, 401);
+    let origin = format!("http://127.0.0.1:{}", h.port());
+    let body =
+        serde_json::json!({ "user": USER, "password": PASSWORD, "bearer": true, "recovery": codes[0] })
+            .to_string();
+    let third = request(
+        h.port(),
+        "POST",
+        "/api/login",
+        &[
+            ("X-Azazel", "1"),
+            ("Origin", &origin),
+            ("X-Forwarded-For", "10.1.1.3"),
+        ],
+        &body,
+    )
+    .await;
+    let third = third.json()["token"].as_str().unwrap().to_string();
+    assert_eq!(account_status(&h, &third).await, 200);
+    let off = two_step(
+        &h,
+        &mine,
+        "DELETE",
+        "/api/account/totp",
+        serde_json::json!({ "password": PASSWORD, "code": codes[1] }),
+    )
+    .await;
+    assert_eq!(off.status, 204, "{}", off.text());
+    assert_eq!(account_status(&h, &mine).await, 200);
+    assert_eq!(account_status(&h, &third).await, 401);
+}
+
+#[tokio::test]
+async fn the_local_password_reset_also_turns_two_step_off() {
+    let h = hosted(&[]).await;
+    let token = token(&h).await;
+    let secret = secret_of(&start(&h, &token, PASSWORD).await);
+    assert_eq!(confirm(&h, &token, &code_now(&h, &secret)).await.status, 200);
+    h.accounts.reset_password("a new long password").unwrap();
+    assert!(!h.accounts.has_totp());
+    assert_eq!(login(&h, USER, "a new long password", &[]).await.status, 200);
 }

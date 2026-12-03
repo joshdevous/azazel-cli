@@ -12,34 +12,34 @@ describe('the sign-in form', () => {
 	it('signs in, and sends the code only when there is one', async () => {
 		const seen: unknown[] = [];
 		const ok = async (...a: unknown[]) => (seen.push(a), { user: 'o', expires: '' });
-		expect(await signIn('o', 'p', undefined, ok)).toEqual({ kind: 'ok' });
-		expect(await signIn('o', 'p', ' 123456 ', ok)).toEqual({ kind: 'ok' });
+		expect(await signIn('o', 'p', undefined, false, ok)).toEqual({ kind: 'ok' });
+		expect(await signIn('o', 'p', ' 123456 ', false, ok)).toEqual({ kind: 'ok' });
 		expect(seen).toEqual([
 			['o', 'p', undefined],
 			['o', 'p', '123456']
 		]);
 	});
 	it('asks for the code when the server does', async () => {
-		expect(await signIn('o', 'p', undefined, failing(401, { needsTotp: true }))).toEqual({
+		expect(await signIn('o', 'p', undefined, false, failing(401, { needsTotp: true }))).toEqual({
 			kind: 'totp'
 		});
 	});
 	it('says the same for a wrong user and a wrong password', async () => {
-		const a = await signIn('x', 'p', undefined, failing(401));
-		const b = await signIn('o', 'x', undefined, failing(401));
+		const a = await signIn('x', 'p', undefined, false, failing(401));
+		const b = await signIn('o', 'x', undefined, false, failing(401));
 		expect(a).toEqual(b);
 		expect(a.kind).toBe('wrong');
-		expect(await signIn('o', 'p', '   ', failing(500))).toMatchObject({ kind: 'wrong' });
+		expect(await signIn('o', 'p', '   ', false, failing(500))).toMatchObject({ kind: 'wrong' });
 	});
 	it('reports no account, a limit with its wait, and other errors', async () => {
-		expect(await signIn('o', 'p', undefined, failing(409, { noAccount: true }))).toEqual({
+		expect(await signIn('o', 'p', undefined, false, failing(409, { noAccount: true }))).toEqual({
 			kind: 'no-account'
 		});
-		expect(await signIn('o', 'p', undefined, failing(429, { retryAfter: 42 }))).toEqual({
+		expect(await signIn('o', 'p', undefined, false, failing(429, { retryAfter: 42 }))).toEqual({
 			kind: 'limited',
 			seconds: 42
 		});
-		expect((await signIn('o', 'p', undefined, failing(500))).kind).toBe('error');
+		expect((await signIn('o', 'p', undefined, false, failing(500))).kind).toBe('error');
 	});
 });
 

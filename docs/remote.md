@@ -283,9 +283,12 @@ answer `404` on `azazel remote`.
 |---|---|---|
 | `GET /health` | nothing | `{"ok": true, "version": …}`, for a container health check; only with an account (`azazel serve`), `404` on `azazel remote`. |
 | `GET /api/setup` | nothing | `{"accounts": true, "exists": <whether an account exists>, "version": …}`. |
-| `POST /api/login` | nothing | Body `{"user", "password", "totp"?, "bearer"?}`. Sets the cookie `azazel_session` (`HttpOnly; SameSite=Strict`, `Secure` over https); with `"bearer": true` answers with a `token` instead. A wrong user and a wrong password get the same `401`; `401` with `needs_totp` asks for the code; `409` means there is no account yet; `429` carries `Retry-After`. |
+| `POST /api/login` | nothing | Body `{"user", "password", "totp"? or "recovery"?, "bearer"?}`. Sets the cookie `azazel_session` (`HttpOnly; SameSite=Strict`, `Secure` over https); with `"bearer": true` answers with a `token` instead. A wrong user and a wrong password get the same `401`; `401` with `needs_totp` asks for the code; `409` means there is no account yet; `429` carries `Retry-After`. |
 | `GET /api/account` | a session | The user name, this session's id, and whether two-step sign-in is on. |
 | `POST /api/account/password` | a session | Body `{"old", "new"}`; the new password has 12 to 256 characters. Every session is signed out, the caller's too, and the answer (`200`) signs the caller in again: a new cookie, or a new `token` in the body when the request came with a bearer token. The old password counts against the sign-in limits of the address (`429` with `Retry-After`). |
+| `POST /api/account/totp` | a session | Body `{"password"}`; starts two-step sign-in and answers `secret`, `uri` and `qr` (the QR modules); `403` for a wrong password, `409` when it is on. See [two-step sign-in](hosted.md#two-step-sign-in). |
+| `POST /api/account/totp/confirm` | a session | Body `{"code"}`; turns it on and answers the 10 `recovery` codes once. Signs every other session out. |
+| `DELETE /api/account/totp` | a session | Body `{"password", "code"}` (a code or a recovery code); turns it off and signs every other session out. |
 | `GET /api/account/sessions` | a session | The signed-in sessions (id, created, last used, expires, user agent, address) and the last sign-ins. |
 | `DELETE /api/account/sessions/{id}` | a session | Signs one session out; its open sockets close with `4401`. |
 | `DELETE /api/account/sessions` | a session | Signs every session out, this one too. |

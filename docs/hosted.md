@@ -138,19 +138,27 @@ Changing the password from the page signs every session out and gives the page t
 
 ## Two-step sign-in
 
-The security page can ask for a code from an authenticator app as well as the password. Choose "Turn on…", scan the
-QR code (or type the key), and enter the code the app shows. The page then shows 10 recovery codes once; each works
-once, in place of the app's code, and they cannot be shown again. "Turn off…" asks for the password.
+The security page can ask for a code from an authenticator app as well as the password. Choose "Turn on…", enter
+your password, scan the QR code (or type the key), and enter the code the app shows within 10 minutes. The page then
+shows 10 recovery codes once; each works once, in place of the app's code (the sign-in page has a "Use a recovery
+code" switch), and they cannot be shown again. "Turn off…" asks for the password and a current code or a recovery
+code. Turning it on or off signs every other session out, because they signed in under the old rule.
 
-Routes (all need a signed-in session, `X-Azazel: 1` and an `Origin`): `POST /api/account/totp` starts and returns
-`secret`, `uri` and `qr`; `POST /api/account/totp/confirm` with `{"code"}` turns it on and returns `recovery`;
-`DELETE /api/account/totp` with `{"password"}` turns it off. `POST /api/login` takes `totp` or `recovery`.
+Routes (all need a signed-in session, `X-Azazel: 1` and an `Origin`): `POST /api/account/totp` with `{"password"}`
+starts and returns `secret`, `uri` and `qr`; `POST /api/account/totp/confirm` with `{"code"}` turns it on and returns
+`recovery`; `DELETE /api/account/totp` with `{"password", "code"}` turns it off. `POST /api/login` takes `totp` or
+`recovery`.
 
-How it is kept safe: the secret is stored in `account.json` (owner-only, like the password hash); recovery codes are
-stored as SHA-256 only and compared in constant time. A code works once: the step that signed in, or confirmed, is
-remembered, so a code seen in transit cannot be replayed (one step of clock drift either way is accepted). Wrong
-codes at sign-in, confirming or turning off count against the address like wrong passwords, and repeated wrong codes
-delay codes for the whole account. Two-step sign-in covers the account sign-in only.
+How it is kept safe: the secret is stored in `account.json`, which is readable by its owner only on Unix (on Windows
+it inherits the folder's permissions, so protect the folder); recovery codes are stored as SHA-256 only and compared
+in constant time. A code works once: the step that signed in, or confirmed, is remembered, so a code seen in transit
+cannot be replayed (one step of clock drift either way is accepted). Wrong codes and wrong passwords at every step
+count against the address like wrong passwords at sign-in, and repeated wrong codes delay codes for the whole
+account. A secret that was handed out but not confirmed is kept for 10 minutes and replaced by the next start.
+Two-step sign-in covers the account sign-in only.
+
+If you lose both the app and the recovery codes, `azazel serve password` on the machine (`docker exec -i <name>
+azazel serve password`) sets a new password and also turns two-step sign-in off.
 
 ## Limits on guessing
 

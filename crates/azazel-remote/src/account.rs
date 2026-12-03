@@ -147,10 +147,21 @@ struct AccountFile {
     created: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     totp: Option<TotpFile>,
-    /// Base64 of a secret that was handed out and not yet confirmed with a code; not a sign-in factor.
+    /// A secret that was handed out and not yet confirmed with a code; not a sign-in factor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    totp_pending: Option<String>,
+    totp_pending: Option<PendingTotp>,
 }
+
+#[derive(Serialize, Deserialize, Clone)]
+struct PendingTotp {
+    /// Base64 of the secret.
+    secret: String,
+    /// When it was handed out, in seconds since the epoch.
+    started: u64,
+}
+
+/// How long a handed-out secret waits for its first code.
+const PENDING_TTL: u64 = 10 * 60;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct TotpFile {
@@ -625,19 +636,47 @@ impl Accounts {
         Ok(self.save_account(&account)?)
     }
 
-    /// Hands out a new secret for two-step sign-in. It counts only once [`Accounts::totp_confirm`]
-    /// has seen a code of it; a second start replaces the first.
-    pub fn totp_start(&self) -> Result<Vec<u8>, AccountError> {
+    /// Hands out a new secret for two-step sign-in when `password` is the password; guessing it
+    /// counts like a sign-in's. The secret counts only once [`Accounts::totp_confirm`] has seen a
+    /// code of it, within ten minutes; a second start replaces the first.
+    pub async fn totp_start(
+        self: &Arc<Self>,
+        from: IpAddr,
+        agent: &str,
+        password: &str,
+    ) -> Result<Vec<u8>, AccountError> {
+        let account = self
+            .blocking(|accounts| accounts.load_account())
+            .await?
+            .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+        self.admit(from).map_err(limited)?;
+        if !self.verify(password, &account.hash).await {
+            self.failing(from, agent, "wrong password starting two-step sign-in")
+                .await;
+            return Err(AccountError::Wrong);
+        }
+        Self::succeeded(&mut self.lock(), from);
+        self.blocking(move |accounts| accounts.start_totp(&account.hash))
+            .await
+    }
+
+    fn start_totp(&self, verified: &str) -> Result<Vec<u8>, AccountError> {
         let _state = self.lock();
         let _file = self.file_lock()?;
         let mut account = self
             .load_account()?
             .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+        if account.hash != verified {
+            return Err(AccountError::Wrong);
+        }
         if account.totp.is_some() {
             return Err(AccountError::Invalid("two-step sign-in is already on".into()));
         }
         let secret = rand::random::<[u8; 20]>();
-        account.totp_pending = Some(STANDARD.encode(secret));
+        account.totp_pending = Some(PendingTotp {
+            secret: STANDARD.encode(secret),
+            started: secs(self.clock.now()),
+        });
         self.save_account(&account)?;
         Ok(secret.to_vec())
     }
@@ -650,14 +689,21 @@ impl Accounts {
         from: IpAddr,
         agent: &str,
         code: &str,
+        keep: &str,
     ) -> Result<Vec<String>, AccountError> {
         self.admit(from).map_err(limited)?;
-        let (code, agent) = (code.to_string(), agent.to_string());
-        self.blocking(move |accounts| accounts.confirm_totp(&code, from, &agent))
+        let (code, agent, keep) = (code.to_string(), agent.to_string(), keep.to_string());
+        self.blocking(move |accounts| accounts.confirm_totp(&code, from, &agent, &keep))
             .await
     }
 
-    fn confirm_totp(&self, code: &str, from: IpAddr, agent: &str) -> Result<Vec<String>, AccountError> {
+    fn confirm_totp(
+        &self,
+        code: &str,
+        from: IpAddr,
+        agent: &str,
+        keep: &str,
+    ) -> Result<Vec<String>, AccountError> {
         let mut state = self.lock();
         let file = self.file_lock()?;
         let mut account = self
@@ -667,10 +713,11 @@ impl Accounts {
             .totp_pending
             .clone()
             .filter(|_| account.totp.is_none())
+            .filter(|p| secs(self.clock.now()).saturating_sub(p.started) <= PENDING_TTL)
             .ok_or_else(|| {
                 AccountError::Invalid("start again: there is no secret waiting for a code".into())
             })?;
-        let secret = STANDARD.decode(&pending).unwrap_or_default();
+        let secret = STANDARD.decode(&pending.secret).unwrap_or_default();
         // The step of the confirming code is spent: it cannot also be the code of the next sign-in.
         let step = (secret.len() >= MIN_TOTP_SECRET)
             .then(|| totp::verify(&secret, code, self.clock.now(), None))
@@ -683,23 +730,28 @@ impl Accounts {
         };
         let codes: Vec<String> = (0..RECOVERY_CODES).map(|_| new_recovery_code()).collect();
         account.totp = Some(TotpFile {
-            secret: pending,
+            secret: pending.secret,
             last_step: Some(step),
             recovery: codes.iter().map(|c| hash_token(&clean_recovery(c))).collect(),
         });
         account.totp_pending = None;
         self.save_account(&account)?;
         Self::succeeded(&mut state, from);
+        // Every other session signed in without the second step.
+        self.sync(&mut state)?;
+        self.drop_sessions(&mut state, Some(keep))?;
         Ok(codes)
     }
 
-    /// Turns two-step sign-in off when `password` is the password; guessing it counts like a
-    /// sign-in's.
+    /// Turns two-step sign-in off when `password` is the password and `code` is a current code or an
+    /// unused recovery code; both are guessed at like a sign-in's. Every other session is signed out.
     pub async fn totp_stop(
         self: &Arc<Self>,
         from: IpAddr,
         agent: &str,
         password: &str,
+        code: &str,
+        keep: &str,
     ) -> Result<(), AccountError> {
         let account = self
             .blocking(|accounts| accounts.load_account())
@@ -711,8 +763,42 @@ impl Accounts {
                 .await;
             return Err(AccountError::Wrong);
         }
+        if account.totp.is_some() {
+            if code.trim().is_empty() {
+                self.forget_attempt(from);
+                return Err(AccountError::Invalid(
+                    "enter a code of your app or a recovery code".into(),
+                ));
+            }
+            self.accept_code(code.trim(), from, agent)
+                .await
+                .map_err(|e| match e {
+                    SignInError::Limited { retry_after } => AccountError::Limited { retry_after },
+                    SignInError::Wrong => AccountError::Invalid("that code is wrong or has expired".into()),
+                    other => AccountError::Failed(format!("{other:?}")),
+                })?;
+        }
         Self::succeeded(&mut self.lock(), from);
-        self.blocking(|accounts| accounts.set_totp(None)).await
+        let (verified, keep) = (account.hash, keep.to_string());
+        self.blocking(move |accounts| accounts.stop_totp(&verified, &keep))
+            .await
+    }
+
+    fn stop_totp(&self, verified: &str, keep: &str) -> Result<(), AccountError> {
+        let mut state = self.lock();
+        let _file = self.file_lock()?;
+        let mut account = self
+            .load_account()?
+            .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+        // The password was checked a moment ago; a change since then must not be overridden.
+        if account.hash != verified {
+            return Err(AccountError::Wrong);
+        }
+        account.totp = None;
+        account.totp_pending = None;
+        self.save_account(&account)?;
+        self.sync(&mut state)?;
+        Ok(self.drop_sessions(&mut state, Some(keep))?)
     }
 
     pub async fn sign_in(
@@ -1116,7 +1202,7 @@ impl Accounts {
         let hash = self.hash(new).await?;
         let (token, stored) = self.new_session(from, agent);
         let record = stored.record.clone();
-        self.blocking(move |accounts| accounts.store_password(hash, Some(stored)))
+        self.blocking(move |accounts| accounts.store_password(hash, Some(stored), false))
             .await?;
         Ok(SignIn {
             token,
@@ -1150,19 +1236,28 @@ impl Accounts {
     /// runs `azazel serve password` on the machine.
     pub fn reset_password(&self, new: &str) -> Result<(), AccountError> {
         check_password(new)?;
-        self.store_password(hash_password(new)?, None)
+        self.store_password(hash_password(new)?, None, true)
     }
 
     /// Keeps `hash` as the password, signs every session out and then keeps `session`, if any, in
     /// one hold of the lock: a sign-in cannot add a session between the steps (see
     /// [`Accounts::push_session`]).
-    fn store_password(&self, hash: String, session: Option<Live>) -> Result<(), AccountError> {
+    fn store_password(
+        &self,
+        hash: String,
+        session: Option<Live>,
+        clear_totp: bool,
+    ) -> Result<(), AccountError> {
         let mut state = self.lock();
         let _file = self.file_lock()?;
         let mut account = self
             .load_account()?
             .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
         account.hash = hash;
+        if clear_totp {
+            account.totp = None;
+            account.totp_pending = None;
+        }
         self.save_account(&account)?;
         self.sync(&mut state)?;
         // `drop_sessions` ends every session but the new one and writes the file.

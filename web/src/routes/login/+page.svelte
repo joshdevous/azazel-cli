@@ -10,6 +10,8 @@
 	import Brand from '$lib/components/Brand.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { Switch } from '$lib/components/ui/switch';
+	import { Label } from '$lib/components/ui/label';
 	import * as Card from '$lib/components/ui/card';
 	import * as Field from '$lib/components/ui/field';
 	import * as Alert from '$lib/components/ui/alert';
@@ -18,6 +20,7 @@
 	let user = $state('');
 	let password = $state('');
 	let code = $state('');
+	let recovery = $state(false);
 	let step = $state<'password' | 'code'>('password');
 	let busy = $state(false);
 	let result = $state<SignIn | null>(null);
@@ -67,7 +70,7 @@
 		e.preventDefault();
 		if (busy) return;
 		busy = true;
-		result = await signIn(user, password, step === 'code' ? code : undefined);
+		result = await signIn(user, password, step === 'code' ? code : undefined, recovery);
 		busy = false;
 		if (result.kind === 'ok') {
 			password = '';
@@ -146,15 +149,26 @@
 					</Field.Field>
 				{:else}
 					<Field.Field>
-						<Field.Label for="login-code">Code</Field.Label>
+						<Field.Label for="login-code">{recovery ? 'Recovery code' : 'Code'}</Field.Label>
 						<Input
 							id="login-code"
-							name="totp"
-							inputmode="numeric"
+							name={recovery ? 'recovery' : 'totp'}
+							inputmode={recovery ? 'text' : 'numeric'}
 							autocomplete="one-time-code"
 							required
 							bind:value={code}
 						/>
+						<div class="flex items-center gap-2">
+							<Switch
+								id="login-recovery"
+								checked={recovery}
+								onCheckedChange={(v) => {
+									recovery = v;
+									code = '';
+								}}
+							/>
+							<Label for="login-recovery">Use a recovery code</Label>
+						</div>
 					</Field.Field>
 				{/if}
 			</Card.Content>
@@ -170,6 +184,7 @@
 						onclick={() => {
 							step = 'password';
 							code = '';
+							recovery = false;
 							result = null;
 						}}>Back</Button
 					>

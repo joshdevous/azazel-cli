@@ -151,24 +151,29 @@ export const api = {
 	me: () => call<Me>('/api/me'),
 	/** Accounts mode (`azazel serve`): whether an account exists. A pairing server answers 404. */
 	setup: () => call<Setup>('/api/setup'),
-	login: (user: string, password: string, totp?: string) =>
+	login: (user: string, password: string, totp?: string, recovery?: boolean) =>
 		call<{ user: string; expires: string }>('/api/login', {
 			method: 'POST',
-			body: JSON.stringify(totp ? { user, password, totp } : { user, password })
+			body: JSON.stringify(
+				totp ? { user, password, [recovery ? 'recovery' : 'totp']: totp } : { user, password }
+			)
 		}),
 	account: () => call<{ user: string; session: string; totp: boolean }>('/api/account'),
-	totpStart: () =>
+	totpStart: (password: string) =>
 		call<{ secret: string; uri: string; qr: boolean[][] }>('/api/account/totp', {
 			method: 'POST',
-			body: '{}'
+			body: JSON.stringify({ password })
 		}),
 	totpConfirm: (code: string) =>
 		call<{ recovery: string[] }>('/api/account/totp/confirm', {
 			method: 'POST',
 			body: JSON.stringify({ code })
 		}),
-	totpStop: (password: string) =>
-		call<void>('/api/account/totp', { method: 'DELETE', body: JSON.stringify({ password }) }),
+	totpStop: (password: string, code: string) =>
+		call<void>('/api/account/totp', {
+			method: 'DELETE',
+			body: JSON.stringify({ password, code })
+		}),
 	changePassword: (old: string, next: string) =>
 		call<{ expires: string }>('/api/account/password', {
 			method: 'POST',

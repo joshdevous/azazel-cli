@@ -17,11 +17,12 @@ export async function signIn(
 	user: string,
 	password: string,
 	totp?: string,
+	recovery = false,
 	login: typeof api.login = api.login
 ): Promise<SignIn> {
 	if (totp !== undefined && !totp.trim()) return { kind: 'wrong', message: 'Enter the code.' };
 	try {
-		await login(user, password, totp?.trim() || undefined);
+		await login(user, password, totp?.trim() || undefined, recovery);
 		return { kind: 'ok' };
 	} catch (e) {
 		if (!(e instanceof ApiError)) return { kind: 'error', message: String(e) };
