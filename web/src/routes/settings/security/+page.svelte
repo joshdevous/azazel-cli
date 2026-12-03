@@ -27,6 +27,51 @@
 	let saving = $state(false);
 	let confirmAll = $state(false);
 
+	// Two-step sign-in: off, setting up (secret and QR shown), or on.
+	let totpOn = $state(false);
+	let setup = $state<{ secret: string; uri: string; qr: boolean[][] } | null>(null);
+	let totpCode = $state('');
+	let totpPassword = $state('');
+	let totpProblem = $state<string | null>(null);
+	let recovery = $state<string[]>([]);
+	let turningOff = $state(false);
+
+	// The server draws the code's modules; one path makes the whole image, so no library is loaded.
+	const qrPath = (m: boolean[][]) =>
+		m.flatMap((row, y) => row.map((d, x) => (d ? `M${x + 4},${y + 4}h1v1h-1z` : ''))).join('');
+
+	async function totpAct(work: () => Promise<void>) {
+		totpProblem = null;
+		try {
+			await work();
+		} catch (e) {
+			totpProblem = e instanceof ApiError ? e.message : String(e);
+		}
+	}
+	const startTotp = () =>
+		totpAct(async () => {
+			setup = await api.totpStart();
+			totpCode = '';
+		});
+	const confirmTotp = (e: SubmitEvent) => {
+		e.preventDefault();
+		return totpAct(async () => {
+			recovery = (await api.totpConfirm(totpCode)).recovery;
+			setup = null;
+			totpOn = true;
+			totpCode = '';
+		});
+	};
+	const stopTotp = (e: SubmitEvent) => {
+		e.preventDefault();
+		return totpAct(async () => {
+			await api.totpStop(totpPassword);
+			totpPassword = '';
+			totpOn = turningOff = false;
+			toasts.push('Two-step sign-in is off.', 'success');
+		});
+	};
+
 	async function load() {
 		try {
 			const r = await api.accountSessions();
@@ -41,7 +86,7 @@
 		// A server without accounts has no security page.
 		if (!app.accounts) return void goto('/', { replaceState: true });
 		api.account().then(
-			(a) => (user = a.user),
+			(a) => ((user = a.user), (totpOn = a.totp)),
 			() => {}
 		);
 		void load();
@@ -151,6 +196,92 @@
 					<Button type="submit" disabled={saving}>Change password</Button>
 				</Card.Footer>
 			</form>
+		</Card.Root>
+
+		<Card.Root>
+			<Card.Header>
+				<Card.Title>Two-step sign-in</Card.Title>
+				<Card.Description>
+					{totpOn
+						? 'On: signing in asks for a code from your authenticator app.'
+						: 'Ask for a code from an authenticator app as well as the password.'}
+				</Card.Description>
+			</Card.Header>
+			<Card.Content class="grid gap-4 py-4" data-totp>
+				{#if totpProblem}
+					<Alert.Root variant="destructive" role="alert"
+						><Alert.Description>{totpProblem}</Alert.Description></Alert.Root
+					>
+				{/if}
+				{#if recovery.length}
+					<Alert.Root>
+						<Alert.Description>
+							<p class="mb-2">Keep these recovery codes somewhere safe. Each works once, and they are not shown again.</p>
+							<ul aria-label="Recovery codes" class="grid grid-cols-2 gap-1 font-mono text-sm">
+								{#each recovery as c (c)}<li>{c}</li>{/each}
+							</ul>
+							<Button class="mt-3" size="sm" variant="outline" onclick={() => (recovery = [])}
+								>I have saved them</Button
+							>
+						</Alert.Description>
+					</Alert.Root>
+				{/if}
+				{#if setup}
+					<form onsubmit={confirmTotp} class="grid gap-4">
+						<svg
+							viewBox="0 0 {setup.qr.length + 8} {setup.qr.length + 8}"
+							class="size-48 rounded-md bg-white"
+							role="img"
+							aria-label="QR code for your authenticator app"
+							shape-rendering="crispEdges"
+						>
+							<path d={qrPath(setup.qr)} fill="#000" />
+						</svg>
+						<p class="text-sm text-muted-foreground">
+							Scan it, or type this key: <code class="break-all">{setup.secret}</code>
+						</p>
+						<Field.Field>
+							<Field.Label for="totp-code">Code from the app</Field.Label>
+							<Input
+								id="totp-code"
+								inputmode="numeric"
+								autocomplete="one-time-code"
+								required
+								bind:value={totpCode}
+							/>
+						</Field.Field>
+						<div class="flex gap-2">
+							<Button type="submit">Turn on</Button>
+							<Button type="button" variant="outline" onclick={() => (setup = null)}>Cancel</Button>
+						</div>
+					</form>
+				{:else if totpOn}
+					{#if turningOff}
+						<form onsubmit={stopTotp} class="grid gap-4">
+							<Field.Field>
+								<Field.Label for="totp-pw">Password</Field.Label>
+								<Input
+									id="totp-pw"
+									type="password"
+									autocomplete="current-password"
+									required
+									bind:value={totpPassword}
+								/>
+							</Field.Field>
+							<div class="flex gap-2">
+								<Button type="submit" variant="destructive">Turn off</Button>
+								<Button type="button" variant="outline" onclick={() => (turningOff = false)}
+									>Cancel</Button
+								>
+							</div>
+						</form>
+					{:else}
+						<div><Button variant="outline" onclick={() => (turningOff = true)}>Turn off…</Button></div>
+					{/if}
+				{:else}
+					<div><Button onclick={startTotp}>Turn on…</Button></div>
+				{/if}
+			</Card.Content>
 		</Card.Root>
 
 		<Card.Root>

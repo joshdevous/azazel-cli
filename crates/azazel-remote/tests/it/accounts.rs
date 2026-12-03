@@ -697,3 +697,160 @@ async fn a_wrong_old_password_is_403_and_guessing_it_is_limited_with_a_retry_aft
     h.clock.advance(Duration::from_secs(61));
     assert_eq!(login(&h, USER, PASSWORD, &[]).await.status, 200);
 }
+
+/// A request of the two-step routes as a page makes it, with a bearer token.
+async fn two_step(h: &Hosted, token: &str, method: &str, path: &str, body: serde_json::Value) -> Answer {
+    let origin = format!("http://127.0.0.1:{}", h.port());
+    let bearer = format!("Bearer {token}");
+    request(
+        h.port(),
+        method,
+        path,
+        &[("X-Azazel", "1"), ("Origin", &origin), ("Authorization", &bearer)],
+        &body.to_string(),
+    )
+    .await
+}
+
+fn base32_decode(text: &str) -> Vec<u8> {
+    let (mut bits, mut have, mut out) = (0u32, 0u32, Vec::new());
+    for c in text.bytes() {
+        let v = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+            .iter()
+            .position(|a| *a == c)
+            .unwrap() as u32;
+        bits = (bits << 5 | v) & 0xfff;
+        have += 5;
+        if have >= 8 {
+            have -= 8;
+            out.push((bits >> have) as u8);
+        }
+    }
+    out
+}
+
+fn code_now(h: &Hosted, secret: &[u8]) -> String {
+    let secs = h
+        .clock
+        .now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    azazel_remote::totp_code(secret, secs / azazel_remote::TOTP_STEP_SECS)
+}
+
+#[tokio::test]
+async fn two_step_sign_in_is_turned_on_with_a_code_and_recovery_codes_work_once() {
+    let h = hosted(&[]).await;
+    let token = token(&h).await;
+    let started = two_step(&h, &token, "POST", "/api/account/totp", serde_json::json!({})).await;
+    assert_eq!(started.status, 200, "{}", started.text());
+    let secret = base32_decode(started.json()["secret"].as_str().unwrap());
+    assert!(
+        started.json()["uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("otpauth://totp/")
+    );
+    // Handed out is not on.
+    assert!(!h.accounts.has_totp());
+    assert_eq!(login(&h, USER, PASSWORD, &[]).await.status, 200);
+
+    let wrong = two_step(
+        &h,
+        &token,
+        "POST",
+        "/api/account/totp/confirm",
+        serde_json::json!({ "code": "000000" }),
+    )
+    .await;
+    assert_eq!(wrong.status, 400);
+    let code = code_now(&h, &secret);
+    let done = two_step(
+        &h,
+        &token,
+        "POST",
+        "/api/account/totp/confirm",
+        serde_json::json!({ "code": code }),
+    )
+    .await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    let recovery: Vec<String> = done.json()["recovery"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(recovery.len(), 10);
+    assert!(h.accounts.has_totp());
+    // The recovery codes are not on disk in the clear.
+    let stored = std::fs::read_to_string(h._dir.path().join("account.json")).unwrap();
+    assert!(!stored.contains(&recovery[0]));
+
+    // The password alone no longer signs in; the code that confirmed is spent.
+    let bare = login(&h, USER, PASSWORD, &[]).await;
+    assert_eq!(bare.status, 401);
+    assert_eq!(bare.json()["needs_totp"], true);
+    h.clock.advance(Duration::from_secs(120));
+    let with = |extra: serde_json::Value| {
+        let h = &h;
+        async move {
+            let origin = format!("http://127.0.0.1:{}", h.port());
+            let mut body = serde_json::json!({ "user": USER, "password": PASSWORD, "bearer": true });
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            request(
+                h.port(),
+                "POST",
+                "/api/login",
+                &[("X-Azazel", "1"), ("Origin", &origin)],
+                &body.to_string(),
+            )
+            .await
+        }
+    };
+    let code = code_now(&h, &secret);
+    assert_eq!(with(serde_json::json!({ "totp": code })).await.status, 200);
+    assert_eq!(
+        with(serde_json::json!({ "totp": code })).await.status,
+        401,
+        "a code works once"
+    );
+    assert_eq!(
+        with(serde_json::json!({ "recovery": recovery[0] })).await.status,
+        200
+    );
+    assert_eq!(
+        with(serde_json::json!({ "recovery": recovery[0] })).await.status,
+        401
+    );
+    assert_eq!(
+        with(serde_json::json!({ "recovery": recovery[1].to_uppercase() }))
+            .await
+            .status,
+        200
+    );
+
+    // Turning it off needs the password.
+    let refused = two_step(
+        &h,
+        &token,
+        "DELETE",
+        "/api/account/totp",
+        serde_json::json!({ "password": "not the password" }),
+    )
+    .await;
+    assert_eq!(refused.status, 403);
+    assert!(h.accounts.has_totp());
+    let off = two_step(
+        &h,
+        &token,
+        "DELETE",
+        "/api/account/totp",
+        serde_json::json!({ "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(off.status, 204, "{}", off.text());
+    assert!(!h.accounts.has_totp());
+}

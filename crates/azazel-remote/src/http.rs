@@ -238,6 +238,9 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (Method::POST, "/api/login") => login(shared, peer, forwarded_https, req).await,
         (Method::GET, "/api/account") => account_info(shared, &req).await,
         (Method::POST, "/api/account/password") => change_password(shared, peer, forwarded_https, req).await,
+        (Method::POST, "/api/account/totp") => totp_start(shared, &req).await,
+        (Method::POST, "/api/account/totp/confirm") => totp_confirm(shared, peer, req).await,
+        (Method::DELETE, "/api/account/totp") => totp_stop(shared, peer, req).await,
         (Method::GET, "/api/account/sessions") => account_sessions(shared, &req).await,
         (Method::DELETE, "/api/account/sessions") => revoke_sessions(shared, &req, None).await,
         (Method::DELETE, p) if p.starts_with("/api/account/sessions/") => {
@@ -1021,6 +1024,9 @@ struct LoginBody {
     password: String,
     #[serde(default)]
     totp: Option<String>,
+    /// A recovery code, typed in place of the code of the app.
+    #[serde(default)]
+    recovery: Option<String>,
     #[serde(default)]
     bearer: bool,
 }
@@ -1049,7 +1055,7 @@ async fn login(shared: &Arc<Shared>, client: IpAddr, forwarded_https: bool, req:
         .sign_in(
             &wanted.user,
             &wanted.password,
-            wanted.totp.as_deref(),
+            wanted.totp.as_deref().or(wanted.recovery.as_deref()),
             client,
             &agent,
         )
@@ -1185,6 +1191,101 @@ async fn change_password(
         // Not 401: the page takes that for being signed out.
         Err(AccountError::Wrong) => error(403, "that is not the current password"),
         Err(AccountError::Failed(why)) => error(500, &why),
+    }
+}
+
+fn limited_reply(retry_after: std::time::Duration) -> Res {
+    let seconds = retry_after.as_secs().max(1);
+    let mut res = error(429, &format!("too many attempts: wait {seconds} seconds"));
+    res.headers_mut().insert(RETRY_AFTER, value(&seconds.to_string()));
+    res
+}
+
+/// `POST /api/account/totp`: a new secret, as text and as a QR code; not in force until confirmed.
+async fn totp_start(shared: &Shared, req: &Request<Incoming>) -> Res {
+    let Some(accounts) = shared.accounts.clone() else {
+        return error(404, "no such route");
+    };
+    if let Err(res) = signed_in(shared, req, true).await {
+        return *res;
+    }
+    let started = tokio::task::spawn_blocking(move || {
+        let user = accounts.user().unwrap_or_default();
+        accounts.totp_start().map(|secret| (secret, user))
+    })
+    .await
+    .unwrap_or_else(|e| Err(AccountError::Failed(e.to_string())));
+    match started {
+        Ok((secret, user)) => {
+            let uri = crate::totp::uri(&secret, &user);
+            json_reply(
+                200,
+                json!({
+                    "secret": crate::totp::base32(&secret),
+                    "uri": uri,
+                    "qr": crate::qr::qr_matrix(&uri),
+                }),
+            )
+        }
+        Err(AccountError::Invalid(why)) => error(409, &why),
+        Err(e) => error(500, &e.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct CodeBody {
+    code: String,
+}
+
+#[derive(Deserialize)]
+struct PasswordOnly {
+    password: String,
+}
+
+async fn totp_confirm(shared: &Arc<Shared>, client: IpAddr, req: Request<Incoming>) -> Res {
+    let Some(accounts) = shared.accounts.clone() else {
+        return error(404, "no such route");
+    };
+    if let Err(res) = signed_in(shared, &req, true).await {
+        return *res;
+    }
+    let agent = header(&req, "user-agent").unwrap_or_default().to_string();
+    let bytes = match body(req).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    let Ok(wanted) = serde_json::from_slice::<CodeBody>(&bytes) else {
+        return error(400, "send {\"code\": \"…\"}");
+    };
+    match accounts.totp_confirm(client, &agent, &wanted.code).await {
+        Ok(codes) => json_reply(200, json!({ "recovery": codes })),
+        Err(AccountError::Invalid(why)) => error(400, &why),
+        Err(AccountError::Limited { retry_after }) => limited_reply(retry_after),
+        Err(e) => error(500, &e.to_string()),
+    }
+}
+
+async fn totp_stop(shared: &Arc<Shared>, client: IpAddr, req: Request<Incoming>) -> Res {
+    let Some(accounts) = shared.accounts.clone() else {
+        return error(404, "no such route");
+    };
+    if let Err(res) = signed_in(shared, &req, true).await {
+        return *res;
+    }
+    let agent = header(&req, "user-agent").unwrap_or_default().to_string();
+    let bytes = match body(req).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    let Ok(wanted) = serde_json::from_slice::<PasswordOnly>(&bytes) else {
+        return error(400, "send {\"password\": \"…\"}");
+    };
+    match accounts.totp_stop(client, &agent, &wanted.password).await {
+        Ok(()) => reply(204, "application/json", Bytes::new()),
+        Err(AccountError::Limited { retry_after }) => limited_reply(retry_after),
+        // Not 401: the page takes that for being signed out.
+        Err(AccountError::Wrong) => error(403, "that is not the current password"),
+        Err(e) => error(500, &e.to_string()),
     }
 }
 

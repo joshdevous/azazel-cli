@@ -157,6 +157,18 @@ export const api = {
 			body: JSON.stringify(totp ? { user, password, totp } : { user, password })
 		}),
 	account: () => call<{ user: string; session: string; totp: boolean }>('/api/account'),
+	totpStart: () =>
+		call<{ secret: string; uri: string; qr: boolean[][] }>('/api/account/totp', {
+			method: 'POST',
+			body: '{}'
+		}),
+	totpConfirm: (code: string) =>
+		call<{ recovery: string[] }>('/api/account/totp/confirm', {
+			method: 'POST',
+			body: JSON.stringify({ code })
+		}),
+	totpStop: (password: string) =>
+		call<void>('/api/account/totp', { method: 'DELETE', body: JSON.stringify({ password }) }),
 	changePassword: (old: string, next: string) =>
 		call<{ expires: string }>('/api/account/password', {
 			method: 'POST',

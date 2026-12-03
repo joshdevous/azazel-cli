@@ -147,6 +147,9 @@ struct AccountFile {
     created: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     totp: Option<TotpFile>,
+    /// Base64 of a secret that was handed out and not yet confirmed with a code; not a sign-in factor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    totp_pending: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -154,6 +157,9 @@ struct TotpFile {
     /// Base64 of the shared secret.
     secret: String,
     last_step: Option<u64>,
+    /// SHA-256 (base64) of each recovery code not used yet.
+    #[serde(default)]
+    recovery: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -243,6 +249,34 @@ fn secs(time: SystemTime) -> u64 {
 
 fn at(secs: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(secs)
+}
+
+/// How many recovery codes turning two-step sign-in on hands out.
+const RECOVERY_CODES: usize = 10;
+
+fn limited(e: SignInError) -> AccountError {
+    match e {
+        SignInError::Limited { retry_after } => AccountError::Limited { retry_after },
+        other => AccountError::Failed(format!("{other:?}")),
+    }
+}
+
+/// `xxxxx-xxxxx`: ten characters of 32 (50 bits), without the ones easily mixed up.
+fn new_recovery_code() -> String {
+    const ALPHABET: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    let letters: String = rand::random::<[u8; 10]>()
+        .iter()
+        .map(|b| char::from(ALPHABET[usize::from(b & 31)]))
+        .collect();
+    format!("{}-{}", &letters[..5], &letters[5..])
+}
+
+/// What a typed recovery code is compared as: no dashes or spaces, any case.
+fn clean_recovery(code: &str) -> String {
+    code.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 fn hash_token(token: &str) -> String {
@@ -559,6 +593,7 @@ impl Accounts {
             hash: hash_password(password)?,
             created: secs(self.clock.now()),
             totp: None,
+            totp_pending: None,
         };
         // Two servers started at once make one account: the second sees the first's.
         let _file = self.file_lock()?;
@@ -584,8 +619,100 @@ impl Accounts {
         account.totp = secret.map(|secret| TotpFile {
             secret: STANDARD.encode(secret),
             last_step: None,
+            recovery: Vec::new(),
         });
+        account.totp_pending = None;
         Ok(self.save_account(&account)?)
+    }
+
+    /// Hands out a new secret for two-step sign-in. It counts only once [`Accounts::totp_confirm`]
+    /// has seen a code of it; a second start replaces the first.
+    pub fn totp_start(&self) -> Result<Vec<u8>, AccountError> {
+        let _state = self.lock();
+        let _file = self.file_lock()?;
+        let mut account = self
+            .load_account()?
+            .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+        if account.totp.is_some() {
+            return Err(AccountError::Invalid("two-step sign-in is already on".into()));
+        }
+        let secret = rand::random::<[u8; 20]>();
+        account.totp_pending = Some(STANDARD.encode(secret));
+        self.save_account(&account)?;
+        Ok(secret.to_vec())
+    }
+
+    /// Turns two-step sign-in on when `code` is right for the secret [`Accounts::totp_start`] gave,
+    /// and returns the recovery codes, which are stored hashed and never shown again. A wrong code
+    /// counts against `from` like a wrong password.
+    pub async fn totp_confirm(
+        self: &Arc<Self>,
+        from: IpAddr,
+        agent: &str,
+        code: &str,
+    ) -> Result<Vec<String>, AccountError> {
+        self.admit(from).map_err(limited)?;
+        let (code, agent) = (code.to_string(), agent.to_string());
+        self.blocking(move |accounts| accounts.confirm_totp(&code, from, &agent))
+            .await
+    }
+
+    fn confirm_totp(&self, code: &str, from: IpAddr, agent: &str) -> Result<Vec<String>, AccountError> {
+        let mut state = self.lock();
+        let file = self.file_lock()?;
+        let mut account = self
+            .load_account()?
+            .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+        let pending = account
+            .totp_pending
+            .clone()
+            .filter(|_| account.totp.is_none())
+            .ok_or_else(|| {
+                AccountError::Invalid("start again: there is no secret waiting for a code".into())
+            })?;
+        let secret = STANDARD.decode(&pending).unwrap_or_default();
+        // The step of the confirming code is spent: it cannot also be the code of the next sign-in.
+        let step = (secret.len() >= MIN_TOTP_SECRET)
+            .then(|| totp::verify(&secret, code, self.clock.now(), None))
+            .flatten();
+        let Some(step) = step else {
+            drop(file);
+            drop(state);
+            self.fail(from, agent, "wrong code turning two-step sign-in on");
+            return Err(AccountError::Invalid("that code is wrong".into()));
+        };
+        let codes: Vec<String> = (0..RECOVERY_CODES).map(|_| new_recovery_code()).collect();
+        account.totp = Some(TotpFile {
+            secret: pending,
+            last_step: Some(step),
+            recovery: codes.iter().map(|c| hash_token(&clean_recovery(c))).collect(),
+        });
+        account.totp_pending = None;
+        self.save_account(&account)?;
+        Self::succeeded(&mut state, from);
+        Ok(codes)
+    }
+
+    /// Turns two-step sign-in off when `password` is the password; guessing it counts like a
+    /// sign-in's.
+    pub async fn totp_stop(
+        self: &Arc<Self>,
+        from: IpAddr,
+        agent: &str,
+        password: &str,
+    ) -> Result<(), AccountError> {
+        let account = self
+            .blocking(|accounts| accounts.load_account())
+            .await?
+            .ok_or_else(|| AccountError::Failed("there is no account yet".into()))?;
+        self.admit(from).map_err(limited)?;
+        if !self.verify(password, &account.hash).await {
+            self.failing(from, agent, "wrong password turning two-step sign-in off")
+                .await;
+            return Err(AccountError::Wrong);
+        }
+        Self::succeeded(&mut self.lock(), from);
+        self.blocking(|accounts| accounts.set_totp(None)).await
     }
 
     pub async fn sign_in(
@@ -781,9 +908,26 @@ impl Accounts {
                 return Err(self.fail(from, agent, "the two-step secret is unreadable"));
             }
         };
-        match totp::verify(&secret, code, self.clock.now(), totp.last_step) {
+        let accepted = match totp::verify(&secret, code, self.clock.now(), totp.last_step) {
             Some(step) => {
                 totp.last_step = Some(step);
+                true
+            }
+            None => {
+                // A recovery code may be typed here too. Every stored hash is compared, so that the
+                // time taken does not tell where a match was.
+                let typed = hash_token(&clean_recovery(code));
+                let mut hit = None;
+                for (n, stored) in totp.recovery.iter().enumerate() {
+                    if totp::same(stored.as_bytes(), typed.as_bytes()) {
+                        hit = Some(n);
+                    }
+                }
+                hit.map(|n| totp.recovery.remove(n)).is_some()
+            }
+        };
+        match accepted.then_some(()) {
+            Some(()) => {
                 self.save_account(&account).map_err(failed)?;
                 state.wrong_codes = 0;
                 state.codes_refused_until = None;

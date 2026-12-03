@@ -136,6 +136,22 @@ Changing the password from the page signs every session out and gives the page t
 `azazel serve password` signs all out. The page's password change and session list use the account routes in
 [remote](remote.md#routes).
 
+## Two-step sign-in
+
+The security page can ask for a code from an authenticator app as well as the password. Choose "Turn on…", scan the
+QR code (or type the key), and enter the code the app shows. The page then shows 10 recovery codes once; each works
+once, in place of the app's code, and they cannot be shown again. "Turn off…" asks for the password.
+
+Routes (all need a signed-in session, `X-Azazel: 1` and an `Origin`): `POST /api/account/totp` starts and returns
+`secret`, `uri` and `qr`; `POST /api/account/totp/confirm` with `{"code"}` turns it on and returns `recovery`;
+`DELETE /api/account/totp` with `{"password"}` turns it off. `POST /api/login` takes `totp` or `recovery`.
+
+How it is kept safe: the secret is stored in `account.json` (owner-only, like the password hash); recovery codes are
+stored as SHA-256 only and compared in constant time. A code works once: the step that signed in, or confirmed, is
+remembered, so a code seen in transit cannot be replayed (one step of clock drift either way is accepted). Wrong
+codes at sign-in, confirming or turning off count against the address like wrong passwords, and repeated wrong codes
+delay codes for the whole account. Two-step sign-in covers the account sign-in only.
+
 ## Limits on guessing
 
 - 5 sign-in attempts a minute per client address (an IPv6 client counts as its /64). Checking the old password when

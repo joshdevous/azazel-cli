@@ -23,8 +23,39 @@ pub(crate) fn code(secret: &[u8], step: u64) -> String {
     format!("{:06}", number % 1_000_000)
 }
 
+/// The secret as the base32 text authenticator apps take.
+pub(crate) fn base32(secret: &[u8]) -> String {
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let (mut bits, mut have, mut out) = (0u32, 0u32, String::new());
+    for byte in secret {
+        bits = (bits << 8 | u32::from(*byte)) & 0xfff;
+        have += 8;
+        while have >= 5 {
+            have -= 5;
+            out.push(char::from(ALPHABET[(bits >> have & 31) as usize]));
+        }
+    }
+    if have > 0 {
+        out.push(char::from(ALPHABET[(bits << (5 - have) & 31) as usize]));
+    }
+    out
+}
+
+/// The `otpauth://` link that authenticator apps read from a QR code.
+pub(crate) fn uri(secret: &[u8], user: &str) -> String {
+    let base32 = base32(secret);
+    let user: String = user
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => char::from(b).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("otpauth://totp/Azazel:{user}?secret={base32}&issuer=Azazel&algorithm=SHA1&digits=6&period=30")
+}
+
 /// Equal contents, compared without stopping at the first difference.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
