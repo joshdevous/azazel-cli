@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-04
+
 ### Changed
 
 - The remote page has its pinwheel logo and icons back, and its dark theme is near-black again. The orange accent is replaced by emerald in both themes, and the dark theme now meets 4.5:1 contrast for text everywhere.
