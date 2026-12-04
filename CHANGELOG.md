@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Changed
+
+- `azazel remote` on a phone: every control a finger presses is 44px tall (sidebar rows and folders, the Browser pane's buttons and address, the Panes drawer's Preview field, the heads of sheets and Settings, the link and sign-in pages), the Browser pane's header is the 52px bar of the other phone screens, the sidebar drawer is 310px wide, and the headers, drawers, covers and composer keep clear of the notch and the home indicator. Desktop sizes are unchanged.
+
 ## [0.37.0] - 2026-12-04
 
 ### Changed
