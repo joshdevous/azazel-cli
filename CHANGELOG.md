@@ -5,7 +5,7 @@ GitHub are its section here.
 
 ## [Unreleased]
 
-## [0.38.1] - 2026-12-04
+## [0.38.2] - 2026-12-04
 
 ### Fixed
 
