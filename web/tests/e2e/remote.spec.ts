@@ -1374,6 +1374,71 @@ test('a session that waits for you is in Needs you with a labelled status icon',
 	await expect(page.locator('[data-inbox-item][data-mark=waiting]')).toHaveCount(1);
 });
 
+test('Needs you denies a request and approves a plan without opening either session', async ({
+	page
+}) => {
+	const stack = new Stack();
+	try {
+		// The first session waits on the approval of its write; the second, in plan mode, on its plan.
+		await stack.start('manual');
+		const plan = stack.session(
+			'plan it',
+			{
+				lead: [
+					{
+						reply: {
+							tool_calls: [
+								{
+									id: 'p1',
+									name: 'write',
+									input: { path: '.azazel/plans/plan.md', content: '1. Do a\n2. Do b\n' }
+								}
+							]
+						}
+					},
+					{
+						reply: {
+							tool_calls: [
+								{ id: 'p2', name: 'plan_submit', input: { path: '.azazel/plans/plan.md' } }
+							]
+						}
+					},
+					{ reply: { text: 'Carrying out the plan.' } }
+				]
+			},
+			'plan'
+		);
+		await stack.until({ [stack.sessionId]: 'waiting for you', [plan]: 'waiting for you' });
+		await page.goto(stack.pair);
+		// Pairing finishes on the hub; going on before it lands leaves the device unpaired.
+		await expect(page.locator('[data-session-list]:visible').first()).toBeVisible();
+		await page.goto(`${new URL(stack.pair).origin}/inbox`);
+		const cards = page.locator('[data-inbox-item][data-mark=waiting]');
+		await expect(cards).toHaveCount(2);
+
+		const write = cards.filter({ hasText: 'Wants to change' });
+		await expect(write.getByRole('link', { name: 'Open to decide' })).toBeVisible();
+		await write.getByRole('button', { name: 'Deny', exact: true }).click();
+		await expect(page.getByText('Denied.', { exact: true })).toBeVisible();
+		// The write was refused: the session goes on without the file and stops waiting.
+		await stack.until({ [stack.sessionId]: 'idle' });
+		expect(existsSync(join(stack.project, 'hello.txt'))).toBe(false);
+
+		const planned = cards.filter({ hasText: 'Plan ready, 2 steps.' });
+		await expect(planned.getByRole('link', { name: 'Open the plan' })).toBeVisible();
+		await planned.getByRole('button', { name: 'Approve plan', exact: true }).click();
+		await expect(page.getByText('Plan approved.', { exact: true })).toBeVisible();
+		await stack.until({ [plan]: 'idle' });
+		await expect(cards).toHaveCount(0);
+		await page.goto(`${new URL(stack.pair).origin}/s/${plan}`);
+		await expect(
+			page.getByRole('paragraph').filter({ hasText: 'Carrying out the plan.' })
+		).toBeVisible();
+	} finally {
+		await stack.stop();
+	}
+});
+
 test('the approval offers Allow once first and Deny last, and no key answers by accident', async ({
 	page,
 	manual
