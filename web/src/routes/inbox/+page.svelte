@@ -136,7 +136,7 @@
 		{/if}
 	</header>
 	<div
-		class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-5 pb-8 max-md:px-3 max-md:pt-2 max-md:pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+		class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-5 pb-8 max-md:px-3 max-md:pt-2 max-md:pb-[max(1.25rem,var(--safe-bottom))]"
 	>
 		<div class="mx-auto flex w-full max-w-180 flex-col gap-5">
 			{#if viewport.beside}

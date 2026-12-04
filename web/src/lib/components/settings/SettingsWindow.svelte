@@ -101,7 +101,7 @@
 						<Dialog.Title class="sr-only">Settings</Dialog.Title>
 					{:else}
 						<div
-							class="flex h-[calc(3.5rem+var(--safe-top))] shrink-0 items-center justify-between px-4 pt-(--safe-top)"
+							class="flex h-[calc(3.5rem+var(--notch))] shrink-0 items-center justify-between px-4 pt-(--notch)"
 						>
 							<Dialog.Title class={touch ? 'leading-(--control-touch)' : 'leading-(--control-sm)'}
 								>Settings</Dialog.Title
@@ -167,7 +167,7 @@
 						>
 					{:else}
 						<div
-							class="flex h-[calc(3.5rem+var(--safe-top))] shrink-0 items-center gap-2 border-b px-4 pt-(--safe-top)"
+							class="flex h-[calc(3.5rem+var(--notch))] shrink-0 items-center gap-2 border-b px-4 pt-(--notch)"
 						>
 							<Button
 								variant="ghost"

@@ -575,10 +575,12 @@
    while their bars come and go; the stable heights are `lvh` on iOS and `svh` on Firefox. */
 :root {
 	--shell-h: 100dvh;
-	/* The notch or status bar over the page, which the first bar under it grows by (its content keeps
-	   its full height). The full-access banner is that bar when it is shown, so the headers under
-	   it take none. */
-	--safe-top: env(safe-area-inset-top, 0px);
+	/* The notch or status bar over the screen, which the first bar under it grows by (its content
+	   keeps its full height). `--notch` is for what lies over the whole screen (the sidebar drawer,
+	   settings); `--safe-top` for the headers of the page, which take none while the full-access
+	   banner is the bar above them. */
+	--notch: env(safe-area-inset-top, 0px);
+	--safe-top: var(--notch);
 	--safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 :root:has([data-full-access]) {

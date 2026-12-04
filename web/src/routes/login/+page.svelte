@@ -209,7 +209,11 @@
 				{/snippet}
 			</InputOTP.Root>
 		{/if}
-		<Button type="submit" class="w-full font-semibold" disabled={busy || wait > 0}>
+		<Button
+			type="submit"
+			class="w-full font-semibold pointer-coarse:max-md:h-(--control-touch)"
+			disabled={busy || wait > 0}
+		>
 			{#if busy}<Spinner />{/if}
 			{step === 'code' ? 'Verify' : 'Sign in'}
 		</Button>

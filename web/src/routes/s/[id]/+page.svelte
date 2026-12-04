@@ -118,7 +118,7 @@
 {#if request}
 	<!-- The column of the composer. On a phone the card stands in the composer's place. -->
 	<div
-		class="mx-auto w-full max-w-3xl shrink-0 px-4 pt-1 pb-2 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6"
+		class="mx-auto w-full max-w-3xl shrink-0 px-4 pt-1 pb-2 max-md:pb-[max(0.75rem,var(--safe-bottom))] md:px-6"
 		data-prompt
 	>
 		{#key request.id}

@@ -23,7 +23,7 @@
 </script>
 
 <div
-	class="flex h-(--shell-h) overflow-y-auto bg-background p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
+	class="flex h-(--shell-h) overflow-y-auto bg-background p-4 pt-[max(1rem,var(--notch))] pb-[max(1rem,var(--safe-bottom))]"
 >
 	<Card.Root
 		class={cn('m-auto w-full max-w-100 gap-4 rounded-dialog p-6 sm:p-7', className)}

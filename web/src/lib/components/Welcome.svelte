@@ -122,10 +122,14 @@
 					spellcheck={false}
 					aria-invalid={pasteError ? true : undefined}
 					aria-describedby={pasteError ? 'paste-error' : undefined}
-					class="flex-1"
+					class="flex-1 pointer-coarse:max-md:h-(--control-touch)"
 					bind:value={pasted}
 				/>
-				<Button type="submit" class="font-semibold" disabled={!pasted.trim()}>Link</Button>
+				<Button
+					type="submit"
+					class="font-semibold pointer-coarse:max-md:h-(--control-touch)"
+					disabled={!pasted.trim()}>Link</Button
+				>
 			</div>
 			{#if pasteError}
 				<p id="paste-error" class="text-sm text-destructive" role="alert">{pasteError}</p>

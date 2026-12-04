@@ -160,7 +160,7 @@
 >
 	{#if loadBar.visible}
 		<div
-			class="pointer-events-none fixed inset-x-0 top-[env(safe-area-inset-top)] z-50 h-0.5 overflow-hidden"
+			class="pointer-events-none fixed inset-x-0 top-(--notch) z-50 h-0.5 overflow-hidden"
 			role="progressbar"
 			aria-label="Loading"
 			data-load-bar
@@ -186,7 +186,7 @@
 			>
 				{#if app.fullAccess}
 					<div
-						class="flex shrink-0 items-center justify-center gap-2 border-b bg-destructive/10 px-4 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] text-center text-xs font-medium"
+						class="flex shrink-0 items-center justify-center gap-2 border-b bg-destructive/10 px-4 py-1.5 pt-[max(0.375rem,var(--notch))] text-center text-xs font-medium"
 						role="note"
 						aria-label="Full access warning"
 						data-full-access

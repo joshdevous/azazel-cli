@@ -760,7 +760,7 @@
 			<SideSheet.Description>What the session used, its plan and its agents.</SideSheet.Description>
 		</SideSheet.Header>
 		<div
-			class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+			class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain pt-(--notch) pb-(--safe-bottom)"
 		>
 			{@render body('session')}
 		</div>

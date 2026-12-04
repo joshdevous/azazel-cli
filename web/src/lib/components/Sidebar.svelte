@@ -54,7 +54,7 @@
 
 <Sidebar.Root collapsible="icon" class={className} aria-label="Sidebar">
 	<Sidebar.Header
-		class="h-[calc(var(--header-height)+var(--safe-top))] flex-row items-center gap-2 py-0 pt-(--safe-top) pr-2 pl-3.5 group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:pt-3.5 group-data-[collapsible=icon]:pb-2.5"
+		class="h-[calc(var(--header-height)+var(--notch))] flex-row items-center gap-2 py-0 pt-(--notch) pr-2 pl-3.5 group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:pt-3.5 group-data-[collapsible=icon]:pb-2.5"
 	>
 		<a
 			href="/"
@@ -212,7 +212,7 @@
 	</Sidebar.Content>
 
 	<Sidebar.Footer
-		class="flex-row items-center gap-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] group-data-[collapsible=icon]:flex-col-reverse group-data-[collapsible=icon]:items-start {railPad}"
+		class="flex-row items-center gap-1 pb-[max(0.5rem,var(--safe-bottom))] group-data-[collapsible=icon]:flex-col-reverse group-data-[collapsible=icon]:items-start {railPad}"
 	>
 		<!-- A 44px button as the board draws it, and the 36px control of the rail. -->
 		<Tip

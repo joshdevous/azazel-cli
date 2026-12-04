@@ -73,7 +73,7 @@
 {#if app.canControl}
 	<!-- The same box as the lead's composer, on the same column. -->
 	<form
-		class="shrink-0 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-4 [[data-keyboard]_&]:pb-3 max-md:[[data-typing]_&]:pb-3"
+		class="shrink-0 pt-1 pb-[max(0.75rem,var(--safe-bottom))] md:pb-4 [[data-keyboard]_&]:pb-3 max-md:[[data-typing]_&]:pb-3"
 		onsubmit={(e) => (e.preventDefault(), send())}
 	>
 		<div class="mx-auto w-full max-w-[calc(var(--chat-measure)+3rem)] px-4 md:px-6">

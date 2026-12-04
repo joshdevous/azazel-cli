@@ -503,7 +503,7 @@
 
 <form
 	class={cn(
-		'relative shrink-0 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-4 [[data-keyboard]_&]:pb-3 max-md:[[data-typing]_&]:pb-3',
+		'relative shrink-0 pt-1 pb-[max(0.75rem,var(--safe-bottom))] md:pb-4 [[data-keyboard]_&]:pb-3 max-md:[[data-typing]_&]:pb-3',
 		// On a phone a waiting request stands in the composer's place until it is answered.
 		covered && 'max-md:hidden'
 	)}
