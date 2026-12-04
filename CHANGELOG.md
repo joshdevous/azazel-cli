@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A terminal's focus report (`ESC [ I`, `ESC [ O`) split across two reads no longer types `[I` into the input or a popup, which left the UI looking frozen (#21).
+
 ## [0.38.0] - 2026-12-04
 
 ### Changed

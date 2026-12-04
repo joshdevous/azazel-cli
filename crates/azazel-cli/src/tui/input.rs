@@ -1233,6 +1233,16 @@ impl Tui {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn focus_reports_after_a_split_esc_are_not_typed() {
+        for report in ["[I", "[O", "[200~"] {
+            let mut keys: std::collections::VecDeque<Event> =
+                report.chars().map(|c| Event::Key(key_for(c))).collect();
+            let (after, next) = read_after_esc(|| keys.pop_front());
+            assert_eq!((after, next), (AfterEsc::Swallowed, None), "{report}");
+        }
+    }
+
     use super::*;
 
     fn typed(text: &str) -> VecDeque<Event> {

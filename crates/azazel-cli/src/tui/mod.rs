@@ -1859,11 +1859,11 @@ impl Tui {
                 return;
             }
         }
-        // A terminal's key report (`ESC [ 13 ; 2 u`) can reach a Windows console as an `esc` key
-        // press followed by the characters of the report, which must not be typed.
-        let event = if cfg!(windows)
-            && let Some(esc) = input::is_bare_esc(&event)
-        {
+        // A terminal's report (`ESC [ 13 ; 2 u`, or focus `ESC [ I`) can reach us as an `esc` key
+        // press followed by the characters of the report, which must not be typed: a Windows
+        // console does that, and so does any terminal whose report is split across two reads
+        // (crossterm takes an `ESC` that ends a read for the `esc` key).
+        let event = if let Some(esc) = input::is_bare_esc(&event) {
             match self.after_esc(esc).await {
                 Some(event) => event,
                 None => return,
