@@ -2641,10 +2641,13 @@ test('on azazel serve, the Git panel of a project makes and switches branches, p
 	);
 	await pr.getByRole('button', { name: 'Done' }).click();
 
-	// While a session works in the project, the server refuses a pull and the panel says why.
+	// While a session works in the project, the server refuses a pull and the panel says why. The
+	// session runs in auto mode: in manual mode its waiting tool asks first, and a session that
+	// waits for an answer is not working.
 	const { id } = await pageApi<{ id: string }>(page, '/api/sessions', {
 		cwd: dir,
 		prompt: 'work',
+		mode: 'auto',
 		trust: true
 	});
 	await expect.poll(() => hosted.states().get(id), { timeout: 30_000 }).toBe('working');
