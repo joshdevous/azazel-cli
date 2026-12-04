@@ -846,6 +846,7 @@ impl App {
             artifacts_dir: paths.artifacts_dir(),
             read_guard: config.tools.read_guard,
             patch: config.tools.patch,
+            routed: Vec::new(),
         })?;
         #[cfg(feature = "test-support")]
         if std::env::var_os("AZAZEL_MOCK_TOOLS").is_some() {

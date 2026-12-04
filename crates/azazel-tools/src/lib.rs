@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use azazel_agent::Tool;
 use azazel_core::config::{PatchMode, ReadGuard};
 use azazel_core::process::{AgentEnv, Shell};
 use azazel_core::{
@@ -69,6 +70,8 @@ pub struct CoreToolsExt {
     pub read_guard: ReadGuard,
     /// `tools.patch`: which models are offered `patch`, and with it no `edit`.
     pub patch: PatchMode,
+    /// Tool names that run somewhere else (on a connected machine) and so are not registered here.
+    pub routed: Vec<&'static str>,
 }
 
 /// `/allow-edit <path>`: lets the next edit of one file through the read guard.
@@ -91,6 +94,16 @@ impl CommandHandler for AllowEdit {
             util::display_path(&ctx.cwd, &path)
         ))
     }
+}
+
+/// Registers `$tool` unless the extension was told its name runs somewhere else.
+macro_rules! routed_tool {
+    ($ext:expr, $r:expr, $tool:expr) => {{
+        let tool: Arc<dyn Tool> = $tool;
+        if !$ext.routed.contains(&tool.name()) {
+            $r.tool(tool);
+        }
+    }};
 }
 
 impl Extension for CoreToolsExt {
@@ -133,22 +146,22 @@ impl Extension for CoreToolsExt {
             handler: Arc::new(AllowEdit(tracker.clone())),
         });
 
-        r.tool(Arc::new(ReadTool::new(tracker.clone(), schemes)));
-        r.tool(Arc::new(WriteTool::new(tracker.clone(), self.read_guard)));
-        r.tool(Arc::new(EditTool::new(
+        routed_tool!(self, r, Arc::new(ReadTool::new(tracker.clone(), schemes)));
+        routed_tool!(self, r, Arc::new(WriteTool::new(tracker.clone(), self.read_guard)));
+        routed_tool!(self, r, Arc::new(EditTool::new(
             tracker.clone(),
             self.read_guard,
             self.patch,
         )));
         if self.patch != PatchMode::Off {
-            r.tool(Arc::new(PatchTool::new(
+            routed_tool!(self, r, Arc::new(PatchTool::new(
                 tracker.clone(),
                 self.read_guard,
                 self.patch,
             )));
         }
-        r.tool(Arc::new(GlobTool));
-        r.tool(Arc::new(GrepTool));
+        routed_tool!(self, r, Arc::new(GlobTool));
+        routed_tool!(self, r, Arc::new(GrepTool));
         // The interpreter is looked for when the tool is called, so that one installed while the
         // session runs is used, and a missing one is named in the result.
         // `[tools.eval]` arrives as a service the application puts in; without it Python and
@@ -158,7 +171,7 @@ impl Extension for CoreToolsExt {
             .get::<eval::EvalSettings>()
             .map_or_else(eval::EvalSettings::all, |settings| (*settings).clone());
         if !settings.languages.is_empty() {
-            r.tool(Arc::new(
+            routed_tool!(self, r, Arc::new(
                 EvalTool::with_languages(
                     self.shell_timeout,
                     env.clone(),
@@ -169,7 +182,7 @@ impl Extension for CoreToolsExt {
                 .with_background_approvals(settings.background_pause, settings.background_pause_max),
             ));
         }
-        r.tool(Arc::new(ShellTool::new(
+        routed_tool!(self, r, Arc::new(ShellTool::new(
             self.shell.clone(),
             self.shell_timeout,
             jobs.clone(),
@@ -177,14 +190,14 @@ impl Extension for CoreToolsExt {
             foreground,
             terminals.clone(),
         )));
-        r.tool(Arc::new(JobTool::new(jobs)));
-        r.tool(Arc::new(PtyTool::new(terminals)));
-        r.tool(Arc::new(TodoTool::new(todos)));
+        routed_tool!(self, r, Arc::new(JobTool::new(jobs)));
+        routed_tool!(self, r, Arc::new(PtyTool::new(terminals)));
+        routed_tool!(self, r, Arc::new(TodoTool::new(todos)));
         r.on(EventKind::BeforeRequest, Arc::new(misc::PlanReminder));
-        r.tool(Arc::new(AskUserTool));
-        r.tool(Arc::new(SessionRecallTool));
+        routed_tool!(self, r, Arc::new(AskUserTool));
+        routed_tool!(self, r, Arc::new(SessionRecallTool));
         if let Some(program) = ast_grep::program() {
-            r.tool(Arc::new(AstGrepTool::new(program, tracker, self.read_guard)));
+            routed_tool!(self, r, Arc::new(AstGrepTool::new(program, tracker, self.read_guard)));
         }
         Ok(())
     }

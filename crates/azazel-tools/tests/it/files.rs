@@ -41,6 +41,7 @@ fn bench_with(read_guard: ReadGuard) -> Bench {
             artifacts_dir: dir.path().join(".artifacts"),
             read_guard,
             patch: Default::default(),
+            routed: Vec::new(),
         })
         .unwrap();
     Bench { dir, registry }

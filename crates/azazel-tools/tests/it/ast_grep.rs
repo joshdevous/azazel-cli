@@ -68,6 +68,7 @@ fn bench(read_guard: ReadGuard) -> Bench {
             artifacts_dir: root.join(".artifacts"),
             read_guard,
             patch: Default::default(),
+            routed: Vec::new(),
         })
         .unwrap();
     let checker = format!(

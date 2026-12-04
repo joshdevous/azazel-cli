@@ -135,6 +135,7 @@ impl Bench {
                 artifacts_dir: dir.path().join("artifacts"),
                 read_guard: Default::default(),
                 patch: Default::default(),
+                routed: Vec::new(),
             })
             .unwrap();
         let options = Options {

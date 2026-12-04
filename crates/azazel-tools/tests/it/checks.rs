@@ -69,6 +69,7 @@ fn bench(setup: Setup) -> Bench {
             artifacts_dir: root.join(".artifacts"),
             read_guard: Default::default(),
             patch: Default::default(),
+            routed: Vec::new(),
         })
         .unwrap();
     let fixture = format!("\"{}\"", FIXTURE.display());

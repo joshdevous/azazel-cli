@@ -124,6 +124,7 @@ impl Bench {
                 artifacts_dir: paths.artifacts_dir(),
                 read_guard: Default::default(),
                 patch: Default::default(),
+                routed: Vec::new(),
             })
             .unwrap();
         registry
