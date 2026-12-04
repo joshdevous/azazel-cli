@@ -63,6 +63,8 @@ pub mod running;
 pub mod schedule;
 pub mod scripts_cli;
 pub mod secrets;
+#[cfg(feature = "connect")]
+pub mod connect;
 #[cfg(feature = "serve")]
 pub mod serve;
 pub mod sessions;
@@ -586,6 +588,13 @@ async fn run(cli: Cli, extensions: Vec<Box<dyn Extension>>) -> u8 {
                 return print::EXIT_FAILED;
             };
             return remote::run(&cli, &paths, &config, args).await;
+        }
+        #[cfg(feature = "connect")]
+        Some(Sub::Connect(args)) => {
+            let Some(config) = load_config(&cli, &paths, trusted) else {
+                return print::EXIT_FAILED;
+            };
+            return connect::run(&paths, &config, args).await;
         }
         #[cfg(feature = "serve")]
         Some(Sub::Serve(args)) => {

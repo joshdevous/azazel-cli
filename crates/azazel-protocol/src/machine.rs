@@ -137,6 +137,44 @@ pub enum ToConnector {
     },
 }
 
+/// A session process to the serve process, as JSON lines on the machine's local socket.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ToHub {
+    /// `bind` is the id of the background session; the hub refuses one not bound to the machine.
+    Call {
+        bind: String,
+        call: String,
+        session: String,
+        agent: String,
+        tool: String,
+        input: Value,
+        cwd: String,
+    },
+    Cancel {
+        call: String,
+    },
+    End {
+        session: String,
+    },
+    Info,
+}
+
+/// The serve process to a session process.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum FromHub {
+    Update { call: String, update: String },
+    Done { call: String, output: WireOutput },
+    Info {
+        name: String,
+        os: String,
+        online: bool,
+        allow: Option<Allow>,
+        tools: Vec<WireTool>,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -40,6 +40,7 @@ default = [
     "repomap",
     "remote",
     "serve",
+    "connect",
 ]
 lua = ["dep:azazel-lua"]
 mcp = ["dep:azazel-mcp"]
@@ -76,6 +77,8 @@ detach = ["dep:interprocess", "dep:process-wrap", "dep:winsafe"]
 remote = ["dep:azazel-remote", "detach"]
 # `azazel serve`: the same server behind a user name and password, for a machine nobody sits at.
 serve = ["remote"]
+# `azazel connect`: a PC that a hosted azazel runs tools on, over a WebSocket the PC dials out.
+connect = ["detach", "dep:tokio-tungstenite"]
 test-support = ["azazel-ai/test-support", "azazel-browser?/test-support"]
 
 [dependencies]
@@ -125,6 +128,7 @@ serde_yaml_ng.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+tokio-tungstenite = { workspace = true, optional = true, features = ["rustls-tls-native-roots"] }
 tokio-util.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
@@ -160,7 +164,7 @@ embed-resource.workspace = true
 assert_cmd.workspace = true
 # The package depends on itself so that its tests, and the `azazel` binary they drive, are built
 # with the scripted mock provider, and so that the opt-in diagram drawing is tested and linted.
-azazel-cli = { path = ".", features = ["test-support", "diagrams", "remote", "serve"] }
+azazel-cli = { path = ".", features = ["test-support", "diagrams", "remote", "serve", "connect"] }
 agent-client-protocol.workspace = true
 insta.workspace = true
 # A terminal for the tests of what the interactive UI does before it draws.

@@ -679,6 +679,9 @@ pub enum Sub {
     /// Serve the background sessions to a browser behind a user name and password, as a server
     #[cfg(feature = "serve")]
     Serve(ServeArgs),
+    /// Connect this PC to a hosted azazel, so its sessions can work on this PC's files
+    #[cfg(feature = "connect")]
+    Connect(ConnectArgs),
     /// Run prompts at a time or when something happens: add, list, rm, run
     #[cfg(feature = "detach")]
     Schedule {
@@ -889,6 +892,21 @@ pub struct ServeArgs {
     pub insecure_http: bool,
     #[command(subcommand)]
     pub action: Option<ServeAction>,
+}
+
+/// The flags of `azazel connect`.
+#[cfg(feature = "connect")]
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+pub struct ConnectArgs {
+    /// The address of the server (`https://azazel.example.com`); not needed again once paired
+    #[arg(value_name = "URL")]
+    pub url: Option<String>,
+    /// The one-time code the server's Machines page shows
+    #[arg(long, value_name = "CODE")]
+    pub code: Option<String>,
+    /// The name this PC shows on the server (`[connect] name`, else the host name)
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
 }
 
 #[cfg(feature = "serve")]
