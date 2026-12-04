@@ -1253,6 +1253,7 @@ impl Sessions for TerminalSessions {
             started: self.started.clone(),
             error: None,
             agents: 0,
+            machine: None,
         }];
         if let Some(background) = &self.background {
             all.extend(background.list().await);
