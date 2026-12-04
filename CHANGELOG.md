@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-04
+
 ### Added
 
 - The remote page's settings have a Providers pane. With full access (`azazel serve`, or `azazel remote` with `remote.full_access`) it lists the model providers, saves an API key, starts a browser sign-in and finishes it with the code or address pasted back, and signs a provider out. A saved key is never shown back.
