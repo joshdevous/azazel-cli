@@ -2317,6 +2317,8 @@ test('an agent page opened by its address, and after a reload, shows what the ag
 	);
 	await auto.until({ [team]: 'working' });
 	await page.goto(auto.pair);
+	// Pairing sets the cookie while the link loads; going on before the list shows races it.
+	await expect(page.locator('[data-session-list]:visible').first()).toBeVisible();
 	await page.goto(`${new URL(page.url()).origin}/s/${team}/agents/store`);
 	const transcript = page.locator('[data-transcript]');
 	await expect(transcript).toContainText('Running the tests of the store.', { timeout: 45_000 });
