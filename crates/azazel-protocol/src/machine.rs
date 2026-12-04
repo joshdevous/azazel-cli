@@ -162,6 +162,8 @@ pub enum ToHub {
     /// The hub refuses a call for a session that was not started on `machine`.
     Call {
         machine: String,
+        /// The background session making the call.
+        host: String,
         call: String,
         session: String,
         agent: String,

@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+pub mod machines;
+
 use azazel_core::Paths;
 use azazel_core::config::{Config, ServeConfig};
 use azazel_remote::{Accounts, Login, Options, Server, SystemClock};

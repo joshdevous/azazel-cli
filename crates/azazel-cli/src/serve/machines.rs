@@ -1,0 +1,536 @@
+//! The machines paired with this server: the registry (`<home>/serve/machines.json`, tokens kept
+//! as hashes), the WebSocket side, and one local socket per machine through which the session
+//! processes send their tool calls. A session never sees a machine's token.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use azazel_protocol::machine::{
+    Allow, FromHub, MACHINE_WIRE, ToConnector, ToHub, ToServer, WireOutput, WireTool,
+};
+use azazel_remote::{
+    Folder, FolderKind, Folders, MachineCode, MachineInfo, MachineLink, MachinePaired, StartError,
+};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use crate::detach::socket::{self, Accept};
+
+const CODE_LIFETIME: Duration = Duration::from_secs(600);
+const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Record {
+    id: String,
+    name: String,
+    os: String,
+    token_hash: String,
+    #[serde(default)]
+    allow: Option<Allow>,
+    #[serde(default)]
+    folders: Vec<String>,
+    #[serde(default)]
+    tools: Vec<WireTool>,
+    last_seen: String,
+}
+
+struct Online {
+    epoch: u64,
+    tx: mpsc::Sender<String>,
+    ready: bool,
+    pending: HashMap<String, mpsc::UnboundedSender<FromHub>>,
+    requests: HashMap<String, oneshot::Sender<Value>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    records: Vec<Record>,
+    online: HashMap<String, Online>,
+    codes: Vec<(String, Instant)>,
+    next_epoch: u64,
+}
+
+pub struct Machines {
+    home: PathBuf,
+    file: PathBuf,
+    wait: Duration,
+    inner: Mutex<Inner>,
+    sockets: Mutex<HashMap<String, CancellationToken>>,
+}
+
+fn hash(token: &str) -> String {
+    Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn now() -> String {
+    jiff::Timestamp::now().to_string()
+}
+
+/// Where the sessions of machine `id` reach the server.
+pub fn socket_name(home: &std::path::Path, id: &str) -> std::io::Result<String> {
+    socket::name_for(home, &format!("m-{id}"))
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Machines {
+    pub fn open(home: PathBuf, wait: Duration) -> Arc<Machines> {
+        let file = home.join("serve").join("machines.json");
+        let records: Vec<Record> = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let machines = Arc::new(Machines {
+            home,
+            file,
+            wait,
+            inner: Mutex::new(Inner { records: records.clone(), ..Inner::default() }),
+            sockets: Mutex::default(),
+        });
+        for record in &records {
+            machines.listen(&record.id);
+        }
+        machines
+    }
+
+    fn save(&self, inner: &Inner) {
+        let Ok(text) = serde_json::to_vec_pretty(&inner.records) else { return };
+        if let Err(e) = azazel_tools::util::write_atomic(&self.file, &text) {
+            tracing::warn!("cannot save the machines: {e}");
+            return;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.file, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+
+    pub fn list(&self) -> Vec<MachineInfo> {
+        let inner = lock(&self.inner);
+        inner
+            .records
+            .iter()
+            .map(|r| MachineInfo {
+                id: r.id.clone(),
+                name: r.name.clone(),
+                os: r.os.clone(),
+                online: inner.online.get(&r.id).is_some_and(|o| o.ready),
+                last_seen: Some(r.last_seen.clone()),
+                allow: r.allow.map_or("full", allow_name).to_string(),
+                folders: r.folders.clone(),
+            })
+            .collect()
+    }
+
+    pub fn code(&self) -> MachineCode {
+        let mut inner = lock(&self.inner);
+        inner.codes.retain(|(_, at)| at.elapsed() < CODE_LIFETIME);
+        let code: String = (0..8)
+            .map(|_| CODE_ALPHABET[rand::random::<u32>() as usize % CODE_ALPHABET.len()] as char)
+            .collect();
+        inner.codes.push((code.clone(), Instant::now()));
+        let expires = jiff::Timestamp::now()
+            .checked_add(jiff::SignedDuration::from_secs(CODE_LIFETIME.as_secs() as i64))
+            .map(|t| t.to_string())
+            .unwrap_or_default();
+        MachineCode { code, expires }
+    }
+
+    pub fn pair(self: &Arc<Self>, code: &str, name: &str, os: &str) -> Result<MachinePaired, StartError> {
+        let wanted = code.trim().to_ascii_uppercase();
+        let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+        let id: String = (0..12)
+            .map(|_| CODE_ALPHABET[rand::random::<u32>() as usize % CODE_ALPHABET.len()] as char)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let name = if name.trim().is_empty() { "pc" } else { name.trim() }.to_string();
+        {
+            let mut inner = lock(&self.inner);
+            inner.codes.retain(|(_, at)| at.elapsed() < CODE_LIFETIME);
+            let Some(at) = inner.codes.iter().position(|(c, _)| *c == wanted) else {
+                return Err(StartError::Invalid("that code does not work".to_string()));
+            };
+            inner.codes.remove(at);
+            inner.records.push(Record {
+                id: id.clone(),
+                name: name.clone(),
+                os: os.to_string(),
+                token_hash: hash(&token),
+                allow: None,
+                folders: Vec::new(),
+                tools: Vec::new(),
+                last_seen: now(),
+            });
+            self.save(&inner);
+        }
+        self.listen(&id);
+        Ok(MachinePaired { id, token, name })
+    }
+
+    pub fn revoke(&self, id: &str) -> Result<(), StartError> {
+        let mut inner = lock(&self.inner);
+        let Some(at) = inner.records.iter().position(|r| r.id == id) else {
+            return Err(StartError::Invalid("no such machine".to_string()));
+        };
+        inner.records.remove(at);
+        if let Some(online) = inner.online.remove(id) {
+            if let Ok(line) = serde_json::to_string(&ToConnector::Revoked { v: MACHINE_WIRE }) {
+                let _ = online.tx.try_send(line);
+            }
+            lose(online, "this machine was revoked");
+        }
+        self.save(&inner);
+        if let Some(token) = lock(&self.sockets).remove(id) {
+            token.cancel();
+        }
+        Ok(())
+    }
+
+    /// Takes the WebSocket of the machine that owns `token`.
+    pub fn attach(self: &Arc<Self>, token: &str) -> Result<MachineLink, StartError> {
+        let wanted = hash(token);
+        let (to_tx, to_rx) = mpsc::channel::<String>(256);
+        let (from_tx, mut from_rx) = mpsc::channel::<String>(256);
+        let (id, epoch) = {
+            let mut inner = lock(&self.inner);
+            let Some(record) = inner.records.iter().find(|r| r.token_hash == wanted) else {
+                return Err(StartError::Invalid("unknown machine".to_string()));
+            };
+            let id = record.id.clone();
+            inner.next_epoch += 1;
+            let epoch = inner.next_epoch;
+            let old = inner.online.insert(
+                id.clone(),
+                Online { epoch, tx: to_tx, ready: false, pending: HashMap::new(), requests: HashMap::new() },
+            );
+            if let Some(old) = old {
+                lose(old, "this machine connected again");
+            }
+            (id, epoch)
+        };
+        let this = self.clone();
+        tokio::spawn(async move {
+            while let Some(line) = from_rx.recv().await {
+                if let Ok(message) = serde_json::from_str::<ToServer>(&line) {
+                    this.from_machine(&id, epoch, message).await;
+                }
+            }
+            this.disconnected(&id, epoch);
+        });
+        Ok(MachineLink { from_machine: from_tx, to_machine: to_rx })
+    }
+
+    async fn from_machine(&self, id: &str, epoch: u64, message: ToServer) {
+        let mut welcome = None;
+        {
+            let mut inner = lock(&self.inner);
+            if inner.online.get(id).is_none_or(|o| o.epoch != epoch) {
+                return;
+            }
+            match message {
+                ToServer::Hello { os, allow, folders, tools, .. } => {
+                    if let Some(record) = inner.records.iter_mut().find(|r| r.id == id) {
+                        record.os = os;
+                        record.allow = Some(allow);
+                        record.folders = folders;
+                        record.tools = tools;
+                        record.last_seen = now();
+                    }
+                    if let Some(online) = inner.online.get_mut(id) {
+                        online.ready = true;
+                        welcome = Some(online.tx.clone());
+                    }
+                    self.save(&inner);
+                }
+                ToServer::Update { call, update, .. } => {
+                    if let Some(to) = inner.online.get(id).and_then(|o| o.pending.get(&call)) {
+                        let _ = to.send(FromHub::Update { call, update });
+                    }
+                }
+                ToServer::Done { call, output, .. } => {
+                    if let Some(to) = inner.online.get_mut(id).and_then(|o| o.pending.remove(&call)) {
+                        let _ = to.send(FromHub::Done { call, output });
+                    }
+                }
+                ToServer::FoldersResult { request, result, .. } => {
+                    if let Some(to) = inner.online.get_mut(id).and_then(|o| o.requests.remove(&request)) {
+                        let _ = to.send(result);
+                    }
+                }
+                ToServer::GitResult { .. } | ToServer::Pong { .. } => {}
+            }
+        }
+        if let Some(tx) = welcome
+            && let Ok(line) = serde_json::to_string(&ToConnector::Welcome {
+                v: MACHINE_WIRE,
+                machine_id: id.to_string(),
+            })
+        {
+            let _ = tx.send(line).await;
+        }
+    }
+
+    fn disconnected(&self, id: &str, epoch: u64) {
+        let mut inner = lock(&self.inner);
+        if inner.online.get(id).is_some_and(|o| o.epoch == epoch)
+            && let Some(online) = inner.online.remove(id)
+        {
+            lose(online, "the connection to this machine was lost while this ran; it may or may not have finished");
+            if let Some(record) = inner.records.iter_mut().find(|r| r.id == id) {
+                record.last_seen = now();
+            }
+            self.save(&inner);
+        }
+    }
+
+    fn name_of(&self, id: &str) -> String {
+        lock(&self.inner)
+            .records
+            .iter()
+            .find(|r| r.id == id)
+            .map_or_else(|| id.to_string(), |r| r.name.clone())
+    }
+
+    /// Waits up to `serve.machine_wait_secs` for the machine to be connected.
+    async fn ready(&self, id: &str, wait: Duration) -> bool {
+        let until = Instant::now() + wait;
+        loop {
+            if lock(&self.inner).online.get(id).is_some_and(|o| o.ready) {
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn send(&self, id: &str, message: &ToConnector) -> bool {
+        let tx = lock(&self.inner).online.get(id).map(|o| o.tx.clone());
+        let (Some(tx), Ok(line)) = (tx, serde_json::to_string(message)) else {
+            return false;
+        };
+        tx.send(line).await.is_ok()
+    }
+
+    pub async fn folders(&self, id: &str, _under: Option<&str>) -> Result<Folders, StartError> {
+        if !lock(&self.inner).records.iter().any(|r| r.id == id) {
+            return Err(StartError::Invalid("no such machine".to_string()));
+        }
+        // shortcut: lists the folders the PC shares, not what is inside them; upgrade when the page needs to browse a PC
+        let roots = lock(&self.inner)
+            .records
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.folders.clone())
+            .unwrap_or_default();
+        Ok(Folders {
+            at: None,
+            parent: None,
+            folders: roots
+                .into_iter()
+                .map(|path| Folder {
+                    name: path.clone(),
+                    path,
+                    kind: FolderKind::Root,
+                    trusted: true,
+                    startable: true,
+                })
+                .collect(),
+            anywhere: false,
+        })
+    }
+
+    /// The machine a new session may start on, with the folders it shares.
+    pub fn check_start(&self, id: &str, cwd: &str) -> Result<(), StartError> {
+        let inner = lock(&self.inner);
+        let Some(record) = inner.records.iter().find(|r| r.id == id) else {
+            return Err(StartError::Invalid("no such machine".to_string()));
+        };
+        let inside = record.folders.iter().any(|f| {
+            let (f, c) = (f.trim_end_matches(['/', '\\']), cwd.trim_end_matches(['/', '\\']));
+            c == f || c.starts_with(&format!("{f}/")) || c.starts_with(&format!("{f}\\"))
+        });
+        if !inside {
+            return Err(StartError::Refused(format!(
+                "{cwd} is not in a folder {} shares",
+                record.name
+            )));
+        }
+        Ok(())
+    }
+
+    fn listen(self: &Arc<Self>, id: &str) {
+        let Ok(name) = socket_name(&self.home, id) else { return };
+        let listener = match socket::listen(&name) {
+            Ok(listener) => listener,
+            Err(e) => {
+                tracing::warn!("cannot listen for the sessions of machine {id}: {e}");
+                return;
+            }
+        };
+        let cancel = CancellationToken::new();
+        if let Some(old) = lock(&self.sockets).insert(id.to_string(), cancel.clone()) {
+            old.cancel();
+        }
+        let (this, id) = (self.clone(), id.to_string());
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    accepted = listener.accept() => match accepted {
+                        Ok(stream) => {
+                            let (this, id) = (this.clone(), id.clone());
+                            tokio::spawn(async move { this.session_connection(&id, stream).await });
+                        }
+                        Err(_) => return,
+                    }
+                }
+            }
+        });
+    }
+
+    async fn session_connection(self: Arc<Self>, id: &str, stream: interprocess::local_socket::tokio::Stream) {
+        let (mut reader, mut writer) = socket::halves(stream);
+        let (reply, mut replies) = mpsc::unbounded_channel::<FromHub>();
+        tokio::spawn(async move {
+            while let Some(message) = replies.recv().await {
+                let Ok(mut line) = serde_json::to_string(&message) else { continue };
+                line.push('\n');
+                if writer.write_all(line.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let Ok(message) = serde_json::from_str::<ToHub>(&line) else { continue };
+            match message {
+                ToHub::Info { .. } => {
+                    let (record, online) = {
+                        let inner = lock(&self.inner);
+                        (
+                            inner.records.iter().find(|r| r.id == id).cloned(),
+                            inner.online.get(id).is_some_and(|o| o.ready),
+                        )
+                    };
+                    if let Some(r) = record {
+                        let _ = reply.send(FromHub::Info {
+                            name: r.name,
+                            os: r.os,
+                            online,
+                            allow: r.allow,
+                            tools: r.tools,
+                        });
+                    }
+                }
+                ToHub::Cancel { call } => {
+                    self.send(id, &ToConnector::Cancel { v: MACHINE_WIRE, call }).await;
+                }
+                ToHub::End { session, .. } => {
+                    self.send(id, &ToConnector::EndSession { v: MACHINE_WIRE, session }).await;
+                }
+                ToHub::Call { host, call, session, agent, tool, input, cwd, machine: _ } => {
+                    if !self.bound(&host, id) {
+                        let _ = reply.send(FromHub::Done {
+                            call,
+                            output: WireOutput::error("this session is not started on that machine"),
+                        });
+                        continue;
+                    }
+                    lock(&calls).push(call.clone());
+                    let (this, reply, id) = (self.clone(), reply.clone(), id.to_string());
+                    tokio::spawn(async move {
+                        this.run_call(&id, reply, call, session, agent, tool, input, cwd).await;
+                    });
+                }
+            }
+        }
+        // The session went away: what it still had running is stopped.
+        let left = std::mem::take(&mut *lock(&calls));
+        for call in left {
+            self.send(id, &ToConnector::Cancel { v: MACHINE_WIRE, call }).await;
+        }
+    }
+
+    /// Whether the background session `host` was started on machine `id`.
+    fn bound(&self, host: &str, id: &str) -> bool {
+        crate::running::read_entry(&self.home, host)
+            .is_some_and(|e| e.args.windows(2).any(|w| w[0] == "--machine" && w[1] == id))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_call(
+        &self,
+        id: &str,
+        reply: mpsc::UnboundedSender<FromHub>,
+        call: String,
+        session: String,
+        agent: String,
+        tool: String,
+        input: Value,
+        cwd: String,
+    ) {
+        let name = self.name_of(id);
+        let fail = |text: String| {
+            let _ = reply.send(FromHub::Done { call: call.clone(), output: WireOutput::error(text) });
+        };
+        if !self.ready(id, self.wait).await {
+            return fail(format!(
+                "{name} is offline and did not reconnect within {} seconds",
+                self.wait.as_secs()
+            ));
+        }
+        {
+            let mut inner = lock(&self.inner);
+            let Some(online) = inner.online.get_mut(id) else {
+                drop(inner);
+                return fail(format!("{name} is offline"));
+            };
+            online.pending.insert(call.clone(), reply.clone());
+        }
+        let sent = self
+            .send(
+                id,
+                &ToConnector::Call { v: MACHINE_WIRE, call: call.clone(), session, agent, tool, input, cwd },
+            )
+            .await;
+        if !sent {
+            if let Some(online) = lock(&self.inner).online.get_mut(id) {
+                online.pending.remove(&call);
+            }
+            fail(format!("{name} dropped the connection before this ran; it did not run"));
+        }
+    }
+}
+
+fn lose(online: Online, why: &str) {
+    for (call, to) in online.pending {
+        let _ = to.send(FromHub::Done { call, output: WireOutput::error(why) });
+    }
+}
+
+fn allow_name(allow: Allow) -> &'static str {
+    match allow {
+        Allow::Read => "read",
+        Allow::Edit => "edit",
+        Allow::Full => "full",
+    }
+}
