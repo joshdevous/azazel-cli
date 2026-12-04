@@ -2,7 +2,7 @@
 	// The model providers of the computer: which are signed in, and signing in or out from here.
 	// A key goes to the computer and is never read back; a browser sign-in ends with a code or an
 	// address pasted here. Both need a control device with full access.
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
 	import { app } from '$lib/app.svelte';
 	import { api, type ProviderRow } from '$lib/api';
 	import { toasts } from '$lib/toasts.svelte';
@@ -11,7 +11,15 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Loaded } from './load.svelte';
-	import { beginSignIn, finishSignIn, saveKey, signOut, status, type SignIn } from './providers';
+	import {
+		Turns,
+		beginSignIn,
+		finishSignIn,
+		saveKey,
+		signOut,
+		status,
+		type SignIn
+	} from './providers';
 	import Unavailable from './Unavailable.svelte';
 	import Section from './Section.svelte';
 	import Row from './Row.svelte';
@@ -20,9 +28,10 @@
 
 	const allowed = $derived(app.canControl && app.fullAccess);
 	const rows = new Loaded<ProviderRow[]>(() => api.providers());
-	// Without full access the server only refuses: it is not asked.
-	onMount(() => {
-		if (allowed) void rows.load();
+	// Without full access the server only refuses: it is not asked. Access can change while the
+	// pane is open (a reload of /api/me), so the rows follow it.
+	$effect(() => {
+		if (allowed) untrack(() => void rows.load());
 	});
 
 	/** The provider the sheet is for; kept while the sheet closes, so its title does not change. */
@@ -35,50 +44,66 @@
 	let error = $state('');
 	let leaving = $state<ProviderRow | null>(null);
 
+	const turns = new Turns();
 	const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 	function show(p: ProviderRow) {
+		turns.start(p.id);
 		target = p;
 		key = code = error = '';
 		begun = null;
+		busy = false;
 		open = true;
 	}
 	/** What was typed is forgotten with the sheet. */
 	function close() {
+		turns.start();
 		open = false;
 		key = code = error = '';
 		begun = null;
+		busy = false;
 	}
-	async function run(what: () => Promise<void>, done: string) {
+	/**
+	 * Sends what the sheet holds. An answer that comes back after the sheet closed or moved to
+	 * another provider changes nothing in it: a success still says so and reloads the rows, a
+	 * failure is said in a toast under the provider's name.
+	 */
+	async function run(p: ProviderRow, what: () => Promise<void>, done: string) {
 		if (busy) return;
+		const ticket = turns.ticket();
 		busy = true;
 		error = '';
 		try {
 			await what();
-			close();
+			if (turns.current(ticket)) close();
 			toasts.push(done, 'success', 2500);
 			void rows.load(true);
 		} catch (e) {
-			error = said(e);
+			if (turns.current(ticket)) error = said(e);
+			else toasts.push(`${p.name}: ${said(e)}`, 'error');
 		} finally {
-			// A key that was sent is not kept in the field, whether or not it was taken.
-			key = '';
-			busy = false;
+			// What was sent is not kept in the fields, whether or not it was taken.
+			if (turns.current(ticket)) {
+				key = code = '';
+				busy = false;
+			}
 		}
 	}
 	const keep = (p: ProviderRow) =>
-		run(() => saveKey(p.id, key), `${p.name}: the key is saved on the computer.`);
+		run(p, () => saveKey(p.id, key), `${p.name}: the key is saved on the computer.`);
 	const finish = (p: ProviderRow, s: SignIn) =>
-		run(() => finishSignIn(s, code), `${p.name}: signed in.`);
+		run(p, () => finishSignIn(s, code), `${p.name}: signed in.`);
 	async function begin(p: ProviderRow) {
 		if (busy) return;
+		const ticket = turns.ticket();
 		busy = true;
 		error = '';
 		try {
-			begun = await beginSignIn(p.id);
+			const s = await beginSignIn(p.id);
+			if (turns.current(ticket) && s.provider === target?.id) begun = s;
 		} catch (e) {
-			error = said(e);
+			if (turns.current(ticket)) error = said(e);
 		} finally {
-			busy = false;
+			if (turns.current(ticket)) busy = false;
 		}
 	}
 	async function leave(p: ProviderRow) {
@@ -155,11 +180,12 @@
 							void keep(p);
 						}}
 					>
-						<!-- Not a password of this page: no manager should offer to keep or fill it. -->
+						<!-- Masked, but not a password field: a password manager neither offers to keep the key
+						     nor fills the page's own password into it. -->
 						<Input
 							id="provider-key"
-							type="password"
-							class="h-(--control-sm) min-w-0 flex-1 font-mono text-xs md:text-xs"
+							type="text"
+							class="h-(--control-sm) min-w-0 flex-1 font-mono text-xs [-webkit-text-security:disc] md:text-xs"
 							bind:value={key}
 							autocomplete="off"
 							autocapitalize="off"

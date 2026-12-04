@@ -1906,6 +1906,96 @@ test('a failed run offers recovery for its kind and Retry runs it again', async 
 const TERMINAL = '[data-terminal-screen]';
 const FULL = '[remote]\nfull_access = true\n';
 
+test('the providers are asked for only with full access, and a refused key is not kept', async ({
+	browser,
+	page
+}) => {
+	const asked = (p: Page) => {
+		const urls: string[] = [];
+		p.on('request', (r) => {
+			if (new URL(r.url()).pathname.startsWith('/api/providers')) urls.push(r.url());
+		});
+		return urls;
+	};
+	const providers = async (p: Page) => {
+		const win = await openSettings(p);
+		await win.getByRole('tab', { name: 'Providers', exact: true }).click();
+		return win.locator('[data-pane="providers"]');
+	};
+
+	// Without full access: a control link and a view link see why, and the server is not asked.
+	const plain = new Stack();
+	try {
+		await plain.start('auto');
+		const control = asked(page);
+		await openSession(page, plain);
+		await expect((await providers(page)).locator('[data-unavailable]')).toContainText(
+			'azazel login'
+		);
+		const view = await browser.newContext();
+		try {
+			const watcher = await view.newPage();
+			const watched = asked(watcher);
+			await watcher.goto(await plain.newLink('v'));
+			await watcher.locator('[data-session-list]:visible a').first().click();
+			await watcher.waitForURL(/\/s\/[^/]+$/);
+			await expect((await providers(watcher)).locator('[data-unavailable]')).toContainText(
+				'not available from this device'
+			);
+			expect(watched).toEqual([]);
+		} finally {
+			await view.close();
+		}
+		expect(control).toEqual([]);
+	} finally {
+		await plain.stop();
+	}
+
+	// With full access: the list is read; a key the server refuses is gone from the field.
+	const full = new Stack();
+	full.config = FULL;
+	try {
+		await full.start('auto', false);
+		const listed = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === '/api/providers' && r.ok()
+		);
+		await openSession(page, full);
+		const pane = await providers(page);
+		await listed;
+		const row = pane.locator('[data-provider]').first();
+		const id = (await row.getAttribute('data-provider'))!;
+		const sent: { url: string; method: string; header?: string }[] = [];
+		await page.route('**/api/providers/*/key', async (route) => {
+			const r = route.request();
+			sent.push({ url: r.url(), method: r.method(), header: r.headers()['x-azazel'] });
+			await route.fulfill({
+				status: 400,
+				contentType: 'application/json',
+				body: JSON.stringify({ error: 'refused by the test' })
+			});
+		});
+		await row.getByRole('button', { name: /^Sign in to / }).click();
+		const sheet = page.getByRole('dialog', { name: /^Sign in to / });
+		const field = sheet.getByLabel('API key');
+		// Masked, and not a password field a manager would keep or fill.
+		await expect(field).toHaveAttribute('type', 'text');
+		expect(
+			await field.evaluate((el) => getComputedStyle(el).getPropertyValue('-webkit-text-security'))
+		).toBe('disc');
+		await field.fill('sk-e2e-refused-0123');
+		await sheet.getByRole('button', { name: 'Save key' }).click();
+		await expect(sheet.getByRole('alert')).toContainText('refused by the test');
+		await expect(field).toHaveValue('');
+		expect(sent).toHaveLength(1);
+		expect(sent[0].method).toBe('PUT');
+		expect(sent[0].header).toBe('1');
+		expect(new URL(sent[0].url).pathname).toBe(`/api/providers/${encodeURIComponent(id)}/key`);
+		await expect(row).toContainText('Not signed in');
+	} finally {
+		await full.stop();
+	}
+});
+
 test('a control link with full access runs a command in the Terminal tab and sees it after a reload', async ({
 	page
 }) => {

@@ -20,6 +20,15 @@ export function cleanKey(text: string): { key: string } | { error: string } {
 	return { key };
 }
 
+/**
+ * The id as it goes into a path. `.` and `..` would be read as parts of the path and send the call
+ * to another route, so they and an empty id are refused before anything is sent.
+ */
+export function checkId(id: string): string {
+	if (!id || id === '.' || id === '..') throw new Error('That is not a provider id.');
+	return id;
+}
+
 /** A sign-in that was started: where to go, and what finishes it. */
 export interface SignIn {
 	provider: string;
@@ -36,7 +45,7 @@ type Calls = Pick<
 export async function saveKey(id: string, text: string, calls: Calls = api): Promise<void> {
 	const clean = cleanKey(text);
 	if ('error' in clean) throw new Error(clean.error);
-	await calls.setProviderKey(id, clean.key);
+	await calls.setProviderKey(checkId(id), clean.key);
 }
 
 /**
@@ -44,7 +53,7 @@ export async function saveKey(id: string, text: string, calls: Calls = api): Pro
  * held to a web address: nothing else can be the target of a link.
  */
 export async function beginSignIn(id: string, calls: Calls = api): Promise<SignIn> {
-	const begun = await calls.providerLogin(id);
+	const begun = await calls.providerLogin(checkId(id));
 	let url: URL;
 	try {
 		url = new URL(begun.url);
@@ -60,7 +69,36 @@ export async function beginSignIn(id: string, calls: Calls = api): Promise<SignI
 export async function finishSignIn(s: SignIn, text: string, calls: Calls = api): Promise<void> {
 	const code = text.trim();
 	if (!code) throw new Error('Paste the code, or the address the sign-in page ended at.');
-	await calls.providerLoginFinish(s.provider, s.loginId, code);
+	await calls.providerLoginFinish(checkId(s.provider), s.loginId, code);
 }
 
-export const signOut = (id: string, calls: Calls = api): Promise<void> => calls.removeProvider(id);
+export const signOut = async (id: string, calls: Calls = api): Promise<void> =>
+	calls.removeProvider(checkId(id));
+
+/** What a call that was made for the sheet gets back: whether the sheet still waits for it. */
+export interface Ticket {
+	turn: number;
+	provider: string;
+}
+
+/**
+ * The sheet's turns. Opening it for a provider, or closing it, starts a new one; an answer that
+ * comes back in an older turn belongs to a sheet that is gone, so a sign-in begun for one provider
+ * never shows in the sheet of another.
+ */
+export class Turns {
+	private turn = 0;
+	private provider = '';
+	/** A new turn: the sheet opened for `provider`, or closed ('' ). */
+	start(provider = '') {
+		this.turn++;
+		this.provider = provider;
+	}
+	ticket(): Ticket {
+		return { turn: this.turn, provider: this.provider };
+	}
+	/** Whether the sheet is still the one the call was made from. */
+	current(t: Ticket): boolean {
+		return t.turn === this.turn && t.provider === this.provider && t.provider !== '';
+	}
+}

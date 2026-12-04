@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
 	KEY_LIMIT,
+	Turns,
 	beginSignIn,
 	cleanKey,
 	finishSignIn,
 	saveKey,
+	signOut,
 	status
 } from '$lib/components/settings/providers';
 
@@ -66,5 +68,42 @@ describe('the providers pane', () => {
 	it('opens only a web address as the sign-in page', async () => {
 		for (const url of ['javascript:alert(1)', 'data:text/html,x', 'not an address', ''])
 			await expect(beginSignIn('p', server(url))).rejects.toThrow(/cannot be opened/);
+	});
+
+	it('refuses an id that would leave the route, before anything is sent', async () => {
+		const s = server();
+		for (const id of ['', '.', '..']) {
+			await expect(saveKey(id, 'sk-abc', s)).rejects.toThrow('That is not a provider id.');
+			await expect(beginSignIn(id, s)).rejects.toThrow('That is not a provider id.');
+			await expect(signOut(id, s)).rejects.toThrow('That is not a provider id.');
+			await expect(
+				finishSignIn({ provider: id, loginId: 'L1', url: 'https://x.test/' }, 'code', s)
+			).rejects.toThrow('That is not a provider id.');
+		}
+		expect(s.sent).toEqual([]);
+		// A dot inside an id is the server's to judge.
+		await signOut('a.b', s);
+		expect(s.sent).toEqual([['remove', 'a.b']]);
+	});
+
+	it('keeps an answer only for the sheet that asked', () => {
+		const turns = new Turns();
+		turns.start('anthropic');
+		const forA = turns.ticket();
+		expect(turns.current(forA)).toBe(true);
+		// The sheet moved to another provider while the call for the first was out.
+		turns.start('openai');
+		expect(turns.current(forA)).toBe(false);
+		const forB = turns.ticket();
+		expect(turns.current(forB)).toBe(true);
+		// Closed, then opened again for the same provider: an answer from before is still old.
+		turns.start();
+		expect(turns.current(forB)).toBe(false);
+		turns.start('openai');
+		expect(turns.current(forB)).toBe(false);
+		expect(turns.current(turns.ticket())).toBe(true);
+		// A closed sheet takes no answer at all.
+		turns.start();
+		expect(turns.current(turns.ticket())).toBe(false);
 	});
 });
