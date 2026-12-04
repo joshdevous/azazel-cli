@@ -34,7 +34,7 @@
 		cwd: string;
 		status: GitStatus;
 		/** The read-only branch box, shown until the project is known and when there is none. */
-		fallback: Snippet;
+		fallback: Snippet<[GitStatus]>;
 		onchanged: () => void;
 	} = $props();
 
@@ -129,7 +129,7 @@
 </script>
 
 {#if !project}
-	{@render fallback()}
+	{@render fallback(status)}
 {:else}
 	<div class="flex flex-col gap-1.5 pb-2" data-git-status data-git-controls>
 		<div class="flex items-center gap-1.5">

@@ -323,7 +323,7 @@ ${shown.body}`
 				<m.default
 					cwd={session.state.cwd}
 					{status}
-					fallback={() => branchBox(status!)}
+					fallback={branchBox}
 					onchanged={() => {
 						session.writes++;
 					}}
