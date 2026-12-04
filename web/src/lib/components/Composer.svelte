@@ -386,6 +386,8 @@
 	}
 
 	/** Whether a bare Enter sends: the choice of Settings > General, or by the kind of keyboard. */
+	// The round buttons of the pill: 36px, and 44px for a finger.
+	const round = $derived(viewport.coarse ? 'icon-lg' : 'icon');
 	const enterSends = $derived(app.enter === 'send' || (app.enter === 'auto' && !viewport.coarse));
 
 	function onkeydown(e: KeyboardEvent) {
@@ -472,7 +474,10 @@
 			? followUp
 				? 'Queue something for when it is done…'
 				: 'Steer the agent…'
-			: 'Ask, plan, or build anything'
+			: // The phone board's shorter words keep the pill one line tall.
+				viewport.wide
+				? 'Ask, plan, or build anything'
+				: 'Ask anything'
 	);
 	const activeId = $derived(
 		slashOpen && matches[slashIdx] ? `slash-${matches[slashIdx].name}` : undefined
@@ -635,7 +640,7 @@
 			     with and Send. The row wraps, so on a phone the controls take a line of their own. -->
 			<InputGroup.Root
 				class={cn(
-					'h-auto min-h-14 flex-wrap gap-1 rounded-[1.75rem] bg-card px-2.5 py-2.25 has-disabled:bg-card has-disabled:opacity-100 dark:has-disabled:bg-card',
+					'h-auto min-h-14 flex-wrap gap-1 rounded-[1.75rem] bg-card px-2.5 py-2.25 has-disabled:bg-card has-disabled:opacity-100 pointer-coarse:py-1.75 dark:has-disabled:bg-card',
 					!canControl &&
 						'border-dashed bg-sunken pl-5 has-disabled:bg-sunken dark:has-disabled:bg-sunken'
 				)}
@@ -685,8 +690,9 @@
 								<Button
 									{...props}
 									variant="secondary"
-									size="icon"
+									size={round}
 									class="shrink-0 rounded-full"
+									data-shape="round"
 									aria-label="Attach, mention or run a command"
 								>
 									<Plus />
@@ -760,17 +766,20 @@
 					role="combobox"
 					disabled={!canControl}
 					enterkeyhint={enterSends ? 'send' : 'enter'}
-					class={cn(
-						'scroll-thin max-h-50 min-h-0 min-w-0 flex-[1_1_160px] px-1.5 py-1.5 text-chat! md:text-chat!',
-						// A view link has nothing to type into: the words beside it say so, and name it.
-						!canControl && 'sr-only'
-					)}
+					class={canControl
+						? // Under 768px the text is 16px (iOS zooms into a smaller box) and the box gives up
+							// its width first, so the chip and Send stay on its line, as the phone boards draw it.
+							'scroll-thin max-h-50 min-h-0 min-w-0 flex-[1_1_160px] px-1.5 py-1.5 text-chat! max-md:flex-[1_1_0%] max-md:text-[1rem]! md:text-chat!'
+						: // A view link has nothing to type into: the words beside it say so, and name it.
+							// The box's own width, height and padding beat sr-only's 1px: at full width, starting
+							// after the pill's padding, it reached 2px past the page's edge.
+							'sr-only min-h-0! w-px! p-0!'}
 				/>
 				<div class="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1">
 					{#if session.model.queue.length}
 						<Button
 							variant="outline"
-							size="sm"
+							size={viewport.coarse ? 'lg' : 'sm'}
 							class={cn('font-medium', queueOpen && 'bg-selected')}
 							aria-expanded={queueOpen}
 							data-queue-toggle
@@ -779,7 +788,9 @@
 					{/if}
 					<StatusBar {session} {canControl} />
 					{#if !canControl}
-						<span class="size-(--control) shrink-0 rounded-full bg-secondary" aria-hidden="true"
+						<span
+							class="size-(--control) shrink-0 rounded-full bg-secondary pointer-coarse:size-(--control-touch)"
+							aria-hidden="true"
 						></span>
 					{:else}
 						{#if app.me?.transcribe}
@@ -789,11 +800,12 @@
 									: voice.state === 'failed'
 										? `${voice.error} Try again`
 										: 'Dictate'}
-								size="icon"
+								size={round}
 								class={cn(
 									'shrink-0 rounded-full text-muted-foreground',
 									voice.state === 'recording' && 'text-destructive'
 								)}
+								data-shape="round"
 								aria-label={voice.state === 'recording' ? 'Stop recording' : 'Dictate'}
 								aria-pressed={voice.state === 'recording'}
 								data-voice={voice.state}
@@ -803,8 +815,9 @@
 							{#if voice.state === 'failed'}
 								<Tip
 									text="Discard the recording"
-									size="icon"
+									size={round}
 									class="shrink-0 rounded-full text-muted-foreground"
+									data-shape="round"
 									aria-label="Discard the recording"
 									onclick={() => voice.discard()}><X /></Tip
 								>
@@ -815,8 +828,9 @@
 							<Tip
 								text="Hold to stop (or press Esc)"
 								variant="default"
-								size="icon"
+								size={round}
 								class="relative shrink-0 touch-none overflow-hidden rounded-full bg-foreground text-background select-none hover:bg-foreground/85"
+								data-shape="round"
 								aria-label="Stop the agent"
 								data-holding={holding ? '' : undefined}
 								onpointerdown={holdStart}
@@ -843,8 +857,9 @@
 							type="submit"
 							text={label}
 							variant="default"
-							size="icon"
+							size={round}
 							class="shrink-0 rounded-full"
+							data-shape="round"
 							aria-label={label}
 							disabled={sending || (!text.trim() && !images.length)}><ArrowUp /></Tip
 						>

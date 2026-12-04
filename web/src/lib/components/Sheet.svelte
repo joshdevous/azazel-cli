@@ -1,15 +1,12 @@
 <script lang="ts">
 	// A titled surface for one task, made of the stock parts. On a wide screen it is a Dialog; on a
-	// phone a Drawer from the bottom that is swiped down to close. A `docked` sheet on a wide screen
-	// is a Card in the reading column above the composer, so the transcript stays readable while you
-	// decide. The close button is always at the top right; a step back is at the top left.
+	// phone a Drawer from the bottom that is swiped down to close. The close button is always at the
+	// top right; a step back is at the top left.
 	import type { Snippet } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Drawer from '$lib/components/ui/drawer';
-	import * as Card from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { viewport } from '$lib/media.svelte';
-	import StateDot from './StateDot.svelte';
 	import X from '@lucide/svelte/icons/x';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import { cn } from '$lib/utils';
@@ -18,9 +15,7 @@
 		open,
 		title,
 		subtitle,
-		docked = false,
 		dismissible = true,
-		attention = false,
 		onclose,
 		onback,
 		children,
@@ -32,10 +27,7 @@
 		open: boolean;
 		title: string;
 		subtitle?: string;
-		docked?: boolean;
 		dismissible?: boolean;
-		/** Marks the sheet with the accent: it is waiting for you. */
-		attention?: boolean;
 		onclose?: () => void;
 		/** Shows a back button on the left: the sheet is a step into something. */
 		onback?: () => void;
@@ -48,54 +40,29 @@
 		[k: `data-${string}`]: string | boolean | undefined;
 	} = $props();
 
-	const inline = $derived(docked && viewport.wide);
 	const closable = $derived(dismissible && !!onclose);
 	function change(v: boolean) {
 		if (!v && closable) onclose?.();
 	}
-
-	// A docked request is not a modal, so nothing takes the focus for it: do it, or a keyboard and a
-	// screen reader user would not know it is there.
-	let dockedHead = $state<HTMLElement | null>(null);
-	$effect(() => {
-		if (inline && open) dockedHead?.focus({ preventScroll: true });
-	});
-	const uid = $props.id();
 </script>
 
 <!-- One row: the title's line is as tall as the buttons beside it, so their centres are the same. -->
-{#snippet head(kind: 'card' | 'dialog' | 'drawer')}
+{#snippet head(kind: 'dialog' | 'drawer')}
 	<div class="flex shrink-0 items-start gap-2 px-4 pt-4 pb-3" data-slot="sheet-head">
 		{#if onback}
 			<Button variant="ghost" size="icon-sm" class="-ml-1.5" aria-label="Back" onclick={onback}>
 				<ChevronLeft />
 			</Button>
-		{:else if attention}
-			<span class="grid h-(--control-sm) shrink-0 place-items-center"
-				><StateDot state="waiting for you" /></span
-			>
 		{/if}
 		<div class="min-w-0 flex-1">
 			{#if kind === 'dialog'}
 				<Dialog.Title class="truncate leading-(--control-sm)">{title}</Dialog.Title>
 				{#if subtitle}<Dialog.Description class="truncate text-xs">{subtitle}</Dialog.Description
 					>{/if}
-			{:else if kind === 'drawer'}
+			{:else}
 				<Drawer.Title class="truncate leading-(--control-sm)">{title}</Drawer.Title>
 				{#if subtitle}<Drawer.Description class="truncate text-xs">{subtitle}</Drawer.Description
 					>{/if}
-			{:else}
-				<Card.Title
-					bind:ref={dockedHead}
-					id="{uid}-title"
-					role="heading"
-					aria-level={2}
-					tabindex={-1}
-					class="truncate leading-(--control-sm) outline-none"
-				>
-					{title}
-				</Card.Title>
-				{#if subtitle}<Card.Description class="truncate text-xs">{subtitle}</Card.Description>{/if}
 			{/if}
 		</div>
 		{#if actions}{@render actions()}{/if}
@@ -116,29 +83,7 @@
 	</div>
 {/snippet}
 
-{#if inline}
-	{#if open}
-		<Card.Root
-			role="group"
-			aria-labelledby="{uid}-title"
-			class={cn(
-				'mx-auto mb-3 max-h-[calc(var(--shell-h)*0.56)] w-full gap-0 py-0 duration-(--duration-base) ease-(--ease-out) animate-in fade-in-0 slide-in-from-bottom-2',
-				attention && 'ring-ring/60',
-				className
-			)}
-			data-attention={attention ? '' : undefined}
-			{...rest}
-		>
-			{@render head('card')}
-			{@render body()}
-			{#if footer}
-				<Card.Footer class="shrink-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end"
-					>{@render footer()}</Card.Footer
-				>
-			{/if}
-		</Card.Root>
-	{/if}
-{:else if viewport.wide}
+{#if viewport.wide}
 	<Dialog.Root {open} onOpenChange={change}>
 		<Dialog.Content
 			showCloseButton={false}
@@ -166,8 +111,8 @@
 			{@render head('drawer')}
 			{@render body()}
 			{#if footer}
-				<!-- A row from `sm`, as the footer of the Dialog and of the docked Card: a window zoomed to
-				     200% is that wide and short, and stacked buttons took a quarter of its height. -->
+				<!-- A row from `sm`, as the footer of the Dialog: a window zoomed to 200% is that wide and
+				     short, and stacked buttons took a quarter of its height. -->
 				<Drawer.Footer
 					class="shrink-0 flex-col-reverse border-t bg-muted/50 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex-row sm:justify-end"
 					>{@render footer()}</Drawer.Footer

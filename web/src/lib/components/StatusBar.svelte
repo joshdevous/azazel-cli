@@ -2,6 +2,8 @@
 	// The session's mode, model, profile, thinking level and primary agent: ghost Buttons, each
 	// opening a Popover (the model: a Command list with a search) or a DropdownMenu anchored to it.
 	// It sits inside the composer, so what the next message will be sent with is beside the message.
+	// Under 768px there is room for one chip, as the phone boards draw it: an icon whose name says
+	// the mode, model and thinking, opening a menu of the five; each picker then opens from it.
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
 	import * as Command from '$lib/components/ui/command';
@@ -14,13 +16,16 @@
 	import { MODES, THINKING_LEVELS } from '$lib/protocol';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
+	import { viewport } from '$lib/media.svelte';
 	import { toasts } from '$lib/toasts.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SignalZero from '@lucide/svelte/icons/signal-zero';
 	import SignalLow from '@lucide/svelte/icons/signal-low';
 	import SignalMedium from '@lucide/svelte/icons/signal-medium';
 	import SignalHigh from '@lucide/svelte/icons/signal-high';
 	import Signal from '@lucide/svelte/icons/signal';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Bot from '@lucide/svelte/icons/bot';
 	import Hourglass from '@lucide/svelte/icons/hourglass';
 	import { cacheLeft, tokens } from '$lib/format';
@@ -31,6 +36,16 @@
 
 	type Which = 'model' | 'profile' | 'thinking' | 'mode' | 'agent' | null;
 	let which = $state<Which>(null);
+	let more = $state(false);
+	let anchor = $state<HTMLElement | null>(null);
+	const phone = $derived(!viewport.wide);
+	// On a phone the pickers open from the one chip, and give the focus back to it.
+	const from = $derived(phone ? anchor : null);
+	const back = (e: Event) => {
+		if (!phone) return;
+		e.preventDefault();
+		anchor?.focus();
+	};
 	let query = $state('');
 	let confirmBypass = $state(false);
 
@@ -120,15 +135,45 @@
 	};
 
 	// Every chip is the same Button: ghost, 32px, its value in the text colour and medium weight.
-	const chip = 'max-w-full min-w-0 gap-1 pr-1.5 pl-2.5 font-medium';
+	// Under 768px only the one chip shows.
+	const chip = 'max-w-full min-w-0 gap-1 pr-1.5 pl-2.5 font-medium max-md:hidden';
 	// What each mode is for, in the words of the permissions page.
 	const MODE_NOTES: Record<string, string> = {
-		plan: 'Investigates and writes a plan',
+		plan: 'Investigating and writing a plan',
 		manual: 'You approve each action',
 		'accept-edits': 'Edits flow, commands are yours',
 		auto: 'No approvals, every guard on',
 		bypass: 'No approvals, no guards'
 	};
+	// The rows of the phone's menu, named as the chips they stand for.
+	const rows = $derived([
+		{ which: 'mode', label: 'Mode', value: st?.mode ?? '', name: `Mode: ${st?.mode ?? ''}` },
+		{
+			which: 'model',
+			label: 'Model',
+			value: label.role ? `@${label.role}` : shortName,
+			name: `Model: ${label.role ? `@${label.role} (${label.model})` : label.model}`
+		},
+		...(st?.profiles?.length
+			? [
+					{
+						which: 'profile',
+						label: 'Profile',
+						value: st?.profile ?? 'none',
+						name: `Profile: ${st?.profile ?? 'none'}`
+					}
+				]
+			: []),
+		{
+			which: 'thinking',
+			label: 'Thinking',
+			value: st?.thinking ?? 'off',
+			name: `Thinking: ${st?.thinking ?? 'off'}`
+		},
+		...(st?.primary_agents && st.primary_agents.length > 1
+			? [{ which: 'agent', label: 'Agent', value: st.agent, name: `Agent: ${st.agent}` }]
+			: [])
+	] as { which: Exclude<Which, null>; label: string; value: string; name: string }[]);
 	// The thinking chip draws its level as bars: none for off, all of them for the highest.
 	const bars = $derived.by(() => {
 		const level = st?.thinking ?? 'off';
@@ -142,6 +187,57 @@
 </script>
 
 <div class="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1" data-statusbar>
+	{#if phone}
+		<DropdownMenu.Root bind:open={more}>
+			<DropdownMenu.Trigger>
+				{#snippet child({ props })}
+					<!-- Icon only, as the phone boards draw the pill: +, the message, Send. Its name says
+					     what the next message is sent with; bypass shows in the danger colour. -->
+					<Button
+						{...props}
+						bind:ref={anchor}
+						variant="ghost"
+						size={viewport.coarse ? 'icon-lg' : 'icon-sm'}
+						class={cn(st?.mode === 'bypass' ? 'text-destructive' : 'text-muted-foreground')}
+						aria-label="Session: {st?.mode ?? ''}, {label.role
+							? `@${label.role}`
+							: shortName}, thinking {st?.thinking ?? 'off'}"
+						data-session-chip
+					>
+						<SlidersHorizontal />
+					</Button>
+				{/snippet}
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content side="top" align="end" class="w-72 max-w-[calc(100vw-1.5rem)] p-1.5">
+				{#each rows as r (r.which)}
+					<DropdownMenu.Item
+						class="min-h-11 gap-3"
+						disabled={!canControl}
+						aria-label={r.name}
+						onSelect={() => setTimeout(() => open(r.which))}
+					>
+						<span class="shrink-0 text-muted-foreground">{r.label}</span>
+						<span
+							class={cn(
+								'min-w-0 flex-1 truncate text-right font-medium',
+								r.which === 'mode' && st?.mode === 'bypass' && 'text-destructive'
+							)}>{r.value}</span
+						>
+						{#if canControl}<ChevronRight class="text-muted-foreground" />{/if}
+					</DropdownMenu.Item>
+				{/each}
+				{#if cacheText !== null && !session.busy}
+					<DropdownMenu.Separator />
+					<DropdownMenu.Label
+						class={cn(
+							'flex items-center gap-1.5 font-mono font-normal',
+							cacheText === 'cold' ? 'text-warning' : 'text-muted-foreground'
+						)}><Hourglass class="size-3.5" />Prompt cache: {cacheText}</DropdownMenu.Label
+					>
+				{/if}
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+	{/if}
 	<DropdownMenu.Root bind:open={() => isOpen('mode'), change('mode')}>
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}
@@ -158,7 +254,13 @@
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content side="top" align="end" class="w-75 max-w-[calc(100vw-1.5rem)] p-1.5">
+		<DropdownMenu.Content
+			side="top"
+			align="end"
+			class="w-75 max-w-[calc(100vw-1.5rem)] p-1.5"
+			customAnchor={from}
+			onCloseAutoFocus={back}
+		>
 			<DropdownMenu.Label>Permission mode</DropdownMenu.Label>
 			<DropdownMenu.RadioGroup
 				value={st?.mode}
@@ -203,7 +305,13 @@
 				</Button>
 			{/snippet}
 		</Popover.Trigger>
-		<Popover.Content side="top" align="end" class="w-[min(24rem,calc(100vw-1.5rem))] gap-0 p-0">
+		<Popover.Content
+			side="top"
+			align="end"
+			class="w-[min(24rem,calc(100vw-1.5rem))] gap-0 p-0"
+			customAnchor={from}
+			onCloseAutoFocus={back}
+		>
 			<p class="border-b px-3 py-2 text-xs break-all text-muted-foreground" data-current-model>
 				<!-- The space is after the block: white space before the end of a block is dropped. -->
 				{#if label.role}<span class="text-foreground">@{label.role}</span> answers with{/if}
@@ -278,6 +386,8 @@
 		{canControl}
 		class={chip}
 		bind:open={() => isOpen('profile'), change('profile')}
+		anchor={from}
+		onclosefocus={back}
 		onpick={(name) => run(() => session.setProfile(name))}
 	/>
 
@@ -298,7 +408,13 @@
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content side="top" align="end" class="w-55 max-w-[calc(100vw-1.5rem)] p-1.5">
+		<DropdownMenu.Content
+			side="top"
+			align="end"
+			class="w-55 max-w-[calc(100vw-1.5rem)] p-1.5"
+			customAnchor={from}
+			onCloseAutoFocus={back}
+		>
 			<DropdownMenu.Label class="truncate">Thinking, for {shortName}</DropdownMenu.Label>
 			<DropdownMenu.RadioGroup
 				value={st?.thinking}
@@ -333,7 +449,13 @@
 					</Button>
 				{/snippet}
 			</DropdownMenu.Trigger>
-			<DropdownMenu.Content side="top" align="end" class="w-96 max-w-[calc(100vw-1.5rem)]">
+			<DropdownMenu.Content
+				side="top"
+				align="end"
+				class="w-96 max-w-[calc(100vw-1.5rem)]"
+				customAnchor={from}
+				onCloseAutoFocus={back}
+			>
 				<DropdownMenu.Label>Primary agent</DropdownMenu.Label>
 				<DropdownMenu.RadioGroup
 					value={st.agent}
@@ -361,7 +483,7 @@
 				<Tooltip.Trigger
 					class={cn(
 						badgeVariants({ variant: 'outline' }),
-						'cursor-default font-mono font-normal',
+						'cursor-default font-mono font-normal max-md:hidden',
 						cacheText === 'cold' ? 'border-warning/40 text-warning' : 'text-muted-foreground'
 					)}
 					aria-label="Prompt cache: {cacheText}"

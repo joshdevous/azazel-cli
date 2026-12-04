@@ -175,86 +175,90 @@
 
 	{#snippet actions()}
 		{#if canControl}
-			<div class="flex flex-wrap gap-1.5 max-sm:flex-col">
-				{#if f.destructive}
-					<Button
-						{size}
-						class="relative touch-none overflow-hidden bg-destructive px-3.5 font-semibold text-background select-none hover:bg-destructive/90"
-						disabled={busy && chosen !== 'allow'}
-						aria-busy={chosen === 'allow'}
-						data-holding={holding ? '' : undefined}
-						onpointerdown={holdStart}
-						onpointerup={holdEnd}
-						onpointerleave={holdEnd}
-						onpointercancel={holdEnd}
-						oncontextmenu={(e) => e.preventDefault()}
-						onkeydown={(e) => {
-							if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) holdStart();
-						}}
-						onkeyup={holdEnd}
-						onblur={holdEnd}
-					>
-						<!-- Held: the wash fills the button from the left, then the call is allowed. -->
-						<span
-							class="pointer-events-none absolute inset-0 origin-left bg-background/35 transition-transform ease-linear {holding
-								? 'scale-x-100'
-								: 'scale-x-0'}"
-							style="transition-duration: {holding ? HOLD_MS : 120}ms"
-							aria-hidden="true"
-						></span>
-						<span class="relative flex items-center gap-1.5"
-							>{#if chosen === 'allow'}<Spinner />{/if}{holding
-								? 'Keep holding…'
-								: 'Hold to allow'}</span
+			<!-- The answers on one row (a column on a phone), and under them, as the boards draw it, the
+			     field to deny with a message: as tall as the buttons, its text 16px under 768px. -->
+			<div class="flex flex-col gap-3">
+				<div class="flex flex-wrap gap-1.5 max-sm:flex-col">
+					{#if f.destructive}
+						<Button
+							{size}
+							class="relative touch-none overflow-hidden bg-destructive px-3.5 font-semibold text-background select-none hover:bg-destructive/90"
+							disabled={busy && chosen !== 'allow'}
+							aria-busy={chosen === 'allow'}
+							data-holding={holding ? '' : undefined}
+							onpointerdown={holdStart}
+							onpointerup={holdEnd}
+							onpointerleave={holdEnd}
+							onpointercancel={holdEnd}
+							oncontextmenu={(e) => e.preventDefault()}
+							onkeydown={(e) => {
+								if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) holdStart();
+							}}
+							onkeyup={holdEnd}
+							onblur={holdEnd}
 						>
-					</Button>
-				{:else}
-					<Button
-						{size}
-						class={cn(
-							'px-3.5 font-semibold',
-							f.secret && 'bg-destructive text-background hover:bg-destructive/90'
-						)}
-						disabled={busy && chosen !== 'allow'}
-						aria-busy={chosen === 'allow'}
-						onclick={() => answer('allow')}
-						>{#if chosen === 'allow'}<Spinner />{/if}Allow once</Button
-					>
-				{/if}
-				{#if f.rule}
-					<Button
-						{size}
-						variant="outline"
-						class="px-3.5"
-						disabled={busy && chosen !== 'session'}
-						aria-busy={chosen === 'session'}
-						onclick={() => answer('session')}
-						>{#if chosen === 'session'}<Spinner />{/if}Always allow this session</Button
-					>
-					{#if !f.secret}
+							<!-- Held: the wash fills the button from the left, then the call is allowed. -->
+							<span
+								class="pointer-events-none absolute inset-0 origin-left bg-background/35 transition-transform ease-linear {holding
+									? 'scale-x-100'
+									: 'scale-x-0'}"
+								style="transition-duration: {holding ? HOLD_MS : 120}ms"
+								aria-hidden="true"
+							></span>
+							<span class="relative flex items-center gap-1.5"
+								>{#if chosen === 'allow'}<Spinner />{/if}{holding
+									? 'Keep holding…'
+									: 'Hold to allow'}</span
+							>
+						</Button>
+					{:else}
+						<Button
+							{size}
+							class={cn(
+								'px-3.5 font-semibold',
+								f.secret && 'bg-destructive text-background hover:bg-destructive/90'
+							)}
+							disabled={busy && chosen !== 'allow'}
+							aria-busy={chosen === 'allow'}
+							onclick={() => answer('allow')}
+							>{#if chosen === 'allow'}<Spinner />{/if}Allow once</Button
+						>
+					{/if}
+					{#if f.rule}
 						<Button
 							{size}
 							variant="outline"
 							class="px-3.5"
-							disabled={busy && chosen !== 'always'}
-							aria-busy={chosen === 'always'}
-							onclick={() => answer('always')}
-							>{#if chosen === 'always'}<Spinner />{/if}Always allow</Button
+							disabled={busy && chosen !== 'session'}
+							aria-busy={chosen === 'session'}
+							onclick={() => answer('session')}
+							>{#if chosen === 'session'}<Spinner />{/if}Always allow this session</Button
 						>
+						{#if !f.secret}
+							<Button
+								{size}
+								variant="outline"
+								class="px-3.5"
+								disabled={busy && chosen !== 'always'}
+								aria-busy={chosen === 'always'}
+								onclick={() => answer('always')}
+								>{#if chosen === 'always'}<Spinner />{/if}Always allow</Button
+							>
+						{/if}
 					{/if}
-				{/if}
-				<Button
-					{size}
-					variant="outline"
-					class="px-3.5"
-					disabled={busy && chosen !== 'deny'}
-					aria-busy={chosen === 'deny'}
-					onclick={deny}
-					>{#if chosen === 'deny'}<Spinner />{/if}Deny</Button
-				>
+					<Button
+						{size}
+						variant="outline"
+						class="px-3.5"
+						disabled={busy && chosen !== 'deny'}
+						aria-busy={chosen === 'deny'}
+						onclick={deny}
+						>{#if chosen === 'deny'}<Spinner />{/if}Deny</Button
+					>
+				</div>
 				<Input
 					bind:value={feedback}
-					class={cn('min-w-0 flex-1 px-3 sm:basis-56', viewport.coarse && 'h-(--control-touch)')}
+					class={cn('px-3 max-md:text-[1rem]', viewport.coarse && 'h-(--control-touch)')}
 					aria-label="Deny with a message"
 					placeholder="Deny and tell Azazel what to do instead"
 					autocomplete="off"

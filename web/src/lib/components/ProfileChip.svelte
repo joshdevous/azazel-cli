@@ -17,6 +17,8 @@
 		canControl,
 		open = $bindable(false),
 		onpick,
+		anchor = null,
+		onclosefocus,
 		class: className
 	}: {
 		session: Session;
@@ -24,6 +26,9 @@
 		open?: boolean;
 		/** A profile was chosen; the status bar switches to it and closes the menu. */
 		onpick: (name: string) => void;
+		/** Where the menu opens instead of the chip: on a phone, the one chip that stands for all. */
+		anchor?: HTMLElement | null;
+		onclosefocus?: (e: Event) => void;
 		class?: string;
 	} = $props();
 
@@ -50,7 +55,13 @@
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content side="top" align="start" class="w-md max-w-[calc(100vw-1.5rem)]">
+		<DropdownMenu.Content
+			side="top"
+			align="start"
+			class="w-md max-w-[calc(100vw-1.5rem)]"
+			customAnchor={anchor}
+			onCloseAutoFocus={onclosefocus}
+		>
 			<DropdownMenu.Label>Profile</DropdownMenu.Label>
 			<DropdownMenu.RadioGroup value={st?.profile ?? ''} onValueChange={onpick}>
 				{#each profiles as p (p.name)}

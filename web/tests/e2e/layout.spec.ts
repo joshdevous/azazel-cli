@@ -517,6 +517,10 @@ function audit(scope: string): Measured {
 	};
 	const square = new Set<string>();
 	const joined = new Set<string>();
+	// A second shape, not an exception: the composer's + and Send are drawn as circles inside the
+	// pill they sit in, so buttons marked `data-shape=round` form kinds of their own, and each of
+	// them must be a full circle (radius at least half its height) as well as one height.
+	const round = new Set<string>();
 	for (const el of all) {
 		if (!shown(el)) continue;
 		let key: string | null = null;
@@ -528,8 +532,10 @@ function audit(scope: string): Measured {
 		else if (el.matches('[role=tab]')) key = `tab of list ${listOf(el, '[role=tablist]')}`;
 		else if (el.matches('button[data-variant][data-size], a[data-variant][data-size]')) {
 			const size = el.getAttribute('data-size')!;
-			key = `button (${size})`;
+			const shape = el.getAttribute('data-shape') === 'round';
+			key = `${shape ? 'round ' : ''}button (${size})`;
 			if (size.startsWith('icon')) square.add(key);
+			if (shape) round.add(key);
 		} else if (el.matches('input[data-slot=input]:not([type=file])')) key = 'input';
 		else if (
 			el.matches('[data-slot=input-group]') &&
@@ -552,7 +558,7 @@ function audit(scope: string): Measured {
 	}
 	for (const [key, list] of kinds) {
 		const sign = (m: { h: number; radius: string }) =>
-			joined.has(key) ? px(m.h) : `${px(m.h)}px tall with ${m.radius} corners`;
+			joined.has(key) || round.has(key) ? px(m.h) : `${px(m.h)}px tall with ${m.radius} corners`;
 		const count = new Map<string, number>();
 		for (const m of list) count.set(sign(m), (count.get(sign(m)) ?? 0) + 1);
 		const usual = [...count].sort((a, b) => b[1] - a[1])[0][0];
@@ -561,6 +567,8 @@ function audit(scope: string): Measured {
 				found.add(`uniform: ${key}: ${name(m.el)} is ${sign(m)}, the others are ${usual}`);
 			if (square.has(key) && Math.abs(m.w - m.h) > 0.5)
 				found.add(`uniform: ${key}: ${name(m.el)} is ${px(m.w)}px wide and ${px(m.h)}px tall`);
+			if (round.has(key) && parseFloat(m.radius) < m.h / 2 - 0.5)
+				found.add(`uniform: ${key}: ${name(m.el)} has ${m.radius} corners, not round`);
 		}
 	}
 
@@ -1209,7 +1217,11 @@ for (const view of VIEWS)
 						.getByRole('button', { name: new RegExp(`^${which}:`) });
 					// The agent chip is there only when the session names its agent.
 					if (which === 'Agent' && !(await chip.count())) continue;
-					await chip.click();
+					// Under 768px one chip stands for them all: its menu names each, and opens its picker.
+					if (width < 768) {
+						await page.locator('[data-session-chip]').click();
+						await page.getByRole('menuitem', { name: new RegExp(`^${which}:`) }).click();
+					} else await chip.click();
 					await expect(page.locator(OPEN).first()).toBeVisible();
 					if (which === 'Model') await expect(page.getByRole('option').first()).toBeVisible();
 					await page.mouse.move(width - 2, 2);
@@ -1618,14 +1630,27 @@ for (const view of VIEWS)
 				await expect(box).toBeVisible();
 
 				// The chip, beside the model's: the session is on no profile yet.
-				const chip = page.locator('[data-statusbar]').getByRole('button', { name: /^Profile:/ });
-				await expect(chip).toHaveAccessibleName('Profile: none');
+				// Under 768px one chip stands for them all, and its menu has a row for the profile.
+				const phone = width < 768;
+				const chip = phone
+					? page.getByRole('menuitem', { name: /^Profile:/ })
+					: page.locator('[data-statusbar]').getByRole('button', { name: /^Profile:/ });
+				const shows = async (name: string) => {
+					if (phone) await page.locator('[data-session-chip]').click();
+					await expect(chip).toHaveAccessibleName(name);
+					if (phone) await closeAll(page);
+				};
+				const openChip = async () => {
+					if (phone) await page.locator('[data-session-chip]').click();
+					await chip.click();
+				};
+				await shows('Profile: none');
 				await page.mouse.move(width - 2, 2);
 				await capture('chip');
 
 				// Its menu: the built-in profiles need a login and cannot be chosen, the two of the
 				// configuration can. Every row is one height.
-				await chip.click();
+				await openChip();
 				const menu = page.getByRole('menu');
 				const item = (name: string) => menu.locator(`[role=menuitemradio][data-profile="${name}"]`);
 				await expect(item('mine')).toBeVisible();
@@ -1637,8 +1662,8 @@ for (const view of VIEWS)
 				await capture('menu');
 				await item('mine').click();
 				await expect(menu).toHaveCount(0);
-				await expect(chip).toHaveAccessibleName('Profile: mine');
-				await chip.click();
+				await shows('Profile: mine');
+				await openChip();
 				await expect(item('mine')).toHaveAttribute('aria-checked', 'true');
 				await page.mouse.move(width - 2, 2);
 				await capture('menu-checked');
@@ -1690,7 +1715,7 @@ for (const view of VIEWS)
 				await expect(toast).toContainText('mock reached its');
 				await expect(toast).toContainText('(in 2 h)');
 				await expect(toast).toContainText('new prompt cache');
-				await expect(chip).toHaveAccessibleName('Profile: fallback');
+				await shows('Profile: fallback');
 				await expect(
 					page.getByRole('paragraph').filter({ hasText: 'On the fallback.' })
 				).toBeVisible();

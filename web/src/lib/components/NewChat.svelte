@@ -39,8 +39,11 @@
 	let requestId = $state('');
 
 	const chosen = $derived(listing?.folders.find((f) => f.path === cwd.trim()) ?? null);
+	// On `azazel serve` (an account) the page asks instead, so nothing waits for the computer.
 	const asks = $derived(
-		!listing?.anywhere && (chosen ? !chosen.trusted : cwd.trim() !== '' && !known(cwd.trim()))
+		!app.accounts &&
+			!listing?.anywhere &&
+			(chosen ? !chosen.trusted : cwd.trim() !== '' && !known(cwd.trim()))
 	);
 	const modes = $derived(MODES.filter((m) => m !== 'bypass' || app.me?.allow_bypass));
 

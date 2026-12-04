@@ -2323,3 +2323,39 @@ test('an agent page opened by its address, and after a reload, shows what the ag
 	await page.reload();
 	await expect(transcript).toContainText('Running the tests of the store.', { timeout: 45_000 });
 });
+
+test('on azazel serve, a folder nobody trusted is asked about in the page', async ({
+	page,
+	hosted
+}) => {
+	mkdirSync(join(hosted.dir, 'workspaces', 'app', '.git'), { recursive: true });
+	// A model for the session it starts: the server reads the configuration when a session starts.
+	writeFileSync(join(hosted.dir, 'home', 'config.toml'), '[roles]\ndefault = ["mock/lead"]\n');
+	await page.goto(`${hosted.url}/login`);
+	await page.getByLabel('User name').fill(hosted.user);
+	await page.getByLabel('Password').fill(hosted.password);
+	await page.getByRole('button', { name: 'Sign in' }).click();
+	await expect(page).not.toHaveURL(/\/login/);
+	await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+	const sheet = page.getByRole('dialog', { name: 'New chat' });
+	const folders = sheet.getByRole('list', { name: 'Folders' });
+	await folders
+		.getByRole('button', { name: /^Open / })
+		.first()
+		.click();
+	await folders.getByRole('button', { name: /app/ }).first().click();
+	await sheet.getByRole('button', { name: 'Start', exact: true }).click();
+	// The server refuses until the page says yes; Not now starts nothing and leaves the sheet.
+	const ask = page.getByRole('alertdialog', { name: 'Trust this folder?' });
+	await expect(ask).toBeVisible();
+	await expect(ask).toContainText('app');
+	await expect(ask).toContainText('can run commands');
+	await ask.getByRole('button', { name: 'Not now' }).click();
+	await expect(ask).toHaveCount(0);
+	await expect(sheet).toBeVisible();
+	await expect(page).not.toHaveURL(/\/s\//);
+	await sheet.getByRole('button', { name: 'Start', exact: true }).click();
+	await expect(ask).toBeVisible();
+	await ask.getByRole('button', { name: 'Trust', exact: true }).click();
+	await page.waitForURL(/\/s\/[^/]+$/);
+});

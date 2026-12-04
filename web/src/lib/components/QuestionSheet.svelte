@@ -164,6 +164,15 @@
 {/snippet}
 
 {#snippet body(q: Q, d: Draft)}
+	<!-- A form names each of its questions in a word or two: which one of the steps this is. -->
+	{#if multiple && q.header}
+		<p
+			class="-mt-1 text-(length:--text-label) font-medium text-muted-foreground"
+			data-question-header
+		>
+			{q.header}
+		</p>
+	{/if}
 	{#if q.context}
 		<p class="whitespace-pre-wrap text-muted-foreground">{q.context}</p>
 	{/if}
@@ -222,7 +231,7 @@
 	{#if q.expects === 'text' || q.allow_freeform}
 		<Input
 			type={secret ? 'password' : 'text'}
-			class={cn('shrink-0 px-3', viewport.coarse && 'h-(--control-touch)')}
+			class={cn('shrink-0 px-3 max-md:text-[1rem]', viewport.coarse && 'h-(--control-touch)')}
 			autocomplete="off"
 			spellcheck="false"
 			disabled={!canControl}
@@ -270,7 +279,7 @@
 				bind:ref={feedbackBox}
 				bind:value={feedback}
 				rows={2}
-				class="min-h-0 shrink-0 resize-none px-3 py-2"
+				class="min-h-0 shrink-0 resize-none px-3 py-2 max-md:text-[1rem]"
 				placeholder="What should change?"
 				aria-label="Feedback on the plan"
 				disabled={busy}
