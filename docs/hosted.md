@@ -247,6 +247,25 @@ The page signs in to GitHub with a personal access token (a fine-grained token w
 
 Every folder under `[serve] workspaces` (and each `owner/repo` one level below) is a project with an opaque id. The page can clone `owner/repo` into `<workspaces>/<owner>/<repo>` (only that form: no URLs, paths or `file:`), make an empty folder, and use the Git panel in a project: status, diff, stage, unstage, commit, branches, create branch, switch, fetch, pull (`--ff-only`), push (`-u origin HEAD` when the branch has no upstream) and open a pull request. Cloning runs `git clone` of `https://github.com/<owner>/<repo>.git` into a temporary folder that is renamed on success, so a failed clone leaves nothing; `<owner>` must be a plain folder of clones (not a link, not a repository, no loose files). Switching, creating a branch, pull, commit and push are refused while a session works in the project. File names from the page are resolved through links and must stay inside the project; secret files (`.env`, keys) are never staged. A cloned repository is not trusted: its first session asks for trust on the page. All of these need a control device.
 
+## Connecting your PCs
+
+A PC can connect to the server so that sessions started on the page work on that PC's files and run commands there. The model, its keys and the session stay on the server; only tool calls travel to the PC, over a WebSocket the PC opens, so the PC needs no open port.
+
+1. In `config.toml` on the PC, share folders: `[connect] folders = ["~/projects"]`. Nothing is shared without it.
+2. On the page, open Machines and choose Add machine (or `POST /api/machines/code`): it shows a one-time code that works for a few minutes.
+3. On the PC run `azazel connect https://your-server --code <code>`. It keeps the pairing in `connect.json` in its home and reconnects by itself, so later `azazel connect` needs no code. Plain `http://` is accepted only for this machine.
+4. Start a session on the page and pick the machine and one of its folders.
+
+What the server can do on the PC depends on `[connect] allow`:
+
+| `allow` | The server's sessions can |
+|---|---|
+| `read` | Read files and search them (`read`, `glob`, `grep`) inside the shared folders. |
+| `edit` | Also create and change files there (`write`, `edit`, `patch`, `ast_grep`). The session gets no shell. |
+| `full` (default) | Also run any command (`shell`, `job`, `pty`). A command starts in a shared folder but can touch anything your user can; the folder limit applies to the file tools, not to commands. |
+
+File tools refuse any path outside the shared folders, after resolving links. The PC prints each call it runs and each it refuses. Memory, the code index, language-server checks and worktrees for sub-agents are off in these sessions; sub-agents share the lead's folder. If the PC is offline, a call waits `[serve] machine_wait_secs` for it to return and then fails; a call cut off mid-run is reported as possibly unfinished. Revoking the machine on the Machines page disconnects it, and the PC deletes its pairing. Wrong codes are limited like sign-in guesses. Needs `remote.full_access` and a control device.
+
 ## Settings
 
 The `[serve]` keys are in [configuration](configuration.md#features).

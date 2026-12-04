@@ -795,6 +795,7 @@ impl App {
         agent_defs.apply_overrides(&config.agents.overrides);
         if cli.machine.is_some() {
             // Sub-agents share the lead's machine and folder.
+            tracing::info!("worktree isolation is turned off in sessions on a connected machine: sub-agents share the lead's folder");
             agent_defs.without_isolation();
         }
         let agent_defs = Arc::new(agent_defs);
@@ -880,6 +881,10 @@ impl App {
         #[cfg(feature = "test-support")]
         if std::env::var_os("AZAZEL_MOCK_TOOLS").is_some() {
             registry.load(&mock_tools::MockToolsExt)?;
+        }
+        #[cfg(feature = "lsp")]
+        if cli.machine.is_some() {
+            tracing::info!("language-server checks are turned off in sessions on a connected machine: they cannot see that machine's files");
         }
         #[cfg(feature = "lsp")]
         if cli.machine.is_none() {
