@@ -11,6 +11,10 @@ GitHub are its section here.
 
 - `azazel serve`: the web page has a Projects page (sidebar, Projects) listing the workspaces by recency, with Clone from GitHub (sign in with a token, search your repositories) and New folder; the Git panel of a project gets a branch switcher, New branch, Fetch, Pull, Push and Open pull request (Push and the pull request ask first); Settings > Providers shows the GitHub account with Sign out.
 
+### Fixed
+
+- An agent's slot is now freed before its result is published, so a script or agent that starts the next agents the moment one finishes no longer finds them queued (`agents.run` failed with "the agent left no result").
+
 ## [0.39.0] - 2026-12-04
 
 ### Added
@@ -21,7 +25,6 @@ GitHub are its section here.
 
 ### Fixed
 
-- An agent's slot is now freed before its result is published, so a script or agent that starts the next agents the moment one finishes no longer finds them queued (`agents.run` failed with "the agent left no result").
 - A bracketed paste whose end never arrives (`ESC [ 200 ~` without `ESC [ 201 ~`) no longer freezes the question popup and every key after it: the paste is delivered after a second of silence (#21).
 
 ## [0.38.0] - 2026-12-04
