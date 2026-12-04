@@ -48,6 +48,8 @@
 	const title = $derived(SETTINGS_PANES.find(([id]) => id === pane)?.[1] ?? 'Settings');
 	const View = $derived(pane ? VIEW[pane] : null);
 	const showList = $derived(viewport.wide || pane === '');
+	// A phone's finger gets the 44px control in the window's heads.
+	const touch = $derived(viewport.coarse && !viewport.wide);
 
 	$effect(() => {
 		void pane;
@@ -75,7 +77,7 @@
 	<Dialog.Content
 		showCloseButton={false}
 		data-settings
-		class="flex h-(--shell-h) max-w-none gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none md:h-[min(38.75rem,calc(var(--shell-h)-4rem))] md:max-w-[min(57.5rem,calc(100%-3rem))] md:rounded-dialog md:ring-1"
+		class="flex h-[calc(var(--shell-h)-var(--keyboard-inset,0px))] max-w-none gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none md:h-[min(38.75rem,calc(var(--shell-h)-4rem))] md:max-w-[min(57.5rem,calc(100%-3rem))] md:rounded-dialog md:ring-1"
 		onOpenAutoFocus={(e) => {
 			// The pane that is open, not the search field: a key pressed next belongs to the window.
 			const tab = document.getElementById(`set-tab-${pane}`);
@@ -98,11 +100,15 @@
 					{#if viewport.wide}
 						<Dialog.Title class="sr-only">Settings</Dialog.Title>
 					{:else}
-						<div class="flex h-14 shrink-0 items-center justify-between px-4">
-							<Dialog.Title class="leading-(--control-sm)">Settings</Dialog.Title>
+						<div
+							class="flex h-[calc(3.5rem+var(--safe-top))] shrink-0 items-center justify-between px-4 pt-(--safe-top)"
+						>
+							<Dialog.Title class={touch ? 'leading-(--control-touch)' : 'leading-(--control-sm)'}
+								>Settings</Dialog.Title
+							>
 							<Button
 								variant="ghost"
-								size="icon-sm"
+								size={touch ? 'icon-lg' : 'icon-sm'}
 								class="-mr-1.5"
 								aria-label="Close settings"
 								onclick={() => show(null)}><X /></Button
@@ -110,7 +116,7 @@
 						</div>
 					{/if}
 					<div
-						class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 md:py-2.5"
+						class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-[max(0.5rem,var(--safe-bottom))] md:py-2.5"
 					>
 						{#if viewport.wide}
 							<InputGroup.Root class="mb-1.5">
@@ -160,23 +166,27 @@
 							onclick={() => show(null)}><X /></Button
 						>
 					{:else}
-						<div class="flex h-14 shrink-0 items-center gap-2 border-b px-4">
+						<div
+							class="flex h-[calc(3.5rem+var(--safe-top))] shrink-0 items-center gap-2 border-b px-4 pt-(--safe-top)"
+						>
 							<Button
 								variant="ghost"
-								size="icon-sm"
+								size={touch ? 'icon-lg' : 'icon-sm'}
 								class="-ml-1.5"
 								aria-label="All settings panes"
 								onclick={back}><ChevronLeft /></Button
 							>
 							<h2
 								id="settings-title"
-								class="min-w-0 flex-1 truncate text-title leading-(--control-sm) font-semibold"
+								class="min-w-0 flex-1 truncate text-title font-semibold {touch
+									? 'leading-(--control-touch)'
+									: 'leading-(--control-sm)'}"
 							>
 								{title}
 							</h2>
 							<Button
 								variant="ghost"
-								size="icon-sm"
+								size={touch ? 'icon-lg' : 'icon-sm'}
 								class="-mr-1.5"
 								aria-label="Close settings"
 								onclick={() => show(null)}><X /></Button
@@ -186,7 +196,7 @@
 					<Tabs.Content
 						bind:ref={body}
 						value={pane}
-						class="scroll-thin flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain p-4 md:px-6 md:py-[1.375rem]"
+						class="scroll-thin flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,var(--safe-bottom))] md:px-6 md:py-[1.375rem]"
 						data-pane={pane}
 					>
 						{#if viewport.wide}

@@ -240,7 +240,11 @@
 	{#if !sessions.loaded}
 		<Sidebar.Menu class="gap-px" aria-busy="true">
 			{#each [0, 1, 2, 3] as i (i)}
-				<Sidebar.MenuItem><Sidebar.MenuSkeleton class="h-(--control) px-2.5" /></Sidebar.MenuItem>
+				<Sidebar.MenuItem
+					><Sidebar.MenuSkeleton
+						class="h-(--control) px-2.5 pointer-coarse:max-md:h-(--control-touch)"
+					/></Sidebar.MenuItem
+				>
 			{/each}
 		</Sidebar.Menu>
 	{:else if sessions.error}
@@ -269,7 +273,7 @@
 									<button
 										{...props}
 										type="button"
-										class="group/folder flex h-6 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left text-(length:--text-label) text-label outline-hidden hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring pointer-coarse:h-8"
+										class="group/folder flex h-6 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left text-(length:--text-label) text-label outline-hidden hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring pointer-coarse:h-8 pointer-coarse:max-md:h-(--control-touch)"
 										data-folder
 									>
 										<Folder class="size-3.5 shrink-0" aria-hidden="true" />

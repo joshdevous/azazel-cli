@@ -90,6 +90,10 @@
 
 	const status = $derived(statusOf(live.state, session.busy));
 	const holding = $derived(status === 'you');
+	// A phone's finger needs the 44px control; a mouse keeps the 32 and 36px ones of the desktop.
+	const touch = $derived(viewport.coarse && !viewport.wide);
+	const headSize = $derived(touch ? 'icon-lg' : 'icon-sm');
+	const navSize = $derived(touch ? 'icon-lg' : 'icon');
 	const picture = $derived(live.picture);
 	// Short: the badge stands in the header beside the title, in a pane that may be narrow.
 	const LABEL: Record<BrowserStatus, string> = {
@@ -415,6 +419,7 @@
 							text="Hand back to the agent"
 							side="bottom"
 							variant="default"
+							size={headSize}
 							aria-label="Hand back"
 							disabled={live.working}
 							onclick={() => take(false)}
@@ -424,6 +429,7 @@
 						<Tip
 							text="Take over: the agent waits while you click and type"
 							side="bottom"
+							size={headSize}
 							aria-label="Take over"
 							disabled={live.working || status === 'other'}
 							onclick={() => take(true)}><MousePointerClick /></Tip
@@ -432,6 +438,7 @@
 					<Tip
 						text="Sign in: opens the agent's browser in a window on the computer that runs azazel, so you can sign in to sites there. The agent keeps the sign-in."
 						side="bottom"
+						size={headSize}
 						aria-label="Sign in"
 						disabled={live.working}
 						onclick={signIn}><LogIn /></Tip
@@ -462,6 +469,7 @@
 					<Empty.Content>
 						<Button
 							variant="outline"
+							size={touch ? 'lg' : 'default'}
 							class="min-w-24"
 							disabled={live.working}
 							aria-busy={opening || undefined}
@@ -488,24 +496,30 @@
 					data-browser-address
 				>
 					<div class="flex items-center gap-1 @max-sm:flex-wrap @max-sm:gap-y-1.5" data-browser-nav>
-						<Tip text="Back" side="bottom" size="icon" aria-label="Back" onclick={() => nav('back')}
-							><ArrowLeft /></Tip
+						<Tip
+							text="Back"
+							side="bottom"
+							size={navSize}
+							aria-label="Back"
+							onclick={() => nav('back')}><ArrowLeft /></Tip
 						>
 						<Tip
 							text="Forward"
 							side="bottom"
-							size="icon"
+							size={navSize}
 							aria-label="Forward"
 							onclick={() => nav('forward')}><ArrowRight /></Tip
 						>
 						<Tip
 							text="Reload"
 							side="bottom"
-							size="icon"
+							size={navSize}
 							aria-label="Reload"
 							onclick={() => nav('reload')}><RotateCw /></Tip
 						>
-						<InputGroup.Root class="flex-1 @max-sm:basis-full">
+						<InputGroup.Root
+							class={cn('flex-1 @max-sm:basis-full', touch && 'h-(--control-touch)')}
+						>
 							<InputGroup.Input
 								bind:value={typed}
 								class="h-full"

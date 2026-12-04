@@ -41,6 +41,10 @@
 	} = $props();
 
 	const closable = $derived(dismissible && !!onclose);
+	// A phone's finger gets the 44px control, and the title's line grows with it so their middles meet.
+	const touch = $derived(viewport.coarse && !viewport.wide);
+	const headButton = $derived(touch ? 'icon-lg' : 'icon-sm');
+	const headLine = $derived(touch ? 'leading-(--control-touch)' : 'leading-(--control-sm)');
 	function change(v: boolean) {
 		if (!v && closable) onclose?.();
 	}
@@ -50,7 +54,7 @@
 {#snippet head(kind: 'dialog' | 'drawer')}
 	<div class="flex shrink-0 items-start gap-2 px-4 pt-4 pb-3" data-slot="sheet-head">
 		{#if onback}
-			<Button variant="ghost" size="icon-sm" class="-ml-1.5" aria-label="Back" onclick={onback}>
+			<Button variant="ghost" size={headButton} class="-ml-1.5" aria-label="Back" onclick={onback}>
 				<ChevronLeft />
 			</Button>
 		{/if}
@@ -60,23 +64,31 @@
 				{#if subtitle}<Dialog.Description class="truncate text-xs">{subtitle}</Dialog.Description
 					>{/if}
 			{:else}
-				<Drawer.Title class="truncate leading-(--control-sm)">{title}</Drawer.Title>
+				<Drawer.Title class="truncate {headLine}">{title}</Drawer.Title>
 				{#if subtitle}<Drawer.Description class="truncate text-xs">{subtitle}</Drawer.Description
 					>{/if}
 			{/if}
 		</div>
 		{#if actions}{@render actions()}{/if}
 		{#if closable}
-			<Button variant="ghost" size="icon-sm" class="-mr-1.5" aria-label="Close" onclick={onclose}>
+			<Button
+				variant="ghost"
+				size={headButton}
+				class="-mr-1.5"
+				aria-label="Close"
+				onclick={onclose}
+			>
 				<X />
 			</Button>
 		{/if}
 	</div>
 {/snippet}
 
-{#snippet body()}
+{#snippet body(edge = false)}
 	<div
-		class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4"
+		class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 {edge
+			? 'pb-[max(1rem,var(--safe-bottom))]'
+			: 'pb-4'}"
 		data-slot="sheet-body"
 	>
 		{@render children()}
@@ -109,7 +121,7 @@
 			{...rest}
 		>
 			{@render head('drawer')}
-			{@render body()}
+			{@render body(!footer)}
 			{#if footer}
 				<!-- A row from `sm`, as the footer of the Dialog: a window zoomed to 200% is that wide and
 				     short, and stacked buttons took a quarter of its height. -->

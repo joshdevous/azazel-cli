@@ -52,7 +52,7 @@
 {#if !viewport.beside}
 	<div class="flex min-h-0 flex-1 flex-col">
 		<header
-			class="flex h-14 shrink-0 items-center gap-2 border-b px-4 pt-[env(safe-area-inset-top)]"
+			class="flex h-[calc(3.5rem+var(--safe-top))] shrink-0 items-center gap-2 border-b px-4 pt-(--safe-top)"
 			{@attach aboveToasts}
 		>
 			<SidebarToggle />

@@ -167,7 +167,12 @@ export class Stack {
 	 * Every session reads the script from its first step, so `script` is what this one is answered
 	 * with. `cwd` is a folder of this stack's directory, made when it is missing.
 	 */
-	session(prompt: string, script: unknown, mode: 'manual' | 'auto' = 'auto', cwd = this.project) {
+	session(
+		prompt: string,
+		script: unknown,
+		mode: 'manual' | 'auto' | 'plan' = 'auto',
+		cwd = this.project
+	) {
 		mkdirSync(join(cwd, '.git'), { recursive: true });
 		writeFileSync(join(this.dir, 'script.json'), JSON.stringify(script));
 		return this.run(['--mode', mode, 'bg', prompt], cwd).trim();

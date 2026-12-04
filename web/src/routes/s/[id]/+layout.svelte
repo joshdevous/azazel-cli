@@ -500,7 +500,7 @@
 
 {#snippet chat()}
 	<header
-		class="flex h-(--header-height) shrink-0 items-center gap-1 px-2.5 pt-[env(safe-area-inset-top)] max-md:px-1.5"
+		class="flex h-[calc(var(--header-height)+var(--safe-top))] shrink-0 items-center gap-1 px-2.5 pt-(--safe-top) max-md:px-1.5"
 		data-session-header
 		{@attach aboveToasts}
 	>
@@ -631,7 +631,7 @@
 <!-- The head of what lies over the chat: the way back, and what it is. -->
 {#snippet coverHead(label: string, from: 'pane' | 'terminal')}
 	<header
-		class="flex h-(--header-height) shrink-0 items-center gap-2 border-b bg-sidebar pt-[env(safe-area-inset-top)] pr-3 pl-1.5"
+		class="flex h-[calc(var(--header-height)+var(--safe-top))] shrink-0 items-center gap-2 border-b bg-sidebar pt-(--safe-top) pr-3 pl-1.5"
 	>
 		<Button
 			variant="ghost"
@@ -704,7 +704,7 @@
 						glides ? 'transition-[width] duration-(--duration-base) ease-(--ease-drawer)' : ''
 					} ${wide(ui.pane) ? 'flex-1' : ui.pane ? 'w-(--pane-width) shrink-0' : 'w-0'}`
 				: covering
-					? 'absolute inset-0 z-20 flex flex-col bg-background'
+					? 'absolute inset-0 z-20 flex flex-col bg-background pb-(--safe-bottom) [[data-keyboard]_&]:pb-0 [[data-typing]_&]:pb-0'
 					: 'hidden'}
 			data-right-pane={ui.pane ? 'open' : 'closed'}
 			data-pane={ui.pane ?? undefined}
@@ -772,7 +772,7 @@
 	onOpenChange={(v) => (ui.panes = v)}
 	shouldScaleBackground={false}
 >
-	<Drawer.Content class="px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+	<Drawer.Content class="px-2 pb-[max(1rem,var(--safe-bottom))]">
 		<Drawer.Title class="sr-only">Panes</Drawer.Title>
 		<Drawer.Description class="px-3 pt-3 pb-2 text-sm text-muted-foreground"
 			>Open beside the chat</Drawer.Description

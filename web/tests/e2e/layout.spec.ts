@@ -521,6 +521,16 @@ function audit(scope: string): Measured {
 	// pill they sit in, so buttons marked `data-shape=round` form kinds of their own, and each of
 	// them must be a full circle (radius at least half its height) as well as one height.
 	const round = new Set<string>();
+	// A second height, not an exception: on a touch screen narrower than md (a phone, where the phone
+	// type sizes apply too) a control a finger presses may be the 44px touch control (--control-touch)
+	// where the desktop has 32 or 36px, as the handover's phone boards draw it. Those form kinds of
+	// their own, `(touch)`, held to one height and one corner among themselves. Anywhere else (a
+	// mouse, or a window from 768px) there is no such kind: a 44px control among 36px ones of its
+	// kind is a finding, as before.
+	const phone = matchMedia('(pointer: coarse) and (max-width: 767px)').matches;
+	const rootCss = css(document.documentElement);
+	const touchH =
+		parseFloat(rootCss.getPropertyValue('--control-touch')) * parseFloat(rootCss.fontSize);
 	for (const el of all) {
 		if (!shown(el)) continue;
 		let key: string | null = null;
@@ -552,6 +562,13 @@ function audit(scope: string): Measured {
 		else if (el.matches('[data-slot=kbd]')) key = 'key cap';
 		if (!key) continue;
 		const r = rect(el);
+		if (phone && Math.abs(r.height - touchH) < 0.5) {
+			const base = key;
+			key = `${base} (touch)`;
+			if (square.has(base)) square.add(key);
+			if (round.has(base)) round.add(key);
+			if (joined.has(base)) joined.add(key);
+		}
 		const list = kinds.get(key) ?? [];
 		list.push({ el, h: r.height, w: r.width, radius: css(el).borderRadius });
 		kinds.set(key, list);
@@ -1903,6 +1920,8 @@ interface Box {
 interface BrowserBoxes {
 	status: string;
 	viewport: { width: number; height: number };
+	/** A touch screen narrower than md, whose controls are the 44px touch ones. */
+	touch: boolean;
 	/** The box that scrolls the panel, inside its border: the panel reaches its edges. */
 	room: Box;
 	panel: Box;
@@ -2020,6 +2039,7 @@ function browserBoxes(): BrowserBoxes {
 	return {
 		status: panel.dataset.status ?? '',
 		viewport: { width: window.innerWidth, height: window.innerHeight },
+		touch: matchMedia('(pointer: coarse) and (max-width: 767px)').matches,
 		room,
 		panel: of(panel),
 		parts,
@@ -2174,7 +2194,9 @@ function browserHolds(b: BrowserBoxes, state: string, fill: boolean, fills = fal
 			Math.abs(b.open.left + b.open.width / 2 - (empty.left + empty.width / 2)),
 			said('Open is in the middle')
 		).toBeLessThanOrEqual(1);
-		expect(Math.abs(b.open.height - 36), said('Open is 36px tall')).toBeLessThan(near);
+		// On a phone it is the 44px touch control, as every button a finger presses there.
+		const tall = b.touch ? 44 : 36;
+		expect(Math.abs(b.open.height - tall), said(`Open is ${tall}px tall`)).toBeLessThan(near);
 		expect(b.open.width, said('Open is at least 6rem wide')).toBeGreaterThanOrEqual(96 - near);
 	}
 	const picture = b.parts.picture;

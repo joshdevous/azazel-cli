@@ -54,7 +54,7 @@
 
 <Sidebar.Root collapsible="icon" class={className} aria-label="Sidebar">
 	<Sidebar.Header
-		class="h-(--header-height) flex-row items-center gap-2 py-0 pr-2 pl-3.5 group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:pt-3.5 group-data-[collapsible=icon]:pb-2.5"
+		class="h-[calc(var(--header-height)+var(--safe-top))] flex-row items-center gap-2 py-0 pt-(--safe-top) pr-2 pl-3.5 group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:pt-3.5 group-data-[collapsible=icon]:pb-2.5"
 	>
 		<a
 			href="/"

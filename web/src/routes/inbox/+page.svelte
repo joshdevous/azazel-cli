@@ -121,7 +121,7 @@
 
 <div class="flex min-h-0 flex-1 flex-col" data-inbox>
 	<header
-		class="flex h-(--header-height) shrink-0 items-center gap-1 px-2.5 pt-[env(safe-area-inset-top)] max-md:px-1.5"
+		class="flex h-[calc(var(--header-height)+var(--safe-top))] shrink-0 items-center gap-1 px-2.5 pt-(--safe-top) max-md:px-1.5"
 		{@attach aboveToasts}
 	>
 		<SidebarToggle />

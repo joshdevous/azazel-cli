@@ -281,7 +281,9 @@
 		>
 	{/snippet}
 	<div
-		class="shrink-0 gap-1.5 border-t p-2 {touch ? 'grid grid-cols-14' : 'flex flex-wrap'}"
+		class="shrink-0 gap-1.5 border-t p-2 {touch
+			? 'grid grid-cols-14 pb-[max(0.5rem,var(--safe-bottom))] [[data-keyboard]_&]:pb-2 [[data-typing]_&]:pb-2'
+			: 'flex flex-wrap'}"
 		role="group"
 		aria-label="Terminal keys"
 	>

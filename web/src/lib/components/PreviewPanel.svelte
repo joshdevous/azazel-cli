@@ -2,6 +2,11 @@
 	// Opens a dev server the agent started on the host (`/preview/{port}/`) in a new tab.
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { viewport } from '$lib/media.svelte';
+	import { cn } from '$lib/utils';
+
+	// In the Panes drawer of a phone the field and its button are the 44px control.
+	const touch = $derived(viewport.coarse && !viewport.wide);
 
 	let port = $state('');
 	const valid = $derived(/^\d{1,5}$/.test(port) && +port >= 1 && +port <= 65535);
@@ -43,9 +48,15 @@
 			inputmode="numeric"
 			placeholder="Port, e.g. 5173"
 			aria-label="Port to preview"
-			class="num min-w-0 flex-1"
+			class={cn('num min-w-0 flex-1', touch && 'h-(--control-touch)')}
 		/>
-		<Button type="submit" variant="outline" class="shrink-0 px-3" disabled={!valid}>Open</Button>
+		<Button
+			type="submit"
+			variant="outline"
+			size={touch ? 'lg' : 'default'}
+			class="shrink-0 px-3"
+			disabled={!valid}>Open</Button
+		>
 	</form>
 	{#if error}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
 </section>
