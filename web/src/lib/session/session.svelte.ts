@@ -557,6 +557,8 @@ export class Session {
 	}
 
 	async agentHistory(agent: string): Promise<Row[]> {
+		// A page opened on an agent's address asks before the socket is attached.
+		if (!(await this.whenOpen())) throw new Error('Not connected');
 		return this.client.send<Row[]>({
 			type: 'get_agent_messages',
 			agent,

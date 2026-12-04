@@ -2139,3 +2139,51 @@ test('the Preview tab opens a dev server whose module script and fetch run in th
 		upstream.close();
 	}
 });
+
+test('an agent page opened by its address, and after a reload, shows what the agent said first', async ({
+	page,
+	auto
+}) => {
+	auto.mockTools = true;
+	const team = auto.session(
+		'split the work',
+		{
+			lead: [
+				{
+					reply: {
+						text: 'One hand for this.',
+						tool_calls: [
+							{
+								id: 't1',
+								name: 'task',
+								input: {
+									agents: [
+										{ agent: 'coder', name: 'store', model: 'mock/store', prompt: 'Run the tests.' }
+									]
+								}
+							}
+						]
+					}
+				}
+			],
+			store: [
+				{
+					reply: {
+						text: 'Running the tests of the store.',
+						tool_calls: [
+							{ id: 's1', name: 'test_wait', input: { ms: 600_000, command: 'cargo test' } }
+						]
+					}
+				}
+			]
+		},
+		'auto'
+	);
+	await auto.until({ [team]: 'working' });
+	await page.goto(auto.pair);
+	await page.goto(`${new URL(page.url()).origin}/s/${team}/agents/store`);
+	const transcript = page.locator('[data-transcript]');
+	await expect(transcript).toContainText('Running the tests of the store.', { timeout: 45_000 });
+	await page.reload();
+	await expect(transcript).toContainText('Running the tests of the store.', { timeout: 45_000 });
+});
