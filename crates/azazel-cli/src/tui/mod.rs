@@ -2832,15 +2832,23 @@ fn spawn_file_index(
     walk: &Arc<std::sync::atomic::AtomicU64>,
     done: mpsc::UnboundedSender<Internal>,
 ) {
-    use std::sync::atomic::Ordering;
-    let mine = walk.fetch_add(1, Ordering::SeqCst) + 1;
+    let mine = walk.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let walk = walk.clone();
     tokio::task::spawn_blocking(move || {
-        let files = project_files(&root, ignored);
-        if walk.load(Ordering::SeqCst) == mine {
-            let _ = done.send(Internal::Files(files));
-        }
+        report_if_latest(&walk, mine, project_files(&root, ignored), &done);
     });
+}
+
+/// Sends a finished listing unless a newer walk was started since walk number `mine`.
+fn report_if_latest(
+    walk: &std::sync::atomic::AtomicU64,
+    mine: u64,
+    files: Vec<String>,
+    done: &mpsc::UnboundedSender<Internal>,
+) {
+    if walk.load(std::sync::atomic::Ordering::SeqCst) == mine {
+        let _ = done.send(Internal::Files(files));
+    }
 }
 
 /// The files under `root`, as paths relative to it with forward slashes, cut at
@@ -3064,20 +3072,19 @@ mod completion_tests {
         assert_eq!(all, [".gitignore", "ref/notes.md", "src/main.rs"]);
     }
 
-    #[tokio::test]
-    async fn a_newer_file_listing_replaces_one_still_running() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.txt"), "x").unwrap();
+    #[test]
+    fn a_listing_is_dropped_once_a_newer_walk_has_started() {
+        // Not through `spawn_file_index`: its first walk may end before the second starts,
+        // and then it rightly reports first.
+        let walk = std::sync::atomic::AtomicU64::new(2);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let walk = std::sync::Arc::default();
-        super::spawn_file_index(dir.path().to_path_buf(), false, &walk, tx.clone());
-        super::spawn_file_index(dir.path().to_path_buf(), false, &walk, tx);
-        // Both walks end; only the newer one reports, and the channel closes after it.
-        let Some(super::Internal::Files(files)) = rx.recv().await else {
-            panic!("no listing arrived");
+        super::report_if_latest(&walk, 1, vec!["old".into()], &tx);
+        assert!(rx.try_recv().is_err(), "the older listing must stay silent");
+        super::report_if_latest(&walk, 2, vec!["new".into()], &tx);
+        let Ok(super::Internal::Files(files)) = rx.try_recv() else {
+            panic!("the newer listing must arrive");
         };
-        assert_eq!(files, ["a.txt"]);
-        assert!(rx.recv().await.is_none(), "the older listing must stay silent");
+        assert_eq!(files, ["new"]);
     }
 
     /// What typing `@` costs the UI thread on a 50k-file project: the walk (what the UI did
