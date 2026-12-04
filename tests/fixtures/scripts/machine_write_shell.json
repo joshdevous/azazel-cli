@@ -1,0 +1,9 @@
+{
+  "lead": [
+    { "reply": { "tool_calls": [ { "id": "c1", "name": "write", "input": { "path": "hello.txt", "content": "from the pc\n" } } ] } },
+    { "reply": { "tool_calls": [ { "id": "c2", "name": "read", "input": { "path": "hello.txt" } } ] } },
+    { "reply": { "tool_calls": [ { "id": "c3", "name": "shell", "input": { "command": "echo shell-ran > shell.txt" } } ] } },
+    { "reply": { "tool_calls": [ { "id": "c4", "name": "write", "input": { "path": "../outside.txt", "content": "no\n" } } ] } },
+    { "reply": { "text": "done" } }
+  ]
+}
