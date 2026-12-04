@@ -67,7 +67,10 @@ pub struct Machines {
 }
 
 fn hash(token: &str) -> String {
-    Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn now() -> String {
@@ -94,7 +97,10 @@ impl Machines {
             home,
             file,
             wait,
-            inner: Mutex::new(Inner { records: records.clone(), ..Inner::default() }),
+            inner: Mutex::new(Inner {
+                records: records.clone(),
+                ..Inner::default()
+            }),
             sockets: Mutex::default(),
         });
         for record in &records {
@@ -104,10 +110,11 @@ impl Machines {
     }
 
     fn save(&self, inner: &Inner) {
-        let Ok(text) = serde_json::to_vec_pretty(&inner.records) else { return };
+        let Ok(text) = serde_json::to_vec_pretty(&inner.records) else {
+            return;
+        };
         if let Err(e) = azazel_tools::util::write_atomic(&self.file, &text) {
             tracing::warn!("cannot save the machines: {e}");
-            return;
         }
         #[cfg(unix)]
         {
@@ -212,7 +219,13 @@ impl Machines {
             let epoch = inner.next_epoch;
             let old = inner.online.insert(
                 id.clone(),
-                Online { epoch, tx: to_tx, ready: false, pending: HashMap::new(), requests: HashMap::new() },
+                Online {
+                    epoch,
+                    tx: to_tx,
+                    ready: false,
+                    pending: HashMap::new(),
+                    requests: HashMap::new(),
+                },
             );
             if let Some(old) = old {
                 lose(old, "this machine connected again");
@@ -223,15 +236,18 @@ impl Machines {
         tokio::spawn(async move {
             while let Some(line) = from_rx.recv().await {
                 if let Ok(message) = serde_json::from_str::<ToServer>(&line) {
-                    this.from_machine(&id, epoch, message).await;
+                    this.on_message(&id, epoch, message).await;
                 }
             }
             this.disconnected(&id, epoch);
         });
-        Ok(MachineLink { from_machine: from_tx, to_machine: to_rx })
+        Ok(MachineLink {
+            from_machine: from_tx,
+            to_machine: to_rx,
+        })
     }
 
-    async fn from_machine(&self, id: &str, epoch: u64, message: ToServer) {
+    async fn on_message(&self, id: &str, epoch: u64, message: ToServer) {
         let mut welcome = None;
         {
             let mut inner = lock(&self.inner);
@@ -239,7 +255,13 @@ impl Machines {
                 return;
             }
             match message {
-                ToServer::Hello { os, allow, folders, tools, .. } => {
+                ToServer::Hello {
+                    os,
+                    allow,
+                    folders,
+                    tools,
+                    ..
+                } => {
                     if let Some(record) = inner.records.iter_mut().find(|r| r.id == id) {
                         record.os = os;
                         record.allow = Some(allow);
@@ -286,7 +308,10 @@ impl Machines {
         if inner.online.get(id).is_some_and(|o| o.epoch == epoch)
             && let Some(online) = inner.online.remove(id)
         {
-            lose(online, "the connection to this machine was lost while this ran; it may or may not have finished");
+            lose(
+                online,
+                "the connection to this machine was lost while this ran; it may or may not have finished",
+            );
             if let Some(record) = inner.records.iter_mut().find(|r| r.id == id) {
                 record.last_seen = now();
             }
@@ -372,7 +397,9 @@ impl Machines {
     }
 
     fn listen(self: &Arc<Self>, id: &str) {
-        let Ok(name) = socket_name(&self.home, id) else { return };
+        let Ok(name) = socket_name(&self.home, id) else {
+            return;
+        };
         let listener = match socket::listen(&name) {
             Ok(listener) => listener,
             Err(e) => {
@@ -401,12 +428,18 @@ impl Machines {
         });
     }
 
-    async fn session_connection(self: Arc<Self>, id: &str, stream: interprocess::local_socket::tokio::Stream) {
+    async fn session_connection(
+        self: Arc<Self>,
+        id: &str,
+        stream: interprocess::local_socket::tokio::Stream,
+    ) {
         let (mut reader, mut writer) = socket::halves(stream);
         let (reply, mut replies) = mpsc::unbounded_channel::<FromHub>();
         tokio::spawn(async move {
             while let Some(message) = replies.recv().await {
-                let Ok(mut line) = serde_json::to_string(&message) else { continue };
+                let Ok(mut line) = serde_json::to_string(&message) else {
+                    continue;
+                };
                 line.push('\n');
                 if writer.write_all(line.as_bytes()).await.is_err() {
                     return;
@@ -421,7 +454,9 @@ impl Machines {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {}
             }
-            let Ok(message) = serde_json::from_str::<ToHub>(&line) else { continue };
+            let Ok(message) = serde_json::from_str::<ToHub>(&line) else {
+                continue;
+            };
             match message {
                 ToHub::Info { .. } => {
                     let (record, online) = {
@@ -442,12 +477,35 @@ impl Machines {
                     }
                 }
                 ToHub::Cancel { call } => {
-                    self.send(id, &ToConnector::Cancel { v: MACHINE_WIRE, call }).await;
+                    self.send(
+                        id,
+                        &ToConnector::Cancel {
+                            v: MACHINE_WIRE,
+                            call,
+                        },
+                    )
+                    .await;
                 }
                 ToHub::End { session, .. } => {
-                    self.send(id, &ToConnector::EndSession { v: MACHINE_WIRE, session }).await;
+                    self.send(
+                        id,
+                        &ToConnector::EndSession {
+                            v: MACHINE_WIRE,
+                            session,
+                        },
+                    )
+                    .await;
                 }
-                ToHub::Call { host, call, session, agent, tool, input, cwd, machine: _ } => {
+                ToHub::Call {
+                    host,
+                    call,
+                    session,
+                    agent,
+                    tool,
+                    input,
+                    cwd,
+                    machine: _,
+                } => {
                     if !self.bound(&host, id) {
                         let _ = reply.send(FromHub::Done {
                             call,
@@ -458,7 +516,8 @@ impl Machines {
                     lock(&calls).push(call.clone());
                     let (this, reply, id) = (self.clone(), reply.clone(), id.to_string());
                     tokio::spawn(async move {
-                        this.run_call(&id, reply, call, session, agent, tool, input, cwd).await;
+                        this.run_call(&id, reply, call, session, agent, tool, input, cwd)
+                            .await;
                     });
                 }
             }
@@ -466,7 +525,14 @@ impl Machines {
         // The session went away: what it still had running is stopped.
         let left = std::mem::take(&mut *lock(&calls));
         for call in left {
-            self.send(id, &ToConnector::Cancel { v: MACHINE_WIRE, call }).await;
+            self.send(
+                id,
+                &ToConnector::Cancel {
+                    v: MACHINE_WIRE,
+                    call,
+                },
+            )
+            .await;
         }
     }
 
@@ -490,7 +556,10 @@ impl Machines {
     ) {
         let name = self.name_of(id);
         let fail = |text: String| {
-            let _ = reply.send(FromHub::Done { call: call.clone(), output: WireOutput::error(text) });
+            let _ = reply.send(FromHub::Done {
+                call: call.clone(),
+                output: WireOutput::error(text),
+            });
         };
         if !self.ready(id, self.wait).await {
             return fail(format!(
@@ -509,21 +578,34 @@ impl Machines {
         let sent = self
             .send(
                 id,
-                &ToConnector::Call { v: MACHINE_WIRE, call: call.clone(), session, agent, tool, input, cwd },
+                &ToConnector::Call {
+                    v: MACHINE_WIRE,
+                    call: call.clone(),
+                    session,
+                    agent,
+                    tool,
+                    input,
+                    cwd,
+                },
             )
             .await;
         if !sent {
             if let Some(online) = lock(&self.inner).online.get_mut(id) {
                 online.pending.remove(&call);
             }
-            fail(format!("{name} dropped the connection before this ran; it did not run"));
+            fail(format!(
+                "{name} dropped the connection before this ran; it did not run"
+            ));
         }
     }
 }
 
 fn lose(online: Online, why: &str) {
     for (call, to) in online.pending {
-        let _ = to.send(FromHub::Done { call, output: WireOutput::error(why) });
+        let _ = to.send(FromHub::Done {
+            call,
+            output: WireOutput::error(why),
+        });
     }
 }
 

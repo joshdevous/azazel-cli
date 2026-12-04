@@ -47,9 +47,14 @@ pub struct WireTool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WireBlock {
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// `data` is base64.
-    Image { mime: String, data: String },
+    Image {
+        mime: String,
+        data: String,
+    },
 }
 
 /// The result of a call.
@@ -187,8 +192,14 @@ pub enum ToHub {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum FromHub {
-    Update { call: String, update: String },
-    Done { call: String, output: WireOutput },
+    Update {
+        call: String,
+        update: String,
+    },
+    Done {
+        call: String,
+        output: WireOutput,
+    },
     Info {
         name: String,
         os: String,

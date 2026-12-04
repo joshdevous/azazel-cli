@@ -18,7 +18,10 @@ const USER: &str = "owner";
 const PASSWORD: &str = "correct horse battery";
 
 fn toml_string(path: &Path) -> String {
-    format!("\"{}\"", path.display().to_string().replace(std::path::MAIN_SEPARATOR, "/"))
+    format!(
+        "\"{}\"",
+        path.display().to_string().replace(std::path::MAIN_SEPARATOR, "/")
+    )
 }
 
 fn eventually(what: &str, mut check: impl FnMut() -> bool) {
@@ -57,7 +60,12 @@ impl World {
     fn new(allow: &str) -> World {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        for sub in ["server/project/.azazel", "pc/cwd/.azazel", "pc/shared", "server/workspaces"] {
+        for sub in [
+            "server/project/.azazel",
+            "pc/cwd/.azazel",
+            "pc/shared",
+            "server/workspaces",
+        ] {
             std::fs::create_dir_all(root.join(sub)).unwrap();
         }
         std::fs::create_dir_all(root.join("pc/home")).unwrap();
@@ -96,7 +104,10 @@ impl World {
             .args(["--set", "session.auto_name=false", "--no-memory"])
             .args(["--set", "serve.machine_wait_secs=1"])
             .arg("--set")
-            .arg(format!("serve.workspaces={}", toml_string(&self.dir.path().join("server/workspaces"))))
+            .arg(format!(
+                "serve.workspaces={}",
+                toml_string(&self.dir.path().join("server/workspaces"))
+            ))
             .args(["serve", "--port", "0"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -113,7 +124,11 @@ impl World {
             .unwrap();
         std::thread::spawn(move || for _ in lines {});
         std::thread::spawn(move || for _ in errors {});
-        let mut server = Server { child, port, token: String::new() };
+        let mut server = Server {
+            child,
+            port,
+            token: String::new(),
+        };
         let (status, body) = server.send(
             "POST",
             "/api/login",
@@ -130,7 +145,12 @@ impl World {
             .env_remove("AZAZEL_MOCK_SCRIPT")
             .arg("--cwd")
             .arg(self.dir.path().join("pc/cwd"))
-            .args(["connect", &format!("http://127.0.0.1:{}", server.port), "--code", code])
+            .args([
+                "connect",
+                &format!("http://127.0.0.1:{}", server.port),
+                "--code",
+                code,
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -175,7 +195,12 @@ impl Server {
         let mut raw = String::new();
         stream.read_to_string(&mut raw).unwrap();
         let status = raw.split_whitespace().nth(1).unwrap().parse().unwrap();
-        (status, raw.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default())
+        (
+            status,
+            raw.split_once("\r\n\r\n")
+                .map(|(_, b)| b.to_string())
+                .unwrap_or_default(),
+        )
     }
 
     /// A signed-in request (a bearer token once there is one); the status and the JSON body.
@@ -187,7 +212,11 @@ impl Server {
         if !self.token.is_empty() {
             headers.push(("Authorization", format!("Bearer {}", self.token)));
         }
-        let text = if body.is_null() { String::new() } else { body.to_string() };
+        let text = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
         let (status, text) = self.raw(method, path, &headers, &text);
         (status, serde_json::from_str(&text).unwrap_or(Value::Null))
     }
@@ -229,11 +258,17 @@ fn dump(root: &Path) -> String {
         let p = e.path();
         if p.is_dir() {
             out += &dump(&p);
-        } else if p.extension().is_some_and(|x| x == "jsonl" || x == "log") && !p.to_string_lossy().contains("requests") {
+        } else if p.extension().is_some_and(|x| x == "jsonl" || x == "log")
+            && !p.to_string_lossy().contains("requests")
+        {
             let t = std::fs::read_to_string(&p).unwrap_or_default();
-            out += &format!("
+            out += &format!(
+                "
 == {}
-{}", p.display(), t.chars().take(2500).collect::<String>());
+{}",
+                p.display(),
+                t.chars().take(2500).collect::<String>()
+            );
         }
     }
     out
@@ -257,12 +292,23 @@ fn a_session_on_a_pc_writes_inside_its_folder_and_is_refused_outside_it() {
     server.start_session(&id, &shared);
     wait_requests(&world, &server, 5);
 
-    assert_eq!(std::fs::read_to_string(shared.join("hello.txt")).unwrap(), "from the pc
-");
+    assert_eq!(
+        std::fs::read_to_string(shared.join("hello.txt")).unwrap(),
+        "from the pc
+"
+    );
     eventually("the shell command's file", || shared.join("shell.txt").exists());
     assert!(!shared.parent().unwrap().join("outside.txt").exists());
     assert!(!world.dir.path().join("server/workspaces/hello.txt").exists());
-    assert!(!world.dir.path().join("server/home/machines").join(&id).join("hello.txt").exists());
+    assert!(
+        !world
+            .dir
+            .path()
+            .join("server/home/machines")
+            .join(&id)
+            .join("hello.txt")
+            .exists()
+    );
     let last = last_request_text(&world);
     assert!(last.contains("outside the folders this PC shares"), "{last}");
     let _ = pc.kill();

@@ -795,7 +795,9 @@ impl App {
         agent_defs.apply_overrides(&config.agents.overrides);
         if cli.machine.is_some() {
             // Sub-agents share the lead's machine and folder.
-            tracing::info!("worktree isolation is turned off in sessions on a connected machine: sub-agents share the lead's folder");
+            tracing::info!(
+                "worktree isolation is turned off in sessions on a connected machine: sub-agents share the lead's folder"
+            );
             agent_defs.without_isolation();
         }
         let agent_defs = Arc::new(agent_defs);
@@ -884,18 +886,20 @@ impl App {
         }
         #[cfg(feature = "lsp")]
         if cli.machine.is_some() {
-            tracing::info!("language-server checks are turned off in sessions on a connected machine: they cannot see that machine's files");
+            tracing::info!(
+                "language-server checks are turned off in sessions on a connected machine: they cannot see that machine's files"
+            );
         }
         #[cfg(feature = "lsp")]
         if cli.machine.is_none() {
             registry.load(&azazel_tools::lsp::LspExt {
-            root: paths.project_root.clone(),
-            places: azazel_tools::lsp::Places::system(paths.lsp_dir()),
-            install: config.lsp.install,
-            servers: config.lsp.servers.clone(),
-            idle: Duration::from_secs(config.lsp.idle_secs),
-            write_severity: config.lsp.write_severity,
-        })?;
+                root: paths.project_root.clone(),
+                places: azazel_tools::lsp::Places::system(paths.lsp_dir()),
+                install: config.lsp.install,
+                servers: config.lsp.servers.clone(),
+                idle: Duration::from_secs(config.lsp.idle_secs),
+                write_severity: config.lsp.write_severity,
+            })?;
         }
         #[cfg(feature = "debug")]
         registry.load(&azazel_tools::debug::DebugExt {

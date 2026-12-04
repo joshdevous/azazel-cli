@@ -2,8 +2,8 @@
 //! command tools here, inside the folders `[connect] folders` names and at the level
 //! `[connect] allow` grants. Only tool calls travel; models and credentials stay on the server.
 
-mod tools;
 pub mod proxy;
+mod tools;
 
 /// Where the sessions on machine `id` reach the serve process.
 pub(crate) fn hub_socket(home: &std::path::Path, id: &str) -> std::io::Result<String> {
@@ -61,7 +61,11 @@ fn base_url(given: &str) -> Result<reqwest::Url, String> {
     let secure = match url.scheme() {
         "https" | "wss" => true,
         "http" | "ws" => false,
-        other => return Err(format!("the server address must start with https:// (not {other}://)")),
+        other => {
+            return Err(format!(
+                "the server address must start with https:// (not {other}://)"
+            ));
+        }
     };
     let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
     let loopback = host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
@@ -69,7 +73,8 @@ fn base_url(given: &str) -> Result<reqwest::Url, String> {
         return Err("the server address must be https:// (http:// is only for this machine)".to_string());
     }
     let scheme = if secure { "https" } else { "http" };
-    url.set_scheme(scheme).map_err(|()| "bad server address".to_string())?;
+    url.set_scheme(scheme)
+        .map_err(|()| "bad server address".to_string())?;
     url.set_path("");
     url.set_query(None);
     Ok(url)
@@ -109,7 +114,10 @@ async fn pair(base: &reqwest::Url, code: &str, name: &str) -> Result<Paired, Str
         let why = response.text().await.unwrap_or_default();
         return Err(format!("the server refused the code ({status}): {}", why.trim()));
     }
-    response.json::<Paired>().await.map_err(|e| format!("unexpected answer from the server: {e}"))
+    response
+        .json::<Paired>()
+        .await
+        .map_err(|e| format!("unexpected answer from the server: {e}"))
 }
 
 pub async fn run(paths: &Paths, config: &Config, args: &ConnectArgs) -> u8 {
@@ -128,7 +136,10 @@ pub async fn run(paths: &Paths, config: &Config, args: &ConnectArgs) -> u8 {
         return EXIT_FAILED;
     }
     let stored = load(paths);
-    let given = args.url.clone().or_else(|| stored.as_ref().map(|s| s.url.clone()));
+    let given = args
+        .url
+        .clone()
+        .or_else(|| stored.as_ref().map(|s| s.url.clone()));
     let Some(given) = given else {
         eprintln!("azazel: give the server's address: azazel connect https://<server> --code <code>");
         return EXIT_FAILED;
@@ -150,7 +161,10 @@ pub async fn run(paths: &Paths, config: &Config, args: &ConnectArgs) -> u8 {
                     name: paired.name,
                 };
                 if let Err(e) = save(paths, &stored) {
-                    eprintln!("azazel: cannot keep the pairing in {}: {e}", stored_path(paths).display());
+                    eprintln!(
+                        "azazel: cannot keep the pairing in {}: {e}",
+                        stored_path(paths).display()
+                    );
                     return EXIT_FAILED;
                 }
                 println!("paired as {}", stored.name);
@@ -162,9 +176,18 @@ pub async fn run(paths: &Paths, config: &Config, args: &ConnectArgs) -> u8 {
             }
         },
         None => match stored {
-            Some(stored) if base.as_str() == reqwest::Url::parse(&stored.url).map(|u| u.to_string()).unwrap_or_default() => stored,
+            Some(stored)
+                if base.as_str()
+                    == reqwest::Url::parse(&stored.url)
+                        .map(|u| u.to_string())
+                        .unwrap_or_default() =>
+            {
+                stored
+            }
             _ => {
-                eprintln!("azazel: this PC is not paired with {base}: add --code <code> from the server's Machines page");
+                eprintln!(
+                    "azazel: this PC is not paired with {base}: add --code <code> from the server's Machines page"
+                );
                 return EXIT_FAILED;
             }
         },
@@ -174,7 +197,11 @@ pub async fn run(paths: &Paths, config: &Config, args: &ConnectArgs) -> u8 {
     println!(
         "{} shares {} with {base} (allow = {})",
         stored.name,
-        folders.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(", "),
+        folders
+            .iter()
+            .map(|f| f.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
         config.connect.allow.as_str()
     );
     let mut wait = Duration::from_secs(1);
@@ -192,12 +219,16 @@ pub async fn run(paths: &Paths, config: &Config, args: &ConnectArgs) -> u8 {
         match outcome {
             Ended::Revoked => {
                 let _ = std::fs::remove_file(stored_path(paths));
-                eprintln!("azazel: the server removed this machine; run `azazel connect <url> --code <code>` to pair again");
+                eprintln!(
+                    "azazel: the server removed this machine; run `azazel connect <url> --code <code>` to pair again"
+                );
                 return EXIT_OK;
             }
             Ended::Unknown => {
                 let _ = std::fs::remove_file(stored_path(paths));
-                eprintln!("azazel: the server does not know this machine any more; pair it again with a new code");
+                eprintln!(
+                    "azazel: the server does not know this machine any more; pair it again with a new code"
+                );
                 return EXIT_FAILED;
             }
             Ended::Dropped(why) => eprintln!("azazel: disconnected: {why}; trying again"),

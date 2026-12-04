@@ -12,6 +12,8 @@ pub mod bug;
 pub mod changelog;
 pub mod cli;
 mod config_cli;
+#[cfg(feature = "connect")]
+pub mod connect;
 pub mod context;
 #[cfg(feature = "detach")]
 pub mod detach;
@@ -63,8 +65,6 @@ pub mod running;
 pub mod schedule;
 pub mod scripts_cli;
 pub mod secrets;
-#[cfg(feature = "connect")]
-pub mod connect;
 #[cfg(feature = "serve")]
 pub mod serve;
 pub mod sessions;

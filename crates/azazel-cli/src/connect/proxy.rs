@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use azazel_agent::tool::{Access, Tool, ToolCtx, ToolOutput};
 use azazel_agent::AgentInfo;
+use azazel_agent::tool::{Access, Tool, ToolCtx, ToolOutput};
 use azazel_ai::Block;
 use azazel_core::ext::{ExtError, Extension, Registrar};
 use azazel_core::prompt::SystemPartProvider;
@@ -28,9 +28,15 @@ pub async fn info(home: &std::path::Path, machine: &str) -> Result<MachineInfo, 
     let (mut reader, mut writer) = socket::connect(&name)
         .await
         .map_err(|e| format!("cannot reach the server's machine hub: {e}"))?;
-    let mut line = serde_json::to_string(&ToHub::Info { machine: machine.to_string() }).map_err(|e| e.to_string())?;
+    let mut line = serde_json::to_string(&ToHub::Info {
+        machine: machine.to_string(),
+    })
+    .map_err(|e| e.to_string())?;
     line.push('\n');
-    writer.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
+    writer
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
     let mut answer = String::new();
     reader.read_line(&mut answer).await.map_err(|e| e.to_string())?;
     match serde_json::from_str::<FromHub>(&answer) {
@@ -137,7 +143,11 @@ impl Proxy {
             .await
             .map_err(|e| format!("cannot reach the server's machine hub: {e}"))?;
         let call = ctx.call_id.clone();
-        let cwd = if ctx.cwd.starts_with(&self.cwd) { ctx.cwd.display().to_string() } else { self.cwd.clone() };
+        let cwd = if ctx.cwd.starts_with(&self.cwd) {
+            ctx.cwd.display().to_string()
+        } else {
+            self.cwd.clone()
+        };
         let mut line = serde_json::to_string(&ToHub::Call {
             machine: self.machine.clone(),
             host: self.host.clone(),
@@ -150,7 +160,10 @@ impl Proxy {
         })
         .map_err(|e| e.to_string())?;
         line.push('\n');
-        writer.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
+        writer
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
         let mut answer = String::new();
         loop {
             answer.clear();

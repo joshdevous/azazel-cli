@@ -727,6 +727,7 @@ mod tests {
             request_id: Some("r1".into()),
             resume: None,
             trust: false,
+            machine: None,
         };
         let args = host_args(
             &["--set".into(), "a=1".into()],

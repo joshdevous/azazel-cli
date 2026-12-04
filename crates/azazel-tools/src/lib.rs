@@ -147,18 +147,22 @@ impl Extension for CoreToolsExt {
         });
 
         routed_tool!(self, r, Arc::new(ReadTool::new(tracker.clone(), schemes)));
-        routed_tool!(self, r, Arc::new(WriteTool::new(tracker.clone(), self.read_guard)));
-        routed_tool!(self, r, Arc::new(EditTool::new(
-            tracker.clone(),
-            self.read_guard,
-            self.patch,
-        )));
+        routed_tool!(
+            self,
+            r,
+            Arc::new(WriteTool::new(tracker.clone(), self.read_guard))
+        );
+        routed_tool!(
+            self,
+            r,
+            Arc::new(EditTool::new(tracker.clone(), self.read_guard, self.patch,))
+        );
         if self.patch != PatchMode::Off {
-            routed_tool!(self, r, Arc::new(PatchTool::new(
-                tracker.clone(),
-                self.read_guard,
-                self.patch,
-            )));
+            routed_tool!(
+                self,
+                r,
+                Arc::new(PatchTool::new(tracker.clone(), self.read_guard, self.patch,))
+            );
         }
         routed_tool!(self, r, Arc::new(GlobTool));
         routed_tool!(self, r, Arc::new(GrepTool));
@@ -171,25 +175,33 @@ impl Extension for CoreToolsExt {
             .get::<eval::EvalSettings>()
             .map_or_else(eval::EvalSettings::all, |settings| (*settings).clone());
         if !settings.languages.is_empty() {
-            routed_tool!(self, r, Arc::new(
-                EvalTool::with_languages(
-                    self.shell_timeout,
-                    env.clone(),
-                    settings.languages,
-                    r.services().clone(),
+            routed_tool!(
+                self,
+                r,
+                Arc::new(
+                    EvalTool::with_languages(
+                        self.shell_timeout,
+                        env.clone(),
+                        settings.languages,
+                        r.services().clone(),
+                    )
+                    .with_background_max(settings.background_max)
+                    .with_background_approvals(settings.background_pause, settings.background_pause_max),
                 )
-                .with_background_max(settings.background_max)
-                .with_background_approvals(settings.background_pause, settings.background_pause_max),
-            ));
+            );
         }
-        routed_tool!(self, r, Arc::new(ShellTool::new(
-            self.shell.clone(),
-            self.shell_timeout,
-            jobs.clone(),
-            env,
-            foreground,
-            terminals.clone(),
-        )));
+        routed_tool!(
+            self,
+            r,
+            Arc::new(ShellTool::new(
+                self.shell.clone(),
+                self.shell_timeout,
+                jobs.clone(),
+                env,
+                foreground,
+                terminals.clone(),
+            ))
+        );
         routed_tool!(self, r, Arc::new(JobTool::new(jobs)));
         routed_tool!(self, r, Arc::new(PtyTool::new(terminals)));
         routed_tool!(self, r, Arc::new(TodoTool::new(todos)));
@@ -197,7 +209,11 @@ impl Extension for CoreToolsExt {
         routed_tool!(self, r, Arc::new(AskUserTool));
         routed_tool!(self, r, Arc::new(SessionRecallTool));
         if let Some(program) = ast_grep::program() {
-            routed_tool!(self, r, Arc::new(AstGrepTool::new(program, tracker, self.read_guard)));
+            routed_tool!(
+                self,
+                r,
+                Arc::new(AstGrepTool::new(program, tracker, self.read_guard))
+            );
         }
         Ok(())
     }

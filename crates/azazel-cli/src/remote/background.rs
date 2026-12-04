@@ -114,7 +114,9 @@ impl BackgroundSessions {
     #[cfg(feature = "serve")]
     async fn start_on_machine(&self, machine: &str, new: NewSession) -> Result<String, StartError> {
         if new.resume.is_some() {
-            return Err(StartError::Refused("a session on a machine cannot be resumed yet".to_string()));
+            return Err(StartError::Refused(
+                "a session on a machine cannot be resumed yet".to_string(),
+            ));
         }
         let registry = self.machine_registry()?;
         registry.check_start(machine, new.cwd.trim())?;
@@ -728,7 +730,9 @@ impl Sessions for BackgroundSessions {
         }
         #[cfg(not(feature = "serve"))]
         if new.machine.is_some() {
-            return Err(StartError::Refused("this build has no connected machines".to_string()));
+            return Err(StartError::Refused(
+                "this build has no connected machines".to_string(),
+            ));
         }
         let mut resume = None;
         let mut gate = None;
