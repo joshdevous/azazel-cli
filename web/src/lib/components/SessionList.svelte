@@ -1,25 +1,29 @@
 <script lang="ts">
-	// The sessions of this computer: those that need you, those at work, then the rest by project
-	// folder. Every row is a Sidebar.MenuButton that is a link; its ••• is a Sidebar.MenuAction that
-	// opens a DropdownMenu, shown on hover, on focus and always on touch.
+	// The sessions of this computer by project folder, newest first. Every row is a Sidebar.MenuButton
+	// that is a link and ends in its state: a dot while it works, Needs you, Failed, or how long ago it
+	// started. Its ••• is a Sidebar.MenuAction that opens a DropdownMenu: it takes the place of the
+	// state on hover and on focus, and stands beside it where there is no hover (touch, a narrow window).
+	// The sub-agents of the session on screen are nested under its row.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
 	import { viewport } from '$lib/media.svelte';
+	import { resume } from '$lib/resume.svelte';
 	import { sessions, STATE_LABEL } from '$lib/sessions.svelte';
 	import { toasts } from '$lib/toasts.svelte';
 	import { oneShot } from '$lib/rpc/oneshot';
-	import { arrange, homePath, titleOf } from '$lib/sidebar';
-	import { inbox, markOf, MARK_LABEL, type Mark } from '$lib/attention';
-	import { ago, basename } from '$lib/format';
+	import { arrange, homePath, since, titleOf } from '$lib/sidebar';
+	import { markOf, MARK_LABEL, type Mark } from '$lib/attention';
+	import { ago } from '$lib/format';
+	import { treeOrder } from '$lib/session/reduce';
 	import type { SessionInfo } from '$lib/protocol';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as Collapsible from '$lib/components/ui/collapsible';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import * as Alert from '$lib/components/ui/alert';
-	import * as Empty from '$lib/components/ui/empty';
 	import * as Field from '$lib/components/ui/field';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
@@ -27,6 +31,7 @@
 	import Sheet from './Sheet.svelte';
 	import Tip from './Tip.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import Folder from '@lucide/svelte/icons/folder';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import GitFork from '@lucide/svelte/icons/git-fork';
@@ -42,26 +47,22 @@
 	} = $props();
 	onMount(() => sessions.watch());
 
-	// One rule decides what needs the reader (lib/attention.ts): the Needs you group, the icon of a row.
-	const attention = $derived(inbox(sessions.list, sessions.unread));
-	const asking = $derived(new Set(attention.map((a) => a.session.id)));
-	const view = $derived(arrange(sessions.list.filter((s) => !asking.has(s.id))));
-	const agentsAt = $derived(
-		ui.session?.model.roster.filter((m) => m.id !== 'lead' && m.state === 'running').length ?? 0
+	const groups = $derived(arrange(sessions.list));
+	// The agents of the session on screen; the list itself only knows how many are at work.
+	const team = $derived(
+		ui.session && ui.session.id === current
+			? treeOrder(ui.session.model.roster).filter((m) => m.id !== 'lead')
+			: []
 	);
+	const agentAt = $derived((page.params.agent as string | undefined) ?? null);
+	const agentsAt = $derived(team.filter((m) => m.state === 'running').length);
+
+	// One rule decides what needs the reader (lib/attention.ts): the tag of a row, the Needs you page.
 	const markFor = (s: SessionInfo): Mark | null =>
 		markOf(s, {
 			unread: sessions.unread.has(s.id),
 			agents: ui.session?.id === s.id ? agentsAt : 0
 		});
-	const DOT_OF = (s: SessionInfo) => {
-		const m = markFor(s);
-		return m ? DOT[m] : s.state;
-	};
-	const LABEL_OF = (s: SessionInfo) => {
-		const m = markFor(s);
-		return m ? MARK_LABEL[m] : (STATE_LABEL[s.state] ?? s.state);
-	};
 	/** The state dot that draws a mark. */
 	const DOT: Record<Mark, string> = {
 		error: 'failed',
@@ -70,9 +71,33 @@
 		running: 'working',
 		unread: 'unread'
 	};
+	const dotOf = (s: SessionInfo) => {
+		const m = markFor(s);
+		return m ? DOT[m] : s.state;
+	};
+	const labelOf = (s: SessionInfo) => {
+		const m = markFor(s);
+		return m ? MARK_LABEL[m] : (STATE_LABEL[s.state] ?? s.state);
+	};
+	/** The words at the end of a row: what it asks for, else how old it is (a dot needs none). */
+	const tagOf = (s: SessionInfo) => {
+		const m = markFor(s);
+		return m === 'error' ? 'Failed' : m === 'waiting' ? 'Needs you' : m ? '' : since(s.started);
+	};
 	// Beside the row where there is a page beside the sidebar; on a narrow screen the sidebar is a
 	// sheet with no room at its side, and the tip goes under the row.
 	const tipSide = $derived(viewport.wide ? 'right' : 'bottom');
+
+	// A row has the height and corners of every sidebar button (--control, rounded-md), with a gap of
+	// 1px; the ••• needs room beside the state where it is always shown (no hover: touch, or a window
+	// narrower than md), and covers it where it is not.
+	const rowClass =
+		'gap-2 px-2.5 text-sidebar-foreground/85 group-has-data-[sidebar=menu-action]/menu-item:pr-2.5 max-md:group-has-data-[sidebar=menu-action]/menu-item:pr-8 pointer-coarse:group-has-data-[sidebar=menu-action]/menu-item:pr-8 data-active:font-normal';
+	const tagClass = $derived(
+		app.canControl
+			? 'transition-opacity duration-(--duration-fast) md:pointer-fine:group-focus-within/menu-item:opacity-0 md:pointer-fine:group-hover/menu-item:opacity-0 md:pointer-fine:group-has-[[aria-expanded=true]]/menu-item:opacity-0'
+			: ''
+	);
 
 	// What the row menu asked for and has to be confirmed or typed first.
 	let ask = $state<{ kind: 'rename' | 'end'; s: SessionInfo } | null>(null);
@@ -130,8 +155,8 @@
 	}
 </script>
 
-<!-- `folder`: the row names its folder on a second line, so it is the tall (lg) button. -->
-{#snippet row(s: SessionInfo, folder: boolean)}
+{#snippet row(s: SessionInfo)}
+	{@const here = current === s.id}
 	<Sidebar.MenuItem data-session-row>
 		<Tip
 			text="{homePath(s.cwd)} · {STATE_LABEL[s.state] ?? s.state}{s.mode
@@ -140,26 +165,17 @@
 			side={tipSide}
 		>
 			{#snippet child({ props: tip })}
-				<Sidebar.MenuButton size={folder ? 'lg' : 'default'} isActive={current === s.id} {...tip}>
+				<Sidebar.MenuButton isActive={here && !agentAt} {...tip} class={rowClass}>
 					{#snippet child({ props })}
 						<a
 							{...props}
 							href="/s/{encodeURIComponent(s.id)}"
-							aria-current={current === s.id ? 'page' : undefined}
+							aria-current={here && !agentAt ? 'page' : undefined}
 							onclick={onnavigate}
 						>
-							<StateDot state={DOT_OF(s)} />
-							<span class="sr-only" data-row-status>{LABEL_OF(s)}</span>
-							{#if folder}
-								<span class="grid min-w-0 flex-1 gap-0.5">
-									<span class="truncate" data-row-text>{titleOf(s)}</span>
-									<span class="truncate text-xs font-normal text-muted-foreground"
-										>{basename(s.cwd)}</span
-									>
-								</span>
-							{:else}
-								<span data-row-text>{titleOf(s)}</span>
-							{/if}
+							<span class="min-w-0 flex-1 truncate" data-row-text>{titleOf(s)}</span>
+							<StateDot state={dotOf(s)} tag={tagOf(s)} class={tagClass} />
+							<span class="sr-only" data-row-status>{labelOf(s)}</span>
 						</a>
 					{/snippet}
 				</Sidebar.MenuButton>
@@ -169,13 +185,11 @@
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger>
 					{#snippet child({ props })}
-						<!-- The stock action sits at top-2.5 beside a tall button, 4px above its middle:
-						     top-3.5 puts its 20px box on the 48px row's centre. -->
 						<Sidebar.MenuAction
 							showOnHover
 							{...props}
 							aria-label="Actions for {titleOf(s)}"
-							class="pointer-coarse:opacity-100 peer-data-[size=lg]/menu-button:top-3.5"
+							class="text-muted-foreground pointer-coarse:opacity-100"
 						>
 							<Ellipsis />
 						</Sidebar.MenuAction>
@@ -200,88 +214,88 @@
 			</DropdownMenu.Root>
 		{/if}
 	</Sidebar.MenuItem>
+	{#if here}
+		{#each team as m (m.id)}
+			<Sidebar.MenuItem data-agent-row>
+				<Sidebar.MenuButton isActive={agentAt === m.id} class="{rowClass} pl-6.5">
+					{#snippet child({ props })}
+						<a
+							{...props}
+							href="/s/{encodeURIComponent(s.id)}/agents/{encodeURIComponent(m.id)}"
+							aria-current={agentAt === m.id ? 'page' : undefined}
+							onclick={onnavigate}
+						>
+							<span class="min-w-0 flex-1 truncate" data-row-text>{m.id}</span>
+							<StateDot state={m.state} tag={m.state === 'queued' ? 'queued' : ''} />
+							<span class="sr-only">{m.state}</span>
+						</a>
+					{/snippet}
+				</Sidebar.MenuButton>
+			</Sidebar.MenuItem>
+		{/each}
+	{/if}
 {/snippet}
 
-<nav aria-label="Sessions" data-session-list>
+<nav aria-label="Sessions" class="flex flex-col gap-4 px-2 pt-2 pb-3" data-session-list>
 	{#if !sessions.loaded}
-		<Sidebar.Group>
-			<Sidebar.Menu aria-busy="true">
-				{#each [0, 1, 2, 3] as i (i)}
-					<Sidebar.MenuItem><Sidebar.MenuSkeleton showIcon /></Sidebar.MenuItem>
-				{/each}
-			</Sidebar.Menu>
-		</Sidebar.Group>
+		<Sidebar.Menu class="gap-px" aria-busy="true">
+			{#each [0, 1, 2, 3] as i (i)}
+				<Sidebar.MenuItem><Sidebar.MenuSkeleton class="h-(--control) px-2.5" /></Sidebar.MenuItem>
+			{/each}
+		</Sidebar.Menu>
 	{:else if sessions.error}
-		<Sidebar.Group>
-			<Alert.Root variant="destructive" role="alert">
-				<Alert.Description>{sessions.error}</Alert.Description>
-			</Alert.Root>
-		</Sidebar.Group>
+		<Alert.Root variant="destructive" role="alert">
+			<Alert.Description>{sessions.error}</Alert.Description>
+		</Alert.Root>
 	{:else if sessions.list.length === 0}
-		<Sidebar.Group>
-			<Empty.Root class="items-start gap-1 p-2 text-left">
-				<Empty.Title>No sessions yet</Empty.Title>
-				<Empty.Description class="text-xs/relaxed"
-					>Start a new chat and it shows up here.</Empty.Description
-				>
-			</Empty.Root>
-		</Sidebar.Group>
+		<!-- Words only: New chat and Resume a session are right above, and a second button of the same
+		     name would be the one a reader (or a test) finds first. -->
+		<div class="flex flex-col gap-1 px-2.5 py-2" data-sessions-empty>
+			<p class="font-semibold">No sessions yet</p>
+			<p class="text-muted-foreground">
+				Start a new chat{resume.available ? ', or resume one you began in the terminal' : ''}, and
+				it shows up here.
+			</p>
+		</div>
 	{:else}
-		{#if attention.length}
-			<Sidebar.Group aria-labelledby="sl-needs">
-				<Sidebar.GroupLabel id="sl-needs" class="text-warning">Needs you</Sidebar.GroupLabel>
-				<Sidebar.Menu>
-					{#each attention as a (a.session.id)}{@render row(a.session, true)}{/each}
-				</Sidebar.Menu>
-			</Sidebar.Group>
-		{/if}
-		{#if view.running.length}
-			<Sidebar.Group aria-labelledby="sl-running">
-				<Sidebar.GroupLabel id="sl-running">Running</Sidebar.GroupLabel>
-				<Sidebar.Menu>
-					{#each view.running as s (s.id)}{@render row(s, true)}{/each}
-				</Sidebar.Menu>
-			</Sidebar.Group>
-		{/if}
-		{#if view.recent.length}
-			<Sidebar.Group aria-labelledby="sl-recent">
-				<Sidebar.GroupLabel id="sl-recent">Recent</Sidebar.GroupLabel>
-				{#each view.recent as g (g.cwd)}
-					{@const folded = !!ui.folded[g.cwd]}
-					<Collapsible.Root open={!folded} onOpenChange={() => ui.toggleFolder(g.cwd)}>
-						<Sidebar.Menu>
-							<Sidebar.MenuItem>
-								<Tip text={homePath(g.cwd)} side={tipSide}>
-									{#snippet child({ props: tip })}
-										<Collapsible.Trigger {...tip}>
-											{#snippet child({ props })}
-												<Sidebar.MenuButton {...props} class="pr-8 text-muted-foreground">
-													<ChevronRight
-														class="transition-transform duration-(--duration-base) ease-(--ease-out) {folded
-															? ''
-															: 'rotate-90'}"
-													/>
-													<span data-row-text>{g.name}</span>
-												</Sidebar.MenuButton>
-											{/snippet}
-										</Collapsible.Trigger>
-									{/snippet}
-								</Tip>
-								<Sidebar.MenuBadge class="font-normal text-muted-foreground"
-									>{g.sessions.length}</Sidebar.MenuBadge
-								>
-							</Sidebar.MenuItem>
+		{#each groups as g, i (g.cwd)}
+			{@const folded = !!ui.folded[g.cwd]}
+			<Collapsible.Root open={!folded} onOpenChange={() => ui.toggleFolder(g.cwd)}>
+				<section class="flex flex-col gap-px" aria-labelledby="sl-folder-{i}">
+					<Tip text={homePath(g.cwd)} side={tipSide}>
+						{#snippet child({ props: tip })}
+							<Collapsible.Trigger {...tip}>
+								{#snippet child({ props })}
+									<button
+										{...props}
+										type="button"
+										class="group/folder flex h-6 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left text-(length:--text-label) text-label outline-hidden hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring pointer-coarse:h-8"
+										data-folder
+									>
+										<Folder class="size-3.5 shrink-0" aria-hidden="true" />
+										<span id="sl-folder-{i}" class="min-w-0 flex-1 truncate">{g.name}</span>
+										{#if folded}<span class="num shrink-0" aria-label="{g.sessions.length} sessions"
+												>{g.sessions.length}</span
+											>{/if}
+										<ChevronRight
+											class="size-3.5 shrink-0 transition-[transform,opacity] duration-(--duration-base) ease-(--ease-out) {folded
+												? ''
+												: 'rotate-90 opacity-0 group-hover/folder:opacity-100 group-focus-visible/folder:opacity-100'}"
+											aria-hidden="true"
+										/>
+									</button>
+								{/snippet}
+							</Collapsible.Trigger>
+						{/snippet}
+					</Tip>
+					<Collapsible.Content>
+						<Sidebar.Menu class="gap-px">
+							{#each g.sessions as s (s.id)}{@render row(s)}{/each}
 						</Sidebar.Menu>
-						<Collapsible.Content>
-							<!-- The stock sub-list, with whole rows in it (a sub-button has no action). -->
-							<Sidebar.MenuSub class="mr-0 gap-0 pr-0">
-								{#each g.sessions as s (s.id)}{@render row(s, false)}{/each}
-							</Sidebar.MenuSub>
-						</Collapsible.Content>
-					</Collapsible.Root>
-				{/each}
-			</Sidebar.Group>
-		{/if}
+					</Collapsible.Content>
+				</section>
+			</Collapsible.Root>
+		{/each}
 	{/if}
 </nav>
 

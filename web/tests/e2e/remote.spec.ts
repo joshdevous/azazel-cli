@@ -1363,10 +1363,15 @@ test('a session that waits for you is in Needs you with a labelled status icon',
 }) => {
 	await page.goto(manual.pair);
 	const list = page.locator('[data-session-list]:visible').first();
-	const group = list.locator('[aria-labelledby="sl-needs"]');
-	await expect(group.locator('[data-session-row]')).toHaveCount(1);
+	// Its row ends in Needs you, and the Needs you page lists it.
+	const group = list.locator('[data-session-row]', {
+		has: page.locator('[data-row-status]', { hasText: 'Needs you' })
+	});
+	await expect(group).toHaveCount(1);
 	await expect(group.locator('[data-row-status]')).toHaveText('Needs you');
 	await expect(group.locator('[data-slot="state-dot"]')).toHaveAttribute('data-state', 'waiting');
+	await page.locator('[data-needs-you]:visible').first().click();
+	await expect(page.locator('[data-inbox-item][data-mark=waiting]')).toHaveCount(1);
 });
 
 test('the approval offers Allow once first and Deny last, and no key answers by accident', async ({

@@ -8,11 +8,6 @@ export interface ProjectGroup {
 	name: string;
 	sessions: SessionInfo[];
 }
-export interface Arranged {
-	running: SessionInfo[];
-	/** Everything else, by project folder; the folder touched last comes first. */
-	recent: ProjectGroup[];
-}
 
 const newest = (a: SessionInfo, b: SessionInfo) => Date.parse(b.started) - Date.parse(a.started);
 
@@ -25,17 +20,29 @@ export function homePath(p: string): string {
 	return p.replace(/^\/(home|Users)\/[^/]+/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~');
 }
 
-export function arrange(list: SessionInfo[]): Arranged {
-	const running = list.filter((s) => s.state === 'working').sort(newest);
+/**
+ * Every session under its project folder, newest first; the folder of the newest session comes
+ * first. What needs the reader is marked on its row and gathered on the Needs you page, so it does
+ * not move the row: a list that reorders itself under the pointer is hard to click.
+ */
+export function arrange(list: SessionInfo[]): ProjectGroup[] {
 	const groups = new Map<string, ProjectGroup>();
-	for (const s of list
-		.filter((s) => s.state !== 'waiting for you' && s.state !== 'working')
-		.sort(newest)) {
+	for (const s of [...list].sort(newest)) {
 		let g = groups.get(s.cwd);
 		if (!g) groups.set(s.cwd, (g = { cwd: s.cwd, name: basename(s.cwd) || s.cwd, sessions: [] }));
 		g.sessions.push(s);
 	}
-	return { running, recent: [...groups.values()] };
+	return [...groups.values()];
+}
+
+/** How long ago, in the few characters a row can spare: `now`, `5m`, `2h`, `3d`, `6w`. */
+export function since(iso: string, now = Date.now()): string {
+	const s = Math.max(0, (now - Date.parse(iso)) / 1000);
+	if (!Number.isFinite(s) || s < 60) return 'now';
+	if (s < 3600) return `${Math.floor(s / 60)}m`;
+	if (s < 86400) return `${Math.floor(s / 3600)}h`;
+	if (s < 86400 * 14) return `${Math.floor(s / 86400)}d`;
+	return `${Math.floor(s / (86400 * 7))}w`;
 }
 
 /**

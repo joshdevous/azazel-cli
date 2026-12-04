@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Changed
+
+- `azazel remote`: the sidebar lists sessions by project folder, newest first, each row ending in its state (a dot while it works, Needs you, Failed, or its age), and Needs you opens a page of its own that says what each session waits for and lets you deny an approval or approve a plan from there.
+
 ## [0.35.0] - 2026-12-04
 
 ### Added

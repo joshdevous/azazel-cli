@@ -5,18 +5,14 @@ import { app } from '$lib/app.svelte';
 import { newChat } from '$lib/newchat.svelte';
 import { sessions } from '$lib/sessions.svelte';
 import { arrange, titleOf } from '$lib/sidebar';
-import { inbox } from '$lib/attention';
 import { toasts } from '$lib/toasts.svelte';
 import { ui, type Pane } from '$lib/ui.svelte';
 import { SESSION_COMMANDS } from '$lib/slash';
 import { viewport } from '$lib/media.svelte';
 
-// The order the sidebar shows: what needs you, then what runs, then the folders.
+// The order the sidebar shows: folder by folder, newest first.
 function sidebarOrder() {
-	const asking = inbox(sessions.list, sessions.unread).map((a) => a.session);
-	const ids = new Set(asking.map((s) => s.id));
-	const view = arrange(sessions.list.filter((s) => !ids.has(s.id)));
-	return [...asking, ...view.running, ...view.recent.flatMap((g) => g.sessions)];
+	return arrange(sessions.list).flatMap((g) => g.sessions);
 }
 
 export const makeCtx = (): Ctx => ({

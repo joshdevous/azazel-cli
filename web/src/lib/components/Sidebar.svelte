@@ -2,7 +2,6 @@
 	// The sidebar, on the shadcn Sidebar: the wordmark and the search, New chat / Needs you / Resume,
 	// the sessions by project folder, and at the bottom what this device may do beside the way into
 	// Settings. Folded it is a rail of the same actions as icons; at 768px and below it is a drawer.
-	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
@@ -44,13 +43,7 @@
 		close();
 		ui.search = true;
 	};
-	/** Goes to the next session that waits for an answer, after the one on screen. */
-	function nextWaiting() {
-		if (!asking.length) return;
-		const next = asking[(asking.findIndex((s) => s.id === current) + 1) % asking.length];
-		close();
-		void goto(`/s/${encodeURIComponent(next.id)}`);
-	}
+	const inInbox = $derived(page.url.pathname === '/inbox');
 	const searchLabel = $derived(
 		waiting ? `Search sessions, ${waiting} need you` : 'Search sessions'
 	);
@@ -134,14 +127,24 @@
 					<Sidebar.MenuItem>
 						<Sidebar.MenuButton
 							tooltipContent={waiting ? `Needs you: ${waiting} waiting` : 'Nothing needs you'}
-							aria-label={waiting ? `Needs you, ${waiting} waiting` : 'Needs you, nothing waiting'}
-							aria-disabled={!waiting}
+							isActive={inInbox}
 							class="gap-2.5 px-2.5 font-medium"
-							onclick={nextWaiting}
 							data-needs-you
 						>
-							<Inbox class="text-warning" />
-							<span>Needs you</span>
+							{#snippet child({ props })}
+								<a
+									{...props}
+									href="/inbox"
+									aria-label={waiting
+										? `Needs you, ${waiting} waiting`
+										: 'Needs you, nothing waiting'}
+									aria-current={inInbox ? 'page' : undefined}
+									onclick={close}
+								>
+									<Inbox class="text-warning" />
+									<span>Needs you</span>
+								</a>
+							{/snippet}
 						</Sidebar.MenuButton>
 						{#if waiting}
 							<Sidebar.MenuBadge
@@ -203,7 +206,7 @@
 			</Sidebar.GroupContent>
 		</Sidebar.Group>
 
-		<div class="pt-2 group-data-[collapsible=icon]:hidden">
+		<div class="group-data-[collapsible=icon]:hidden">
 			<SessionList {current} onnavigate={close} />
 		</div>
 	</Sidebar.Content>

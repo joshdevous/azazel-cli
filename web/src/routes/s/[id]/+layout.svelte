@@ -528,7 +528,7 @@
 			</h1>
 		</div>
 		<div
-			class="flex shrink-0 items-center justify-end gap-1 max-md:gap-0 {centred && viewport.beside
+			class="flex shrink-0 items-center justify-end gap-1 max-md:gap-0 {centred
 				? 'flex-1 basis-0'
 				: ''}"
 		>
