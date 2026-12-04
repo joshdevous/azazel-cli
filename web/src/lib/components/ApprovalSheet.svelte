@@ -1,16 +1,18 @@
 <script lang="ts">
 	// A tool call that waits for a yes or a no: what it is, what it would change, and the answers.
+	// Allow once comes first and Deny last; a denial may say what to do instead.
 	import { onDestroy } from 'svelte';
 	import type { OpenRequest } from '$lib/session/reduce';
 	import type { Decision } from '$lib/protocol';
 	import { previewDiff, prettyInput, summarize } from '$lib/tools';
-	import Sheet from './Sheet.svelte';
+	import { viewport } from '$lib/media.svelte';
+	import { cn } from '$lib/utils';
+	import Prompt from './Prompt.svelte';
 	import DiffView from './DiffView.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Badge } from '$lib/components/ui/badge';
-	import { Textarea } from '$lib/components/ui/textarea';
-	import * as Field from '$lib/components/ui/field';
 	import * as Alert from '$lib/components/ui/alert';
 	import * as CodeBlock from '$lib/components/ui/code-block';
 
@@ -18,16 +20,40 @@
 	let {
 		request,
 		canControl,
-		onanswer
+		onanswer,
+		position = 1,
+		total = 1,
+		onstep
 	}: {
 		request: Approval;
 		canControl: boolean;
 		onanswer: (decision: Decision, feedback?: string) => Promise<void>;
+		position?: number;
+		total?: number;
+		onstep?: (by: -1 | 1) => void;
 	} = $props();
 
 	const f = $derived(request.frame);
 	const diff = $derived(previewDiff(f.tool, f.input));
-	let denying = $state(false);
+	const command = $derived.by(() => {
+		const c = (f.input as { command?: unknown } | null)?.command;
+		return f.tool === 'shell' && typeof c === 'string' ? c : null;
+	});
+	const writes = $derived(f.tool === 'write' || f.tool === 'edit');
+	const title = $derived(
+		canControl
+			? command !== null
+				? 'Run this command?'
+				: writes
+					? 'Write this file?'
+					: `Allow ${f.tool}?`
+			: command !== null
+				? 'Azazel wants to run a command'
+				: writes
+					? 'Azazel wants to write a file'
+					: `Azazel wants to use ${f.tool}`
+	);
+	const from = $derived(f.job ? `script ${f.job}` : f.agent !== 'lead' ? f.agent : undefined);
 	let feedback = $state('');
 	let busy = $state(false);
 	/** The answer that was pressed: it spins while the others are disabled. */
@@ -43,6 +69,8 @@
 		exec: 'Runs',
 		net: 'Network'
 	};
+	// A finger gets the taller buttons, each on a line of its own on a phone.
+	const size = $derived(viewport.coarse ? 'lg' : 'default');
 
 	async function answer(d: Decision, fb?: string) {
 		if (busy) return;
@@ -57,6 +85,7 @@
 			chosen = null;
 		}
 	}
+	const deny = () => answer('deny', feedback.trim() || undefined);
 
 	// Destructive calls need a deliberate press: hold for 1.2 s. Space and Enter do not shortcut it.
 	function holdStart() {
@@ -72,11 +101,10 @@
 		if (holdTimer) clearTimeout(holdTimer);
 		holdTimer = null;
 	}
-	const uid = $props.id();
 	// The answer closed the request: the reader goes on in the composer, unless another one is open.
 	onDestroy(() => {
+		holdEnd();
 		if (chosen === null) return;
-		// After the sheet's own focus return, which would otherwise put it back on the page.
 		setTimeout(() => {
 			if (!document.querySelector('[data-request]'))
 				document.querySelector<HTMLElement>('[role=combobox][aria-label=Message]')?.focus();
@@ -84,149 +112,158 @@
 	});
 </script>
 
-<Sheet
-	open={true}
-	docked
-	attention
-	title="{f.job
-		? `Script ${f.job} asks to use`
-		: f.agent === 'lead'
-			? 'Allow'
-			: `${f.agent} asks to use`} {f.tool}?"
-	subtitle={ACCESS[f.access] ?? f.access}
-	dismissible={false}
+<Prompt
+	{title}
+	{from}
+	{position}
+	{total}
+	{onstep}
+	danger={!!f.destructive || !!f.secret}
+	data-request="approval"
 >
-	<div class="grid grid-cols-[minmax(0,1fr)] gap-3" data-request="approval">
-		{#if f.destructive || f.secret || f.job || f.agent !== 'lead'}
-			<div class="flex flex-wrap items-center gap-2">
-				{#if f.destructive}<Badge variant="destructive">Destroys work</Badge>{/if}
-				{#if f.secret}<Badge variant="destructive">Secret file</Badge>{/if}
-				{#if f.agent !== 'lead'}<Badge variant="outline" class="font-mono">{f.agent}</Badge>{/if}
-				{#if f.job}<Badge variant="outline" class="font-mono">{f.job}</Badge>{/if}
-			</div>
-		{/if}
-
-		{#if f.subjects?.length}
-			<ul class="grid gap-0.5 font-mono text-xs leading-relaxed break-all">
-				{#each f.subjects as s (s)}<li>{s}</li>{/each}
-			</ul>
-		{:else}
-			<p class="font-mono text-xs leading-relaxed break-all">{summarize(f.tool, f.input)}</p>
-		{/if}
-
-		{#if f.note}<p class="text-sm text-warning">{f.note}</p>{/if}
-
-		{#if diff}
-			<DiffView {diff} max={14} />
-		{:else}
-			<CodeBlock.Root size="sm">
-				<CodeBlock.Content code={prettyInput(f.input, 900)} class="scroll-thin max-h-40" />
-			</CodeBlock.Root>
-		{/if}
-
-		{#if f.rule && canControl && !denying}
-			<p class="text-xs text-muted-foreground" data-approval-rule>
-				{f.secret ? 'Allow for session' : 'Allow for session and Always'} will allow:
-				<span class="font-mono break-all text-foreground">{f.rule}</span>
-			</p>
-		{/if}
-
-		{#if denying}
-			<Field.Field>
-				<Field.Label for="{uid}-why">Tell the model why (optional)</Field.Label>
-				<Textarea
-					id="{uid}-why"
-					bind:value={feedback}
-					placeholder="Use a temporary directory instead."
-				/>
-			</Field.Field>
-		{/if}
-		{#if error}
-			<Alert.Root variant="destructive" role="alert">
-				<Alert.Description>{error}</Alert.Description>
-			</Alert.Root>
-		{/if}
+	{#snippet badge()}
 		{#if !canControl}
-			<p class="text-sm text-muted-foreground">
-				Waiting for an answer from someone with a control link.
-			</p>
-		{/if}
-	</div>
-
-	<!-- In a row the main answer is last, at the right; stacked on a phone it is on top. -->
-	{#snippet footer()}
-		{#if !canControl}
-			<p class="mr-auto text-xs text-muted-foreground">View link: you can watch but not answer.</p>
-		{:else if denying}
-			<Button variant="outline" disabled={busy} onclick={() => (denying = false)}>Back</Button>
-			<Button
-				variant="destructive"
-				aria-busy={chosen === 'deny'}
-				onclick={() => answer('deny', feedback.trim() || undefined)}
-				>{#if chosen === 'deny'}<Spinner />{/if}Deny</Button
-			>
-		{:else}
-			<Button class="sm:mr-auto" variant="ghost" disabled={busy} onclick={() => (denying = true)}
-				>Deny…</Button
-			>
-			{#if f.rule}
-				{#if !f.secret}
-					<Button
-						variant="outline"
-						disabled={busy && chosen !== 'always'}
-						aria-busy={chosen === 'always'}
-						onclick={() => answer('always')}
-						>{#if chosen === 'always'}<Spinner />{/if}Always</Button
-					>
-				{/if}
-				<Button
-					variant="outline"
-					disabled={busy && chosen !== 'session'}
-					aria-busy={chosen === 'session'}
-					onclick={() => answer('session')}
-					>{#if chosen === 'session'}<Spinner />{/if}Allow for session</Button
-				>
-			{/if}
-			{#if f.destructive}
-				<Button
-					class="relative touch-none overflow-hidden select-none sm:min-w-36"
-					disabled={busy && chosen !== 'allow'}
-					aria-busy={chosen === 'allow'}
-					data-holding={holding ? '' : undefined}
-					onpointerdown={holdStart}
-					onpointerup={holdEnd}
-					onpointerleave={holdEnd}
-					onpointercancel={holdEnd}
-					oncontextmenu={(e) => e.preventDefault()}
-					onkeydown={(e) => {
-						if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) holdStart();
-					}}
-					onkeyup={holdEnd}
-					onblur={holdEnd}
-				>
-					<!-- Held: the wash fills the button from the left, then the call is allowed. -->
-					<span
-						class="pointer-events-none absolute inset-0 origin-left bg-primary-foreground/30 transition-transform ease-linear {holding
-							? 'scale-x-100'
-							: 'scale-x-0'}"
-						style="transition-duration: {holding ? HOLD_MS : 120}ms"
-						aria-hidden="true"
-					></span>
-					<span class="relative flex items-center gap-1.5"
-						>{#if chosen === 'allow'}<Spinner />{/if}{holding
-							? 'Keep holding…'
-							: 'Hold to allow'}</span
-					>
-				</Button>
-			{:else}
-				<Button
-					class="sm:min-w-36"
-					disabled={busy && chosen !== 'allow'}
-					aria-busy={chosen === 'allow'}
-					onclick={() => answer('allow')}
-					>{#if chosen === 'allow'}<Spinner />{/if}Allow once</Button
-				>
-			{/if}
+			<Badge variant="secondary" class="self-center">View only</Badge>
+		{:else if f.destructive}
+			<Badge variant="destructive" class="self-center">Destroys work</Badge>
+		{:else if f.secret}
+			<Badge variant="destructive" class="self-center">Secret file</Badge>
+		{:else if command === null && !writes}
+			<Badge variant="outline" class="self-center">{ACCESS[f.access] ?? f.access}</Badge>
 		{/if}
 	{/snippet}
-</Sheet>
+
+	{#if diff}
+		<DiffView {diff} max={14} />
+	{:else if command !== null}
+		<pre
+			class="scroll-thin max-h-40 shrink-0 overflow-y-auto rounded-lg border bg-sunken px-3 py-2.5 font-mono text-(length:--text-label) leading-[1.6] break-words whitespace-pre-wrap">{command}</pre>
+	{:else}
+		<pre
+			class="shrink-0 rounded-lg border bg-sunken px-3 py-2.5 font-mono text-(length:--text-label) leading-[1.6] break-all whitespace-pre-wrap">{f
+				.subjects?.length
+				? f.subjects.join('\n')
+				: summarize(f.tool, f.input)}</pre>
+		<CodeBlock.Root size="sm" class="shrink-0">
+			<CodeBlock.Content code={prettyInput(f.input, 900)} class="scroll-thin max-h-40" />
+		</CodeBlock.Root>
+	{/if}
+
+	{#if f.note}<p class="text-warning">{f.note}</p>{/if}
+	{#if f.secret && canControl}
+		<p class="text-muted-foreground">
+			This file holds secrets. Allowing lets Azazel read or change it, so there is no “Always allow”
+			here.
+		</p>
+	{/if}
+	{#if f.rule && canControl}
+		<p class="text-(length:--text-label) text-muted-foreground" data-approval-rule>
+			{f.secret ? 'Always allow this session' : 'Always allow this session and Always allow'} will allow:
+			<span class="font-mono break-all text-foreground">{f.rule}</span>
+		</p>
+	{/if}
+	{#if error}
+		<Alert.Root variant="destructive" role="alert">
+			<Alert.Description>{error}</Alert.Description>
+		</Alert.Root>
+	{/if}
+	{#if !canControl}
+		<p class="flex items-center gap-2.5 text-muted-foreground">
+			<Spinner aria-hidden="true" />Waiting for someone with a control link
+		</p>
+	{/if}
+
+	{#snippet actions()}
+		{#if canControl}
+			<div class="flex flex-wrap gap-1.5 max-sm:flex-col">
+				{#if f.destructive}
+					<Button
+						{size}
+						class="relative touch-none overflow-hidden bg-destructive px-3.5 font-semibold text-background select-none hover:bg-destructive/90"
+						disabled={busy && chosen !== 'allow'}
+						aria-busy={chosen === 'allow'}
+						data-holding={holding ? '' : undefined}
+						onpointerdown={holdStart}
+						onpointerup={holdEnd}
+						onpointerleave={holdEnd}
+						onpointercancel={holdEnd}
+						oncontextmenu={(e) => e.preventDefault()}
+						onkeydown={(e) => {
+							if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) holdStart();
+						}}
+						onkeyup={holdEnd}
+						onblur={holdEnd}
+					>
+						<!-- Held: the wash fills the button from the left, then the call is allowed. -->
+						<span
+							class="pointer-events-none absolute inset-0 origin-left bg-background/35 transition-transform ease-linear {holding
+								? 'scale-x-100'
+								: 'scale-x-0'}"
+							style="transition-duration: {holding ? HOLD_MS : 120}ms"
+							aria-hidden="true"
+						></span>
+						<span class="relative flex items-center gap-1.5"
+							>{#if chosen === 'allow'}<Spinner />{/if}{holding
+								? 'Keep holding…'
+								: 'Hold to allow'}</span
+						>
+					</Button>
+				{:else}
+					<Button
+						{size}
+						class={cn(
+							'px-3.5 font-semibold',
+							f.secret && 'bg-destructive text-background hover:bg-destructive/90'
+						)}
+						disabled={busy && chosen !== 'allow'}
+						aria-busy={chosen === 'allow'}
+						onclick={() => answer('allow')}
+						>{#if chosen === 'allow'}<Spinner />{/if}Allow once</Button
+					>
+				{/if}
+				{#if f.rule}
+					<Button
+						{size}
+						variant="outline"
+						class="px-3.5"
+						disabled={busy && chosen !== 'session'}
+						aria-busy={chosen === 'session'}
+						onclick={() => answer('session')}
+						>{#if chosen === 'session'}<Spinner />{/if}Always allow this session</Button
+					>
+					{#if !f.secret}
+						<Button
+							{size}
+							variant="outline"
+							class="px-3.5"
+							disabled={busy && chosen !== 'always'}
+							aria-busy={chosen === 'always'}
+							onclick={() => answer('always')}
+							>{#if chosen === 'always'}<Spinner />{/if}Always allow</Button
+						>
+					{/if}
+				{/if}
+				<Button
+					{size}
+					variant="outline"
+					class="px-3.5"
+					disabled={busy && chosen !== 'deny'}
+					aria-busy={chosen === 'deny'}
+					onclick={deny}
+					>{#if chosen === 'deny'}<Spinner />{/if}Deny</Button
+				>
+				<Input
+					bind:value={feedback}
+					class={cn('min-w-0 flex-1 px-3 sm:basis-56', viewport.coarse && 'h-(--control-touch)')}
+					aria-label="Deny with a message"
+					placeholder="Deny and tell Azazel what to do instead"
+					autocomplete="off"
+					disabled={busy}
+					onkeydown={(e) => {
+						if (e.key === 'Enter' && !e.isComposing && feedback.trim()) void deny();
+					}}
+				/>
+			</div>
+		{/if}
+	{/snippet}
+</Prompt>

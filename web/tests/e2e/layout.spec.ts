@@ -2988,7 +2988,7 @@ for (const theme of THEMES) {
 				expect(await page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('13px');
 				await expect(page.getByRole('combobox', { name: 'Message' })).toHaveCSS(
 					'font-size',
-					'13px'
+					'15px'
 				);
 				// The machinery of a finished turn: the row, and its label.
 				const settled = page.locator('[data-steps][data-status=done]').first();
@@ -3951,22 +3951,14 @@ for (const view of VIEWS)
 				await expect(page.locator('[data-request="approval"]')).toBeVisible();
 				await check('[data-request="approval"]', 'approval');
 				const buttons = page.getByRole('button', {
-					name: /^(Deny…|Allow for session|Always|Allow once)$/
+					name: /^(Allow once|Always allow this session|Always allow|Deny)$/
 				});
 				const heights = await buttons.evaluateAll((els) =>
 					els.map((e) => Math.round(e.getBoundingClientRect().height))
 				);
 				expect(new Set(heights).size, `approval button heights ${heights}`).toBe(1);
-				// Under the phone's approval drawer Ctrl+F is the browser's; the bar opens once it is gone.
+				// The card is not a dialog: the find bar opens beside it at every width.
 				await page.keyboard.press('Control+f');
-				if (view.width < 768) {
-					await expect(page.locator('[data-find]')).toHaveCount(0);
-					await page.getByRole('button', { name: 'Deny…', exact: true }).first().focus();
-					await page.getByRole('button', { name: 'Allow once', exact: true }).click();
-					await expect(page.locator('[data-request="approval"]')).toHaveCount(0);
-					await page.locator('[data-transcript]').click({ position: { x: 100, y: 100 } });
-					await page.keyboard.press('Control+f');
-				}
 				await expect(page.locator('[data-find]')).toBeVisible();
 				await page.getByLabel('Find in this chat', { exact: true }).fill('a');
 				await check('[data-find]', 'find');

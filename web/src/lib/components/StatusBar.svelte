@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The session's model, profile, thinking level, mode and primary agent: ghost Buttons, each
+	// The session's mode, model, profile, thinking level and primary agent: ghost Buttons, each
 	// opening a Popover (the model: a Command list with a search) or a DropdownMenu anchored to it.
 	// It sits inside the composer, so what the next message will be sent with is beside the message.
 	import { Button } from '$lib/components/ui/button';
@@ -16,8 +16,11 @@
 	import { ui } from '$lib/ui.svelte';
 	import { toasts } from '$lib/toasts.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import Brain from '@lucide/svelte/icons/brain';
-	import Shield from '@lucide/svelte/icons/shield';
+	import SignalZero from '@lucide/svelte/icons/signal-zero';
+	import SignalLow from '@lucide/svelte/icons/signal-low';
+	import SignalMedium from '@lucide/svelte/icons/signal-medium';
+	import SignalHigh from '@lucide/svelte/icons/signal-high';
+	import Signal from '@lucide/svelte/icons/signal';
 	import Bot from '@lucide/svelte/icons/bot';
 	import Hourglass from '@lucide/svelte/icons/hourglass';
 	import { cacheLeft, tokens } from '$lib/format';
@@ -116,11 +119,70 @@
 		else if (which === w) which = null;
 	};
 
-	// Every chip is the same Button: ghost, small, in the quiet text colour.
-	const chip = 'max-w-full min-w-0 px-2 font-normal text-muted-foreground';
+	// Every chip is the same Button: ghost, 32px, its value in the text colour and medium weight.
+	const chip = 'max-w-full min-w-0 gap-1 pr-1.5 pl-2.5 font-medium';
+	// What each mode is for, in the words of the permissions page.
+	const MODE_NOTES: Record<string, string> = {
+		plan: 'Investigates and writes a plan',
+		manual: 'You approve each action',
+		'accept-edits': 'Edits flow, commands are yours',
+		auto: 'No approvals, every guard on',
+		bypass: 'No approvals, no guards'
+	};
+	// The thinking chip draws its level as bars: none for off, all of them for the highest.
+	const bars = $derived.by(() => {
+		const level = st?.thinking ?? 'off';
+		if (level === 'off') return SignalZero;
+		const on = levels.filter((l) => l !== 'off');
+		const at = on.indexOf(level);
+		if (at < 0) return SignalMedium;
+		const step = on.length > 1 ? Math.round((at / (on.length - 1)) * 3) : 3;
+		return [SignalLow, SignalMedium, SignalHigh, Signal][step];
+	});
 </script>
 
-<div class="flex min-w-0 flex-wrap items-center gap-0.5" data-statusbar>
+<div class="flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1" data-statusbar>
+	<DropdownMenu.Root bind:open={() => isOpen('mode'), change('mode')}>
+		<DropdownMenu.Trigger>
+			{#snippet child({ props })}
+				<Button
+					{...props}
+					variant="ghost"
+					size="sm"
+					class={cn(chip, st?.mode === 'bypass' && 'text-destructive')}
+					disabled={!canControl}
+					aria-label="Mode: {st?.mode ?? ''}"
+				>
+					<span class="truncate">{st?.mode ?? ''}</span>
+					{#if canControl}<ChevronDown class="size-3 opacity-60" />{/if}
+				</Button>
+			{/snippet}
+		</DropdownMenu.Trigger>
+		<DropdownMenu.Content side="top" align="end" class="w-75 max-w-[calc(100vw-1.5rem)] p-1.5">
+			<DropdownMenu.Label>Permission mode</DropdownMenu.Label>
+			<DropdownMenu.RadioGroup
+				value={st?.mode}
+				onValueChange={(m) =>
+					m === 'bypass' ? (confirmBypass = true) : run(() => session.setMode(m))}
+			>
+				{#each modes as m (m)}
+					<DropdownMenu.RadioItem
+						value={m}
+						class={cn('min-h-11 py-1', m === 'bypass' && 'text-destructive')}
+					>
+						<span class="grid min-w-0 flex-1">
+							<span class="font-medium">{m}</span>
+							{#if MODE_NOTES[m]}
+								<span class="text-(length:--text-label) text-muted-foreground">{MODE_NOTES[m]}</span
+								>
+							{/if}
+						</span>
+					</DropdownMenu.RadioItem>
+				{/each}
+			</DropdownMenu.RadioGroup>
+		</DropdownMenu.Content>
+	</DropdownMenu.Root>
+
 	<Popover.Root bind:open={() => isOpen('model'), change('model')}>
 		<Popover.Trigger>
 			{#snippet child({ props })}
@@ -133,11 +195,15 @@
 					aria-label="Model: {label.role ? `@${label.role} (${label.model})` : label.model}"
 				>
 					<span class="truncate">{label.role ? `@${label.role}` : shortName}</span>
+					{#if label.role}
+						<span class="truncate font-normal text-muted-foreground max-sm:hidden">{shortName}</span
+						>
+					{/if}
 					{#if canControl}<ChevronDown class="size-3 opacity-60" />{/if}
 				</Button>
 			{/snippet}
 		</Popover.Trigger>
-		<Popover.Content side="top" align="start" class="w-[min(24rem,calc(100vw-1.5rem))] gap-0 p-0">
+		<Popover.Content side="top" align="end" class="w-[min(24rem,calc(100vw-1.5rem))] gap-0 p-0">
 			<p class="border-b px-3 py-2 text-xs break-all text-muted-foreground" data-current-model>
 				<!-- The space is after the block: white space before the end of a block is dropped. -->
 				{#if label.role}<span class="text-foreground">@{label.role}</span> answers with{/if}
@@ -226,59 +292,26 @@
 					disabled={!canControl}
 					aria-label="Thinking: {st?.thinking ?? 'off'}"
 				>
-					<Brain />
+					{@const Bars = bars}
+					<Bars />
 					<span class="truncate">{st?.thinking ?? 'off'}</span>
-					{#if canControl}<ChevronDown class="size-3 opacity-60" />{/if}
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content side="top" align="start" class="min-w-40">
-			<DropdownMenu.Label>Thinking level</DropdownMenu.Label>
+		<DropdownMenu.Content side="top" align="end" class="w-55 max-w-[calc(100vw-1.5rem)] p-1.5">
+			<DropdownMenu.Label class="truncate">Thinking, for {shortName}</DropdownMenu.Label>
 			<DropdownMenu.RadioGroup
 				value={st?.thinking}
 				onValueChange={(v) => run(() => session.setThinking(v))}
 			>
 				{#each levels as l (l)}
-					<DropdownMenu.RadioItem value={l}>{l}</DropdownMenu.RadioItem>
+					<DropdownMenu.RadioItem value={l} class="min-h-9 font-medium">{l}</DropdownMenu.RadioItem>
 				{/each}
 			</DropdownMenu.RadioGroup>
 			{#if model && levels.length === 1}
 				<DropdownMenu.Separator />
 				<DropdownMenu.Label class="font-normal">This model does not think.</DropdownMenu.Label>
 			{/if}
-		</DropdownMenu.Content>
-	</DropdownMenu.Root>
-
-	<DropdownMenu.Root bind:open={() => isOpen('mode'), change('mode')}>
-		<DropdownMenu.Trigger>
-			{#snippet child({ props })}
-				<Button
-					{...props}
-					variant="ghost"
-					size="sm"
-					class={cn(chip, st?.mode === 'bypass' && 'text-destructive')}
-					disabled={!canControl}
-					aria-label="Mode: {st?.mode ?? ''}"
-				>
-					<Shield />
-					<span class="truncate">{st?.mode ?? ''}</span>
-					{#if canControl}<ChevronDown class="size-3 opacity-60" />{/if}
-				</Button>
-			{/snippet}
-		</DropdownMenu.Trigger>
-		<DropdownMenu.Content side="top" align="start" class="min-w-48">
-			<DropdownMenu.Label>Permission mode</DropdownMenu.Label>
-			<DropdownMenu.RadioGroup
-				value={st?.mode}
-				onValueChange={(m) =>
-					m === 'bypass' ? (confirmBypass = true) : run(() => session.setMode(m))}
-			>
-				{#each modes as m (m)}
-					<DropdownMenu.RadioItem value={m} class={m === 'bypass' ? 'text-destructive' : ''}>
-						{m}
-					</DropdownMenu.RadioItem>
-				{/each}
-			</DropdownMenu.RadioGroup>
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 
@@ -300,7 +333,7 @@
 					</Button>
 				{/snippet}
 			</DropdownMenu.Trigger>
-			<DropdownMenu.Content side="top" align="start" class="w-96 max-w-[calc(100vw-1.5rem)]">
+			<DropdownMenu.Content side="top" align="end" class="w-96 max-w-[calc(100vw-1.5rem)]">
 				<DropdownMenu.Label>Primary agent</DropdownMenu.Label>
 				<DropdownMenu.RadioGroup
 					value={st.agent}
@@ -328,7 +361,7 @@
 				<Tooltip.Trigger
 					class={cn(
 						badgeVariants({ variant: 'outline' }),
-						'ml-1 cursor-default font-mono font-normal',
+						'cursor-default font-mono font-normal',
 						cacheText === 'cold' ? 'border-warning/40 text-warning' : 'text-muted-foreground'
 					)}
 					aria-label="Prompt cache: {cacheText}"

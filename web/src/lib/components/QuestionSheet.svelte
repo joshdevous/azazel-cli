@@ -1,32 +1,45 @@
 <script lang="ts">
-	// Answers every kind of ui_request: ask, form, confirm, select, input, plan. A choice is a
-	// RadioGroup or Checkboxes as choice cards (a Field inside its Label), several questions are Tabs.
-	import { overflowFade } from '$lib/overflow-fade';
+	// Answers every kind of ui_request: ask, form, confirm, select, input, plan. The question is the
+	// card's title; a choice is a RadioGroup or Checkboxes drawn as rows, and several questions are
+	// taken one at a time ("1 of 3") with Back and Next, the answers kept while you move.
+	import { onDestroy } from 'svelte';
 	import type { OpenRequest } from '$lib/session/reduce';
 	import type { Question } from '$lib/protocol';
 	import { answerOf, emptyDraft, type Answer, type Draft } from '$lib/answers';
-	import Sheet from './Sheet.svelte';
+	import { viewport } from '$lib/media.svelte';
+	import { cn } from '$lib/utils';
+	import Prompt from './Prompt.svelte';
 	import Markdown from './Markdown.svelte';
 	import DiffView from './DiffView.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Checkbox } from '$lib/components/ui/checkbox';
+	import { Badge } from '$lib/components/ui/badge';
+	import { Spinner } from '$lib/components/ui/spinner';
 	import * as RadioGroup from '$lib/components/ui/radio-group';
 	import * as Field from '$lib/components/ui/field';
-	import * as Tabs from '$lib/components/ui/tabs';
 	import * as Alert from '$lib/components/ui/alert';
 	import * as CodeBlock from '$lib/components/ui/code-block';
-	import Check from '@lucide/svelte/icons/check';
 
 	type Ui = Extract<OpenRequest, { kind: 'ui' }>;
 	let {
 		request,
 		canControl,
-		onanswer
-	}: { request: Ui; canControl: boolean; onanswer: (value: unknown) => Promise<void> } = $props();
+		onanswer,
+		position = 1,
+		total = 1,
+		onstep
+	}: {
+		request: Ui;
+		canControl: boolean;
+		onanswer: (value: unknown) => Promise<void>;
+		position?: number;
+		total?: number;
+		onstep?: (by: -1 | 1) => void;
+	} = $props();
 
-	// One shape for everything the sheet shows: a list of questions.
+	// One shape for everything the card shows: a list of questions.
 	type Q = Question & { header?: string | null };
 	const f = $derived(request.frame as unknown as Record<string, unknown> & { kind: string });
 	const questions = $derived.by((): Q[] => {
@@ -56,15 +69,13 @@
 	});
 	const isPlan = $derived(f.kind === 'plan');
 	const secret = $derived(f.kind === 'input' && f.secret === true);
-	const isLimit = $derived(
-		f.kind === 'select' && String(f.prompt).startsWith('Usage limit reached')
-	);
 
 	let drafts = $state<Draft[]>([]);
 	let tab = $state(0);
 	let feedback = $state('');
-	let revising = $state(false);
+	let feedbackBox = $state<HTMLTextAreaElement | null>(null);
 	let busy = $state(false);
+	let sent = false;
 	let error = $state<string | null>(null);
 
 	$effect(() => {
@@ -75,15 +86,12 @@
 	const q = $derived(questions[tab]);
 	const d = $derived(drafts[tab]);
 	const multiple = $derived(questions.length > 1);
-	const title = $derived(
-		isPlan
-			? 'Review the plan'
-			: multiple
-				? 'A few questions'
-				: isLimit
-					? 'Usage limit reached'
-					: 'The agent has a question'
-	);
+	const last = $derived(tab >= questions.length - 1);
+	const title = $derived(isPlan ? 'Approve this plan?' : (q?.question ?? ''));
+	const agent = $derived(request.agent && request.agent !== 'lead' ? request.agent : undefined);
+	// A finger gets the taller controls.
+	const size = $derived(viewport.coarse ? 'lg' : 'default');
+	const tall = $derived(viewport.coarse ? 'min-h-(--control-touch)' : 'min-h-(--control)');
 
 	async function send(value: unknown) {
 		if (busy) return;
@@ -91,6 +99,7 @@
 		error = null;
 		try {
 			await onanswer(value);
+			sent = true;
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 			busy = false;
@@ -104,7 +113,6 @@
 			const idx = a && Array.isArray(a) ? (f.options as string[]).indexOf(a[0]) : -1;
 			return send(idx >= 0 ? idx : null);
 		}
-		if (f.kind === 'ask' && questions[0].expects === 'select' && Array.isArray(a)) return send(a);
 		return send(a);
 	}
 
@@ -117,6 +125,12 @@
 			d.text = '';
 		}
 	}
+	/** Asking for changes needs the changes: without them the box takes the focus. */
+	function revise() {
+		const text = feedback.trim();
+		if (text) void send(text);
+		else feedbackBox?.focus();
+	}
 
 	const ready = $derived(
 		isPlan ||
@@ -126,179 +140,201 @@
 					answerOf(questions[0], drafts[0] ?? emptyDraft(questions[0])) !== null)
 	);
 	const uid = $props.id();
+	// The answer closed the request: the reader goes on in the composer, unless another one is open.
+	onDestroy(() => {
+		if (!sent) return;
+		setTimeout(() => {
+			if (!document.querySelector('[data-request]'))
+				document.querySelector<HTMLElement>('[role=combobox][aria-label=Message]')?.focus();
+		}, 100);
+	});
 </script>
 
-{#snippet choice(label: string, suggested: boolean)}
-	<Field.Content>
-		<Field.Title class="font-normal break-words">{label}</Field.Title>
-		{#if suggested}<Field.Description class="text-xs">suggested</Field.Description>{/if}
-	</Field.Content>
+<!-- One answer of a choice: a row as tall as a button, the mark, the words, and "suggested". -->
+{#snippet choice(id: string, label: string, suggested: boolean, mark: import('svelte').Snippet)}
+	<Field.Label for={id} class="font-normal">
+		<Field.Field orientation="horizontal" class={cn('items-center gap-2.5 px-3! py-1.5!', tall)}>
+			{@render mark()}
+			<span class="min-w-0 flex-1 break-words">{label}</span>
+			{#if suggested}
+				<span class="shrink-0 text-(length:--text-label) text-muted-foreground">suggested</span>
+			{/if}
+		</Field.Field>
+	</Field.Label>
 {/snippet}
 
 {#snippet body(q: Q, d: Draft)}
 	{#if q.context}
-		<p class="text-sm leading-relaxed whitespace-pre-wrap text-muted-foreground">{q.context}</p>
+		<p class="whitespace-pre-wrap text-muted-foreground">{q.context}</p>
 	{/if}
-	<p class="text-sm leading-snug font-medium whitespace-pre-wrap">{q.question}</p>
 	{#if q.diff}
 		<DiffView diff={q.diff} max={12} />
 	{:else if q.code}
-		<CodeBlock.Root size="sm">
+		<CodeBlock.Root size="sm" class="shrink-0">
 			<CodeBlock.Content code={q.code} class="scroll-thin max-h-40" />
 		</CodeBlock.Root>
 	{/if}
 
 	{#if q.expects === 'confirm'}
 		<RadioGroup.Root
-			class="grid-cols-2"
-			aria-label={q.question}
+			class="gap-1.5"
+			aria-label="Answer"
+			disabled={!canControl}
 			value={d.confirm === null ? '' : d.confirm ? 'yes' : 'no'}
 			onValueChange={(v) => (d.confirm = v === 'yes')}
+			data-options
 		>
 			{#each [['yes', 'Yes'], ['no', 'No']] as [v, label] (v)}
-				<Field.Label for="{uid}-{v}">
-					<Field.Field orientation="horizontal">
-						<RadioGroup.Item value={v} id="{uid}-{v}" />
-						{@render choice(label, q.recommended === v)}
-					</Field.Field>
-				</Field.Label>
+				{#snippet mark()}<RadioGroup.Item value={v} id="{uid}-{v}" />{/snippet}
+				{@render choice(`${uid}-${v}`, label, q.recommended === v, mark)}
 			{/each}
 		</RadioGroup.Root>
 	{:else if q.expects === 'select'}
 		<RadioGroup.Root
-			aria-label={q.question}
+			class="gap-1.5"
+			aria-label="Answer"
+			disabled={!canControl}
 			value={d.chosen[0] ?? ''}
 			onValueChange={(v) => pick(v)}
 			data-options
 		>
 			{#each q.options as opt, i (opt)}
-				<Field.Label for="{uid}-o{i}">
-					<Field.Field orientation="horizontal">
-						<RadioGroup.Item value={opt} id="{uid}-o{i}" />
-						{@render choice(opt, q.recommended === opt)}
-					</Field.Field>
-				</Field.Label>
+				{#snippet mark()}<RadioGroup.Item value={opt} id="{uid}-o{i}" />{/snippet}
+				{@render choice(`${uid}-o${i}`, opt, q.recommended === opt, mark)}
 			{/each}
 		</RadioGroup.Root>
 	{:else if q.expects === 'multiselect'}
-		<div class="grid gap-2" role="group" aria-label={q.question} data-options>
+		<div class="grid gap-1.5" role="group" aria-label="Answers" data-options>
 			{#each q.options as opt, i (opt)}
-				<Field.Label for="{uid}-o{i}">
-					<Field.Field orientation="horizontal">
-						<Checkbox
-							id="{uid}-o{i}"
-							checked={d.chosen.includes(opt)}
-							onCheckedChange={() => pick(opt)}
-						/>
-						{@render choice(opt, q.recommended === opt)}
-					</Field.Field>
-				</Field.Label>
+				{#snippet mark()}
+					<Checkbox
+						id="{uid}-o{i}"
+						disabled={!canControl}
+						checked={d.chosen.includes(opt)}
+						onCheckedChange={() => pick(opt)}
+					/>
+				{/snippet}
+				{@render choice(`${uid}-o${i}`, opt, q.recommended === opt, mark)}
 			{/each}
 		</div>
 	{/if}
 
 	{#if q.expects === 'text' || q.allow_freeform}
-		<Field.Field>
-			{#if q.allow_freeform}
-				<Field.Label for="{uid}-text">Or write your own answer</Field.Label>
-			{/if}
-			<Input
-				id="{uid}-text"
-				type={secret ? 'password' : 'text'}
-				autocomplete="off"
-				spellcheck="false"
-				aria-label={q.expects === 'text' ? q.question : undefined}
-				bind:value={d.text}
-				onkeydown={(e) => {
-					if (e.key === 'Enter' && !multiple && ready && canControl) void submit();
-				}}
-			/>
-		</Field.Field>
+		<Input
+			type={secret ? 'password' : 'text'}
+			class={cn('shrink-0 px-3', viewport.coarse && 'h-(--control-touch)')}
+			autocomplete="off"
+			spellcheck="false"
+			disabled={!canControl}
+			aria-label={q.expects === 'text' ? 'Your answer' : 'Your own answer'}
+			placeholder={q.expects === 'text' ? 'Type your answer' : 'Or type your own answer'}
+			bind:value={d.text}
+			onkeydown={(e) => {
+				if (e.key !== 'Enter' || e.isComposing || !canControl) return;
+				if (multiple && !last) tab++;
+				else if (ready) void submit();
+			}}
+		/>
 	{/if}
 {/snippet}
 
-<Sheet
-	open={true}
-	docked
-	attention
+<Prompt
 	{title}
-	subtitle={multiple ? `${tab + 1} of ${questions.length}` : undefined}
-	dismissible={false}
+	from={agent}
+	{position}
+	{total}
+	{onstep}
+	focusKey={tab}
+	data-request="ui"
+	data-kind={f.kind}
 >
-	<div class="grid gap-3" data-request="ui" data-kind={f.kind}>
-		{#if isPlan}
-			<p class="font-mono text-xs break-all text-muted-foreground">{f.path}</p>
-			<div
-				class="scroll-thin max-h-[calc(var(--shell-h)*0.42)] overflow-y-auto rounded-lg border p-3"
+	{#snippet badge()}
+		{#if multiple}
+			<span
+				class="shrink-0 text-(length:--text-label) text-muted-foreground"
+				data-question-step
+				aria-label="Question {tab + 1} of {questions.length}">{tab + 1} of {questions.length}</span
 			>
-				<Markdown text={String(f.plan)} />
-			</div>
-			{#if revising}
-				<Textarea
-					bind:value={feedback}
-					placeholder="What should change?"
-					aria-label="Feedback on the plan"
-				/>
-			{/if}
-		{:else if q && d}
-			{#if multiple}
-				<Tabs.Root value={String(tab)} onValueChange={(v) => (tab = Number(v))}>
-					<Tabs.List
-						class="scroll-thin max-w-full justify-start overflow-x-auto"
-						{@attach overflowFade}
-					>
-						{#each questions as qq, i (i)}
-							<Tabs.Trigger value={String(i)} class="flex-none">
-								{#if answerOf(qq, drafts[i] ?? emptyDraft(qq)) !== null}
-									<Check class="text-success" />
-								{/if}
-								{qq.header || `Question ${i + 1}`}
-							</Tabs.Trigger>
-						{/each}
-					</Tabs.List>
-					<Tabs.Content value={String(tab)} class="grid gap-3">
-						{@render body(q, d)}
-					</Tabs.Content>
-				</Tabs.Root>
-			{:else}
-				{@render body(q, d)}
-			{/if}
-		{/if}
-		{#if error}
-			<Alert.Root variant="destructive" role="alert">
-				<Alert.Description>{error}</Alert.Description>
-			</Alert.Root>
-		{/if}
-	</div>
-
-	<!-- In a row the main answer is last, at the right; stacked on a phone it is on top. -->
-	{#snippet footer()}
-		{#if !canControl}
-			<p class="mr-auto text-xs text-muted-foreground">
-				View link: waiting for someone with a control link to answer.
-			</p>
-		{:else if isPlan}
-			{#if revising}
-				<Button variant="outline" onclick={() => (revising = false)}>Back</Button>
-				<Button disabled={busy || !feedback.trim()} onclick={() => send(feedback.trim())}
-					>Send feedback</Button
-				>
-			{:else}
-				<Button variant="outline" onclick={() => (revising = true)}>Ask for changes</Button>
-				<Button class="sm:min-w-36" disabled={busy} onclick={() => send(true)}>Approve plan</Button>
-			{/if}
-		{:else}
-			<Button variant="ghost" class="sm:mr-auto" disabled={busy} onclick={() => send(null)}
-				>Dismiss</Button
-			>
-			{#if multiple && tab < questions.length - 1}
-				<Button variant="outline" onclick={() => tab++}>Next</Button>
-			{/if}
-			{#if !multiple || tab === questions.length - 1 || drafts.some((_, i) => answerOf(questions[i], drafts[i]) !== null)}
-				<Button class="sm:min-w-36" disabled={busy || !ready} onclick={() => void submit()}
-					>Send answer</Button
-				>
-			{/if}
+		{:else if !canControl}
+			<Badge variant="secondary" class="self-center">View only</Badge>
 		{/if}
 	{/snippet}
-</Sheet>
+
+	{#if isPlan}
+		<p class="font-mono text-(length:--text-label) break-all text-muted-foreground">{f.path}</p>
+		<div class="shrink-0 rounded-lg border bg-sunken px-3 py-2.5">
+			<Markdown text={String(f.plan)} />
+		</div>
+		{#if canControl}
+			<Textarea
+				bind:ref={feedbackBox}
+				bind:value={feedback}
+				rows={2}
+				class="min-h-0 shrink-0 resize-none px-3 py-2"
+				placeholder="What should change?"
+				aria-label="Feedback on the plan"
+				disabled={busy}
+			/>
+		{/if}
+	{:else if q && d}
+		{@render body(q, d)}
+	{/if}
+	{#if error}
+		<Alert.Root variant="destructive" role="alert">
+			<Alert.Description>{error}</Alert.Description>
+		</Alert.Root>
+	{/if}
+	{#if !canControl}
+		<p class="flex items-center gap-2.5 text-muted-foreground">
+			<Spinner aria-hidden="true" />Waiting for someone with a control link
+		</p>
+	{/if}
+
+	{#snippet actions()}
+		{#if !canControl}
+			<!-- A view link answers nothing. -->
+		{:else if isPlan}
+			<div class="flex flex-wrap gap-1.5 max-sm:flex-col">
+				<Button {size} class="px-3.5 font-semibold" disabled={busy} onclick={() => send(true)}
+					>Approve plan</Button
+				>
+				<Button {size} variant="outline" class="px-3.5" disabled={busy} onclick={revise}
+					>Ask for changes</Button
+				>
+			</div>
+		{:else}
+			<div class="flex flex-wrap items-center justify-between gap-1.5">
+				<div class="flex gap-1.5">
+					{#if multiple}
+						<Button
+							{size}
+							variant="outline"
+							class="px-3.5"
+							disabled={busy || tab === 0}
+							onclick={() => tab--}>Back</Button
+						>
+					{/if}
+					<Button
+						{size}
+						variant="ghost"
+						class="px-3.5 text-muted-foreground"
+						disabled={busy}
+						onclick={() => send(null)}>Dismiss</Button
+					>
+				</div>
+				{#if multiple && !last}
+					<Button {size} class="px-4.5 font-semibold" disabled={busy} onclick={() => tab++}
+						>Next</Button
+					>
+				{:else}
+					<Button
+						{size}
+						class="px-4.5 font-semibold"
+						disabled={busy || !ready}
+						onclick={() => void submit()}>Send answer</Button
+					>
+				{/if}
+			</div>
+		{/if}
+	{/snippet}
+</Prompt>

@@ -1,6 +1,7 @@
 <script lang="ts">
-	// The message box, an InputGroup: the text on top, and under it the attach button, the session's
-	// model, thinking and mode, then Stop and Send. `/` at the start opens the command menu, `@` a list of agents and files.
+	// The message box, one pill: the + menu (attach, upload, mention, command), the text, then the
+	// session's mode, model and thinking, and Stop and Send. `/` at the start opens the command menu,
+	// `@` a list of agents and files.
 	// While the agent works a message either steers it or waits in the queue, and Stop is held.
 	import { overflowFade } from '$lib/overflow-fade';
 	import { loadDraft, saveDraft } from '$lib/draft';
@@ -16,6 +17,9 @@
 	import { transcribe } from '$lib/api';
 	import Mic from '@lucide/svelte/icons/mic';
 	import Paperclip from '@lucide/svelte/icons/paperclip';
+	import ImageIcon from '@lucide/svelte/icons/image';
+	import AtSign from '@lucide/svelte/icons/at-sign';
+	import SquareSlash from '@lucide/svelte/icons/square-slash';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
 	import { viewport } from '$lib/media.svelte';
@@ -38,6 +42,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as InputGroup from '$lib/components/ui/input-group';
 	import * as Command from '$lib/components/ui/command';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import { Kbd } from '$lib/components/ui/kbd';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Square from '@lucide/svelte/icons/square';
@@ -49,7 +54,17 @@
 	import X from '@lucide/svelte/icons/x';
 	import Pencil from '@lucide/svelte/icons/pencil';
 
-	let { session, canControl }: { session: Session; canControl: boolean } = $props();
+	let {
+		session,
+		canControl,
+		covered = false
+	}: {
+		session: Session;
+		canControl: boolean;
+		/** A request waits for an answer: on a phone its card takes the composer's place. */
+		covered?: boolean;
+	} = $props();
+	const uid = $props.id();
 
 	const HOLD_MS = 600;
 	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
@@ -453,13 +468,11 @@
 	);
 	const label = $derived(busy ? (followUp ? 'Queue follow-up' : 'Steer') : 'Send');
 	const placeholder = $derived(
-		!canControl
-			? 'View link: you can watch but not send'
-			: busy
-				? followUp
-					? 'Queue something for when it is done…'
-					: 'Steer the agent…'
-				: 'Ask azazel to do something, or type / for commands'
+		busy
+			? followUp
+				? 'Queue something for when it is done…'
+				: 'Steer the agent…'
+			: 'Ask, plan, or build anything'
 	);
 	const activeId = $derived(
 		slashOpen && matches[slashIdx] ? `slash-${matches[slashIdx].name}` : undefined
@@ -467,11 +480,28 @@
 	// The `/` and `@` lists are a Command above the box. Not a Popover: the caret stays in the
 	// message, which is the combobox that owns the list, and a popover would take the focus.
 	const floating =
-		'absolute inset-x-0 bottom-full z-20 mb-2 h-auto! rounded-lg! shadow-md ring-1 ring-foreground/10';
+		'absolute inset-x-0 bottom-full z-20 mb-2 h-auto! rounded-menu! shadow-md ring-1 ring-foreground/10';
+	const menuRow = 'h-8.5 gap-2.5 px-2.5';
+
+	// The queue is open when a message joins an empty one; "N queued" folds and unfolds it.
+	let queueOpen = $state(true);
+	$effect(() => {
+		if (!session.model.queue.length) queueOpen = true;
+	});
+	/** The + menu's Mention and Run: the sign goes into the text and the caret after it. */
+	let toBox = false;
+	function sign(s: '@' | '/') {
+		text = s === '/' ? '/' : `${text}${text && !/\s$/.test(text) ? ' ' : ''}@`;
+		toBox = true;
+	}
 </script>
 
 <form
-	class="relative shrink-0 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-4 [[data-keyboard]_&]:pb-3 max-md:[[data-typing]_&]:pb-3"
+	class={cn(
+		'relative shrink-0 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-4 [[data-keyboard]_&]:pb-3 max-md:[[data-typing]_&]:pb-3',
+		// On a phone a waiting request stands in the composer's place until it is answered.
+		covered && 'max-md:hidden'
+	)}
 	onsubmit={(e) => {
 		e.preventDefault();
 		void submit();
@@ -479,7 +509,7 @@
 	data-composer
 >
 	<div class="mx-auto w-full max-w-[calc(var(--chat-measure)+3rem)] px-4 md:px-6">
-		<QueueDrawer {session} {canControl} />
+		<QueueDrawer {session} {canControl} open={queueOpen} />
 
 		{#if uploads.list.length}
 			<ul class="mb-2 flex flex-col gap-2 pt-2" data-uploads aria-label="Uploads">
@@ -601,17 +631,107 @@
 				</Command.Root>
 			{/if}
 
-			<InputGroup.Root class="bg-card shadow-lift">
+			<!-- One pill, 56px tall with one line: the + menu, the text, then what the message is sent
+			     with and Send. The row wraps, so on a phone the controls take a line of their own. -->
+			<InputGroup.Root
+				class={cn(
+					'h-auto min-h-14 flex-wrap gap-1 rounded-[1.75rem] bg-card px-2.5 py-2.25 has-disabled:bg-card has-disabled:opacity-100 dark:has-disabled:bg-card',
+					!canControl &&
+						'border-dashed bg-sunken pl-5 has-disabled:bg-sunken dark:has-disabled:bg-sunken'
+				)}
+				data-view-only={canControl ? undefined : ''}
+			>
 				{#if editing}
-					<InputGroup.Addon align="block-start" class="border-b text-xs font-normal" data-editing>
-						<Pencil class="size-3.5" />
+					<div
+						class="flex basis-full items-center gap-2 px-1.5 pb-1 text-xs text-muted-foreground"
+						data-editing
+					>
+						<Pencil class="size-3.5 shrink-0" />
 						<span class="min-w-0 flex-1"
 							>Editing your last prompt. Sending replaces it and what followed.</span
 						>
-						<InputGroup.Button size="icon-xs" aria-label="Cancel editing" onclick={cancelEdit}
-							><X /></InputGroup.Button
+						<Button variant="ghost" size="icon-xs" aria-label="Cancel editing" onclick={cancelEdit}
+							><X /></Button
 						>
-					</InputGroup.Addon>
+					</div>
+				{/if}
+				<input
+					bind:this={fileInput}
+					type="file"
+					accept="image/*"
+					multiple
+					hidden
+					onchange={(e) => {
+						// A copy: clearing the input empties its live list while the images are still being read.
+						void addFiles([...(e.currentTarget.files ?? [])]);
+						e.currentTarget.value = '';
+					}}
+				/>
+				<input
+					bind:this={uploadInput}
+					type="file"
+					multiple
+					hidden
+					data-upload-input
+					onchange={(e) => {
+						void uploadFiles([...(e.currentTarget.files ?? [])]);
+						e.currentTarget.value = '';
+					}}
+				/>
+				{#if canControl}
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger>
+							{#snippet child({ props })}
+								<Button
+									{...props}
+									variant="secondary"
+									size="icon"
+									class="shrink-0 rounded-full"
+									aria-label="Attach, mention or run a command"
+								>
+									<Plus />
+								</Button>
+							{/snippet}
+						</DropdownMenu.Trigger>
+						<!-- Mention and Run put their sign in the text: the caret goes there, not back to +. -->
+						<DropdownMenu.Content
+							side="top"
+							align="start"
+							class="w-60 max-w-[calc(100vw-1.5rem)] p-1.5"
+							onCloseAutoFocus={(e) => {
+								if (!toBox) return;
+								toBox = false;
+								e.preventDefault();
+								ta?.focus();
+							}}
+						>
+							<DropdownMenu.Item class={menuRow} onSelect={() => fileInput?.click()}>
+								<ImageIcon class="text-muted-foreground" />Attach an image
+							</DropdownMenu.Item>
+							<DropdownMenu.Item class={menuRow} onSelect={() => uploadInput?.click()}>
+								<Paperclip class="text-muted-foreground" />Upload a file
+							</DropdownMenu.Item>
+							<DropdownMenu.Separator class="mx-1 my-1.25" />
+							<DropdownMenu.Item class={menuRow} onSelect={() => sign('@')}>
+								<AtSign class="text-muted-foreground" /><span class="flex-1">Mention a file</span
+								><span class="font-mono text-xs text-muted-foreground">@</span>
+							</DropdownMenu.Item>
+							<!-- A command is the whole message: it starts one only in an empty box. -->
+							<DropdownMenu.Item
+								class={menuRow}
+								disabled={text.trim() !== ''}
+								onSelect={() => sign('/')}
+							>
+								<SquareSlash class="text-muted-foreground" /><span class="flex-1"
+									>Run a command</span
+								><span class="font-mono text-xs text-muted-foreground">/</span>
+							</DropdownMenu.Item>
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
+				{:else}
+					<span class="min-w-0 flex-[1_1_160px] text-muted-foreground" id="{uid}-off"
+						>Typing is off for view links</span
+					>
 				{/if}
 				<InputGroup.Textarea
 					bind:ref={ta}
@@ -629,8 +749,9 @@
 						}
 					}}
 					rows={1}
-					{placeholder}
+					placeholder={canControl ? placeholder : undefined}
 					aria-label="Message"
+					aria-describedby={canControl ? undefined : `${uid}-off`}
 					aria-haspopup="listbox"
 					aria-expanded={slashOpen}
 					aria-controls={slashOpen ? 'slash-menu' : undefined}
@@ -639,111 +760,96 @@
 					role="combobox"
 					disabled={!canControl}
 					enterkeyhint={enterSends ? 'send' : 'enter'}
-					class="scroll-thin max-h-50"
+					class={cn(
+						'scroll-thin max-h-50 min-h-0 min-w-0 flex-[1_1_160px] px-1.5 py-1.5 text-chat! md:text-chat!',
+						// A view link has nothing to type into: the words beside it say so, and name it.
+						!canControl && 'sr-only'
+					)}
 				/>
-				<InputGroup.Addon align="block-end" class="gap-1">
-					<input
-						bind:this={fileInput}
-						type="file"
-						accept="image/*"
-						multiple
-						hidden
-						onchange={(e) => {
-							// A copy: clearing the input empties its live list while the images are still being read.
-							void addFiles([...(e.currentTarget.files ?? [])]);
-							e.currentTarget.value = '';
-						}}
-					/>
-					<input
-						bind:this={uploadInput}
-						type="file"
-						multiple
-						hidden
-						data-upload-input
-						onchange={(e) => {
-							void uploadFiles([...(e.currentTarget.files ?? [])]);
-							e.currentTarget.value = '';
-						}}
-					/>
-					<Tip
-						text="Upload a file"
-						class="shrink-0"
-						aria-label="Upload a file"
-						disabled={!canControl}
-						onclick={() => uploadInput?.click()}><Paperclip /></Tip
-					>
-					{#if app.me?.transcribe}
-						<Tip
-							text={voice.state === 'recording'
-								? 'Stop and transcribe'
-								: voice.state === 'failed'
-									? `${voice.error} Try again`
-									: 'Dictate'}
-							class={cn('-ml-1 shrink-0', voice.state === 'recording' && 'text-destructive')}
-							aria-label={voice.state === 'recording' ? 'Stop recording' : 'Dictate'}
-							aria-pressed={voice.state === 'recording'}
-							data-voice={voice.state}
-							disabled={!canControl || voice.state === 'transcribing'}
-							onclick={() => void voice.toggle()}><Mic /></Tip
-						>
-						{#if voice.state === 'failed'}
-							<Tip
-								text="Discard the recording"
-								class="-ml-1 shrink-0"
-								aria-label="Discard the recording"
-								onclick={() => voice.discard()}><X /></Tip
-							>
-						{/if}
-					{/if}
-					<Tip
-						text="Attach an image"
-						class="-ml-1 shrink-0"
-						aria-label="Attach an image"
-						disabled={!canControl}
-						onclick={() => fileInput?.click()}><Plus /></Tip
-					>
-					<div class="min-w-0 flex-1"><StatusBar {session} {canControl} /></div>
-					{#if busy}
-						<!-- Held: the wash fills the button while the pointer is down, then the run stops. -->
-						<Tip
-							text="Hold to stop (or press Esc)"
+				<div class="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1">
+					{#if session.model.queue.length}
+						<Button
 							variant="outline"
-							class={cn(
-								'relative shrink-0 touch-none overflow-hidden select-none',
-								holding && 'text-destructive'
-							)}
-							aria-label="Stop the agent"
-							data-holding={holding ? '' : undefined}
-							disabled={!canControl}
-							onpointerdown={holdStart}
-							onpointerup={holdEnd}
-							onpointerleave={holdEnd}
-							onpointercancel={holdEnd}
-							oncontextmenu={(e) => e.preventDefault()}
-							onclick={(e) => {
-								// A keyboard or a screen reader activates it at once; a pointer holds.
-								if (e.detail === 0) void stop();
-							}}
+							size="sm"
+							class={cn('font-medium', queueOpen && 'bg-selected')}
+							aria-expanded={queueOpen}
+							data-queue-toggle
+							onclick={() => (queueOpen = !queueOpen)}>{session.model.queue.length} queued</Button
 						>
-							<span
-								class="pointer-events-none absolute inset-0 origin-bottom bg-destructive/25 transition-transform ease-linear {holding
-									? 'scale-y-100'
-									: 'scale-y-0 duration-(--duration-fast)'}"
-								style={holding ? `transition-duration: ${HOLD_MS}ms` : undefined}
-								aria-hidden="true"
-							></span>
-							<Square class="relative size-3 fill-current" />
-						</Tip>
 					{/if}
-					<Tip
-						type="submit"
-						text={label}
-						variant="default"
-						class="-mr-1 shrink-0 bg-primary text-primary-foreground hover:bg-primary/85"
-						aria-label={label}
-						disabled={!canControl || sending || (!text.trim() && !images.length)}><ArrowUp /></Tip
-					>
-				</InputGroup.Addon>
+					<StatusBar {session} {canControl} />
+					{#if !canControl}
+						<span class="size-(--control) shrink-0 rounded-full bg-secondary" aria-hidden="true"
+						></span>
+					{:else}
+						{#if app.me?.transcribe}
+							<Tip
+								text={voice.state === 'recording'
+									? 'Stop and transcribe'
+									: voice.state === 'failed'
+										? `${voice.error} Try again`
+										: 'Dictate'}
+								size="icon"
+								class={cn(
+									'shrink-0 rounded-full text-muted-foreground',
+									voice.state === 'recording' && 'text-destructive'
+								)}
+								aria-label={voice.state === 'recording' ? 'Stop recording' : 'Dictate'}
+								aria-pressed={voice.state === 'recording'}
+								data-voice={voice.state}
+								disabled={voice.state === 'transcribing'}
+								onclick={() => void voice.toggle()}><Mic /></Tip
+							>
+							{#if voice.state === 'failed'}
+								<Tip
+									text="Discard the recording"
+									size="icon"
+									class="shrink-0 rounded-full text-muted-foreground"
+									aria-label="Discard the recording"
+									onclick={() => voice.discard()}><X /></Tip
+								>
+							{/if}
+						{/if}
+						{#if busy}
+							<!-- Held: the wash fills the button while the pointer is down, then the run stops. -->
+							<Tip
+								text="Hold to stop (or press Esc)"
+								variant="default"
+								size="icon"
+								class="relative shrink-0 touch-none overflow-hidden rounded-full bg-foreground text-background select-none hover:bg-foreground/85"
+								aria-label="Stop the agent"
+								data-holding={holding ? '' : undefined}
+								onpointerdown={holdStart}
+								onpointerup={holdEnd}
+								onpointerleave={holdEnd}
+								onpointercancel={holdEnd}
+								oncontextmenu={(e) => e.preventDefault()}
+								onclick={(e) => {
+									// A keyboard or a screen reader activates it at once; a pointer holds.
+									if (e.detail === 0) void stop();
+								}}
+							>
+								<span
+									class="pointer-events-none absolute inset-0 origin-bottom bg-destructive transition-transform ease-linear {holding
+										? 'scale-y-100'
+										: 'scale-y-0 duration-(--duration-fast)'}"
+									style={holding ? `transition-duration: ${HOLD_MS}ms` : undefined}
+									aria-hidden="true"
+								></span>
+								<Square class="relative size-3 fill-current" />
+							</Tip>
+						{/if}
+						<Tip
+							type="submit"
+							text={label}
+							variant="default"
+							size="icon"
+							class="shrink-0 rounded-full"
+							aria-label={label}
+							disabled={sending || (!text.trim() && !images.length)}><ArrowUp /></Tip
+						>
+					{/if}
+				</div>
 			</InputGroup.Root>
 		</div>
 

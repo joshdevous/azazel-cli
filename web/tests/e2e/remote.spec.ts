@@ -743,7 +743,7 @@ test('a view link watches: no way to send, and settings stay read-only', async (
 		await expect(page.getByRole('paragraph').filter({ hasText: FINAL })).toBeVisible();
 		const box = page.getByRole('combobox', { name: 'Message' });
 		await expect(box).toBeDisabled();
-		await expect(box).toHaveAttribute('placeholder', 'View link: you can watch but not send');
+		await expect(box).toHaveAccessibleDescription('Typing is off for view links');
 
 		const win = await openSettings(page);
 		await win.getByRole('tab', { name: 'All settings' }).click();
@@ -1369,15 +1369,25 @@ test('a session that waits for you is in Needs you with a labelled status icon',
 	await expect(group.locator('[data-slot="state-dot"]')).toHaveAttribute('data-state', 'waiting');
 });
 
-test('the approval offers Deny first and Allow once last', async ({ page, manual }) => {
+test('the approval offers Allow once first and Deny last, and no key answers by accident', async ({
+	page,
+	manual
+}) => {
 	await page.goto(manual.pair);
 	await page.locator('[data-session-list]:visible a').first().click();
 	const sheet = page.locator('[data-request="approval"]');
 	await expect(sheet).toBeVisible();
-	const row = page.getByRole('button', { name: /^(Deny…|Allow for session|Always|Allow once)$/ });
-	const names = await row.allTextContents();
-	expect(names[0]).toBe('Deny…');
-	expect(names[names.length - 1]).toBe('Allow once');
+	const row = sheet.getByRole('button', {
+		name: /^(Allow once|Always allow this session|Always allow|Deny)$/
+	});
+	const names = (await row.allTextContents()).map((n) => n.trim());
+	expect(names[0]).toBe('Allow once');
+	expect(names[names.length - 1]).toBe('Deny');
+	// The focus is on the card's title, not on an answer: Enter and Space answer nothing.
+	await expect(sheet.locator('[data-prompt-title]')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('Space');
+	await expect(sheet).toBeVisible();
 	await page.getByRole('button', { name: 'Allow once', exact: true }).click();
 	await expect(sheet).toHaveCount(0);
 });
@@ -2138,6 +2148,132 @@ test('the Preview tab opens a dev server whose module script and fetch run in th
 		await stack.stop();
 		upstream.close();
 	}
+});
+
+test('a destructive call is allowed only by holding the button', async ({ page }) => {
+	const stack = new Stack();
+	try {
+		await stack.start('auto', false);
+		const id = stack.session(
+			'reset it',
+			{
+				lead: [
+					{
+						reply: {
+							tool_calls: [{ id: 'c1', name: 'shell', input: { command: 'git reset --hard' } }]
+						}
+					},
+					{ reply: { text: 'Reset.' } }
+				]
+			},
+			'manual'
+		);
+		await page.goto(stack.pair);
+		await expect(page.locator('[data-session-list]:visible').first()).toBeVisible();
+		await page.goto(`${new URL(stack.pair).origin}/s/${id}`);
+		const card = page.locator('[data-request="approval"]');
+		await expect(card).toBeVisible();
+		const hold = card.getByRole('button', { name: 'Hold to allow', exact: true });
+		// A click and a key press are too short to allow anything.
+		await hold.click();
+		await hold.press('Enter');
+		await hold.press('Space');
+		await expect(card).toBeVisible();
+		await expect(hold).toBeVisible();
+		await hold.hover();
+		await page.mouse.down();
+		await expect(card).toHaveCount(0);
+		await page.mouse.up();
+	} finally {
+		await stack.stop();
+	}
+});
+
+test('several questions are taken one at a time and Back keeps the answers', async ({ page }) => {
+	const stack = new Stack();
+	try {
+		await stack.start('auto', false);
+		const id = stack.session('ask me', {
+			lead: [
+				{
+					reply: {
+						tool_calls: [
+							{
+								id: 'c1',
+								name: 'ask_user',
+								input: {
+									questions: [
+										{ question: 'Which store?', options: ['sqlite', 'postgres'] },
+										{ question: 'Anything else?' },
+										{ question: 'Apply it?', type: 'confirm' }
+									]
+								}
+							}
+						]
+					}
+				},
+				{ reply: { text: 'Thanks.' } }
+			]
+		});
+		await page.goto(stack.pair);
+		await expect(page.locator('[data-session-list]:visible').first()).toBeVisible();
+		await page.goto(`${new URL(stack.pair).origin}/s/${id}`);
+		const card = page.locator('[data-request="ui"]');
+		await expect(card).toBeVisible();
+		const step = card.locator('[data-question-step]');
+		const next = card.getByRole('button', { name: 'Next', exact: true });
+		const back = card.getByRole('button', { name: 'Back', exact: true });
+		await expect(step).toHaveText('1 of 3');
+		await card.getByRole('radio', { name: 'postgres' }).click();
+		await next.click();
+		await expect(step).toHaveText('2 of 3');
+		await card.getByLabel('Your answer').fill('keep the old rows');
+		await next.click();
+		await expect(step).toHaveText('3 of 3');
+		await card.getByRole('radio', { name: 'Yes' }).click();
+		await back.click();
+		await expect(card.getByLabel('Your answer')).toHaveValue('keep the old rows');
+		await back.click();
+		await expect(card.getByRole('radio', { name: 'postgres' })).toBeChecked();
+		await next.click();
+		await next.click();
+		await expect(card.getByRole('radio', { name: 'Yes' })).toBeChecked();
+		await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+		await expect(card).toHaveCount(0);
+		await expect(page.getByRole('paragraph').filter({ hasText: 'Thanks.' })).toBeVisible();
+	} finally {
+		await stack.stop();
+	}
+});
+
+test.describe('a prompt on a phone', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+	test('the card stands in the place of the composer, is reached by keyboard, and the composer comes back', async ({
+		page,
+		manual
+	}) => {
+		await page.goto(manual.pair);
+		await page.locator('[data-session-list]:visible a').first().click();
+		const card = page.locator('[data-request="approval"]');
+		await expect(card).toBeVisible();
+		await expect(card).toBeInViewport();
+		await expect(page.locator('[data-composer]')).toBeHidden();
+		await expect(card.locator('[data-prompt-title]')).toBeFocused();
+		const allow = page.getByRole('button', { name: 'Allow once', exact: true });
+		for (let i = 0; i < 8; i++) {
+			if (await allow.evaluate((el) => el === document.activeElement)) break;
+			await page.keyboard.press('Tab');
+		}
+		await expect(allow).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(card).toHaveCount(0);
+		await expect(page.locator('[data-composer]')).toBeVisible();
+		// 16px at least, or iOS zooms the page when the box takes the focus.
+		const box = page.getByRole('combobox', { name: 'Message' });
+		await expect(box).toBeVisible();
+		const size = await box.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+		expect(size).toBeGreaterThanOrEqual(16);
+	});
 });
 
 test('an agent page opened by its address, and after a reload, shows what the agent said first', async ({

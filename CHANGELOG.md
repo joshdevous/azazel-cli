@@ -22,6 +22,7 @@ GitHub are its section here.
 
 ### Changed
 
+- The remote page's message box is one rounded box: a + button attaches an image, uploads a file, mentions a file or starts a command, and the mode, the model and the thinking level sit beside Send. Approvals, questions and plans are a card above the message box at every width (in its place on a phone) with Allow once first and Deny last, a denial can say what to do instead, several questions are answered one at a time with Back and Next, and the arrows of the card step through several waiting requests. With `azazel serve` the page asks "Trust this folder?" before a session starts in a folder nobody trusted.
 - The remote page has its pinwheel logo and icons back, and its dark theme is near-black again. The orange accent is replaced by emerald in both themes, and the dark theme now meets 4.5:1 contrast for text everywhere.
 - The web page's session view has a new frame. The six tabs of the right pane are buttons in the session header (Code, Terminal, Browser, Preview, Usage and agents) that open one pane at a time beside the chat; the terminal opens under the chat. At 1024 px and below the buttons fold into one Panes menu, from 769 to 1100 px an open pane folds the sidebar to its rail of icons, and at 768 px and below a pane covers the chat with a way back. The sidebar lists the sessions by project folder under New chat, Needs you and Resume, with what the device may do beside Settings at the bottom.
 

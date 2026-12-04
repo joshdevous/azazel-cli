@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Starts a background session in a folder: one the server offers, one inside it, or (when bypass
 	// is allowed on the computer) any folder typed in. A folder nobody trusted waits for the person
-	// at the computer that runs `azazel remote` to allow it.
+	// at the computer that runs `azazel remote` to allow it; on `azazel serve` the page asks instead.
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
@@ -12,6 +12,8 @@
 	import * as Alert from '$lib/components/ui/alert';
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
+	import { startSession } from '$lib/trust.svelte';
+	import TrustDialog from './TrustDialog.svelte';
 	import { app } from '$lib/app.svelte';
 	import { newChat } from '$lib/newchat.svelte';
 	import { resume } from '$lib/resume.svelte';
@@ -82,12 +84,17 @@
 		busy = true;
 		error = null;
 		try {
-			const id = await api.start({
+			const id = await startSession({
 				cwd: folder,
 				prompt: prompt.trim() || undefined,
 				mode: mode || undefined,
 				request_id: requestId
 			});
+			// "Not now": nothing started, and the next try is a new request.
+			if (id === null) {
+				requestId = newId();
+				return;
+			}
 			newChat.close();
 			void sessions.refresh();
 			await goto(`/s/${encodeURIComponent(id)}`);
@@ -264,3 +271,5 @@
 		</Button>
 	{/snippet}
 </Sheet>
+<!-- Here because this component is on the page whenever a session can be started or resumed. -->
+<TrustDialog />

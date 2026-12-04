@@ -43,9 +43,21 @@
 	const lead = $derived(session.model.items.filter((i) => i.agent === 'lead'));
 	// The bar of agents stands over the chat once the lead has started one.
 	const team = $derived(session.model.roster.some((m) => m.id !== 'lead'));
-	// Requests are answered in the order they arrived; the rest wait behind the first.
-	const request = $derived(session.model.requests[0]);
-	const more = $derived(session.model.requests.length - 1);
+	// Requests are shown in the order they arrived, the oldest first; the arrows of the card step
+	// through the ones behind it. When the one shown is answered the oldest is shown again.
+	const requests = $derived(session.model.requests);
+	let shownId = $state<string | null>(null);
+	const at = $derived(
+		Math.max(
+			0,
+			requests.findIndex((r) => r.id === shownId)
+		)
+	);
+	const request = $derived(requests[at]);
+	const more = $derived(requests.length - 1);
+	const step = (by: -1 | 1) => {
+		shownId = requests[Math.min(requests.length - 1, Math.max(0, at + by))]?.id ?? null;
+	};
 	// What a screen reader hears when the state changes: a request that waits, a run that starts or ends.
 	const status = $derived(
 		request
@@ -104,25 +116,37 @@
 <p class="sr-only" role="status" aria-live="polite" data-live-status>{status}</p>
 
 {#if request}
-	{#key request.id}
-		{#if request.kind === 'approval'}
-			<ApprovalSheet
-				{request}
-				canControl={app.canControl}
-				onanswer={(d, fb) => session.approve(request.id, d, fb)}
-			/>
-		{:else}
-			<QuestionSheet
-				{request}
-				canControl={app.canControl}
-				onanswer={(v) => session.answer(request.id, v)}
-			/>
-		{/if}
-	{/key}
-	{#if more > 0}<p class="sr-only" role="status">
-			{more} more request{more > 1 ? 's' : ''} waiting
-		</p>{/if}
+	<!-- The column of the composer. On a phone the card stands in the composer's place. -->
+	<div
+		class="mx-auto w-full max-w-3xl shrink-0 px-4 pt-1 pb-2 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6"
+		data-prompt
+	>
+		{#key request.id}
+			{#if request.kind === 'approval'}
+				<ApprovalSheet
+					{request}
+					canControl={app.canControl}
+					position={at + 1}
+					total={requests.length}
+					onstep={step}
+					onanswer={(d, fb) => session.approve(request.id, d, fb)}
+				/>
+			{:else}
+				<QuestionSheet
+					{request}
+					canControl={app.canControl}
+					position={at + 1}
+					total={requests.length}
+					onstep={step}
+					onanswer={(v) => session.answer(request.id, v)}
+				/>
+			{/if}
+		{/key}
+		{#if more > 0}<p class="sr-only" role="status">
+				{more} more request{more > 1 ? 's' : ''} waiting
+			</p>{/if}
+	</div>
 {/if}
 
-<Composer {session} canControl={app.canControl} />
+<Composer {session} canControl={app.canControl} covered={!!request} />
 <RewindSheet {session} />

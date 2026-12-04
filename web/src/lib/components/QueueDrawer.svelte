@@ -16,7 +16,16 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Zap from '@lucide/svelte/icons/zap';
 
-	let { session, canControl }: { session: Session; canControl: boolean } = $props();
+	let {
+		session,
+		canControl,
+		open = true
+	}: {
+		session: Session;
+		canControl: boolean;
+		/** The composer's "N queued" button folds the list away. */
+		open?: boolean;
+	} = $props();
 
 	const queued = $derived(session.model.queue);
 	// `to` of a move counts the follow-ups only.
@@ -85,7 +94,7 @@
 	}
 </script>
 
-{#if queued.length}
+{#if queued.length && open}
 	<Item.Group class="mb-2 gap-1" aria-label="Queued messages" data-queue bind:ref={group}>
 		{#each queued as q (q.id)}
 			{@const at = waiting.findIndex((w) => w.id === q.id)}

@@ -151,6 +151,8 @@ export interface NewSession {
 	request_id?: string;
 	/** The id of an earlier session (`POST /api/history`) to go on with. */
 	resume?: string;
+	/** Says yes to an untrusted folder, where the server asks the page (`azazel serve`). */
+	trust?: boolean;
 }
 
 /** One earlier session of `POST /api/history`. */

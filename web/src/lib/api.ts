@@ -107,8 +107,16 @@ export class ApiError extends Error {
 	constructor(
 		readonly status: number,
 		message: string,
-		/** The server's reason codes: `needs_totp`, `no_account`; `retryAfter` is seconds (429). */
-		readonly extra: { needsTotp?: boolean; noAccount?: boolean; retryAfter?: number } = {}
+		/**
+		 * The server's reason codes: `needs_totp`, `no_account`, `needs_trust`; `retryAfter` is seconds
+		 * (429).
+		 */
+		readonly extra: {
+			needsTotp?: boolean;
+			noAccount?: boolean;
+			needsTrust?: boolean;
+			retryAfter?: number;
+		} = {}
 	) {
 		super(message);
 	}
@@ -140,10 +148,12 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 				error?: string;
 				needs_totp?: boolean;
 				no_account?: boolean;
+				needs_trust?: boolean;
 			};
 			if (body.error) message = body.error;
 			if (body.needs_totp) extra.needsTotp = true;
 			if (body.no_account) extra.noAccount = true;
+			if (body.needs_trust) extra.needsTrust = true;
 		} catch {
 			/* no body */
 		}
