@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Changed
+
+- A session's first reply no longer waits for its first checkpoint: the snapshot starts while azazel starts up (unless a `user_prompt` hook is set), and tools still wait for it.
+
 ## [0.40.0] - 2026-12-04
 
 ### Added

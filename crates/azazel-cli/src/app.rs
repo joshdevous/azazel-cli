@@ -111,6 +111,8 @@ pub struct Active {
     pub session: Arc<SessionStore>,
     pub lead: AgentHandle,
     pub checkpoints: Arc<Checkpoints>,
+    /// The snapshot started at open for the first prompt, until a prompt adopts it.
+    early: Mutex<Option<Arc<Mutex<Early>>>>,
     /// Whether the session existed before it was opened.
     pub resumed: bool,
     /// Something about how it was opened that the user should be told.
@@ -119,6 +121,15 @@ pub struct Active {
     _lock: Option<Arc<Lock>>,
     /// The spans of this session on their way to a tracing backend.
     trace: Option<Watch>,
+}
+
+type SnapshotOutcome = Result<Option<String>, String>;
+
+/// A snapshot started before its prompt exists: the outcome waits here for the prompt's entry.
+enum Early {
+    Running,
+    Done(SnapshotOutcome),
+    Adopted(Box<dyn FnOnce(SnapshotOutcome) + Send>),
 }
 
 pub enum Open {
@@ -1876,6 +1887,24 @@ impl App {
             Arc::new(Checkpoints::new(&self.paths, &session_id, &self.config.checkpoints).seeded(seed));
         // The gate waits on it before any tool runs.
         services.insert(checkpoints.clone());
+        // The first prompt's snapshot runs while the rest of startup does. A UserPrompt handler
+        // may change the tree first, so then it waits for the prompt as before.
+        let early = Arc::new(Mutex::new(Early::Running));
+        let early_started = !self
+            .registry
+            .bus
+            .has_handlers(azazel_core::ext::EventKind::UserPrompt)
+            && checkpoints.disabled().await.is_none();
+        if early_started {
+            let slot = early.clone();
+            checkpoints.begin("prompt", move |outcome| {
+                let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+                match std::mem::replace(&mut *slot, Early::Running) {
+                    Early::Adopted(done) => done(outcome),
+                    _ => *slot = Early::Done(outcome),
+                }
+            });
+        }
 
         let services = self.registry.services.clone();
         let info = AgentInfo {
@@ -1946,6 +1975,7 @@ impl App {
             session,
             lead,
             checkpoints,
+            early: Mutex::new(early_started.then_some(early)),
             resumed,
             notice,
             _lock: lock,
@@ -2072,14 +2102,15 @@ impl App {
         let follows = active.session.leaf().unwrap_or_default();
         // The snapshot runs while the first request is in flight: the entry is written now,
         // empty, and the snapshot is recorded when it settles. Every tool call waits for it.
-        if active.checkpoints.disabled().await.is_none() {
+        let early = active.early.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if early.is_some() || active.checkpoints.disabled().await.is_none() {
             let entry = active.session.append(EntryKind::Checkpoint {
                 turn_entry_id: follows,
                 commit: String::new(),
             });
             let session = active.session.clone();
             let ui = self.registry.services.get::<Ui>();
-            active.checkpoints.begin("prompt", move |outcome| match outcome {
+            let done = move |outcome: SnapshotOutcome| match outcome {
                 Ok(Some(commit)) => {
                     session.append(EntryKind::CheckpointResult { of: entry, commit });
                 }
@@ -2089,7 +2120,18 @@ impl App {
                         ui.0.notify(Level::Warn, &format!("checkpoints are off: {reason}"));
                     }
                 }
-            });
+            };
+            match early {
+                // The snapshot started at open: record its outcome now or when it settles.
+                Some(slot) => {
+                    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+                    match std::mem::replace(&mut *slot, Early::Running) {
+                        Early::Done(outcome) => done(outcome),
+                        _ => *slot = Early::Adopted(Box::new(done)),
+                    }
+                }
+                None => active.checkpoints.begin("prompt", done),
+            }
         }
         let mut content = vec![Block::text(text)];
         content.append(&mut images);

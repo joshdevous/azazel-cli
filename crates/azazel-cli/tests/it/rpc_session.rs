@@ -759,6 +759,28 @@ fn a_rewind_takes_back_files_and_conversation() {
 }
 
 #[test]
+fn the_first_prompts_checkpoint_is_taken_before_its_first_tool_runs() {
+    let script = json!({ "lead": [
+        { "reply": { "tool_calls": [
+            { "id": "c1", "name": "write", "input": { "path": "first.txt", "content": "first\n" } }
+        ] } },
+        { "reply": { "text": "done" } }
+    ] });
+    let mut client = Client::start(&script, &["--mode", "auto"]);
+    std::fs::write(client.project().join("kept.txt"), "kept\n").unwrap();
+    client.prompt("make a file");
+    let first = client.project().join("first.txt");
+    assert!(first.is_file());
+
+    let tree = client.tree();
+    let checkpoint = tree.iter().find(|row| row.kind == "checkpoint").unwrap();
+    client.ok(json!({ "type": "rewind", "entry_id": checkpoint.id, "what": "code" }));
+    assert!(!first.exists() && client.project().join("kept.txt").is_file());
+
+    assert_eq!(client.finish(), Some(0));
+}
+
+#[test]
 fn roles_providers_and_models_are_listed_and_changed() {
     let mut client = Client::start(&replies(&[]), &["--trust"]);
     let home_config = client.dir.path().join("home").join("config.toml");

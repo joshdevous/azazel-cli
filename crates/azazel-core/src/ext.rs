@@ -276,6 +276,12 @@ impl EventBus {
         }
     }
 
+    /// Whether any handler listens for `kind`.
+    pub fn has_handlers(&self, kind: EventKind) -> bool {
+        let map = self.handlers.read().unwrap_or_else(PoisonError::into_inner);
+        map.get(&kind).is_some_and(|list| !list.is_empty())
+    }
+
     pub async fn emit(&self, ev: &mut Event) -> Outcome {
         let handlers: Vec<Arc<dyn EventHandler>> = {
             let map = self.handlers.read().unwrap_or_else(PoisonError::into_inner);
