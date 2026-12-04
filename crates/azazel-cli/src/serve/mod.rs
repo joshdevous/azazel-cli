@@ -284,6 +284,10 @@ async fn start(
         None,
         crate::remote::load_options(cli, paths),
     );
+    sessions.set_machines(machines::Machines::open(
+        paths.home.clone(),
+        Duration::from_secs(serve.machine_wait_secs),
+    ));
     let server = match Server::start(options, sessions).await {
         Ok(server) => server,
         Err(e) => {

@@ -40,6 +40,9 @@ pub struct BackgroundSessions {
     /// The ids of the saved sessions browsers started or went on with through this server: they
     /// may be gone on with again wherever they work.
     owned: std::sync::Mutex<Vec<String>>,
+    /// The connected machines, when this is a hosted server.
+    #[cfg(feature = "connect")]
+    machines: std::sync::OnceLock<Arc<crate::serve::machines::Machines>>,
     /// Held while a session is gone on with, so that two requests for one session start one host.
     resuming: tokio::sync::Mutex<()>,
     /// Held while the key bindings are read, changed and written.
@@ -106,6 +109,45 @@ fn pick(
 }
 
 impl BackgroundSessions {
+    /// A session whose files and commands are on a connected machine. The agent itself runs
+    /// here, in a folder of its own for its settings; only tool calls go to the machine.
+    #[cfg(feature = "connect")]
+    async fn start_on_machine(&self, machine: &str, new: NewSession) -> Result<String, StartError> {
+        if new.resume.is_some() {
+            return Err(StartError::Refused("a session on a machine cannot be resumed yet".to_string()));
+        }
+        let registry = self.machine_registry()?;
+        registry.check_start(machine, new.cwd.trim())?;
+        let home = &self.paths.home;
+        let dir = home.join("machines").join(machine);
+        std::fs::create_dir_all(dir.join(".azazel")).map_err(|e| StartError::Failed(e.to_string()))?;
+        let id = crate::detach::new_id(home);
+        if let Some(request) = &new.request_id {
+            match running::claim_request(home, request, &id) {
+                Ok(Ok(())) => {}
+                Ok(Err(started)) => return Ok(started),
+                Err(e) => return Err(StartError::Failed(format!("cannot note the request: {e}"))),
+            }
+        }
+        let mut args = host_args(&self.carried, &dir, &new, false, &id, None);
+        // After the global flags, before `host`.
+        let at = args.iter().position(|a| a == "host").unwrap_or(args.len());
+        let extra = ["--machine", machine, "--machine-cwd", new.cwd.trim()].map(OsString::from);
+        args.splice(at..at, extra);
+        match crate::detach::start(home, args, &id).await {
+            Ok(()) => {
+                self.note_started(&id);
+                Ok(id)
+            }
+            Err(e) => {
+                if let Some(request) = &new.request_id {
+                    running::release_request(home, request);
+                }
+                Err(StartError::Failed(e))
+            }
+        }
+    }
+
     /// The providers and the credentials file, read afresh so that a changed configuration counts.
     async fn provider_setup(
         &self,
@@ -159,6 +201,8 @@ impl BackgroundSessions {
             asks,
             started: std::sync::Mutex::default(),
             owned: std::sync::Mutex::default(),
+            #[cfg(feature = "connect")]
+            machines: std::sync::OnceLock::new(),
             resuming: tokio::sync::Mutex::new(()),
             keys_file: tokio::sync::Mutex::new(()),
             logins: crate::login::PendingLogins::default(),
@@ -167,6 +211,19 @@ impl BackgroundSessions {
             #[cfg(feature = "voice")]
             speech,
         })
+    }
+
+    /// Makes the connected machines part of what this server offers.
+    #[cfg(feature = "connect")]
+    pub fn set_machines(&self, machines: Arc<crate::serve::machines::Machines>) {
+        let _ = self.machines.set(machines);
+    }
+
+    #[cfg(feature = "connect")]
+    fn machine_registry(&self) -> Result<&Arc<crate::serve::machines::Machines>, StartError> {
+        self.machines
+            .get()
+            .ok_or_else(|| StartError::Refused("connected machines are not available here".to_string()))
     }
 
     /// The background session that has the saved session `session_id` open, if one does.
@@ -341,7 +398,11 @@ impl Sessions for BackgroundSessions {
                 started: entry.started,
                 error: entry.last_error,
                 agents: entry.agents,
-                machine: None,
+                machine: entry
+                    .args
+                    .windows(2)
+                    .find(|w| w[0] == "--machine")
+                    .map(|w| w[1].clone()),
             })
             .collect()
     }
@@ -624,8 +685,51 @@ impl Sessions for BackgroundSessions {
             .map_err(|e| StartError::Failed(e.to_string()))
     }
 
+    #[cfg(feature = "connect")]
+    async fn machines(&self) -> Result<Vec<azazel_remote::MachineInfo>, StartError> {
+        Ok(self.machine_registry()?.list())
+    }
+
+    #[cfg(feature = "connect")]
+    async fn machine_code(&self) -> Result<azazel_remote::MachineCode, StartError> {
+        Ok(self.machine_registry()?.code())
+    }
+
+    #[cfg(feature = "connect")]
+    async fn machine_pair(
+        &self,
+        code: &str,
+        name: &str,
+        os: &str,
+    ) -> Result<azazel_remote::MachinePaired, StartError> {
+        self.machine_registry()?.pair(code, name, os)
+    }
+
+    #[cfg(feature = "connect")]
+    async fn machine_revoke(&self, id: &str) -> Result<(), StartError> {
+        self.machine_registry()?.revoke(id)
+    }
+
+    #[cfg(feature = "connect")]
+    async fn machine_attach(&self, token: &str) -> Result<azazel_remote::MachineLink, StartError> {
+        self.machine_registry()?.attach(token)
+    }
+
+    #[cfg(feature = "connect")]
+    async fn machine_folders(&self, machine: &str, under: Option<&str>) -> Result<Folders, StartError> {
+        self.machine_registry()?.folders(machine, under).await
+    }
+
     async fn start(&self, mut new: NewSession) -> Result<String, StartError> {
         let home = &self.paths.home;
+        #[cfg(feature = "connect")]
+        if let Some(machine) = new.machine.clone() {
+            return self.start_on_machine(&machine, new).await;
+        }
+        #[cfg(not(feature = "connect"))]
+        if new.machine.is_some() {
+            return Err(StartError::Refused("this build has no connected machines".to_string()));
+        }
         let mut resume = None;
         let mut gate = None;
         let mut resumed = None;
