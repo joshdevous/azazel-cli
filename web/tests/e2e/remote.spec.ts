@@ -2471,7 +2471,184 @@ test('on azazel serve, Projects signs GitHub in with a token, lists the reposito
 
 	// A card starts a session in its folder through New chat.
 	await card.click();
-	await expect(page.getByRole('dialog', { name: 'New chat' }).getByLabel('Folder')).toHaveValue(
-		/octo.hello$/
+	await expect(
+		page.getByRole('dialog', { name: 'New chat' }).getByRole('textbox', { name: 'Folder' })
+	).toHaveValue(/octo.hello$/);
+});
+
+/** Signs in to the page of `azazel serve` as its owner. */
+async function signInServe(page: Page, hosted: { url: string; user: string; password: string }) {
+	await page.goto(`${hosted.url}/login`);
+	await page.getByLabel('User name').fill(hosted.user);
+	await page.getByLabel('Password').fill(hosted.password);
+	await page.getByRole('button', { name: 'Sign in' }).click();
+	await expect(page).not.toHaveURL(/\/login/);
+}
+
+/** A call of the page's own API, with the header every change needs. */
+async function pageApi<T>(page: Page, path: string, body: unknown, method = 'POST'): Promise<T> {
+	return page.evaluate(
+		async ([p, b, m]) => {
+			const r = await fetch(p as string, {
+				method: m as string,
+				headers: { 'X-Azazel': '1', 'Content-Type': 'application/json' },
+				body: b === null ? undefined : JSON.stringify(b)
+			});
+			const text = await r.text();
+			if (!r.ok) throw new Error(`${r.status} ${text}`);
+			return text ? JSON.parse(text) : null;
+		},
+		[path, body, method] as const
+	) as Promise<T>;
+}
+
+/**
+ * Collects what the page throws, what it logs as an error, and every answer of the server that is a
+ * fault of its own (5xx). The browser's own line for a 4xx answer is left out: the tests provoke
+ * those (the trust question, a refusal while a session works) and check what the page says.
+ */
+function pageErrors(page: Page) {
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	page.on('console', (m) => {
+		if (m.type() === 'error' && !m.text().startsWith('Failed to load resource'))
+			errors.push(m.text());
+	});
+	page.on('response', (r) => {
+		if (r.status() >= 500) errors.push(`${r.status()} ${r.url()}`);
+	});
+	return errors;
+}
+
+test('on azazel serve, the Git panel of a folder that is not a project keeps the read-only branch box', async ({
+	page,
+	hosted
+}) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const errors = pageErrors(page);
+	const root = join(hosted.dir, 'workspaces');
+	execSync('git -c user.name=T -c user.email=t@e.invalid init -q', { cwd: root });
+	writeFileSync(join(hosted.dir, 'home', 'config.toml'), '[roles]\ndefault = ["mock/lead"]\n');
+	await signInServe(page, hosted);
+	// The workspaces folder itself is a repository here, but no project: projects are inside it.
+	const listing = await pageApi<{ folders: { path: string; kind: string }[] }>(
+		page,
+		'/api/folders',
+		{}
 	);
+	const cwd = listing.folders.find((f) => f.kind === 'root')!.path;
+	const { id } = await pageApi<{ id: string }>(page, '/api/sessions', { cwd, trust: true });
+	await page.goto(`${hosted.url}/s/${encodeURIComponent(id)}`);
+	await openPane(page, 'Code');
+	const code = page.locator('[data-code]');
+	await expect(code.locator('[data-git-status]')).toBeVisible();
+	await expect(code.locator('[data-git-controls]')).toHaveCount(0);
+	await expect(code.locator('[data-git-status]')).toContainText(/main|master|no commits/);
+	expect(errors).toEqual([]);
+});
+
+test('on azazel serve, the Git panel of a project makes and switches branches, pushes and opens a pull request', async ({
+	page,
+	hostedGitHub: hosted
+}) => {
+	test.setTimeout(120_000);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const errors = pageErrors(page);
+	await signInServe(page, hosted);
+	await pageApi(
+		page,
+		'/api/github/token',
+		{ token: 'ghp_0123456789abcdefghijklmnopqrstuvwxyz' },
+		'PUT'
+	);
+	await pageApi(page, '/api/projects/clone', { repo: 'octo/hello' });
+	const dir = join(hosted.dir, 'workspaces', 'octo', 'hello');
+	const bare = join(hosted.dir, 'remote.git');
+
+	// A session in the project, from its card and through the trust question.
+	await page.goto(`${hosted.url}/projects`);
+	await page.locator('[data-project="octo/hello"]').click();
+	await page
+		.getByRole('dialog', { name: 'New chat' })
+		.getByRole('button', { name: 'Start', exact: true })
+		.click();
+	await page
+		.getByRole('alertdialog', { name: 'Trust this folder?' })
+		.getByRole('button', { name: 'Trust', exact: true })
+		.click();
+	await page.waitForURL(/\/s\/[^/]+$/);
+	await openPane(page, 'Code');
+	const code = page.locator('[data-code]');
+	const controls = code.locator('[data-git-controls]');
+	const switcher = controls.locator('[data-branch-switcher]');
+	await expect(switcher).toContainText('main');
+
+	// New branch: made and switched to.
+	await switcher.click();
+	await page.getByRole('menuitem', { name: 'New branch…' }).click();
+	const branchSheet = page.getByRole('dialog', { name: 'New branch' });
+	await branchSheet.getByLabel('Name').fill('bad name');
+	await expect(branchSheet.getByRole('alert')).toContainText('no spaces');
+	await branchSheet.getByLabel('Name').fill('feature/greet');
+	await branchSheet.getByRole('button', { name: 'Make branch' }).click();
+	await expect(branchSheet).toHaveCount(0);
+	await expect(switcher).toContainText('feature/greet');
+
+	// Switch back and forth; a new file goes along.
+	await switcher.click();
+	await page.getByRole('menuitemradio', { name: 'main' }).click();
+	await expect(switcher).toContainText('main');
+	writeFileSync(join(dir, 'greet.txt'), 'hi\n');
+	await switcher.click();
+	await page.getByRole('menuitemradio', { name: 'feature/greet' }).click();
+	await expect(switcher).toContainText('feature/greet');
+
+	// Commit through the panel's own Changes view.
+	await code.getByRole('button', { name: 'Stage greet.txt' }).click();
+	await code.getByRole('textbox', { name: 'Commit message' }).fill('Add a greeting');
+	await code.getByRole('button', { name: /^Commit 1 file/ }).click();
+	await expect(code).toContainText('Nothing has changed yet.');
+
+	// Push asks first; Cancel sends nothing.
+	await controls.getByRole('button', { name: 'Push', exact: true }).click();
+	const ask = page.getByRole('alertdialog', { name: 'Push feature/greet to GitHub?' });
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(ask).toHaveCount(0);
+	const pushed = () =>
+		execSync(`git --git-dir="${bare}" log --format=%s refs/heads/feature/greet`, {
+			stdio: ['ignore', 'pipe', 'ignore']
+		}).toString();
+	expect(() => pushed()).toThrow();
+	await controls.getByRole('button', { name: 'Push', exact: true }).click();
+	await ask.getByRole('button', { name: 'Push', exact: true }).click();
+	await expect(page.getByText('Pushed feature/greet.')).toBeVisible({ timeout: 30_000 });
+	expect(pushed()).toContain('Add a greeting');
+
+	// Open pull request: the form, a confirmation, then the address GitHub gave.
+	await controls.getByRole('button', { name: 'Open a pull request' }).click();
+	const pr = page.locator('[data-pr-sheet]');
+	await pr.getByLabel('Title').fill('Add a greeting');
+	await pr.getByLabel('Description').fill('Says hi.');
+	await pr.getByRole('button', { name: 'Review' }).click();
+	await expect(pr).toContainText('everyone with access');
+	await pr.getByRole('button', { name: 'Open on GitHub' }).click();
+	await expect(pr.getByRole('link', { name: /pull\/9/ })).toHaveAttribute(
+		'href',
+		'https://github.com/tester/repo/pull/9'
+	);
+	expect(readFileSync(join(hosted.dir, 'bin', 'gh-data', 'pr.md'), 'utf8')).toContain(
+		'Add a greeting'
+	);
+	await pr.getByRole('button', { name: 'Done' }).click();
+
+	// While a session works in the project, the server refuses a pull and the panel says why.
+	const { id } = await pageApi<{ id: string }>(page, '/api/sessions', {
+		cwd: dir,
+		prompt: 'work',
+		trust: true
+	});
+	await expect.poll(() => hosted.states().get(id), { timeout: 30_000 }).toBe('working');
+	await controls.getByRole('button', { name: 'Pull', exact: true }).click();
+	await expect(controls.getByRole('alert')).toContainText('a session is working in this project');
+	expect(errors).toEqual([]);
 });

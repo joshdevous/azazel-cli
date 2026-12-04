@@ -404,6 +404,7 @@ export class ServeStack {
 				{ full_name: 'octo/other', private: false, description: null, pushed_at: null }
 			])
 		);
+		writeFileSync(join(data, 'repo.json'), '{"defaultBranchRef":{"name":"main"}}');
 		const gitconfig = join(this.dir, 'gitconfig');
 		writeFileSync(gitconfig, '');
 		const bare = join(this.dir, 'remote.git');
@@ -442,6 +443,37 @@ export class ServeStack {
 			GIT_CONFIG_VALUE_0: 'https://github.com/octo/hello.git'
 		};
 		return this;
+	}
+
+	/**
+	 * Answers the sessions started from now on with `script` (the scripted provider, as `mock/lead`),
+	 * and offers them `test_wait`. Call before `start`.
+	 */
+	script(script: object) {
+		mkdirSync(join(this.dir, 'home'), { recursive: true });
+		writeFileSync(join(this.dir, 'script.json'), JSON.stringify(script));
+		writeFileSync(join(this.dir, 'home', 'config.toml'), '[roles]\ndefault = ["mock/lead"]\n');
+		this.extraEnv = {
+			...this.extraEnv,
+			AZAZEL_MOCK_SCRIPT: join(this.dir, 'script.json'),
+			AZAZEL_MOCK_TOOLS: '1'
+		};
+		return this;
+	}
+
+	/** The background sessions of this server's home, by id, with their state. */
+	states(): Map<string, string> {
+		const out = spawnSync(binary, ['ps', '--json'], {
+			env: { ...process.env, AZAZEL_HOME: join(this.dir, 'home') },
+			encoding: 'utf8'
+		});
+		return new Map(
+			(out.stdout ?? '')
+				.split('\n')
+				.filter((l) => l.startsWith('{'))
+				.map((l) => JSON.parse(l) as { id: string; state: string })
+				.map((r) => [r.id, r.state])
+		);
 	}
 
 	async start() {
@@ -501,6 +533,15 @@ export class ServeStack {
 
 	async stop() {
 		this.child?.kill();
+		// The sessions a page started outlive the server; end them before their folder goes.
+		try {
+			for (const id of this.states().keys())
+				spawnSync(binary, ['kill', id], {
+					env: { ...process.env, AZAZEL_HOME: join(this.dir, 'home') }
+				});
+		} catch {
+			// Already gone.
+		}
 		try {
 			rmSync(this.dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 		} catch (e) {
@@ -599,7 +640,17 @@ export const test = base.extend<{
 	hostedGitHub: async ({}, use) => {
 		const stack = new ServeStack();
 		try {
-			stack.fakeGitHub();
+			// A session that is started with a message works until it is killed.
+			stack.fakeGitHub().script({
+				lead: [
+					{
+						reply: {
+							text: 'Working on it.',
+							tool_calls: [{ id: 'w1', name: 'test_wait', input: { ms: 600_000 } }]
+						}
+					}
+				]
+			});
 			await stack.start();
 			await use(stack);
 		} finally {
