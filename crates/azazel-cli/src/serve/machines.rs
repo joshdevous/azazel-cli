@@ -75,8 +75,8 @@ fn now() -> String {
 }
 
 /// Where the sessions of machine `id` reach the server.
-pub fn socket_name(home: &std::path::Path, id: &str) -> std::io::Result<String> {
-    socket::name_for(home, &format!("m-{id}"))
+pub(crate) fn socket_name(home: &std::path::Path, id: &str) -> std::io::Result<String> {
+    crate::connect::hub_socket(home, id)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

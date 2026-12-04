@@ -3,6 +3,12 @@
 //! `[connect] allow` grants. Only tool calls travel; models and credentials stay on the server.
 
 mod tools;
+pub mod proxy;
+
+/// Where the sessions on machine `id` reach the serve process.
+pub(crate) fn hub_socket(home: &std::path::Path, id: &str) -> std::io::Result<String> {
+    crate::detach::socket::name_for(home, &format!("m-{id}"))
+}
 
 use std::path::PathBuf;
 use std::sync::Arc;

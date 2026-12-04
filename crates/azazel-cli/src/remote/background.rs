@@ -41,7 +41,7 @@ pub struct BackgroundSessions {
     /// may be gone on with again wherever they work.
     owned: std::sync::Mutex<Vec<String>>,
     /// The connected machines, when this is a hosted server.
-    #[cfg(feature = "connect")]
+    #[cfg(feature = "serve")]
     machines: std::sync::OnceLock<Arc<crate::serve::machines::Machines>>,
     /// Held while a session is gone on with, so that two requests for one session start one host.
     resuming: tokio::sync::Mutex<()>,
@@ -111,7 +111,7 @@ fn pick(
 impl BackgroundSessions {
     /// A session whose files and commands are on a connected machine. The agent itself runs
     /// here, in a folder of its own for its settings; only tool calls go to the machine.
-    #[cfg(feature = "connect")]
+    #[cfg(feature = "serve")]
     async fn start_on_machine(&self, machine: &str, new: NewSession) -> Result<String, StartError> {
         if new.resume.is_some() {
             return Err(StartError::Refused("a session on a machine cannot be resumed yet".to_string()));
@@ -201,7 +201,7 @@ impl BackgroundSessions {
             asks,
             started: std::sync::Mutex::default(),
             owned: std::sync::Mutex::default(),
-            #[cfg(feature = "connect")]
+            #[cfg(feature = "serve")]
             machines: std::sync::OnceLock::new(),
             resuming: tokio::sync::Mutex::new(()),
             keys_file: tokio::sync::Mutex::new(()),
@@ -214,12 +214,12 @@ impl BackgroundSessions {
     }
 
     /// Makes the connected machines part of what this server offers.
-    #[cfg(feature = "connect")]
+    #[cfg(feature = "serve")]
     pub fn set_machines(&self, machines: Arc<crate::serve::machines::Machines>) {
         let _ = self.machines.set(machines);
     }
 
-    #[cfg(feature = "connect")]
+    #[cfg(feature = "serve")]
     fn machine_registry(&self) -> Result<&Arc<crate::serve::machines::Machines>, StartError> {
         self.machines
             .get()
@@ -685,17 +685,17 @@ impl Sessions for BackgroundSessions {
             .map_err(|e| StartError::Failed(e.to_string()))
     }
 
-    #[cfg(feature = "connect")]
+    #[cfg(feature = "serve")]
     async fn machines(&self) -> Result<Vec<azazel_remote::MachineInfo>, StartError> {
         Ok(self.machine_registry()?.list())
     }
 
-    #[cfg(feature = "connect")]
+    #[cfg(feature = "serve")]
     async fn machine_code(&self) -> Result<azazel_remote::MachineCode, StartError> {
         Ok(self.machine_registry()?.code())
     }
 
-    #[cfg(feature = "connect")]
+    #[cfg(feature = "serve")]
     async fn machine_pair(
         &self,
         code: &str,
@@ -705,28 +705,28 @@ impl Sessions for BackgroundSessions {
         self.machine_registry()?.pair(code, name, os)
     }
 
-    #[cfg(feature = "connect")]
+    #[cfg(feature = "serve")]
     async fn machine_revoke(&self, id: &str) -> Result<(), StartError> {
         self.machine_registry()?.revoke(id)
     }
 
-    #[cfg(feature = "connect")]
+    #[cfg(feature = "serve")]
     async fn machine_attach(&self, token: &str) -> Result<azazel_remote::MachineLink, StartError> {
         self.machine_registry()?.attach(token)
     }
 
-    #[cfg(feature = "connect")]
+    #[cfg(feature = "serve")]
     async fn machine_folders(&self, machine: &str, under: Option<&str>) -> Result<Folders, StartError> {
         self.machine_registry()?.folders(machine, under).await
     }
 
     async fn start(&self, mut new: NewSession) -> Result<String, StartError> {
         let home = &self.paths.home;
-        #[cfg(feature = "connect")]
+        #[cfg(feature = "serve")]
         if let Some(machine) = new.machine.clone() {
             return self.start_on_machine(&machine, new).await;
         }
-        #[cfg(not(feature = "connect"))]
+        #[cfg(not(feature = "serve"))]
         if new.machine.is_some() {
             return Err(StartError::Refused("this build has no connected machines".to_string()));
         }

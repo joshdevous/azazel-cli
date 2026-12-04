@@ -596,7 +596,9 @@ impl CommandHandler for MemoryOff {
 
 /// Why this session has no memory, and what turns it on.
 fn memory_off_reason(cli: &Cli, config: &Config) -> String {
-    if cli.bare {
+    if cli.machine.is_some() {
+        "memory is turned off in sessions on a connected machine: its code index cannot see that machine's files.".to_string()
+    } else if cli.bare {
         "memory is turned off: --bare was given. Start without --bare to turn it on.".to_string()
     } else if cli.no_memory {
         "memory is turned off: --no-memory was given. Start without --no-memory to turn it on.".to_string()
@@ -791,6 +793,10 @@ impl App {
             &run.def_roots(&paths, compat, &packages),
         );
         agent_defs.apply_overrides(&config.agents.overrides);
+        if cli.machine.is_some() {
+            // Sub-agents share the lead's machine and folder.
+            agent_defs.without_isolation();
+        }
         let agent_defs = Arc::new(agent_defs);
         let lead_agent = Arc::new(
             LeadAgent::new(agent_defs.clone(), &config.agents.default)
@@ -840,20 +846,44 @@ impl App {
                 config.tools.eval.background_pause_secs,
             ),
         ));
+        #[cfg(feature = "connect")]
+        let mut routed: Vec<&'static str> = Vec::new();
+        #[cfg(not(feature = "connect"))]
+        let routed: Vec<&'static str> = Vec::new();
+        #[cfg(feature = "connect")]
+        if let Some(machine) = &cli.machine {
+            let info = crate::connect::proxy::info(&paths.home, machine)
+                .await
+                .map_err(|e| anyhow!("machine {machine}: {e}"))?;
+            let host = match &cli.command {
+                Some(crate::cli::Sub::Host { id, .. }) => id.clone(),
+                _ => String::new(),
+            };
+            // Every routed name leaves the local set; the machine offers those its `allow` grants.
+            routed = azazel_protocol::machine::ROUTED_TOOLS.to_vec();
+            registry.load(&crate::connect::proxy::ProxyExt {
+                home: paths.home.clone(),
+                machine: machine.clone(),
+                host,
+                cwd: cli.machine_cwd.clone().unwrap_or_default(),
+                info,
+            })?;
+        }
         registry.load(&CoreToolsExt {
             shell: shell.clone(),
             shell_timeout: Duration::from_secs(config.tools.shell_timeout_secs),
             artifacts_dir: paths.artifacts_dir(),
             read_guard: config.tools.read_guard,
             patch: config.tools.patch,
-            routed: Vec::new(),
+            routed,
         })?;
         #[cfg(feature = "test-support")]
         if std::env::var_os("AZAZEL_MOCK_TOOLS").is_some() {
             registry.load(&mock_tools::MockToolsExt)?;
         }
         #[cfg(feature = "lsp")]
-        registry.load(&azazel_tools::lsp::LspExt {
+        if cli.machine.is_none() {
+            registry.load(&azazel_tools::lsp::LspExt {
             root: paths.project_root.clone(),
             places: azazel_tools::lsp::Places::system(paths.lsp_dir()),
             install: config.lsp.install,
@@ -861,6 +891,7 @@ impl App {
             idle: Duration::from_secs(config.lsp.idle_secs),
             write_severity: config.lsp.write_severity,
         })?;
+        }
         #[cfg(feature = "debug")]
         registry.load(&azazel_tools::debug::DebugExt {
             adapters: config.debug.adapters.clone(),
@@ -1116,7 +1147,7 @@ impl App {
             media: Arc::new(azazel_media::Media::from_config(&config, &paths, credentials.clone()).await),
         })?;
         #[cfg(feature = "memory")]
-        let memory_on = config.memory.enabled && !cli.skips(Discovery::Memory);
+        let memory_on = config.memory.enabled && !cli.skips(Discovery::Memory) && cli.machine.is_none();
         #[cfg(not(feature = "memory"))]
         let memory_on = false;
         #[cfg(feature = "memory")]

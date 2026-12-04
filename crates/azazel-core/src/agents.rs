@@ -204,6 +204,16 @@ impl AgentDefs {
         *self.set.write().unwrap_or_else(PoisonError::into_inner) = other;
     }
 
+    /// Makes every agent work in the shared tree (sessions on a connected machine have no
+    /// worktrees).
+    pub fn without_isolation(&mut self) {
+        for def in self.set_mut().defs.values_mut() {
+            if def.isolation != Isolation::None {
+                Arc::make_mut(def).isolation = Isolation::None;
+            }
+        }
+    }
+
     /// Applies `[agents.<name>]` config overrides (`model`, `thinking`) to the definitions that exist.
     /// An empty `model` override removes the definition's own chain.
     pub fn apply_overrides(&mut self, overrides: &BTreeMap<String, AgentOverride>) {
