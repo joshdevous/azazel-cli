@@ -46,7 +46,7 @@
 		<Input
 			id="github-token"
 			type="text"
-			class="min-w-0 flex-1 font-mono text-xs [-webkit-text-security:disc] md:text-xs pointer-coarse:h-(--control-touch)"
+			class="min-w-0 sm:flex-1 font-mono text-xs [-webkit-text-security:disc] md:text-xs pointer-coarse:h-(--control-touch)"
 			placeholder="github_pat_…"
 			bind:value={token}
 			autocomplete="off"

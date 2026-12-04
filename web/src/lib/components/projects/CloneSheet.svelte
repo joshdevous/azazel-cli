@@ -126,7 +126,7 @@
 	{:else if github}
 		<div class="flex flex-col gap-3 pt-1">
 			<div class="flex gap-2 max-sm:flex-col">
-				<InputGroup.Root class="min-w-0 flex-1 pointer-coarse:h-(--control-touch)">
+				<InputGroup.Root class="min-w-0 sm:flex-1 pointer-coarse:h-(--control-touch)">
 					<InputGroup.Addon><Search /></InputGroup.Addon>
 					<InputGroup.Input
 						type="search"
