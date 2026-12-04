@@ -24,6 +24,7 @@
 	import Section from './Section.svelte';
 	import Row from './Row.svelte';
 	import Note from './Note.svelte';
+	import GitHub from './GitHub.svelte';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 
 	const allowed = $derived(app.canControl && app.fullAccess);
@@ -163,6 +164,9 @@
 		</ul>
 	{/if}
 </Section>
+
+<!-- `azazel serve` signs GitHub in on the server for cloning, pushing and pull requests. -->
+{#if allowed && app.accounts}<GitHub />{/if}
 
 <Sheet {open} title="Sign in to {target?.name ?? ''}" onclose={close} data-provider-sheet>
 	{#if target}
