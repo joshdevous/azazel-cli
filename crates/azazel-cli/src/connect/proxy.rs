@@ -114,7 +114,9 @@ impl Tool for Proxy {
         }
     }
     fn subjects(&self, input: &Value) -> Vec<String> {
-        ["command", "path", "patch_text"]
+        // Paths are the PC's, not the server's: judging them against the server's folders would
+        // mark every relative path protected. The connector confines them to the shared folders.
+        ["command"]
             .iter()
             .filter_map(|k| input.get(k).and_then(Value::as_str))
             .map(str::to_string)

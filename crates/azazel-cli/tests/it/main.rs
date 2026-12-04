@@ -10,6 +10,7 @@ mod checks;
 mod cli_usage;
 mod client;
 mod common;
+mod connect;
 mod context;
 mod durable;
 mod github;
