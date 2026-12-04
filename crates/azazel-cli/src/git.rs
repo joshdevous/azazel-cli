@@ -565,12 +565,13 @@ pub fn clean_message(reply: &str) -> String {
     unquoted.unwrap_or(text).trim().to_string()
 }
 
-/// A branch name git accepts, and that cannot be taken for an option.
+/// A branch name git accepts as `refs/heads/<name>`, and that cannot be taken for an option or a
+/// revision expression (`@{-1}`).
 async fn checked_branch(top: &Path, name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 200 || name.starts_with('-') {
         return Err("that is not a branch name".to_string());
     }
-    run(top, &["check-ref-format", "--branch", name])
+    run(top, &["check-ref-format", &format!("refs/heads/{name}")])
         .await
         .map(|_| ())
         .map_err(|_| "that is not a branch name".to_string())
@@ -600,17 +601,58 @@ pub async fn switch(top: &Path, name: &str) -> Result<(), String> {
     run(top, &["switch", name]).await.map(|_| ())
 }
 
-pub async fn fetch(top: &Path) -> Result<String, String> {
-    run(top, &["fetch", "--prune"]).await
+const NET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Runs git for a command that talks to a remote. It runs in a process group of its own, so that
+/// the timeout also ends git's helpers, and with `gh` of the sign-in in `config` as the only
+/// credential helper, so nothing of the host user's configuration is asked.
+pub async fn run_net(dir: &Path, args: &[&str], config: &Path) -> Result<String, String> {
+    let command = azazel_core::process::helper_command("git", |c| {
+        c.current_dir(dir)
+            .args([
+                "-c",
+                "core.quotepath=false",
+                "-c",
+                "core.fsmonitor=false",
+                "--no-pager",
+                "-c",
+                "credential.helper=",
+                "-c",
+                "credential.helper=!gh auth git-credential",
+            ])
+            .args(args)
+            .envs(azazel_core::process::no_prompts_env())
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GH_CONFIG_DIR", config)
+            .stdin(Stdio::null());
+    });
+    let verb = args.first().copied().unwrap_or_default();
+    let out = tokio::time::timeout(NET_TIMEOUT, azazel_core::process::helper_output(command))
+        .await
+        .map_err(|_| format!("git {verb} did not finish in {} s", NET_TIMEOUT.as_secs()))?
+        .map_err(|e| format!("git could not be started: {e}"))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(if said.is_empty() {
+        format!("git {verb} failed")
+    } else {
+        said
+    })
+}
+
+pub async fn fetch(top: &Path, config: &Path) -> Result<String, String> {
+    run_net(top, &["fetch", "--prune"], config).await
 }
 
 /// Fast-forward only: a pull never makes a merge commit or rewrites history.
-pub async fn pull(top: &Path) -> Result<String, String> {
-    run(top, &["pull", "--ff-only"]).await
+pub async fn pull(top: &Path, config: &Path) -> Result<String, String> {
+    run_net(top, &["pull", "--ff-only"], config).await
 }
 
-/// Pushes the current branch; one that has no upstream yet is pushed to `origin` and set to track it.
-pub async fn push(top: &Path) -> Result<String, String> {
+/// Sends the current branch; one with no upstream yet goes to `origin` and is set to track it.
+pub async fn push(top: &Path, config: &Path) -> Result<String, String> {
     if run(
         top,
         &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
@@ -618,28 +660,34 @@ pub async fn push(top: &Path) -> Result<String, String> {
     .await
     .is_ok()
     {
-        run(top, &["push"]).await
+        run_net(top, &["push"], config).await
     } else {
-        run(top, &["push", "-u", "origin", "HEAD"]).await
+        run_net(top, &["push", "-u", "origin", "HEAD"], config).await
     }
+}
+
+/// `text` with the user name and password of every `scheme://user:pass@host` taken out.
+pub fn strip_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        out.push_str(&rest[..at + 3]);
+        rest = &rest[at + 3..];
+        let end = rest
+            .find(|c: char| c == '/' || c.is_whitespace() || c == '\'' || c == '"')
+            .unwrap_or(rest.len());
+        let authority = &rest[..end];
+        out.push_str(authority.rsplit_once('@').map_or(authority, |(_, host)| host));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The address of `origin` with any user name, password or token taken out, for display.
 pub async fn remote_url(top: &Path) -> Option<String> {
     let url = run(top, &["remote", "get-url", "origin"]).await.ok()?;
-    let url = url.trim();
-    let shown = match url.split_once("://") {
-        Some((scheme, rest)) => {
-            let (host, tail) = rest.split_once('/').map_or((rest, None), |(h, t)| (h, Some(t)));
-            let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
-            match tail {
-                Some(tail) => format!("{scheme}://{host}/{tail}"),
-                None => format!("{scheme}://{host}"),
-            }
-        }
-        None => url.to_string(),
-    };
-    Some(azazel_tui::text::redact(&shown).into_owned())
+    Some(azazel_tui::text::redact(&strip_credentials(url.trim())).into_owned())
 }
 
 /// What a commit came to.
@@ -764,6 +812,22 @@ mod tests {
         if toplevel(&alone).await.is_none() {
             assert_eq!(changed_files(&alone).await, None);
         }
+    }
+
+    #[test]
+    fn credentials_in_addresses_are_taken_out() {
+        assert_eq!(
+            strip_credentials("fatal: unable to access 'https://bob:s3cret@example.com/a.git/': no"),
+            "fatal: unable to access 'https://example.com/a.git/': no"
+        );
+        assert_eq!(
+            strip_credentials("ssh://git@host:22/x https://u:p@h"),
+            "ssh://host:22/x https://h"
+        );
+        assert_eq!(
+            strip_credentials("no address, user@host"),
+            "no address, user@host"
+        );
     }
 
     #[test]

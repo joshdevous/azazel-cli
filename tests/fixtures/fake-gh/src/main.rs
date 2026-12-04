@@ -90,11 +90,16 @@ fn main() -> ExitCode {
             if token.trim().is_empty() {
                 return fail("no token on standard input");
             }
+            let Some(config) = std::env::var_os("GH_CONFIG_DIR") else {
+                return fail("GH_CONFIG_DIR is not set");
+            };
+            let _ = std::fs::create_dir_all(&config);
+            let _ = std::fs::write(Path::new(&config).join("hosts.yml"), "github.com:\n");
             let _ = std::fs::write(data.join("token"), token.trim());
             let _ = std::fs::write(data.join("signed-in"), "");
             ExitCode::SUCCESS
         }
-        ["auth", "setup-git", ..] => ExitCode::SUCCESS,
+        ["auth", "setup-git", ..] => fail("azazel serve must not change the user's git configuration"),
         ["auth", "status", ..] => {
             if data.join("signed-in").exists() {
                 ExitCode::SUCCESS

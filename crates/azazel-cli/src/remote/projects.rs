@@ -2,8 +2,10 @@
 //! A project id is a hash of the folder's real path; the page never names a path, and every path
 //! it sends is resolved by `rpc::gitview`, which keeps it inside the project.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use azazel_remote::StartError;
 use serde_json::{Value, json};
@@ -14,6 +16,65 @@ use crate::git;
 use crate::rpc::gitview;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// What the projects routes remember: a lock for each project or clone target, so that two requests
+/// never run git in one folder together, and the repository list of GitHub for 60 s.
+#[derive(Default)]
+pub(crate) struct State {
+    locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    repos: std::sync::Mutex<Option<(Instant, Vec<Value>)>>,
+}
+
+impl State {
+    fn lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locks.entry(key.to_string()).or_default().clone()
+    }
+
+    /// Forgets the repository list: the account changed.
+    pub(crate) fn forget_repos(&self) {
+        *self
+            .repos
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    pub(crate) async fn repos(&self, query: Option<&str>, home: &Path) -> Result<Vec<Value>, String> {
+        let cached = self
+            .repos
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < Duration::from_secs(60))
+            .map(|(_, rows)| rows.clone());
+        let rows = match cached {
+            Some(rows) => rows,
+            None => {
+                let rows = crate::github::list_repos(home, &crate::github::config_dir(home)).await?;
+                *self
+                    .repos
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Some((Instant::now(), rows.clone()));
+                rows
+            }
+        };
+        let needle = query.map(str::to_lowercase);
+        Ok(rows
+            .into_iter()
+            .filter(|r| {
+                needle.as_ref().is_none_or(|n| {
+                    r["full_name"]
+                        .as_str()
+                        .is_some_and(|f| f.to_lowercase().contains(n))
+                })
+            })
+            .collect())
+    }
+}
 
 struct Project {
     id: String,
@@ -99,7 +160,8 @@ fn row(p: &Project) -> Value {
 
 /// A fixed text for the page; what git or `gh` said goes to the log, redacted.
 fn failed(what: &str, why: &str) -> StartError {
-    tracing::warn!("{what}: {}", azazel_tui::text::redact(why));
+    let why = git::strip_credentials(why);
+    tracing::warn!("{what}: {}", azazel_tui::text::redact(&why));
     let first = azazel_tui::text::redact(why.lines().next().unwrap_or_default()).into_owned();
     let cut = first.floor_char_boundary(300);
     StartError::Invalid(format!("{what} failed: {}", &first[..cut]))
@@ -121,14 +183,83 @@ fn first_root(rules: &Rules) -> Result<PathBuf, StartError> {
         .ok_or_else(|| StartError::Refused("this server has no workspaces folder".to_string()))
 }
 
-pub(crate) async fn clone(rules: &Rules, repo: &str) -> Result<Value, StartError> {
+pub(crate) async fn clone(state: &State, rules: &Rules, repo: &str) -> Result<Value, StartError> {
     if !crate::github::valid_repo(repo) {
         return Err(StartError::Invalid("name a repository as owner/repo".to_string()));
     }
-    let into = first_root(rules)?.join(repo);
-    crate::github::clone(repo, &into)
-        .await
-        .map_err(StartError::Invalid)?;
+    let root = first_root(rules)?;
+    let (owner, name) = repo.split_once('/').unwrap_or_default();
+    let (owner_dir, into) = (root.join(owner), root.join(owner).join(name));
+    let lock = state.lock(&format!("clone:{}", into.display()));
+    let _held = lock.lock().await;
+    let (check_root, check_owner, check_into) = (root.clone(), owner_dir.clone(), into.clone());
+    // The owner folder is ours to make and fill with clones only: not a link, not a repository,
+    // no loose files, and inside the workspace once links are resolved.
+    let prepared = tokio::task::spawn_blocking(move || -> Result<PathBuf, &'static str> {
+        if let Ok(meta) = std::fs::symlink_metadata(&check_owner) {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err("that folder is a link or a file");
+            }
+            if check_owner.join(".git").exists() {
+                return Err("that folder is a repository of its own");
+            }
+            let loose = std::fs::read_dir(&check_owner)
+                .map_err(|_| "that folder cannot be read")?
+                .flatten()
+                .any(|e| !e.file_type().is_ok_and(|t| t.is_dir()));
+            if loose {
+                return Err("that folder holds files");
+            }
+        } else {
+            std::fs::create_dir(&check_owner).map_err(|_| "the workspaces folder is not writable")?;
+        }
+        if !azazel_core::paths::canonical(&check_owner).starts_with(&check_root) {
+            return Err("that folder leaves the workspaces");
+        }
+        if check_into.exists() {
+            return Err("that repository is already cloned");
+        }
+        tempfile::Builder::new()
+            .prefix(&format!(
+                ".{}.tmp-",
+                check_into.file_name().unwrap_or_default().to_string_lossy()
+            ))
+            .tempdir_in(&check_owner)
+            .map(tempfile::TempDir::keep)
+            .map_err(|_| "the workspaces folder is not writable")
+    })
+    .await
+    .map_err(|e| StartError::Failed(e.to_string()))?
+    .map_err(|why| StartError::Invalid(why.to_string()))?;
+    let url = format!("https://github.com/{repo}.git");
+    let config = crate::github::config_dir(&rules.home);
+    let cloned = git::run_net(
+        &owner_dir,
+        &["clone", "--", &url, &prepared.to_string_lossy()],
+        &config,
+    )
+    .await;
+    let (temp, target) = (prepared, into.clone());
+    let renamed = tokio::task::spawn_blocking(move || {
+        if cloned.is_ok() && std::fs::rename(&temp, &target).is_ok() {
+            return Ok(());
+        }
+        let _ = std::fs::remove_dir_all(&temp);
+        Err(cloned
+            .err()
+            .unwrap_or_else(|| "could not move the clone into place".to_string()))
+    })
+    .await
+    .map_err(|e| StartError::Failed(e.to_string()))?;
+    if let Err(why) = renamed {
+        tracing::warn!(
+            "clone of {repo}: {}",
+            azazel_tui::text::redact(&git::strip_credentials(&why))
+        );
+        return Err(StartError::Invalid(
+            "the repository could not be cloned; check the name and that GitHub is signed in".to_string(),
+        ));
+    }
     let real = azazel_core::paths::canonical(&into);
     // A clone is not trusted: its first session asks (`confirm_in_request`).
     Ok(json!({ "id": id_of(&real), "name": repo, "git": true, "modified": modified(&real) }))
@@ -136,7 +267,7 @@ pub(crate) async fn clone(rules: &Rules, repo: &str) -> Result<Value, StartError
 
 pub(crate) async fn mkdir(rules: &Rules, name: &str) -> Result<Value, StartError> {
     let ok = (1..=100).contains(&name.len())
-        && !name.starts_with('.')
+        && crate::github::plain_name(name)
         && name.trim() == name
         && name
             .bytes()
@@ -193,19 +324,27 @@ fn paths_arg(args: &Value) -> Result<Vec<String>, StartError> {
 }
 
 fn cut(text: &str, max: usize) -> String {
-    let text = azazel_tui::text::redact(text.trim()).into_owned();
+    let text = azazel_tui::text::redact(&git::strip_credentials(text.trim())).into_owned();
     let at = text.floor_char_boundary(max);
     text[..at].to_string()
 }
 
+/// Whether a background session that works in `path` is in the middle of a run.
+fn working_in(home: &Path, path: &Path) -> bool {
+    crate::running::list(home)
+        .iter()
+        .any(|e| e.state == "working" && azazel_core::paths::canonical(&e.cwd).starts_with(path))
+}
+
 pub(crate) async fn run_git(
+    state: &State,
     rules: &Rules,
     project: &str,
     op: &str,
     args: Value,
 ) -> Result<Value, StartError> {
-    let (rules, wanted) = (rules.clone(), project.to_string());
-    let found = tokio::task::spawn_blocking(move || list(&rules).into_iter().find(|p| p.id == wanted))
+    let (listed, wanted) = (rules.clone(), project.to_string());
+    let found = tokio::task::spawn_blocking(move || list(&listed).into_iter().find(|p| p.id == wanted))
         .await
         .map_err(|e| StartError::Failed(e.to_string()))?
         .ok_or_else(|| StartError::Invalid("there is no such project".to_string()))?;
@@ -214,7 +353,21 @@ pub(crate) async fn run_git(
             "this folder is not a git repository".to_string(),
         ));
     }
-    match tokio::time::timeout(GIT_TIMEOUT, git_op(&found.path, op, &args)).await {
+    let lock = state.lock(&format!("project:{}", found.id));
+    let _held = lock.lock().await;
+    if matches!(op, "switch" | "branch" | "pull" | "commit" | "push") {
+        let (home, path) = (rules.home.clone(), found.path.clone());
+        let busy = tokio::task::spawn_blocking(move || working_in(&home, &path))
+            .await
+            .map_err(|e| StartError::Failed(e.to_string()))?;
+        if busy {
+            return Err(StartError::Invalid(
+                "a session is working in this project; wait for it to finish".to_string(),
+            ));
+        }
+    }
+    let config = crate::github::config_dir(&rules.home);
+    match tokio::time::timeout(GIT_TIMEOUT, git_op(&found.path, op, &args, &config)).await {
         Ok(done) => done,
         Err(_) => Err(StartError::Failed(format!(
             "git {op} did not finish in {} s",
@@ -223,7 +376,7 @@ pub(crate) async fn run_git(
     }
 }
 
-async fn git_op(root: &Path, op: &str, args: &Value) -> Result<Value, StartError> {
+async fn git_op(root: &Path, op: &str, args: &Value, config: &Path) -> Result<Value, StartError> {
     let what = format!("git {op}");
     let bad = |why: String| failed(&what, &why);
     let top = || async {
@@ -280,9 +433,9 @@ async fn git_op(root: &Path, op: &str, args: &Value) -> Result<Value, StartError
         "fetch" | "pull" | "push" => {
             let top = top().await?;
             let out = match op {
-                "fetch" => git::fetch(&top).await,
-                "pull" => git::pull(&top).await,
-                _ => git::push(&top).await,
+                "fetch" => git::fetch(&top, config).await,
+                "pull" => git::pull(&top, config).await,
+                _ => git::push(&top, config).await,
             };
             Ok(json!({ "output": cut(&out.map_err(bad)?, 4000) }))
         }

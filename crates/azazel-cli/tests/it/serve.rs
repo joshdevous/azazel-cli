@@ -742,6 +742,13 @@ fn github_and_projects_sign_in_clone_edit_commit_send_and_open_a_pull_request() 
         .env("PATH", path)
         .env("AZAZEL_ADMIN_USER", USER)
         .env("AZAZEL_ADMIN_PASSWORD", PASSWORD)
+        .env("HOME", root.join("fakehome"))
+        .env("USERPROFILE", root.join("fakehome"))
+        .env("XDG_CONFIG_HOME", root.join("fakehome/.config"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", format!("url.{}.insteadOf", bare.display()))
+        .env("GIT_CONFIG_VALUE_0", "https://github.com/octo/hello.git")
         .env("GIT_AUTHOR_NAME", "T")
         .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
         .env("GIT_COMMITTER_NAME", "T")
@@ -793,6 +800,15 @@ fn github_and_projects_sign_in_clone_edit_commit_send_and_open_a_pull_request() 
         200
     );
 
+    // A clone that fails leaves no folder behind, not even a temporary one.
+    let (status, _, text) = call("POST", "/api/projects/clone", json!({ "repo": "octo/nothing" }));
+    assert_eq!(status, 400, "{text}");
+    let left: Vec<_> = std::fs::read_dir(root.join("workspaces/octo"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
     let (status, project, text) = call("POST", "/api/projects/clone", json!({ "repo": "octo/hello" }));
     assert_eq!(status, 200, "{text}");
     let id = project["id"].as_str().unwrap().to_string();
@@ -806,6 +822,34 @@ fn github_and_projects_sign_in_clone_edit_commit_send_and_open_a_pull_request() 
     let (_, status, text) = call("GET", &git("status"), json!({}));
     assert_eq!(status["files"][0]["path"], "a.txt", "{text}");
     assert!(!status["remote"].as_str().unwrap_or_default().contains('@'));
+    for name in ["-x", "--orphan", "@{-1}"] {
+        assert_eq!(
+            call("POST", &git("switch"), json!({ "name": name })).0,
+            400,
+            "{name}"
+        );
+        assert_eq!(
+            call("POST", &git("branch"), json!({ "name": name })).0,
+            400,
+            "{name}"
+        );
+    }
+    assert_eq!(call("GET", &git("diff?path=--output=x"), json!({})).0, 400);
+    assert!(!clone.join("x").exists());
+    // A credentialed origin that cannot be reached shows no password.
+    git_in(
+        &clone,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://bob:s3cretpw@127.0.0.1:1/x.git",
+        ],
+    );
+    let (code, _, text) = call("POST", &git("fetch"), json!({}));
+    assert_ne!(code, 200);
+    assert!(!text.contains("s3cretpw"), "{text}");
+    git_in(&clone, &["remote", "set-url", "origin", bare.to_str().unwrap()]);
     assert_eq!(
         call("POST", &git("stage"), json!({ "paths": ["../../etc/passwd"] })).0,
         400
@@ -830,6 +874,10 @@ fn github_and_projects_sign_in_clone_edit_commit_send_and_open_a_pull_request() 
 
     assert_eq!(call("DELETE", "/api/github", json!({})).0, 204);
     assert_eq!(call("GET", "/api/github", json!({})).1["signed_in"], false);
+    // The sign-in lived in azazel's home: the (fake) user's gh and git configuration stayed untouched.
+    let fake = root.join("fakehome");
+    assert!(!fake.join(".gitconfig").exists() && !fake.join(".config/gh").exists());
     let log = std::fs::read_to_string(data.join("calls.log")).unwrap();
+    assert!(!log.contains("setup-git"));
     assert!(!log.contains(token), "the token reached an argument");
 }

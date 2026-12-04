@@ -46,6 +46,8 @@ pub struct BackgroundSessions {
     keys_file: tokio::sync::Mutex<()>,
     /// Browser sign-ins that wait for their code.
     logins: crate::login::PendingLogins,
+    /// Locks of projects and the repository list of GitHub.
+    projects: super::projects::State,
     /// The shells of browsers' terminals; apart from the agents' own, so that they share no cap.
     terminals: Arc<azazel_tools::Terminals>,
     /// The config and credentials speech-to-text uses, read once when the server starts (the
@@ -160,6 +162,7 @@ impl BackgroundSessions {
             resuming: tokio::sync::Mutex::new(()),
             keys_file: tokio::sync::Mutex::new(()),
             logins: crate::login::PendingLogins::default(),
+            projects: super::projects::State::default(),
             terminals: Arc::new(azazel_tools::Terminals::new(logs).for_browser()),
             #[cfg(feature = "voice")]
             speech,
@@ -501,7 +504,7 @@ impl Sessions for BackgroundSessions {
     }
 
     async fn project_clone(&self, repo: &str) -> Result<Value, StartError> {
-        super::projects::clone(&self.rules, repo).await
+        super::projects::clone(&self.projects, &self.rules, repo).await
     }
 
     async fn project_mkdir(&self, name: &str) -> Result<Value, StartError> {
@@ -509,29 +512,36 @@ impl Sessions for BackgroundSessions {
     }
 
     async fn project_git(&self, project: &str, op: &str, args: Value) -> Result<Value, StartError> {
-        super::projects::run_git(&self.rules, project, op, args).await
+        super::projects::run_git(&self.projects, &self.rules, project, op, args).await
     }
 
     async fn github(&self) -> Result<Value, StartError> {
-        let login = crate::github::signed_in(&self.paths.home).await;
+        let home = &self.paths.home;
+        let login = crate::github::signed_in(home, &crate::github::config_dir(home)).await;
         Ok(serde_json::json!({ "signed_in": login.is_some(), "login": login }))
     }
 
     async fn github_sign_in(&self, token: &str) -> Result<Value, StartError> {
-        let login = crate::github::sign_in(token, &self.paths.home)
+        let home = &self.paths.home;
+        self.projects.forget_repos();
+        let login = crate::github::sign_in(token, home, &crate::github::config_dir(home))
             .await
             .map_err(StartError::Invalid)?;
         Ok(serde_json::json!({ "signed_in": true, "login": login }))
     }
 
     async fn github_sign_out(&self) -> Result<(), StartError> {
-        crate::github::sign_out(&self.paths.home)
+        let home = &self.paths.home;
+        self.projects.forget_repos();
+        crate::github::sign_out(home, &crate::github::config_dir(home))
             .await
             .map_err(StartError::Failed)
     }
 
     async fn github_repos(&self, query: Option<&str>) -> Result<Value, StartError> {
-        let rows = crate::github::repos(query, &self.paths.home)
+        let rows = self
+            .projects
+            .repos(query, &self.paths.home)
             .await
             .map_err(StartError::Failed)?;
         Ok(serde_json::json!({ "repos": rows }))
