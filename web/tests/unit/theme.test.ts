@@ -120,8 +120,8 @@ describe('the built-in themes', () => {
 		for (const name of ['border', 'input', 'sidebar-border'])
 			for (const v of TOKENS[name]) expect(v, name).toMatch(/^#[0-9a-f]{6}$/);
 	});
-	it('are ember on warm-neutral greys, with a hover, a chosen and a sunken surface', () => {
-		expect(TOKENS.primary).toEqual(['#ff7a1a', '#ff7a1a']);
+	it('are emerald on neutral greys, with a hover, a chosen and a sunken surface', () => {
+		expect(TOKENS.primary).toEqual(['#007f51', '#15ba81']);
 		for (const light of [false, true]) {
 			const p = builtin(light);
 			const page = lightness(p.background);
@@ -136,7 +136,7 @@ describe('the built-in themes', () => {
 				Math.abs(lightness(p.selected) - page)
 			);
 			expect(toHex(p['sidebar-accent'])).toBe(toHex(p.selected));
-			// the focus ring is an ember of its own, at 3:1 on the page
+			// the focus ring is the accent, at 3:1 on the page
 			expect(contrast(p.ring, p.background)).toBeGreaterThanOrEqual(CONTROL_FLOOR);
 			expect(toHex(p['sidebar-ring'])).toBe(toHex(p.ring));
 		}
@@ -187,12 +187,7 @@ describe('the built-in themes', () => {
 		};
 		expect({ dark: under(false), light: under(true) }).toMatchInlineSnapshot(`
 			{
-			  "dark": [
-			    "label on accent",
-			    "label on secondary",
-			    "label on selected",
-			    "label on sidebar-accent",
-			  ],
+			  "dark": [],
 			  "light": [
 			    "destructive on accent",
 			    "destructive on muted",
@@ -200,15 +195,12 @@ describe('the built-in themes', () => {
 			    "destructive on selected",
 			    "destructive on sidebar-accent",
 			    "destructive on sunken",
-			    "primary on background",
-			    "primary on card",
-			    "primary on muted",
-			    "primary on popover",
-			    "primary on sidebar",
 			    "primary-text on accent",
+			    "primary-text on muted",
 			    "primary-text on secondary",
 			    "primary-text on selected",
 			    "primary-text on sidebar-accent",
+			    "primary-text on sunken",
 			    "success on accent",
 			    "success on secondary",
 			    "success on selected",
@@ -333,13 +325,13 @@ describe('mapping a terminal theme', () => {
 });
 
 describe('the theme cards of the settings', () => {
-	it("draw a theme in that theme's colours, ember among them", () => {
+	it("draw a theme in that theme's colours, the accent among them", () => {
 		const dark = preview(false);
 		const light = preview(true);
 		for (const t of PREVIEW_TOKENS) expect(dark[t], t).toMatch(/^(#[0-9a-f]{6}|rgba\()/);
 		expect(dark.background).toBe(TOKENS.background[1]);
 		expect(light.background).toBe(TOKENS.background[0]);
-		expect(dark.primary).toBe('#ff7a1a');
+		expect(dark.primary).toBe('#15ba81');
 		// A matched terminal theme is drawn in its own colours, its accent among them.
 		const mapped = mapTheme(TOKYO);
 		const term = preview(false, mapped);

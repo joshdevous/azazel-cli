@@ -19,8 +19,8 @@
  * grey is derived from another.
  *
  * How the names are used:
- *   --primary        ember, as a fill: the main button, a switch that is on, a running dot, a meter;
- *   --primary-text   ember as words, or a 1px line that carries meaning;
+ *   --primary        the accent (emerald), as a fill: the main button, a switch that is on, a running dot, a meter;
+ *   --primary-text   the accent as words, or a 1px line that carries meaning;
  *   --accent         a hovered row, the highlighted item of a menu;
  *   --muted          the quiet surface;
  *   --selected       the chosen row and the person's own message;
@@ -58,8 +58,8 @@
 	--card-foreground: #171717;
 	--popover: #ffffff;
 	--popover-foreground: #171717;
-	--primary: #ff7a1a;
-	--primary-foreground: #1a0d03;
+	--primary: #007f51;
+	--primary-foreground: #ffffff;
 	--secondary: #ebebeb;
 	--secondary-foreground: #171717;
 	--muted: #f0f0f0;
@@ -69,33 +69,33 @@
 	--destructive: #c93b3f;
 	--border: #e2e2e2;
 	--input: #d0d0d0;
-	--ring: #c2410c;
+	--ring: #007f51;
 
 	/* shadcn sidebar */
 	--sidebar: #f4f4f4;
 	--sidebar-foreground: #171717;
-	--sidebar-primary: #ff7a1a;
-	--sidebar-primary-foreground: #1a0d03;
+	--sidebar-primary: #007f51;
+	--sidebar-primary-foreground: #ffffff;
 	--sidebar-accent: #ebebeb;
 	--sidebar-accent-foreground: #171717;
 	--sidebar-border: #e2e2e2;
-	--sidebar-ring: #c2410c;
+	--sidebar-ring: #007f51;
 
 	/* shadcn charts: the context bar segments */
 	--chart-1: #8a8a8a; /* system */
 	--chart-2: #5e5e5e; /* tools */
 	--chart-3: #2e2e2e; /* memory and rules */
-	--chart-4: #e8590c; /* messages */
+	--chart-4: #009b64; /* messages */
 	--chart-5: #e2e2e2; /* free */
 
 	/* Azazel extras */
 	--selected: #ebebeb; /* active row, user bubble */
 	--sunken: #efefef; /* code, inputs, terminal */
 	--label: #5e5e5e; /* section labels */
-	--primary-text: #c2410c; /* ember as text or a 1px line that carries meaning */
+	--primary-text: #007f51; /* the accent as text or a 1px line that carries meaning */
 	--success: #177a4f;
 	--warning: #8a6100;
-	--selection: #ffd9bf;
+	--selection: #c8eedc;
 	--scrim: rgba(23, 23, 23, 0.4);
 
 	/* diff */
@@ -169,54 +169,54 @@
 }
 
 .dark {
-	--background: #1e1e1e;
-	--foreground: #ededed;
-	--card: #222222;
-	--card-foreground: #ededed;
-	--popover: #232323;
-	--popover-foreground: #ededed;
-	--primary: #ff7a1a;
-	--primary-foreground: #1a0d03;
-	--secondary: #2a2a2a;
-	--secondary-foreground: #ededed;
-	--muted: #262626;
-	--muted-foreground: #a8a8a8;
-	--accent: #303030;
-	--accent-foreground: #ededed;
+	--background: #0a0a0a;
+	--foreground: #f2f2f2;
+	--card: #111111;
+	--card-foreground: #f2f2f2;
+	--popover: #141414;
+	--popover-foreground: #f2f2f2;
+	--primary: #15ba81;
+	--primary-foreground: #04130d;
+	--secondary: #1b1b1b;
+	--secondary-foreground: #f2f2f2;
+	--muted: #161616;
+	--muted-foreground: #a1a1a1;
+	--accent: #222222;
+	--accent-foreground: #f2f2f2;
 	--destructive: #f2777a;
-	--border: #2c2c2c;
-	--input: #3a3a3a;
-	--ring: #ff9a52;
+	--border: #1f1f1f;
+	--input: #2a2a2a;
+	--ring: #15ba81;
 
-	--sidebar: #1a1a1a;
-	--sidebar-foreground: #ededed;
-	--sidebar-primary: #ff7a1a;
-	--sidebar-primary-foreground: #1a0d03;
-	--sidebar-accent: #2a2a2a;
-	--sidebar-accent-foreground: #ededed;
-	--sidebar-border: #2c2c2c;
-	--sidebar-ring: #ff9a52;
+	--sidebar: #0d0d0d;
+	--sidebar-foreground: #f2f2f2;
+	--sidebar-primary: #15ba81;
+	--sidebar-primary-foreground: #04130d;
+	--sidebar-accent: #1b1b1b;
+	--sidebar-accent-foreground: #f2f2f2;
+	--sidebar-border: #1f1f1f;
+	--sidebar-ring: #15ba81;
 
 	--chart-1: #5c5c5c;
 	--chart-2: #8f8f8f;
 	--chart-3: #d6d6d6;
-	--chart-4: #ff7a1a;
-	--chart-5: #2c2c2c;
+	--chart-4: #15ba81;
+	--chart-5: #1f1f1f;
 
-	--selected: #2a2a2a;
-	--sunken: #171717;
-	--label: #8f8f8f;
-	--primary-text: #ff7a1a;
+	--selected: #1b1b1b;
+	--sunken: #050505;
+	--label: #949494;
+	--primary-text: #15ba81;
 	--success: #4cc38a;
 	--warning: #e5b454;
-	--selection: #4a3220;
+	--selection: #0f3b2b;
 	--scrim: rgba(0, 0, 0, 0.6);
 
-	--diff-added: #1c2823;
+	--diff-added: #0f1f18;
 	--diff-added-foreground: #8fddb8;
-	--diff-removed: #2d2121;
+	--diff-removed: #221313;
 	--diff-removed-foreground: #f2a0a2;
-	--diff-changed: #2c271d;
+	--diff-changed: #211d12;
 
 	--syntax-keyword: #c4a7f5;
 	--syntax-string: #8fddb8;
@@ -227,11 +227,11 @@
 	--syntax-variable: #d6d6d6;
 	--syntax-punctuation: #a8a8a8;
 
-	--terminal-background: #171717;
+	--terminal-background: #050505;
 	--terminal-foreground: #d6d6d6;
 	--terminal-cursor: #ededed;
-	--terminal-selection: #3a3a3a;
-	--ansi-black: #1e1e1e;
+	--terminal-selection: #2a2a2a;
+	--ansi-black: #0a0a0a;
 	--ansi-red: #f2777a;
 	--ansi-green: #4cc38a;
 	--ansi-yellow: #e5b454;
@@ -239,7 +239,7 @@
 	--ansi-magenta: #c4a7f5;
 	--ansi-cyan: #5cc8d6;
 	--ansi-white: #c9c9c9;
-	--ansi-bright-black: #5c5c5c;
+	--ansi-bright-black: #767676;
 	--ansi-bright-red: #f7a1a3;
 	--ansi-bright-green: #7fddb0;
 	--ansi-bright-yellow: #f0cb82;
