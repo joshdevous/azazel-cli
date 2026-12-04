@@ -152,6 +152,7 @@
 	--pane-width: 21.25rem; /* 340px */
 	--terminal-height: 17.5rem; /* 280px */
 	--chat-column: 30rem; /* 480px beside a wide pane */
+	--chat-column-tight: 26.25rem; /* 420px beside a wide pane, from 769 to 1100px */
 	--chat-measure: 45rem; /* 720px of text */
 
 	/* The 12.5px of a section label. `text-label` is the colour, so this size has no utility of its

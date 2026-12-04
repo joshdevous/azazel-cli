@@ -8,6 +8,7 @@ GitHub are its section here.
 ### Changed
 
 - The remote page has its pinwheel logo and icons back, and its dark theme is near-black again. The orange accent is replaced by emerald in both themes, and the dark theme now meets 4.5:1 contrast for text everywhere.
+- The web page's session view has a new frame. The six tabs of the right pane are buttons in the session header (Code, Terminal, Browser, Preview, Usage and agents) that open one pane at a time beside the chat; the terminal opens under the chat. At 1024 px and below the buttons fold into one Panes menu, from 769 to 1100 px an open pane folds the sidebar to its rail of icons, and at 768 px and below a pane covers the chat with a way back. The sidebar lists the sessions by project folder under New chat, Needs you and Resume, with what the device may do beside Settings at the bottom.
 
 ## [0.33.0] - 2026-12-04
 
@@ -101,7 +102,7 @@ GitHub are its section here.
 ### Added
 
 - A `failed` frame carries a `kind` (auth, rate limit, network, context too long, provider, compaction). The remote page offers Retry, Switch model or Compact to match, says how to sign in again, and notes when a running turn has produced nothing for two minutes.
-- `azazel remote` has a Terminal tab: a shell in the session's folder drawn with xterm.js (loaded on first use), with an on-screen row for Esc, Tab, Ctrl and the arrows, copy and paste, and a redraw at the same width after a reconnect. It is only for a control link on a server with `remote.full_access`; shells are capped at 3 per device and 8 per server, end when the device signs out or expires or the session ends, and each opening is logged with its address. The page stops retrying on an expired sign-in or a full server, and shows when the shell ended. See [remote.md](docs/remote.md#the-terminal-tab).
+- `azazel remote` has a Terminal tab: a shell in the session's folder drawn with xterm.js (loaded on first use), with an on-screen row for Esc, Tab, Ctrl and the arrows, copy and paste, and a redraw at the same width after a reconnect. It is only for a control link on a server with `remote.full_access`; shells are capped at 3 per device and 8 per server, end when the device signs out or expires or the session ends, and each opening is logged with its address. The page stops retrying on an expired sign-in or a full server, and shows when the shell ended. See [remote.md](docs/remote.md#the-terminal-pane).
 - `azazel remote` cuts the text of a tool result sent to the page at 64 KiB and marks it `truncated_bytes`; the tool card shows Show all, which fetches the rest with the new `get_tool_output` command (view links too; secrets stay hidden).
 - On the `azazel remote` page you can edit a text file in the Code tab (Edit, then Save or Ctrl/Cmd+S) and attach files from the composer's upload button. The page asks before you leave unsaved edits, says why Edit is unavailable when some lines are hidden as secrets, refuses files over 25 MB, and sends a photo it cannot decode as it is.
 - `POST /api/uploads` in `azazel remote`: a control device sends a file (up to 25 MB) into `.azazel/uploads/` of the session's folder under a cleaned name that never replaces another file. The folder ignores itself in git, and an `AGENTS.md` uploaded into it is not read as instructions. The composer has an upload button with progress and cancel.

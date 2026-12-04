@@ -50,12 +50,13 @@ export const makeCtx = (): Ctx => ({
 		ui.session?.abort().catch((err) => toasts.push(String(err?.message ?? err), 'error'));
 	},
 	tab: (name) => {
-		if (!viewport.lg) {
-			ui.sheet = name;
-			return;
-		}
-		ui.rightTab = name;
-		ui.setRight(true);
+		// The port field is behind its own button of the header, or in the panes menu that stands for
+		// the buttons at 1024px and below.
+		if (name === 'preview') {
+			if (viewport.unfolded) ui.preview = true;
+			else ui.panes = true;
+		} else if (name === 'terminal') ui.terminal = !ui.terminal;
+		else ui.openPane(name === 'agents' || name === 'usage' ? 'session' : name);
 	},
 	quickOpen: () => (ui.quick = true),
 	save: () => (ui.save = true),

@@ -38,7 +38,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { Input } from '$lib/components/ui/input';
 	import { findHits, step, type Hit } from '$lib/find';
-	import { isMac, matches } from '$lib/shortcuts';
+	import { isMac, layerOpen, matches } from '$lib/shortcuts';
 	import { tokens } from '$lib/format';
 	import { onMount, tick, untrack } from 'svelte';
 	import { keyboard } from '$lib/keyboard.svelte';
@@ -309,8 +309,7 @@
 		if (target?.closest?.('[data-code]')) return;
 		// Over a dialog or outside the chat column the browser's own find stays; so it does on a
 		// second press while the bar's input already has focus.
-		if (document.querySelector('[role=dialog], [role=alertdialog], [role=menu], dialog:modal'))
-			return;
+		if (layerOpen()) return;
 		const column = scroller?.closest('main');
 		if (target && target !== document.body && column && !column.contains(target)) return;
 		if (finding && document.activeElement === findInput) return;
@@ -472,7 +471,7 @@
 		data-cv={armed || undefined}
 	>
 		<div
-			class="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 px-4 py-6 md:px-6"
+			class="mx-auto flex min-h-full w-full max-w-[calc(var(--chat-measure)+3rem)] flex-col gap-4 px-4 py-6 md:px-6"
 			use:measure
 		>
 			{#if canLoadEarlier}

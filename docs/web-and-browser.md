@@ -478,7 +478,7 @@ consent screen.
   current page, and carries on in the same window: the browser stays visible for the rest of the session.
 - It needs someone to ask: in print mode and other runs without a user the action fails.
 
-**Sign in from the web page.** In the Browser tab of `azazel remote`, **Sign in** shows the agents' own browser
+**Sign in from the web page.** In the Browser pane of `azazel remote`, **Sign in** shows the agents' own browser
 profile in a window on the computer that runs azazel, optionally opened on an address, without pausing the agents
 and without asking anyone. It needs a control link. The window stays until the session ends. See [remote](remote.md).
 

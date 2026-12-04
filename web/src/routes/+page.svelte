@@ -1,9 +1,9 @@
 <script lang="ts">
-	// No session is open. Wide: a quiet start (the sessions are in the sidebar). A phone: the list is
-	// the page, under a bar that opens the sidebar.
+	// No session is open. Beside the sidebar: a quiet start (the sessions are in the sidebar). Where
+	// the sidebar is a drawer (768px and below): the list is the page, under a bar that opens it.
 	import SessionList from '$lib/components/SessionList.svelte';
 	import Brand from '$lib/components/Brand.svelte';
-	import * as Sidebar from '$lib/components/ui/sidebar';
+	import SidebarToggle from '$lib/components/SidebarToggle.svelte';
 	import * as Empty from '$lib/components/ui/empty';
 	import { Button } from '$lib/components/ui/button';
 	import { ui } from '$lib/ui.svelte';
@@ -49,13 +49,13 @@
 	);
 </script>
 
-{#if !viewport.wide}
+{#if !viewport.beside}
 	<div class="flex min-h-0 flex-1 flex-col">
 		<header
 			class="flex h-14 shrink-0 items-center gap-2 border-b px-4 pt-[env(safe-area-inset-top)]"
 			{@attach aboveToasts}
 		>
-			<Sidebar.Trigger aria-label="Open the sidebar" />
+			<SidebarToggle />
 			<span class="mr-auto"><Brand /></span>
 			{#if newChat.available}
 				<Button variant="ghost" size="icon-sm" aria-label="New chat" onclick={() => newChat.show()}
@@ -74,7 +74,8 @@
 		</div>
 	</div>
 {:else}
-	<div class="flex min-h-0 flex-1 overflow-y-auto p-8">
+	<div class="relative flex min-h-0 flex-1 overflow-y-auto p-8">
+		<SidebarToggle class="absolute top-2.5 left-2.5" />
 		<Empty.Root>
 			<Empty.Header>
 				<Empty.Media><Brand size={32} word={false} /></Empty.Media>

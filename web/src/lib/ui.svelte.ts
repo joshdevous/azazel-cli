@@ -17,10 +17,16 @@ export const PANES = [
 ] as const;
 export type Pane = (typeof PANES)[number][0];
 
+/** What opens beside the chat, one at a time. The terminal is not one of them: it opens under it. */
+export const RIGHT_PANES = ['session', 'code', 'browser'] as const;
+export type RightPane = (typeof RIGHT_PANES)[number];
+const matches = (q: string) => typeof matchMedia === 'function' && matchMedia(q).matches;
+
 const K = {
 	collapsed: 'azazel-sidebar-collapsed',
 	folded: 'azazel-folded',
-	right: 'azazel-right-pane'
+	right: 'azazel-right-pane',
+	chat: 'azazel-chat-column'
 };
 const read = (k: string) => {
 	try {
@@ -36,6 +42,10 @@ const store = (k: string, v: string) => {
 		/* the choice lasts for this page */
 	}
 };
+
+// Only where a pane pushes nothing away (from 1101px) is it open on arrival: narrower, it folds
+// the sidebar to its rail or covers the chat, and that is for the reader to ask for.
+const arrivesOpen = () => matches('(min-width: 1101px)') && read(K.right) !== '0';
 
 class Ui {
 	/** The sidebar folded to its rail of icons, on a wide screen. */
@@ -69,11 +79,16 @@ class Ui {
 	rewind = $state<{ entryId?: string; text?: string } | null>(null);
 	/** The prompt being rewritten: sending goes back to before it first (edit and resend). */
 	edit = $state<{ text: string; entryId: string | null } | null>(null);
-	/** The right pane (agents, usage and the agents' browser) docked beside the chat, from 1024px. */
-	rightOpen = $state(true);
-	/** The side panel as a sheet, below 1024 px where the pane has no room. */
-	sheet = $state<'agents' | 'usage' | 'browser' | 'code' | 'terminal' | null>(null);
-	rightTab = $state<'agents' | 'usage' | 'browser' | 'code' | 'terminal' | 'preview'>('agents');
+	/** The pane open beside the chat (over it at 768px and below): usage and agents, code, the browser. */
+	pane = $state<RightPane | null>(arrivesOpen() ? 'session' : null);
+	/** How wide the reader made the chat beside code or the browser, in px; null is the width of the design. */
+	chatWidth = $state<number | null>(Number(read(K.chat)) || null);
+	/** The terminal: a panel under the chat from 1024px, a view over it below that. */
+	terminal = $state(false);
+	/** The panes menu of the header, which stands for the pane buttons at 1024px and below. */
+	panes = $state(false);
+	/** The port field of the header's Preview button. */
+	preview = $state(false);
 	/** The message box has text or the focus: the page does not reload itself under the person's hands. */
 	composing = $state(false);
 	/** The session on screen, if any. */
@@ -81,7 +96,6 @@ class Ui {
 
 	init() {
 		this.collapsed = read(K.collapsed) === '1';
-		this.rightOpen = read(K.right) !== '0';
 		try {
 			const f = JSON.parse(read(K.folded) ?? '{}');
 			if (f && typeof f === 'object') this.folded = f;
@@ -97,9 +111,22 @@ class Ui {
 	toggleSidebar() {
 		this.sidebar?.toggle();
 	}
-	setRight(open: boolean) {
-		this.rightOpen = open;
-		store(K.right, open ? '1' : '0');
+	/** Opens a pane beside the chat, or closes the one that is open; unsaved edits are asked about first. */
+	openPane(pane: RightPane | null) {
+		const go = () => {
+			this.pane = pane;
+			store(K.right, pane ? '1' : '0');
+		};
+		if (this.pane === 'code' && pane !== 'code' && this.guard?.(go)) return;
+		go();
+	}
+	/** `store`: a drag stores the width once, when it ends. */
+	setChatWidth(px: number | null, keep = true) {
+		this.chatWidth = px === null ? null : Math.round(px);
+		if (keep) store(K.chat, this.chatWidth === null ? '' : String(this.chatWidth));
+	}
+	togglePane(pane: RightPane) {
+		this.openPane(this.pane === pane ? null : pane);
 	}
 	toggleFolder(cwd: string) {
 		this.folded = { ...this.folded, [cwd]: !this.folded[cwd] };

@@ -61,6 +61,8 @@ import {
 	browses,
 	resumeEarlier,
 	serve,
+	openPane,
+	backToChat,
 	type Page
 } from './stack';
 
@@ -878,7 +880,10 @@ for (const view of VIEWS)
 	for (const theme of THEMES)
 		at(view, `layout holds at ${view.name}, ${theme}`, async ({ page }) => {
 			const { width, height } = view;
-			const narrow = width < 768;
+			// The sidebar is a drawer, and the list of sessions the first page, at 768px and below.
+			const narrow = width <= 768;
+			// The settings window is one column, and a sheet a drawer, below 768px.
+			const phone = width < 768;
 			const dir = join(SHOTS, `${view.name}-${theme}`);
 			mkdirSync(dir, { recursive: true });
 			const measured: Record<string, Measured> = {};
@@ -1119,15 +1124,17 @@ for (const view of VIEWS)
 						[sel, prop, token]
 					);
 
-				// The right pane (a sheet on a phone): usage, with its meter and the plan in the accent.
-				if (width >= 1024) {
+				// The pane of usage and agents (over the chat at 768px and below, a drawer on a phone):
+				// usage, with its meter and the plan in the accent.
+				if (!narrow) {
 					const pane = page.locator('[data-right-pane]');
 					const paneWidth = () => pane.evaluate((el) => el.getBoundingClientRect().width);
 					const moved = page.locator('[data-right-pane][data-sliding]');
+					await openPane(page, 'Usage and agents');
 					await expect(pane).toHaveAttribute('data-right-pane', 'open');
+					await expect(moved).toHaveCount(0);
 					const wide = await paneWidth();
 					expect(wide, 'the width of the open pane').toBeGreaterThan(200);
-					await pane.getByRole('tab', { name: 'Usage' }).click();
 					await expect(pane.locator('[data-usage]')).toContainText('Check it from the shell');
 					await capture('right-usage');
 					expect(
@@ -1135,12 +1142,15 @@ for (const view of VIEWS)
 					).toBe('');
 					expect(await inAccent('[data-usage] li svg.text-primary-text', 'color')).toBe('');
 
-					// Closed from the top bar, its width runs to nothing; it is not gone at once.
+					// Closed from the top bar, its width runs to nothing; it is not gone at once. (Where
+					// the header has one Panes button, the button of the pane is a row of its menu.)
+					const toggle = page.locator('[data-pane-toggle="session"]');
+					if (!(await toggle.isVisible()))
+						await page.getByRole('button', { name: 'Panes', exact: true }).click();
+					await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 					const widths = await page.evaluate(async () => {
 						const el = document.querySelector('[data-right-pane]')!;
-						document
-							.querySelector<HTMLElement>('button[aria-label="Hide the side panel"]')!
-							.click();
+						document.querySelector<HTMLElement>('[data-pane-toggle="session"]')!.click();
 						const seen: number[] = [];
 						const start = performance.now();
 						while (performance.now() - start < 400) {
@@ -1156,36 +1166,40 @@ for (const view of VIEWS)
 					await expect(pane).toHaveAttribute('data-right-pane', 'closed');
 					await expect(moved).toHaveCount(0);
 					expect(await paneWidth(), 'the width of the closed pane').toBeLessThan(0.5);
-					await expect(
-						page.getByRole('complementary', { name: 'Agents, usage and browser' })
-					).toHaveCount(0);
+					await expect(page.getByRole('complementary', { name: 'Usage and agents' })).toHaveCount(
+						0
+					);
 					await page.mouse.move(width - 2, height - 2);
 					await capture('right-closed');
-					await page.getByRole('button', { name: 'Show the side panel' }).click();
+					await openPane(page, 'Usage and agents');
 					await expect(pane).toHaveAttribute('data-right-pane', 'open');
 					await expect(moved).toHaveCount(0);
 					await settle(page);
-					// It comes back as wide as it was, with the handle that resizes it.
+					// It comes back as wide as it was. The handle that resizes a pane stands beside the
+					// ones that take the room the chat leaves: code and the browser.
 					expect(
 						Math.abs((await paneWidth()) - wide),
 						'the pane is as wide as before'
 					).toBeLessThan(1);
+					await openPane(page, 'Browser');
 					await expect(
 						page.getByRole('separator', { name: 'Resize the side panel' })
 					).toBeVisible();
-					await pane.getByRole('tab', { name: 'Agents' }).click();
+					await openPane(page, 'Usage and agents');
+					await expect(moved).toHaveCount(0);
 					await page.mouse.move(width - 2, height - 2);
 					await capture('right-open');
+					// Up to 1100px an open pane folds the sidebar to its rail: what follows has the list.
+					if (width <= 1100) await openPane(page, 'Usage and agents', false);
 				} else {
-					await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
-					const sheet = page.getByRole('dialog', { name: 'Agents' });
-					await sheet.getByRole('radio', { name: 'Usage' }).click();
+					await openPane(page, 'Usage and agents');
 					await expect(page.locator('[data-usage]')).toContainText('Check it from the shell');
 					await capture('right-usage');
 					expect(
 						await inAccent('[data-usage] [data-slot=progress-indicator]', 'backgroundColor')
 					).toBe('');
 					await closeAll(page);
+					await backToChat(page);
 				}
 
 				// The pickers of the status bar.
@@ -1298,7 +1312,7 @@ for (const view of VIEWS)
 				await page.keyboard.press('Control+.');
 				const win = page.locator('[role=dialog][data-settings]');
 				await expect(win).toBeVisible();
-				if (narrow) await capture('settings');
+				if (phone) await capture('settings');
 				for (const [id, label] of PANES) {
 					await win.getByRole('tab', { name: label, exact: true }).click();
 					await expect(win.locator(`[data-pane="${id}"]`)).toBeVisible();
@@ -1352,7 +1366,7 @@ for (const view of VIEWS)
 						await page.keyboard.press('Escape');
 						await expect(pairing).toHaveCount(0);
 					}
-					if (narrow) await win.getByRole('button', { name: 'All settings panes' }).click();
+					if (phone) await win.getByRole('button', { name: 'All settings panes' }).click();
 				}
 				await closeAll(page);
 
@@ -1501,13 +1515,12 @@ for (const view of VIEWS)
 				else await open(team);
 				await expect(box).toBeVisible();
 				const hub = page.locator('[data-agent-hub]:visible');
-				if (width >= 1024) {
+				await openPane(page, 'Usage and agents');
+				if (!narrow)
 					await expect(page.locator('[data-right-pane]')).toHaveAttribute(
 						'data-right-pane',
 						'open'
 					);
-					await page.locator('[data-right-pane]').getByRole('tab', { name: 'Agents' }).click();
-				} else await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
 				const member = (id: string) => hub.locator(`[data-agent="${id}"]`);
 				await expect(hub.locator('[data-agent]')).toHaveCount(5);
 				for (const id of [ROUTES, LONG_AGENT, CALLERS])
@@ -1796,16 +1809,8 @@ for (const view of VIEWS.filter((v) => v.width === 390 || v.width === 1440))
 				await page.locator('[data-session-list]:visible').first().waitFor(STEP);
 				await page.locator('[data-session-list]:visible a').first().click(STEP);
 				await page.waitForURL(/\/s\/[^/]+$/, STEP);
-				const tab = page.getByRole('tab', { name: 'Terminal' });
-				if (await tab.count()) await tab.click(STEP);
-				else {
-					// Narrow windows have the tabs in a sheet.
-					await page
-						.getByRole('button', { name: /Terminal|Agents/ })
-						.first()
-						.click(STEP);
-					await page.getByRole('radio', { name: 'Terminal' }).click(STEP);
-				}
+				// Narrow windows have the button in the panes menu.
+				await openPane(page, 'Terminal', true, STEP.timeout);
 				const panel = page.locator('[data-terminal]');
 				await expect(panel).toBeVisible(STEP);
 				await expect(panel.locator('.xterm-helper-textarea')).toBeAttached(STEP);
@@ -1831,10 +1836,10 @@ for (const view of VIEWS.filter((v) => v.width === 390 || v.width === 1440))
 
 /** The title of the page the agent's browser is on: too long for one line of the panel. */
 const SITE_TITLE =
-	'Release notes: what changed in the web page, the terminal and the browser tool since the last version, and what to do before updating';
+	'Release notes: what changed in the web page, the terminal and the browser tool since the last version, what to do before updating, and where to read about the changes that came with the versions before it, one release at a time';
 /** Its path: with it the address is too long for the panel, and for the field it is typed into. */
 const SITE_PATH =
-	'releases/notes/web-page-terminal-and-browser-tool?from=0.15.0&to=0.16.0&show=added,changed,fixed';
+	'releases/notes/web-page-terminal-and-browser-tool?from=0.15.0&to=0.16.0&show=added,changed,fixed&order=newest-first&group=by-area&areas=web-page,terminal,browser-tool,sessions,settings&format=long';
 const SITE = `<!doctype html>
 <html lang="en">
 	<head>
@@ -2215,7 +2220,8 @@ for (const view of [...VIEWS, ...TALL])
 	for (const theme of THEMES)
 		at(view, `the Browser tab holds at ${view.name}, ${theme}`, async ({ page }) => {
 			const { width, height } = view;
-			const wide = width >= 1024;
+			// From 769px the panel is in the pane beside the chat; below, it lies over the chat.
+			const wide = width > 768;
 			const dir = join(SHOTS, `${view.name}-${theme}-browser`);
 			mkdirSync(dir, { recursive: true });
 			const measured: Record<string, Measured> = {};
@@ -2242,35 +2248,18 @@ for (const view of [...VIEWS, ...TALL])
 				browserHolds(b, state, wide, fills);
 				return b;
 			};
-			/** The Browser tab of the pane beside the chat, or of the sheet a narrow window has for it. */
+			/** The Browser pane beside the chat, or over it in a narrow window. */
 			const openTab = async () => {
-				if (wide) {
-					const pane = page.locator('[data-right-pane]');
-					await expect(pane).toHaveAttribute('data-right-pane', 'open');
-					await pane.getByRole('tab', { name: 'Browser' }).click();
-				} else {
-					await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
-					await page
-						.getByRole('dialog', { name: 'Agents' })
-						.getByRole('radio', { name: 'Browser' })
-						.click();
-					await expect(page.getByRole('dialog', { name: 'Browser' })).toBeVisible();
-				}
+				await openPane(page, 'Browser');
+				await expect(page.locator('[data-right-pane]')).toHaveAttribute('data-pane', 'browser');
 				await expect(panel).toBeVisible();
 			};
-			/** Leaves the Browser tab and comes back: the host sends a picture to a device that watches anew. */
+			/** Leaves the Browser pane and comes back: the host sends a picture to a device that watches anew. */
 			const comeBack = async () => {
-				if (wide) {
-					const pane = page.locator('[data-right-pane]');
-					await pane.getByRole('tab', { name: 'Agents' }).click();
-					await expect(panel).toHaveCount(0);
-					await pane.getByRole('tab', { name: 'Browser' }).click();
-				} else {
-					const sheet = page.getByRole('dialog');
-					await sheet.getByRole('radio', { name: 'Agents' }).click();
-					await expect(panel).toHaveCount(0);
-					await sheet.getByRole('radio', { name: 'Browser' }).click();
-				}
+				if (wide) await openPane(page, 'Usage and agents');
+				else await backToChat(page);
+				await expect(panel).toHaveCount(0);
+				await openPane(page, 'Browser');
 				await expect(panel).toBeVisible();
 			};
 			// The pictures the host sends are held back while `pictures` is false: that is the panel
@@ -2505,20 +2494,10 @@ function addressHolds(b: BrowserBoxes, state: string) {
 	expect(b.overhang, said('what reaches past the group')).toEqual({ x: 0, y: 0 });
 }
 
-/** Opens the Browser tab of the pane beside the chat, or of the sheet a narrow window has for it. */
-async function showBrowserTab(page: Page, wide: boolean) {
-	if (wide) {
-		const pane = page.locator('[data-right-pane]');
-		await expect(pane).toHaveAttribute('data-right-pane', 'open');
-		await pane.getByRole('tab', { name: 'Browser' }).click();
-	} else {
-		await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
-		await page
-			.getByRole('dialog', { name: 'Agents' })
-			.getByRole('radio', { name: 'Browser' })
-			.click();
-		await expect(page.getByRole('dialog', { name: 'Browser' })).toBeVisible();
-	}
+/** Opens the Browser pane beside the chat, or over it in a narrow window. */
+async function showBrowserTab(page: Page) {
+	await openPane(page, 'Browser');
+	await expect(page.locator('[data-right-pane]')).toHaveAttribute('data-pane', 'browser');
 	await expect(page.locator('[data-browser]:visible')).toBeVisible();
 }
 
@@ -2650,7 +2629,8 @@ for (const view of [...VIEWS, TALL[0]])
 			async ({ page, browser }) => {
 				test.setTimeout(180_000);
 				const { width, height } = view;
-				const wide = width >= 1024;
+				// From 769px the panel is in the pane beside the chat; below, it lies over the chat.
+				const wide = width > 768;
 				const dir = join(SHOTS, `${view.name}-${theme}-browser-states`);
 				mkdirSync(dir, { recursive: true });
 				const measured: Record<string, Measured> = {};
@@ -2687,10 +2667,13 @@ for (const view of [...VIEWS, TALL[0]])
 					browserHolds(b, state, wide, fills);
 					return b;
 				};
-				/** The tab that chooses this panel: Tab goes on from it into the panel. */
+				/**
+				 * What stands before this panel: Tab goes on from it into the panel. Beside the chat that
+				 * is the handle that resizes the pane, and over the chat the way back to it.
+				 */
 				const chooser = wide
-					? page.locator('[data-right-pane]').getByRole('tab', { name: 'Browser' })
-					: page.getByRole('dialog').getByRole('radio', { name: 'Browser' });
+					? page.getByRole('separator', { name: 'Resize the side panel' })
+					: page.locator('[data-pane-back]');
 				/** Presses Tab until `name` has the focus, and measures the ring it has then. */
 				const tabTo = async (name: string) => {
 					const target = button(name);
@@ -2724,13 +2707,13 @@ for (const view of [...VIEWS, TALL[0]])
 					await page.goto(stack.pair);
 					await expect(page.locator('[data-session-list]:visible a').first()).toBeVisible();
 					const origin = new URL(page.url()).origin;
-					/** Opens the session on a device, and the Browser tab there. */
-					const open = async (on: Page, big: boolean) => {
+					/** Opens the session on a device, and the Browser pane there. */
+					const open = async (on: Page) => {
 						await on.goto(`${origin}/s/${id}`);
 						await expect(on.getByRole('paragraph').filter({ hasText: 'Done.' })).toBeVisible();
-						await showBrowserTab(on, big);
+						await showBrowserTab(on);
 					};
-					await open(page, wide);
+					await open(page);
 					await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${theme}\\b`));
 
 					// No browser: a device that may control has a button that opens one.
@@ -2862,7 +2845,7 @@ for (const view of [...VIEWS, TALL[0]])
 						const holder = await second.newPage();
 						await holder.goto(await stack.newLink());
 						await expect(holder.locator('[data-session-list]:visible a').first()).toBeVisible();
-						await open(holder, true);
+						await open(holder);
 						const theirs = panelOf(holder);
 						await button('Take over', theirs).click();
 						await expect(theirs).toHaveAttribute('data-status', 'you');
@@ -2901,7 +2884,7 @@ for (const view of [...VIEWS, TALL[0]])
 					const watcher = await viewing.newPage();
 					await watcher.goto(await stack.newLink('v'));
 					await expect(watcher.locator('[data-session-list]:visible a').first()).toBeVisible();
-					await open(watcher, wide);
+					await open(watcher);
 					await expect(panelOf(watcher).locator('[data-browser-denied]')).toContainText(
 						'Watching needs a control link'
 					);
@@ -3411,13 +3394,7 @@ for (const view of VIEWS)
 			await expect(
 				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
 			).toBeVisible();
-			const tab = page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' });
-			if (await tab.isVisible()) {
-				await tab.click();
-			} else {
-				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
-				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
-			}
+			await openPane(page, 'Code');
 			const code = page.locator('[data-code]');
 			await expect(code).toBeVisible({ timeout: 15_000 });
 			const states: [string, () => Promise<void>][] = [
@@ -3485,13 +3462,7 @@ for (const view of VIEWS)
 			await expect(
 				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
 			).toBeVisible();
-			const tab = page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' });
-			if (await tab.isVisible()) {
-				await tab.click();
-			} else {
-				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
-				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
-			}
+			await openPane(page, 'Code');
 			const code = page.locator('[data-code]');
 			await expect(code).toBeVisible({ timeout: 15_000 });
 			await code.getByRole('radio', { name: 'Files' }).click();
@@ -3555,12 +3526,7 @@ for (const view of VIEWS)
 			await expect(
 				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
 			).toBeVisible();
-			const tab = page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' });
-			if (await tab.isVisible()) await tab.click();
-			else {
-				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
-				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
-			}
+			await openPane(page, 'Code');
 			const code = page.locator('[data-code]');
 			const states: [string, string, () => Promise<void>][] = [
 				[
@@ -3615,11 +3581,9 @@ for (const view of VIEWS)
 					'messages',
 					'[role=dialog]',
 					async () => {
-						// The Code sheet of a phone must be gone before the sidebar opens.
+						// The Code pane that lies over the chat of a phone must be gone before the sidebar opens.
 						await page.keyboard.press('Escape');
-						await expect(page.getByRole('dialog', { name: 'Code' })).toBeHidden({
-							timeout: 10_000
-						});
+						await backToChat(page);
 						const opener = page.getByRole('button', { name: 'Open the sidebar' });
 						if (await opener.isVisible()) await opener.click({ timeout: 10_000 });
 						await page.getByRole('button', { name: 'Search messages' }).click();
@@ -3665,12 +3629,7 @@ for (const view of VIEWS)
 			await expect(
 				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
 			).toBeVisible();
-			const tab = page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' });
-			if (await tab.isVisible()) await tab.click();
-			else {
-				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
-				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
-			}
+			await openPane(page, 'Code');
 			const code = page.locator('[data-code]');
 			await code.getByRole('radio', { name: 'Files' }).click();
 			await code.getByRole('button', { name: /^edit\.txt/ }).click();
@@ -3754,13 +3713,7 @@ for (const view of VIEWS)
 			await expect(
 				page.getByRole('paragraph').filter({ hasText: 'Wrote and verified' })
 			).toBeVisible();
-			const tab = page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' });
-			if (await tab.isVisible()) {
-				await tab.click();
-			} else {
-				await page.getByRole('button', { name: 'Agents, usage and browser' }).click();
-				await page.getByRole('dialog').getByRole('radio', { name: 'Code' }).click();
-			}
+			await openPane(page, 'Code');
 			const code = page.locator('[data-code]');
 			const states: [string, () => Promise<void>][] = [
 				[

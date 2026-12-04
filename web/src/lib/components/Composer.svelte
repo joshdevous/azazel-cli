@@ -478,7 +478,7 @@
 	}}
 	data-composer
 >
-	<div class="mx-auto w-full max-w-3xl px-4 md:px-6">
+	<div class="mx-auto w-full max-w-[calc(var(--chat-measure)+3rem)] px-4 md:px-6">
 		<QueueDrawer {session} {canControl} />
 
 		{#if uploads.list.length}

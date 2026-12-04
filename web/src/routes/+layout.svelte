@@ -18,7 +18,7 @@
 	import ErrorFallback from '$lib/components/ErrorFallback.svelte';
 	import { aboveToasts, toastArea } from '$lib/toast-area.svelte';
 	import { newChat } from '$lib/newchat.svelte';
-	import { isMac } from '$lib/shortcuts';
+	import { isMac, layerOpen } from '$lib/shortcuts';
 	import { ACTIONS, dispatch } from '$lib/actions';
 	import { makeCtx } from '$lib/actionctx.svelte';
 	import { keys } from '$lib/keys.svelte';
@@ -39,6 +39,10 @@
 
 	let { children }: { children: Snippet } = $props();
 	let mac = false;
+	// From 769 to 1100px a pane open beside the chat leaves the sidebar its rail of icons.
+	const squeezed = $derived(
+		viewport.beside && !viewport.roomy && ui.pane !== null && !!page.params.id
+	);
 
 	onMount(() => {
 		mac = isMac(navigator.platform);
@@ -119,11 +123,10 @@
 		if (app.auth !== 'ok' || e.defaultPrevented || e.isComposing || e.repeat) return;
 		const a = dispatch(e, mac, ACTIONS, keys.map, makeCtx());
 		if (!a) return;
-		const modal = document.querySelector(
-			'[role=dialog], [role=alertdialog], [role=menu], dialog:modal'
-		);
-		// Escape belongs first to whatever is open: a menu, a dialog, the `/` list.
-		if (a.id === 'stop' && modal) return;
+		const modal = layerOpen();
+		// Escape belongs first to whatever is open: a menu, a dialog, the `/` list, a pane that lies
+		// over the chat (the session's layout closes that one).
+		if (a.id === 'stop' && (modal || document.querySelector('[data-pane-cover]'))) return;
 		// Find is the transcript's own: it decides whether the browser's find stays.
 		if (a.id === 'find') return;
 		// The palette closes itself; any other action waits while another dialog is open. Saving does
@@ -169,8 +172,12 @@
 		{@render children()}
 	{:else if app.auth === 'ok'}
 		<Sidebar.Provider
-			open={!ui.collapsed}
-			onOpenChange={(open) => ui.setCollapsed(!open)}
+			open={!ui.collapsed && !squeezed}
+			onOpenChange={(open) => {
+				// Brought back from the rail a pane folded it to, the sidebar takes the pane's room.
+				if (open && squeezed) ui.openPane(null);
+				ui.setCollapsed(!open);
+			}}
 			class="h-[calc(var(--shell-h)-var(--keyboard-inset,0px))] min-h-0"
 		>
 			<AppSidebar />

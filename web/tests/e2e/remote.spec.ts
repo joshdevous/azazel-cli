@@ -10,6 +10,7 @@ import {
 	browses,
 	resumeEarlier,
 	serve,
+	openPane,
 	type Page
 } from './stack';
 
@@ -75,9 +76,7 @@ test('the chat shows the run and keeps streaming into it', async ({ page, manual
 	await expect(read).toHaveAttribute('data-status', 'done');
 	await expect(read.getByLabel('Output', { exact: true })).toContainText('hello from azazel');
 	// Nothing of a tool call opens beside the chat any more.
-	await expect(
-		page.getByRole('complementary', { name: 'Agents, usage and browser' }).locator('[data-tool]')
-	).toHaveCount(0);
+	await expect(page.locator('[data-right-pane] [data-tool]')).toHaveCount(0);
 	// The row closes its cards again.
 	await row.click();
 	await expect(row).toHaveAttribute('aria-expanded', 'false');
@@ -394,7 +393,7 @@ test('the sidebar folds with its shortcut and its button, and stays folded after
 	await page.keyboard.press('Control+Shift+S');
 	await expect(side).toHaveAttribute('data-state', 'expanded');
 
-	await side.getByRole('button', { name: 'Hide the sidebar' }).click();
+	await page.getByRole('button', { name: 'Hide the sidebar' }).click();
 	await expect(side).toHaveAttribute('data-state', 'collapsed');
 	await page.reload();
 	await expect(page.getByRole('combobox', { name: 'Message' })).toBeVisible();
@@ -407,7 +406,7 @@ test('the sidebar folds with its shortcut and its button, and stays folded after
 	await expect(side).toHaveAttribute('data-state', 'expanded');
 });
 
-// The sheet is a Dialog from 768px and a Drawer below; both give the focus back to what opened them.
+// The panes menu is a popover from 769px and a drawer below; both give the focus back to what opened them.
 for (const width of [900, 600])
 	test(`focus that comes back to a button opens no tooltip, Tab and the pointer do (${width}px)`, async ({
 		page,
@@ -415,11 +414,11 @@ for (const width of [900, 600])
 	}) => {
 		await page.setViewportSize({ width, height: 700 });
 		await openSession(page, auto);
-		const button = page.getByRole('button', { name: 'Agents, usage and browser' });
+		const button = page.getByRole('button', { name: 'Panes', exact: true });
 		const tip = page.locator('[data-slot=tooltip-content]');
 		// The button before it in the header has a tooltip of its own, which Tab opens on the way.
-		const own = tip.filter({ hasText: 'Agents, usage and browser' });
-		const sheet = page.getByRole('dialog', { name: 'Agents' });
+		const own = tip.filter({ hasText: /^Panes/ });
+		const sheet = page.locator('[data-panes-menu]');
 		// The pointer rests where no tooltip opens: what opens one below is the focus alone.
 		await page.mouse.move(2, 698);
 
@@ -437,10 +436,10 @@ for (const width of [900, 600])
 		await expect(button).toHaveAttribute('data-state', 'closed');
 		await expect(tip).toHaveCount(0);
 
-		// Closed with its button, the same.
+		// Closed with the pointer (a click beside the menu), the same.
 		await page.keyboard.press('Enter');
 		await expect(sheet).toBeVisible();
-		await sheet.getByRole('button', { name: 'Close' }).click();
+		await page.mouse.click(width / 2, 80);
 		await expect(sheet).toHaveCount(0);
 		await page.mouse.move(2, 698);
 		await expect(button).toBeFocused();
@@ -530,8 +529,8 @@ test('taking over, what is typed and what an input method composes reaches the p
 		await openSession(page, stack);
 		await expect(page.getByRole('paragraph').filter({ hasText: 'Opened the page.' })).toBeVisible();
 
-		const pane = page.getByRole('complementary', { name: 'Agents, usage and browser' });
-		await pane.getByRole('tab', { name: 'Browser' }).click();
+		await openPane(page, 'Browser');
+		const pane = page.getByRole('complementary', { name: 'Browser' });
 		const panel = pane.locator('[data-browser]');
 		const title = panel.locator('[data-browser-title]');
 		const picture = panel.locator('[data-browser-picture]');
@@ -606,8 +605,8 @@ test("the Browser tab shows the agent's browser; taking over, a click reaches it
 		await expect(page.getByRole('paragraph').filter({ hasText: 'Opened the page.' })).toBeVisible();
 		await expect(page.locator('[data-status="error"]')).toHaveCount(0);
 
-		const pane = page.getByRole('complementary', { name: 'Agents, usage and browser' });
-		await pane.getByRole('tab', { name: 'Browser' }).click();
+		await openPane(page, 'Browser');
+		const pane = page.getByRole('complementary', { name: 'Browser' });
 		const panel = pane.locator('[data-browser]');
 		const status = panel.getByRole('status');
 		const title = panel.locator('[data-browser-title]');
@@ -657,8 +656,8 @@ test('the picture fills its room at any size of the window, and a click lands wh
 		await openSession(page, stack);
 		await expect(page.getByRole('paragraph').filter({ hasText: 'Opened the page.' })).toBeVisible();
 
-		const pane = page.getByRole('complementary', { name: 'Agents, usage and browser' });
-		await pane.getByRole('tab', { name: 'Browser' }).click();
+		await openPane(page, 'Browser');
+		const pane = page.getByRole('complementary', { name: 'Browser' });
 		const panel = pane.locator('[data-browser]');
 		const title = panel.locator('[data-browser-title]');
 		const picture = panel.locator('[data-browser-picture]');
@@ -1085,7 +1084,7 @@ test('the Code tab lists what the session changed with its diff, and opens a fil
 	// The scripted project has an empty .git folder; make it a repository so that git can say what changed.
 	execSync('git init -q', { cwd: auto.project });
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	await openPane(page, 'Code');
 	const code = page.locator('[data-code]');
 	const row = code.getByRole('button', { name: /^hello\.txt/ });
 	await expect(row).toBeVisible();
@@ -1110,7 +1109,7 @@ test('the Code tab opens a file by name and finds text, and a hit opens at its l
 		['one', 'two', 'findme here', ''].join(String.fromCharCode(10))
 	);
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	await openPane(page, 'Code');
 	const code = page.locator('[data-code]');
 	await expect(code).toBeVisible();
 	await code.getByRole('radio', { name: 'Files' }).click();
@@ -1164,7 +1163,7 @@ test('the Code tab shows git status and a commit in History with its diff', asyn
 	git('add seed.txt');
 	git('commit -qm "seed the repository"');
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	await openPane(page, 'Code');
 	const code = page.locator('[data-code]');
 	await expect(code.locator('[data-git-status]')).toBeVisible();
 	await expect(code.getByRole('button', { name: /^hello\.txt/ })).toContainText('New');
@@ -1183,7 +1182,7 @@ test('the Code tab refuses a path outside the folder and shows no secret file', 
 	await page.locator('[data-session-list]:visible a').first().click();
 	await ranCleanly(page, auto);
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	await openPane(page, 'Code');
 	const code = page.locator('[data-code]');
 	await code.getByRole('radio', { name: 'Files' }).click();
 	await expect(code.getByRole('button', { name: /^hello\.txt/ })).toBeVisible();
@@ -1231,7 +1230,7 @@ async function openChanges(page: Page, auto: Stack) {
 	await page.locator('[data-session-list]:visible a').first().click();
 	await ranCleanly(page, auto);
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	await openPane(page, 'Code');
 	return page.locator('[data-code]');
 }
 
@@ -1298,7 +1297,7 @@ test('a view link sees the changes without any git buttons', async ({ browser })
 		await page.locator('[data-session-list]:visible a').first().click();
 		await expect(page.getByRole('paragraph').filter({ hasText: FINAL })).toBeVisible();
 		await page.setViewportSize({ width: 1440, height: 900 });
-		await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+		await openPane(page, 'Code');
 		const code = page.locator('[data-code]');
 		await expect(code.getByRole('button', { name: /^hello\.txt/ })).toBeVisible();
 		await expect(code.getByRole('button', { name: /^(Stage|Unstage|Discard) / })).toHaveCount(0);
@@ -1804,7 +1803,7 @@ test('the Code tab edits and saves a file, shows a banner when the agent changes
 	const file = join(auto.project, 'edit.txt');
 	writeFileSync(file, 'one\r\ntwo\r\n');
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await page.locator('[data-right-pane]').getByRole('tab', { name: 'Code' }).click();
+	await openPane(page, 'Code');
 	const code = page.locator('[data-code]');
 	await code.getByRole('radio', { name: 'Files' }).click();
 	await code.getByRole('button', { name: /^edit\.txt/ }).click();
@@ -1918,7 +1917,7 @@ test('a control link with full access runs a command in the Terminal tab and see
 		await page.locator('[data-session-list]:visible').first().waitFor();
 		await page.locator('[data-session-list]:visible a').first().click();
 		await page.waitForURL(/\/s\/[^/]+$/);
-		await page.getByRole('tab', { name: 'Terminal' }).click();
+		await openPane(page, 'Terminal');
 		const screen = page.locator(TERMINAL);
 		await expect(screen.locator('.xterm-helper-textarea')).toBeAttached();
 		await expect(page.locator('[data-terminal-state]')).toHaveCount(0);
@@ -1929,14 +1928,14 @@ test('a control link with full access runs a command in the Terminal tab and see
 		const answer = screen.locator('.xterm-rows > div').filter({ hasText: /^hi$/ });
 		await expect(answer).toHaveCount(1);
 		await page.reload();
-		await page.getByRole('tab', { name: 'Terminal' }).click();
+		await openPane(page, 'Terminal');
 		await expect(screen.locator('.xterm-rows > div').filter({ hasText: /^hi$/ })).toHaveCount(1);
 	} finally {
 		await stack.stop();
 	}
 });
 
-test('a view link, and a control link without full access, have no Terminal tab', async ({
+test('a view link, and a control link without full access, have no Terminal button', async ({
 	browser,
 	auto
 }) => {
@@ -1947,12 +1946,13 @@ test('a view link, and a control link without full access, have no Terminal tab'
 		await page.locator('[data-session-list]:visible').first().waitFor();
 		await page.locator('[data-session-list]:visible a').first().click();
 		await page.waitForURL(/\/s\/[^/]+$/);
-		await expect(page.getByRole('tab', { name: 'Agents' })).toBeVisible();
-		await expect(page.getByRole('tab', { name: 'Terminal' })).toHaveCount(0);
+		const header = page.locator('[data-session-header]');
+		await expect(header.getByRole('button', { name: 'Usage and agents' })).toBeVisible();
+		await expect(header.getByRole('button', { name: 'Terminal' })).toHaveCount(0);
 	} finally {
 		await view.close();
 	}
-	// `auto` has no full access: a control link has no tab either.
+	// `auto` has no full access: a control link has no button either.
 	const control = await browser.newContext();
 	try {
 		const page = await control.newPage();
@@ -1960,8 +1960,9 @@ test('a view link, and a control link without full access, have no Terminal tab'
 		await page.locator('[data-session-list]:visible').first().waitFor();
 		await page.locator('[data-session-list]:visible a').first().click();
 		await page.waitForURL(/\/s\/[^/]+$/);
-		await expect(page.getByRole('tab', { name: 'Agents' })).toBeVisible();
-		await expect(page.getByRole('tab', { name: 'Terminal' })).toHaveCount(0);
+		const header = page.locator('[data-session-header]');
+		await expect(header.getByRole('button', { name: 'Usage and agents' })).toBeVisible();
+		await expect(header.getByRole('button', { name: 'Terminal' })).toHaveCount(0);
 	} finally {
 		await control.close();
 	}
@@ -2034,7 +2035,10 @@ test('the Preview tab opens a dev server whose module script and fetch run in th
 		await page.goto(stack.pair);
 		await page.locator('[data-session-list]:visible a').first().click();
 		await page.waitForURL(/\/s\/[^/]+$/);
-		await page.getByRole('tab', { name: 'Preview' }).click();
+		await page
+			.locator('[data-session-header]')
+			.getByRole('button', { name: 'Preview', exact: true })
+			.click();
 		await page.getByRole('textbox', { name: 'Port to preview' }).fill(String(port));
 		const opened = context.waitForEvent('page');
 		await page.getByRole('button', { name: 'Open' }).click();

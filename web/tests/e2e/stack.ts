@@ -440,8 +440,8 @@ export class ServeStack {
 /** Resumes the session that `stack.endSession()` left, from the sidebar, and waits for its transcript. */
 export async function resumeEarlier(page: Page, stack: Stack) {
 	await page.goto(stack.pair);
-	// On a phone the sidebar is a sheet that has to be opened first.
-	if ((page.viewportSize()?.width ?? 1440) < 768)
+	// At 768px and below the sidebar is a sheet that has to be opened first.
+	if ((page.viewportSize()?.width ?? 1440) <= 768)
 		await page.getByRole('button', { name: 'Open the sidebar' }).click();
 	await page.getByRole('button', { name: 'Resume a session' }).first().click();
 	const sheet = page.getByRole('dialog', { name: 'Resume a session' });
@@ -454,6 +454,47 @@ export async function resumeEarlier(page: Page, stack: Stack) {
 	await stack.heardLine('which is not trusted', seen);
 	stack.type('y');
 	await page.waitForURL(/\/s\/[^/]+$/);
+}
+
+/** The panes of a session, by the names of their buttons. */
+export type PaneName = 'Usage and agents' | 'Code' | 'Browser' | 'Terminal';
+
+/**
+ * Opens (or with `open: false` closes) a pane of the session on screen with its button of the
+ * header, or, where the header has one Panes button in their place (1024px and below), with its
+ * row of the panes menu. A pane that is as asked already is left alone.
+ */
+export async function openPane(page: Page, name: PaneName, open = true, timeout = 15_000) {
+	// At 768px and below a pane lies over the chat and its header: the way back comes first.
+	const cover = page.locator('[data-pane-cover]');
+	if (await cover.isVisible()) {
+		if (open && (await cover.getByRole('heading').first().innerText()) === name) return;
+		await backToChat(page);
+		if (!open) return;
+	}
+	const header = page.locator('[data-session-header]');
+	const own = header.getByRole('button', { name, exact: true });
+	const panes = header.getByRole('button', { name: 'Panes', exact: true });
+	await expect(own.or(panes).first()).toBeVisible({ timeout });
+	let button = own;
+	const menu = page.locator('[data-panes-menu]');
+	if (!(await own.isVisible())) {
+		await panes.click({ timeout });
+		// A row says more than its name: how full the context is, how many agents run.
+		button = menu.getByRole('button', { name });
+		await expect(button).toBeVisible({ timeout });
+	}
+	if (((await button.getAttribute('aria-pressed')) === 'true') !== open)
+		await button.click({ timeout });
+	else if (await menu.isVisible()) await page.keyboard.press('Escape');
+	await expect(menu).toHaveCount(0, { timeout });
+}
+
+/** Leaves the pane that lies over the chat at 768px and below, when one does. */
+export async function backToChat(page: Page) {
+	const back = page.locator('[data-pane-back]');
+	if (await back.isVisible()) await back.click();
+	await expect(back).toHaveCount(0);
 }
 
 /**

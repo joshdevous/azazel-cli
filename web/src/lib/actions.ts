@@ -25,7 +25,7 @@ export interface Ctx {
 	toggleSidebar(): void;
 	togglePalette(): void;
 	stop(): void;
-	tab(name: 'agents' | 'usage' | 'browser' | 'code' | 'terminal'): void;
+	tab(name: 'agents' | 'usage' | 'browser' | 'code' | 'terminal' | 'preview'): void;
 	quickOpen(): void;
 	save(): void;
 	picker(name: 'model'): void;
@@ -49,7 +49,8 @@ const TABS = [
 	['usage', 'Usage'],
 	['browser', 'Browser'],
 	['code', 'Code'],
-	['terminal', 'Terminal']
+	['terminal', 'Terminal'],
+	['preview', 'Preview']
 ] as const;
 
 const STATIC: Action[] = [
@@ -146,7 +147,9 @@ const STATIC: Action[] = [
 		title: `Open ${title}`,
 		group: 'Go to',
 		enabled: (c) =>
-			c.inSession && (tab !== 'code' || c.canReadFiles) && (tab !== 'terminal' || c.canTerminal),
+			c.inSession &&
+			(tab !== 'code' || c.canReadFiles) &&
+			((tab !== 'terminal' && tab !== 'preview') || c.canTerminal),
 		key: tab === 'terminal' ? 'mod+`' : undefined,
 		run: (c) => c.tab(tab)
 	})),

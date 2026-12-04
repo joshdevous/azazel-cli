@@ -1,7 +1,8 @@
 // The person's key bindings, kept on the server so every browser has them: action id to combo,
 // '' for an action with no key. An action not listed keeps its default (src/lib/actions.ts).
 import { api } from '$lib/api';
-import { cleanOverrides, type Overrides } from '$lib/actions';
+import { ACTIONS, cleanOverrides, keyOf, type Overrides } from '$lib/actions';
+import { isMac, keysOf } from '$lib/shortcuts';
 
 class Keys {
 	map = $state.raw<Overrides>({});
@@ -26,3 +27,13 @@ class Keys {
 	}
 }
 export const keys = new Keys();
+
+const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
+/** The key an action has now, as a tooltip writes it (`Ctrl+K`, `⌘K`); '' when it has none. */
+export function keyLabel(id: string): string {
+	const a = ACTIONS.find((x) => x.id === id);
+	const combo = a && keyOf(a, keys.map);
+	return combo ? keysOf(combo, mac).join(mac ? '' : '+') : '';
+}
+/** The same in brackets, to end a tooltip with; '' when the action has no key. */
+export const keyHint = (id: string) => (keyLabel(id) ? ` (${keyLabel(id)})` : '');

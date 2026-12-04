@@ -19,6 +19,19 @@ export interface KeyLike {
 
 export const isMac = (platform: string) => /mac|iphone|ipad/i.test(platform);
 
+/**
+ * A menu or a dialog that is open, to which the keys belong first. One on its way out (a drawer,
+ * for half a second after it closed) is still in the page, closed: it takes no key.
+ */
+export function layerOpen(): boolean {
+	const open = ':not([data-state=closed])';
+	return (
+		document.querySelector(
+			`[role=dialog]${open}, [role=alertdialog]${open}, [role=menu]${open}, dialog:modal`
+		) !== null
+	);
+}
+
 export function matches(e: KeyLike, combo: string, mac: boolean): boolean {
 	const parts = combo.split('+');
 	const key = parts[parts.length - 1];

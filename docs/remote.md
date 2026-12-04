@@ -54,7 +54,7 @@ with a button that copies each. A call that failed says `Failed` on its row.
 
 **Failures.** A failed run says why in a notice. On the newest one, when the agent is idle, a control device is offered what fits the kind: Retry sends the last prompt again, Switch model opens the picker, Compact shortens the conversation. A busy turn that has produced nothing for three minutes, with the connection open, no tool running and nothing waiting for you, gets a quiet note that it may be stuck.
 
-**Find.** Ctrl+F (Cmd+F on a Mac) opens a find bar over the conversation instead of the browser's own. It counts the hits; Enter goes to the next, Shift+Enter to the previous, Esc closes it. It searches the messages and tool rows, including turns the page has not drawn, and marks the match it is on. When the text may be in older messages that are not loaded, a Load earlier button appears beside the count. In the Code tab's viewer Ctrl/Cmd+F keeps its own find.
+**Find.** Ctrl+F (Cmd+F on a Mac) opens a find bar over the conversation instead of the browser's own. It counts the hits; Enter goes to the next, Shift+Enter to the previous, Esc closes it. It searches the messages and tool rows, including turns the page has not drawn, and marks the match it is on. When the text may be in older messages that are not loaded, a Load earlier button appears beside the count. In the Code pane's viewer Ctrl/Cmd+F keeps its own find.
 
 **Staying in place.** The conversation follows the stream while you are at the bottom. Scrolling up with the wheel, a touch or the scroll bar stops it, and a Latest button appears that takes you back. When you scroll near the top, older messages load by themselves and the message you were reading stays where it was. The conversation is a log for screen readers, and changes of state (working, waiting for your approval, idle) are announced politely.
 
@@ -272,7 +272,7 @@ page does goes through the routes below.
 | `PUT /api/keys` | a control device | Changes some of them, one entry at a time: `{"keys": {"new-chat": "mod+j", "stop": "", "sidebar": null}}` sets, unbinds or restores the default. Only keys the page can record are accepted; at most 20 entries. Answers with all of them. They are kept in `web-keys.json` in the home folder. |
 | `/api/providers…` | a control device, `remote.full_access` | Model providers: list, API key, forget, browser sign-in. See [Signing in on a server](models-and-logins.md#signing-in-on-a-server). |
 | `GET /api/ws/{id}` | a device | Upgrades to a WebSocket on one session. |
-| `GET /api/term/{id}?rows=&cols=` | a control device, `remote.full_access` | Upgrades to a WebSocket carrying a shell in the session's folder (see [The Terminal tab](#the-terminal-tab)). |
+| `GET /api/term/{id}?rows=&cols=` | a control device, `remote.full_access` | Upgrades to a WebSocket carrying a shell in the session's folder (see [The Terminal pane](#the-terminal-pane)). |
 | `POST /api/preview` | a control device, `remote.full_access` | `{"port": 5173}` answers `{"url": "/preview/5173/<cap>/"}` (see [Previews](#previews)). Needs `X-Azazel: 1`. |
 | `/preview/{port}/{cap}/...` | the cap in the path | Passes any method and WebSocket upgrades to that port of this machine's localhost. |
 
@@ -332,7 +332,7 @@ Answer `200`:
 }
 ```
 
-`view_files` tells the page whether a view device may open the Code tab. `terminal` tells it whether this device may open the Terminal tab (a control device on a server with `remote.full_access`).
+`view_files` tells the page whether a view device may open the Code pane. `terminal` tells it whether this device may open the Terminal pane (a control device on a server with `remote.full_access`).
 
 `transcribe` is true for a control device when speech-to-text is set up (`[voice] stt` or `stt_command`); the page then shows a microphone button.
 
@@ -424,7 +424,7 @@ Signs this device out and clears the cookie. Answer `204`. Its WebSockets close 
 #### Keys, the palette and the keyboard
 
 `Ctrl+K` (`⌘K` on a Mac) opens the command palette: sessions, and every action of the page (new chat, settings,
-tabs, the server's `/` commands). `Ctrl+1` to `Ctrl+9` jump to the session in that place of the sidebar. Settings →
+panes, the server's `/` commands). `Ctrl+1` to `Ctrl+9` jump to the session in that place of the sidebar. Settings →
 Keyboard shortcuts lists every key; a control device can record another one, remove it or put the default back,
 and the choice is kept on the server (`/api/keys`), so every browser has it. Recording a key another action has
 asks first and unbinds the other action.
@@ -569,7 +569,7 @@ When several clients are attached, the first answer to an approval or a question
 
 ## Watching the agent's browser
 
-The Browser tab of the page shows the tab the agents' browser is on, live, and lets you take over.
+The Browser pane of the page shows the tab the agents' browser is on, live, and lets you take over.
 
 - **Who may.** Watching needs a control link by default: the picture is pixels, and `remote.redact` only hides
   secrets in text. With `[remote] view_browser = true` a view link may watch too.
@@ -581,7 +581,7 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
     Until then it gets no `browser_state`.
   - With `remote.redact` on, secrets such as tokens are hidden in the address and the title. The pictures are
     pixels and are not redacted.
-- **The size of the page.** The picture fills the Browser tab, in width and in height. A control device tells the
+- **The size of the page.** The picture fills the Browser pane, in width and in height. A control device tells the
   host how much room its picture has (`browser_watch` with `width` and `height`, in CSS pixels), and while it
   watches the agents' page is laid out for that shape: at that size when both sides are between 320 and 1920
   pixels, otherwise at the nearest size of the same shape. So in a tall, narrow pane the page is laid out tall and
@@ -610,8 +610,8 @@ The Browser tab of the page shows the tab the agents' browser is on, live, and l
     back to you`).
   - When you hand back, the agent's next browser result starts with a note of what you did (addresses visited,
     clicks, scrolls, fields typed into, never the text) and its next snapshot is whole.
-- **Open.** While no browser runs, a control device has an **Open** button in the tab. It starts the agents'
-  browser on a blank page (`browser_open`), with or without a window as `[browser] headless` says, and the tab
+- **Open.** While no browser runs, a control device has an **Open** button in the pane. It starts the agents'
+  browser on a blank page (`browser_open`), with or without a window as `[browser] headless` says, and the pane
   shows it as **Blank page**.
   You can then take over and go to an address before the agent has opened anything. A view link has no such
   button, and the command is refused from one.
@@ -625,7 +625,7 @@ Tabs of the page in one browser talk to each other through a `BroadcastChannel`.
 
 ## Previews
 
-`/preview/{port}/{cap}/...` shows a dev server the agent started on the computer running `azazel remote` (a Vite app on 5173, say), including its WebSocket for hot reload. The Preview tab of the page asks for a port, gets a link from `POST /api/preview` and opens it in a new tab.
+`/preview/{port}/{cap}/...` shows a dev server the agent started on the computer running `azazel remote` (a Vite app on 5173, say), including its WebSocket for hot reload. The Preview button of the session header asks for a port, gets a link from `POST /api/preview` and opens it in a new tab.
 
 - **Who may.** The terminal's rule: only a control link, and only with `remote.full_access` on (a previewed page reaches whatever the host's localhost does). A view link gets `403`, an unsigned request `401`. No separate setting exists.
 - **The cap.** The link carries an unguessable token bound to your device and that port. It lasts an hour (or until the device signs out, is revoked or expires, or the server stops) and is the only credential under `/preview/`: the sign-in cookie and bearer tokens are ignored there and no cookie is ever set, so another website cannot use your sign-in against a preview. A cap for another port, an unknown or expired one is refused (`403`, `401`).
@@ -635,16 +635,16 @@ Tabs of the page in one browser talk to each other through a `BroadcastChannel`.
 - **Isolation.** Every answer has `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups` (no `allow-same-origin`: the page runs in an opaque origin and cannot read this page's storage or call its API), `X-Frame-Options: DENY` and `Access-Control-Allow-Origin: *` without credentials, so module scripts and `fetch` work. A request that this server's own page makes for a script, style or worker of a preview is refused.
 - **Limits.** Bodies stream both ways, up to 64 MiB in and 256 MiB out; 5 s to connect, 30 s to the answer's headers (event streams may run on); 16 connections per device and 64 in all. A WebSocket closes when the device signs out, the cap expires, the server stops or it is idle for 10 minutes.
 
-## The Terminal tab
+## The Terminal pane
 
-The Terminal tab is a shell on the computer running `azazel remote`, in the session's folder, drawn with xterm.js
-(loaded only when the tab is first opened). Below the screen a row of keys sends Esc, Tab, Ctrl (for the next key),
+The Terminal pane is a shell on the computer running `azazel remote`, in the session's folder, drawn with xterm.js
+(loaded only when the pane is first opened). Below the screen a row of keys sends Esc, Tab, Ctrl (for the next key),
 and the arrows, for phones; Copy and Paste use the clipboard, and Ctrl/Cmd+Shift+C copies the selection. The
 shortcut ``Ctrl+` `` (action `tab-terminal`) opens it.
 
 - **Who may.** Only a control link, and only when the server has `remote.full_access` on: the same rule as the
   `shell` command. A view link, or a server without full access, is refused with `403` before the upgrade (and
-  the page shows no tab).
+  the page shows no Terminal button).
 - **Route.** `GET /api/term/{session}?rows=&cols=` is a WebSocket of its own, with the same `Origin`, `Host` and
   sign-in checks as `/api/ws/{id}`. Output and input are binary messages; text messages are JSON: the server sends
   `ready` and `reset` (`rows`, `cols`) and `exit`; the page sends `resize` (`rows`, `cols`) and `close`.
@@ -672,9 +672,9 @@ shortcut ``Ctrl+` `` (action `tab-terminal`) opens it.
   accounts (`azazel serve`) has no devices page, so there the log is the only record.
 - **Transcript log.** The server writes no transcript of a browser shell's output. Builds before this one kept one under `<home>/remote-terminals`; delete that folder if it exists.
 
-## The Code tab
+## The Code pane
 
-The Code tab of the page shows what the session changed (**Changes**, each file with its diff) and the files of the
+The Code pane of the page shows what the session changed (**Changes**, each file with its diff) and the files of the
 session's folder, one level at a time, in a viewer. On a control link a text file can also be edited and saved.
 
 - **Changes** shows the branch with its ahead and behind counts, and the changed files as a tree. Each file is
@@ -733,7 +733,7 @@ with links you trust.
 
 ## Quick open and search
 
-In the Code tab, `Ctrl+P` (`Cmd+P` on a Mac) opens a file by part of its name, and the Search view finds text in the
+In the Code pane, `Ctrl+P` (`Cmd+P` on a Mac) opens a file by part of its name, and the Search view finds text in the
 files of the session's folder; a hit opens the file at its line. Both follow the rules of the file commands above:
 files that are ignored by git, secret files and `.git` are never found, and a view link needs `remote.view_files`.
 

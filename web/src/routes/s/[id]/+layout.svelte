@@ -1,13 +1,12 @@
 <script lang="ts">
-	// One WebSocket per open session, shared by the chat and the agent views, with the right-hand pane
-	// (agents, usage and the agents' browser) on desktop, which slides open and shut, and a bottom
-	// sheet for them on a phone.
-	import { onMount, type Snippet, untrack } from 'svelte';
-	import type { Pane } from 'paneforge';
+	// One WebSocket per open session, shared by the chat and the agent views, and the frame around
+	// them: the header with the title and a button per pane, the pane that is open beside the chat
+	// (over it at 768px and below) and the terminal under it.
+	import { onMount, tick, type Snippet, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { app } from '$lib/app.svelte';
-	import { ui } from '$lib/ui.svelte';
+	import { ui, type RightPane } from '$lib/ui.svelte';
 	import { Session } from '$lib/session/session.svelte';
 	import { setSession } from '$lib/context';
 	import { toasts } from '$lib/toasts.svelte';
@@ -16,28 +15,32 @@
 	import { basename } from '$lib/format';
 	import { homePath } from '$lib/sidebar';
 	import { viewport } from '$lib/media.svelte';
+	import { keyHint } from '$lib/keys.svelte';
+	import { layerOpen } from '$lib/shortcuts';
 	import { newChat } from '$lib/newchat.svelte';
 	import { resume } from '$lib/resume.svelte';
-	import Segmented from '$lib/components/Segmented.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import * as Tabs from '$lib/components/ui/tabs';
-	import * as Tooltip from '$lib/components/ui/tooltip';
-	import * as Resizable from '$lib/components/ui/resizable';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
-	import * as Sidebar from '$lib/components/ui/sidebar';
+	import * as Popover from '$lib/components/ui/popover';
+	import * as Drawer from '$lib/components/ui/drawer';
+	import * as SideSheet from '$lib/components/ui/sheet';
 	import * as Field from '$lib/components/ui/field';
 	import { Input } from '$lib/components/ui/input';
-	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import AgentHub from '$lib/components/AgentHub.svelte';
 	import UsagePanel from '$lib/components/UsagePanel.svelte';
-	import Code from '@lucide/svelte/icons/code-xml';
-	import ExternalLink from '@lucide/svelte/icons/external-link';
-	import SquareTerminal from '@lucide/svelte/icons/square-terminal';
 	import BrowserPanel from '$lib/components/BrowserPanel.svelte';
+	import SidebarToggle from '$lib/components/SidebarToggle.svelte';
 	import StateDot from '$lib/components/StateDot.svelte';
 	import Sheet from '$lib/components/Sheet.svelte';
 	import Tip from '$lib/components/Tip.svelte';
+	import PanelRight from '@lucide/svelte/icons/panel-right';
+	import Code from '@lucide/svelte/icons/code-xml';
+	import Globe from '@lucide/svelte/icons/globe';
+	import ExternalLink from '@lucide/svelte/icons/external-link';
+	import SquareTerminal from '@lucide/svelte/icons/square-terminal';
+	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import SquarePen from '@lucide/svelte/icons/square-pen';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Pencil from '@lucide/svelte/icons/pencil';
@@ -46,7 +49,6 @@
 	import Shrink from '@lucide/svelte/icons/shrink';
 	import History from '@lucide/svelte/icons/history';
 	import CircleStop from '@lucide/svelte/icons/circle-stop';
-	import Users from '@lucide/svelte/icons/users';
 	import WifiOff from '@lucide/svelte/icons/wifi-off';
 
 	let { children }: { children: Snippet } = $props();
@@ -76,6 +78,8 @@
 			removeEventListener('focus', back);
 			stopWatching();
 			if (ui.session === session) ui.session = null;
+			ui.panes = false;
+			ui.preview = false;
 			session.stop();
 		};
 	});
@@ -87,68 +91,168 @@
 	const waiting = $derived(session.model.requests.length > 0);
 	const stateName = $derived(waiting ? 'waiting for you' : session.busy ? 'working' : 'idle');
 	const agentId = $derived(page.params.agent ?? null);
-	// The Code tab loads when it is first chosen.
-	let codeSeen = $state(false);
-	let termSeen = $state(false);
-	$effect(() => {
-		if (ui.rightTab === 'code' || ui.sheet === 'code') codeSeen = true;
-		if (ui.rightTab === 'terminal' || ui.sheet === 'terminal') termSeen = true;
-	});
-
-	const SIDE = 'Agents, usage and browser';
-
-	// The right pane opens and closes as the sidebar does: its width runs for 200ms while the chat
-	// takes or gives the room. It is a collapsible pane of the resizable group, so the handle stays.
-	const SLIDE = 200;
-	let pane = $state<Pane>();
-	let paneEl = $state<HTMLElement | null>(null);
-	let groupEl = $state<HTMLElement | null>(null);
-	/** While the pane is on its way: its content keeps `slideWidth`, so nothing in it reflows. */
-	let sliding = $state(false);
-	let slideWidth = $state(0);
-	let slideTimer: ReturnType<typeof setTimeout> | undefined;
-	// Set by the button: the next change of `ui.rightOpen` is shown moving. What the stored layout
-	// or a drag of the handle does is not.
-	let animate = false;
-	// The group tells every pane its size once, when it has laid them out; only what happens after
-	// that (a drag that folds the pane away) is taken as the reader's choice.
-	let synced = false;
-	function toggleRight() {
-		animate = true;
-		ui.setRight(!ui.rightOpen);
-	}
-	$effect(() => {
-		const open = ui.rightOpen;
-		// Until the group has a layout there is nothing to fold; this runs again when it has.
-		if (!pane || typeof pane.getSize() !== 'number') return;
-		const folded = pane.isCollapsed();
-		untrack(() => {
-			synced = true;
-			if (open !== folded) return;
-			const moving = animate;
-			animate = false;
-			if (moving) {
-				if (!open) slideWidth = paneEl?.offsetWidth ?? 0;
-				sliding = true;
-				clearTimeout(slideTimer);
-				slideTimer = setTimeout(() => (sliding = false), SLIDE + 40);
-			}
-			if (open) pane!.expand();
-			else pane!.collapse();
-			// The width the pane is on its way to: its share of the group, less the handle's hairline.
-			if (moving && open)
-				slideWidth = Math.round((((groupEl?.clientWidth ?? 0) - 1) * pane!.getSize()) / 100);
-		});
-	});
-	const slide = $derived(
-		sliding ? 'transition-[flex-grow] duration-(--duration-base) ease-(--ease-drawer)' : ''
-	);
 	const live = $derived(
 		session.model.roster.filter(
 			(m) => m.id !== 'lead' && (m.state === 'running' || m.state === 'queued')
 		).length
 	);
 	const where = $derived(session.state?.cwd ?? info?.cwd ?? '');
+	/** How full the context window is, in percent; null until the session has said. */
+	const context = $derived(
+		session.state?.context_window
+			? Math.round(
+					Math.min(100, (session.state.context_tokens / session.state.context_window) * 100)
+				)
+			: null
+	);
+
+	// The panes, one at a time. Usage and agents is `--pane-width` wide and the chat keeps the rest;
+	// code and the browser take the rest and hold the chat at `--chat-column`. At 768px and below a
+	// pane covers the chat, except that a phone has usage and agents in a drawer from the right.
+	const NAME: Record<RightPane, string> = {
+		session: 'Usage and agents',
+		code: 'Code',
+		browser: 'Browser'
+	};
+	const wide = (p: RightPane | null) => p === 'code' || p === 'browser';
+	const terminal = $derived(ui.terminal && app.canTerminal);
+	const drawer = $derived(ui.pane === 'session' && viewport.small);
+	/** The pane lies over the chat, with a way back in its head. */
+	const covering = $derived(!viewport.beside && ui.pane !== null && !drawer);
+	const terminalCovers = $derived(terminal && !viewport.lg);
+	// The title stands in the middle of a chat that has the room and between the buttons of a phone;
+	// it starts the header of a chat that a pane or a narrow window has made narrow.
+	const centred = $derived(!viewport.beside || (viewport.roomy && !wide(ui.pane)));
+
+	// Usage and agents opens and closes as the sidebar does: the width of its place runs for 200ms
+	// while the chat takes or gives the room, and what is in it keeps its own width, so nothing in it
+	// reflows. Only what the reader asks for moves: a pane a reload finds open is there at once.
+	const SLIDE = 200;
+	/** The pane that is drawn: the open one, or the one on its way out. */
+	let shown = $state<RightPane | null>(ui.pane);
+	let sliding = $state(false);
+	/** The width of the pane's place may run: the class is there before the width changes. */
+	const glides = $derived(viewport.beside && !wide(ui.pane) && !wide(shown));
+	let slideTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const pane = ui.pane;
+		untrack(() => {
+			if (pane === shown && !sliding) return;
+			clearTimeout(slideTimer);
+			sliding =
+				viewport.beside &&
+				((pane === 'session' && shown === null) || (pane === null && shown === 'session'));
+			if (!sliding || pane) shown = pane;
+			if (sliding)
+				slideTimer = setTimeout(() => {
+					sliding = false;
+					shown = ui.pane;
+				}, SLIDE + 40);
+		});
+	});
+	$effect(() => () => clearTimeout(slideTimer));
+
+	// Beside code or the browser the chat is as wide as the design says until the reader drags the
+	// handle between them (or moves it with the arrow keys); the width is kept for the next visit.
+	// The chat keeps 320px and the pane a fifth of the row, whatever was stored in a wider window.
+	const CHAT_MIN = 320;
+	const PANE_SHARE = 0.2;
+	const STEP = 16;
+	let rowWidth = $state(0);
+	let chatNow = $state(0);
+	const chatMax = $derived(Math.max(CHAT_MIN, Math.floor(rowWidth * (1 - PANE_SHARE))));
+	const resizable = $derived(viewport.beside && wide(ui.pane));
+	const fit = (px: number) => Math.min(chatMax, Math.max(CHAT_MIN, px));
+	let dragging = $state(false);
+	function drag(e: PointerEvent) {
+		if (!dragging) return;
+		const row = (e.currentTarget as HTMLElement).parentElement!;
+		ui.setChatWidth(fit(e.clientX - row.getBoundingClientRect().left), false);
+	}
+	function resizeKey(e: KeyboardEvent) {
+		// From the width that was asked for, not the one last measured: a key that repeats is faster
+		// than the measuring.
+		const from = ui.chatWidth === null ? chatNow : fit(ui.chatWidth);
+		const to =
+			e.key === 'ArrowLeft'
+				? from - STEP
+				: e.key === 'ArrowRight'
+					? from + STEP
+					: e.key === 'Home'
+						? CHAT_MIN
+						: e.key === 'End'
+							? chatMax
+							: null;
+		if (to !== null) ui.setChatWidth(fit(to));
+		else if (e.key === 'Enter') ui.setChatWidth(null);
+		else return;
+		e.preventDefault();
+	}
+
+	// What lies over the chat takes the focus, and gives it back to the button that opened it: to
+	// the button of the panes when that one is gone, as a row of the panes menu is.
+	let paneEl = $state<HTMLElement | null>(null);
+	let dockEl = $state<HTMLElement | null>(null);
+	let opener: Element | null = null;
+	const over = $derived(terminalCovers ? 'terminal' : covering ? 'pane' : null);
+	$effect.pre(() => {
+		if (over) opener = untrack(() => document.activeElement);
+	});
+	$effect(() => {
+		// The head of a pane is drawn once the pane is the one shown.
+		void shown;
+		const el = over === 'terminal' ? dockEl : over === 'pane' ? paneEl : null;
+		el?.querySelector<HTMLElement>('[data-pane-back]')?.focus();
+	});
+	function backToChat(from: 'pane' | 'terminal') {
+		if (from === 'terminal') ui.terminal = false;
+		else ui.openPane(null);
+		void tick().then(() => {
+			// A row of the panes menu is gone with the menu, or on its way out with it.
+			const back =
+				opener instanceof HTMLElement && opener.isConnected && !opener.closest('[data-panes-menu]')
+					? opener
+					: null;
+			back?.focus();
+			// A button under what still lies over the chat takes no focus.
+			if (!back || document.activeElement !== back)
+				document.querySelector<HTMLElement>('[data-panes-button]')?.focus();
+		});
+	}
+	// Escape leaves what lies over the chat, once nothing that is open in it took the key.
+	function onkeydown(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !over) return;
+		if (layerOpen()) return;
+		// In the terminal Escape is a key of the program that runs there.
+		if (e.target instanceof Element && e.target.closest('[data-terminal-screen]')) return;
+		e.preventDefault();
+		backToChat(over);
+	}
+	// An agent chosen in the pane that lies over the chat: the chat of that agent is what was asked for.
+	let agentSeen: string | undefined;
+	$effect(() => {
+		const agent = agentId ?? '';
+		untrack(() => {
+			if (
+				agentSeen !== undefined &&
+				agentSeen !== agent &&
+				!viewport.beside &&
+				ui.pane === 'session'
+			)
+				ui.openPane(null);
+			agentSeen = agent;
+		});
+	});
+	function pick(pane: RightPane | 'terminal') {
+		ui.panes = false;
+		if (pane === 'terminal') ui.terminal = !ui.terminal;
+		else ui.togglePane(pane);
+	}
+	/** A button of the header: quiet until what it opens is open. */
+	const quiet =
+		'text-muted-foreground aria-pressed:bg-selected aria-pressed:text-foreground data-[on=true]:bg-selected data-[on=true]:text-foreground';
+	/** On a phone the buttons of the header are the size a finger needs. */
+	const iconSize = $derived(viewport.coarse && !viewport.wide ? 'icon-lg' : 'icon-sm');
 
 	// The session's own menu: what the `/` commands do, for people who never type one.
 	let ask = $state<'rename' | 'end' | null>(null);
@@ -218,288 +322,464 @@
 	</div>
 {/snippet}
 
-{#snippet chat()}
-	<div class="flex min-h-0 min-w-0 flex-1 flex-col">
-		<!-- One quiet bar, as the page header of sin-api's shell: the title at the left, icons right. -->
-		<header
-			class="flex h-14 shrink-0 items-center gap-2 border-b px-4 pt-[env(safe-area-inset-top)]"
-			data-session-header
-			{@attach aboveToasts}
+<!-- How full the context window is, as a ring. -->
+{#snippet ring(pct: number)}
+	<svg viewBox="0 0 16 16" fill="none" stroke-width="2" aria-hidden="true" class="size-4 shrink-0">
+		<circle cx="8" cy="8" r="6" class="stroke-input" />
+		<circle
+			cx="8"
+			cy="8"
+			r="6"
+			class="stroke-primary"
+			stroke-linecap="round"
+			stroke-dasharray="{(pct * 37.7) / 100} 37.7"
+			transform="rotate(-90 8 8)"
+		/>
+	</svg>
+{/snippet}
+
+<!-- Every pane in one menu: what the header has for them at 1024px and below. -->
+{#snippet row(pane: RightPane | 'terminal', label: string, note = '')}
+	<Button
+		variant="ghost"
+		size="lg"
+		class="w-full justify-between gap-3 px-3 font-normal aria-pressed:bg-selected"
+		aria-pressed={pane === 'terminal' ? terminal : ui.pane === pane}
+		onclick={() => pick(pane)}
+		data-pane-toggle={pane}
+	>
+		<span class="truncate">{label}</span>
+		{#if note}<span class="num shrink-0 text-xs text-muted-foreground">{note}</span>{/if}
+	</Button>
+{/snippet}
+{#snippet panesMenu()}
+	<div class="flex flex-col gap-0.5" data-panes-menu>
+		{@render row(
+			'session',
+			NAME.session,
+			[context === null ? '' : `${context}%`, live ? `${live} running` : '']
+				.filter(Boolean)
+				.join(' · ')
+		)}
+		{#if app.canReadFiles}{@render row('code', NAME.code)}{/if}
+		{@render row('browser', NAME.browser)}
+		{#if app.canTerminal}
+			{@render row('terminal', 'Terminal')}
+			<div class="mt-1 border-t">
+				{#await import('$lib/components/PreviewPanel.svelte') then m}<m.default />{/await}
+			</div>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet actions()}
+	{#if app.canControl}
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger>
+				{#snippet child({ props })}
+					<Button
+						{...props}
+						variant="ghost"
+						size={iconSize}
+						class="text-muted-foreground"
+						aria-label="Session actions"
+					>
+						<Ellipsis />
+					</Button>
+				{/snippet}
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="end" class="min-w-44">
+				{#if newChat.available && where}
+					<DropdownMenu.Item onSelect={() => newChat.show(where)}
+						><SquarePen /> New chat in this folder</DropdownMenu.Item
+					>
+					<DropdownMenu.Separator />
+				{/if}
+				<DropdownMenu.Item
+					onSelect={() => {
+						name = title;
+						ask = 'rename';
+					}}><Pencil /> Rename</DropdownMenu.Item
+				>
+				<DropdownMenu.Item
+					onSelect={() => run(() => session.fork(), 'Forked: this session continues in a copy.')}
+					><GitFork /> Fork</DropdownMenu.Item
+				>
+				<DropdownMenu.Item onSelect={() => (ui.rewind = {})}><History /> Rewind…</DropdownMenu.Item>
+				<DropdownMenu.Item
+					disabled={session.busy}
+					onSelect={() => run(() => session.compact(), 'Compacting the conversation.')}
+					><Shrink /> Compact</DropdownMenu.Item
+				>
+				<DropdownMenu.Item
+					onSelect={() =>
+						run(async () => {
+							const r = await session.exportTo();
+							toasts.push(`Exported to ${r.path}`, 'success', 9000);
+						})}><Download /> Export</DropdownMenu.Item
+				>
+				<DropdownMenu.Separator />
+				<DropdownMenu.Item variant="destructive" onSelect={() => (ask = 'end')}
+					><CircleStop /> End session</DropdownMenu.Item
+				>
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+	{/if}
+{/snippet}
+
+<!-- The buttons of the header that open a pane each, from 1025px. -->
+{#snippet paneButtons()}
+	{#if app.canReadFiles}
+		<Tip
+			text={NAME.code}
+			side="bottom"
+			class={quiet}
+			aria-label={NAME.code}
+			aria-pressed={ui.pane === 'code'}
+			onclick={() => ui.togglePane('code')}
+			data-pane-toggle="code"><Code /></Tip
 		>
-			{#if !viewport.wide}
-				<Sidebar.Trigger class="-ml-1.5" aria-label="Open the sidebar" />
-			{/if}
+	{/if}
+	{#if app.canTerminal}
+		<Tip
+			text="Terminal{keyHint('tab-terminal')}"
+			side="bottom"
+			class={quiet}
+			aria-label="Terminal"
+			aria-pressed={terminal}
+			onclick={() => (ui.terminal = !ui.terminal)}
+			data-pane-toggle="terminal"><SquareTerminal /></Tip
+		>
+	{/if}
+	<Tip
+		text={NAME.browser}
+		side="bottom"
+		class={quiet}
+		aria-label={NAME.browser}
+		aria-pressed={ui.pane === 'browser'}
+		onclick={() => ui.togglePane('browser')}
+		data-pane-toggle="browser"><Globe /></Tip
+	>
+	{#if app.canTerminal}
+		<Popover.Root bind:open={ui.preview}>
+			<Tip text="Preview a port" side="bottom">
+				{#snippet child({ props: tip })}
+					<Popover.Trigger {...tip}>
+						{#snippet child({ props })}
+							<Button
+								{...props}
+								variant="ghost"
+								size="icon-sm"
+								class={quiet}
+								aria-label="Preview"
+								data-on={ui.preview}><ExternalLink /></Button
+							>
+						{/snippet}
+					</Popover.Trigger>
+				{/snippet}
+			</Tip>
+			<Popover.Content align="end" class="w-80 p-0" aria-label="Preview">
+				{#await import('$lib/components/PreviewPanel.svelte') then m}<m.default />{/await}
+			</Popover.Content>
+		</Popover.Root>
+	{/if}
+	<Tip
+		text={NAME.session}
+		side="bottom"
+		size={live && ui.pane !== 'session' ? 'sm' : 'icon-sm'}
+		class={quiet}
+		aria-label={NAME.session}
+		aria-pressed={ui.pane === 'session'}
+		onclick={() => ui.togglePane('session')}
+		data-pane-toggle="session"
+	>
+		<PanelRight />
+		{#if live && ui.pane !== 'session'}<span class="num text-xs text-success">{live}</span>{/if}
+	</Tip>
+{/snippet}
+
+{#snippet chat()}
+	<header
+		class="flex h-(--header-height) shrink-0 items-center gap-1 px-2.5 pt-[env(safe-area-inset-top)] max-md:px-1.5"
+		data-session-header
+		{@attach aboveToasts}
+	>
+		<div class="flex items-center {centred ? 'flex-1 basis-0' : 'empty:hidden'}">
+			<SidebarToggle />
+		</div>
+		<div
+			class="flex min-w-0 {centred ? 'justify-center' : 'flex-1 pl-1 first:pl-1'} {viewport.beside
+				? ''
+				: 'flex-1'}"
+		>
 			<h1
-				class="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium"
+				class="flex h-(--control-sm) max-w-full min-w-0 items-center gap-2 rounded-full border px-3 text-base font-medium"
 				title={where
 					? homePath(where) + (session.state?.branch ? ` · ${session.state.branch}` : '')
 					: undefined}
+				data-session-title
 			>
 				<StateDot state={stateName} />
 				<span class="truncate">{title}</span>
-				<!-- The agent's name takes what the title leaves and ends in an ellipsis: a long one ran
-				     under the buttons of a phone's header and left the title no room at all. -->
+				<!-- The agent's name takes what the title leaves and ends in an ellipsis. -->
 				{#if agentId}<span class="min-w-16 flex-1 truncate font-normal text-muted-foreground"
 						>/ {agentId}</span
 					>{/if}
 			</h1>
-			<div class="-mr-1.5 flex shrink-0 items-center gap-0.5">
-				{#if newChat.available && where}
-					<Tip
-						text="New chat in this folder"
-						side="bottom"
-						aria-label="New chat in this folder"
-						onclick={() => newChat.show(where)}><SquarePen /></Tip
-					>
-				{/if}
-				{#if !viewport.lg}
-					<Tip
-						text={SIDE}
-						side="bottom"
-						size={live ? 'sm' : 'icon-sm'}
-						aria-label={SIDE}
-						onclick={() => (ui.sheet = 'agents')}
-					>
-						<Users />
-						{#if live}<span class="num text-xs text-success">{live}</span>{/if}
-					</Tip>
-				{:else}
-					<Tip
-						text={ui.rightOpen ? 'Hide the side panel' : 'Show the side panel'}
-						side="bottom"
-						size={live && !ui.rightOpen ? 'sm' : 'icon-sm'}
-						aria-label={ui.rightOpen ? 'Hide the side panel' : 'Show the side panel'}
-						aria-pressed={ui.rightOpen}
-						onclick={toggleRight}
-					>
-						<PanelRight />
-						{#if live && !ui.rightOpen}<span class="num text-xs text-success">{live}</span>{/if}
-					</Tip>
-				{/if}
-				{#if app.canControl}
-					<DropdownMenu.Root>
-						<DropdownMenu.Trigger>
-							{#snippet child({ props })}
-								<Button {...props} variant="ghost" size="icon-sm" aria-label="Session actions">
-									<Ellipsis />
-								</Button>
-							{/snippet}
-						</DropdownMenu.Trigger>
-						<DropdownMenu.Content align="end" class="min-w-44">
-							<DropdownMenu.Item
-								onSelect={() => {
-									name = title;
-									ask = 'rename';
-								}}><Pencil /> Rename</DropdownMenu.Item
-							>
-							<DropdownMenu.Item
-								onSelect={() =>
-									run(() => session.fork(), 'Forked: this session continues in a copy.')}
-								><GitFork /> Fork</DropdownMenu.Item
-							>
-							<DropdownMenu.Item onSelect={() => (ui.rewind = {})}
-								><History /> Rewind…</DropdownMenu.Item
-							>
-							<DropdownMenu.Item
-								disabled={session.busy}
-								onSelect={() => run(() => session.compact(), 'Compacting the conversation.')}
-								><Shrink /> Compact</DropdownMenu.Item
-							>
-							<DropdownMenu.Item
-								onSelect={() =>
-									run(async () => {
-										const r = await session.exportTo();
-										toasts.push(`Exported to ${r.path}`, 'success', 9000);
-									})}><Download /> Export</DropdownMenu.Item
-							>
-							<DropdownMenu.Separator />
-							<DropdownMenu.Item variant="destructive" onSelect={() => (ask = 'end')}
-								><CircleStop /> End session</DropdownMenu.Item
-							>
-						</DropdownMenu.Content>
-					</DropdownMenu.Root>
-				{/if}
-			</div>
-		</header>
-
-		{#if session.status === 'reconnecting' || session.status === 'connecting' || session.status === 'offline' || session.status === 'ended'}
-			{@render notice('status')}
-		{:else if session.status === 'missing' || session.status === 'unauthorized'}
-			{@render notice('alert')}
-		{/if}
-
-		{@render children()}
-	</div>
-{/snippet}
-
-{#snippet side()}
-	<Tabs.Root bind:value={ui.rightTab} class="flex h-full min-h-0 flex-col gap-0">
-		<div class="flex h-14 shrink-0 items-center border-b px-1">
-			<!-- The line under the chosen tab is drawn in the accent. -->
-			<!-- Six tabs fill the narrow 1024 px pane; tight side padding, no gap and a narrower bar padding
-			     keep them inside it with fonts that run wider (Linux). -->
-			<Tabs.List variant="line" class="max-w-full gap-0">
-				<Tabs.Trigger value="agents" class="px-0.5 after:bg-primary">Agents</Tabs.Trigger>
-				<Tabs.Trigger value="usage" class="px-0.5 after:bg-primary">Usage</Tabs.Trigger>
-				<Tabs.Trigger value="browser" class="px-0.5 after:bg-primary">Browser</Tabs.Trigger>
-				{#if app.canReadFiles}
-					<Tooltip.Provider delayDuration={200}>
-						<Tooltip.Root>
-							<Tooltip.Trigger>
-								{#snippet child({ props })}
-									<Tabs.Trigger
-										{...props}
-										value="code"
-										class="px-0 after:bg-primary"
-										aria-label="Code"
-									>
-										<Code />
-									</Tabs.Trigger>
-								{/snippet}
-							</Tooltip.Trigger>
-							<Tooltip.Content side="bottom">Code</Tooltip.Content>
-						</Tooltip.Root>
-					</Tooltip.Provider>
-				{/if}
-				{#if app.canTerminal}
-					<Tabs.Trigger value="terminal" class="px-0 after:bg-primary" aria-label="Terminal">
-						<SquareTerminal />
-					</Tabs.Trigger>
-					<Tabs.Trigger value="preview" class="px-0 after:bg-primary" aria-label="Preview">
-						<ExternalLink />
-					</Tabs.Trigger>
-				{/if}
-			</Tabs.List>
 		</div>
-		<!-- The padding is each tab's own: the Browser tab has none, its picture reaches the edges. -->
-		<div class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain">
-			<Tabs.Content value="agents" class="p-4">
-				<AgentHub {session} canControl={app.canControl} active={agentId ?? 'lead'} />
-			</Tabs.Content>
-			<Tabs.Content value="usage" class="p-4"><UsagePanel {session} /></Tabs.Content>
-			<!-- A tab that is not chosen stays on the page, hidden: the panel is told, and stops watching. -->
-			<Tabs.Content value="browser" class="h-full">
-				<BrowserPanel
-					{session}
-					canControl={app.canControl}
-					active={ui.rightTab === 'browser' && ui.rightOpen}
-					fill
-				/>
-			</Tabs.Content>
-			<Tabs.Content value="code" class="h-full">
-				{#if codeSeen}{#await import('$lib/components/CodePanel.svelte') then m}<m.default
-							{session}
-							active={ui.rightTab === 'code' && ui.rightOpen}
-						/>{/await}{/if}
-			</Tabs.Content>
-			<Tabs.Content value="terminal" class="h-full">
-				{#if termSeen && app.canTerminal}{#await import('$lib/components/TerminalPanel.svelte') then m}<m.default
-							{session}
-							active={ui.rightTab === 'terminal' && ui.rightOpen}
-						/>{/await}{/if}
-			</Tabs.Content>
-			<Tabs.Content value="preview">
-				{#if app.canTerminal}{#await import('$lib/components/PreviewPanel.svelte') then m}<m.default
-						/>{/await}{/if}
-			</Tabs.Content>
-		</div>
-	</Tabs.Root>
-{/snippet}
-
-<div class="flex min-h-0 flex-1">
-	{#if viewport.lg}
-		<Resizable.PaneGroup
-			bind:ref={groupEl}
-			direction="horizontal"
-			autoSaveId="azazel-right-pane"
-			class="min-h-0 flex-1"
+		<div
+			class="flex shrink-0 items-center justify-end gap-1 max-md:gap-0 {centred && viewport.beside
+				? 'flex-1 basis-0'
+				: ''}"
 		>
-			<Resizable.Pane defaultSize={72} minSize={40} order={1} class="flex! min-w-0 {slide}">
-				{@render chat()}
-			</Resizable.Pane>
-			<!-- Folded away, the pane is still there at no width: its handle and its content are not. -->
-			<Resizable.Handle
-				aria-label="Resize the side panel"
-				class={ui.rightOpen ? '' : 'hidden'}
-				disabled={!ui.rightOpen}
-			/>
-			<Resizable.Pane
-				bind:this={pane}
-				bind:ref={paneEl}
-				defaultSize={28}
-				minSize={20}
-				maxSize={50}
-				collapsible
-				collapsedSize={0}
-				onCollapse={() => synced && pane?.isCollapsed() && ui.rightOpen && ui.setRight(false)}
-				onExpand={() => synced && pane?.isExpanded() && !ui.rightOpen && ui.setRight(true)}
-				class="min-w-0 overflow-hidden {slide}"
-				id="right"
-				order={2}
-				data-right-pane={ui.rightOpen ? 'open' : 'closed'}
-				data-sliding={sliding || undefined}
-			>
-				{#if ui.rightOpen || sliding}
-					<aside
-						class="h-full min-h-0"
-						style:width={sliding && slideWidth ? `${slideWidth}px` : undefined}
-						aria-label={SIDE}
-						inert={!ui.rightOpen}
-					>
-						{@render side()}
-					</aside>
-				{/if}
-			</Resizable.Pane>
-		</Resizable.PaneGroup>
+			{#if context !== null && viewport.beside && !wide(ui.pane)}
+				<div
+					class="num flex h-(--control-sm) items-center gap-1.5 px-2 text-xs text-muted-foreground"
+					role="img"
+					aria-label="Context {context} percent used"
+					data-context
+				>
+					{@render ring(context)}
+					<span aria-hidden="true">{context}%</span>
+				</div>
+			{/if}
+			{@render actions()}
+			{#if viewport.unfolded}
+				{@render paneButtons()}
+			{:else if viewport.beside}
+				<Popover.Root bind:open={ui.panes}>
+					<Tip text="Panes" side="bottom">
+						{#snippet child({ props: tip })}
+							<Popover.Trigger {...tip}>
+								{#snippet child({ props })}
+									<Button
+										{...props}
+										variant="ghost"
+										size="icon-sm"
+										class={quiet}
+										aria-label="Panes"
+										data-on={ui.pane !== null || terminal}
+										data-panes-button><LayoutGrid /></Button
+									>
+								{/snippet}
+							</Popover.Trigger>
+						{/snippet}
+					</Tip>
+					<Popover.Content align="end" class="w-80 p-1.5" aria-label="Panes">
+						{@render panesMenu()}
+					</Popover.Content>
+				</Popover.Root>
+			{:else}
+				<Tip
+					text="Panes"
+					side="bottom"
+					size={iconSize}
+					class={quiet}
+					aria-label="Panes"
+					aria-haspopup="dialog"
+					onclick={() => (ui.panes = true)}
+					data-panes-button><LayoutGrid /></Tip
+				>
+				<Tip
+					text={context === null ? NAME.session : `${NAME.session} · context ${context}% used`}
+					side="bottom"
+					size={iconSize}
+					class={quiet}
+					aria-label={NAME.session}
+					aria-pressed={ui.pane === 'session'}
+					onclick={() => ui.togglePane('session')}
+					data-pane-toggle="session"
+				>
+					{#if context === null}<PanelRight />{:else}{@render ring(context)}{/if}
+				</Tip>
+			{/if}
+		</div>
+	</header>
+
+	{#if session.status === 'reconnecting' || session.status === 'connecting' || session.status === 'offline' || session.status === 'ended'}
+		{@render notice('status')}
+	{:else if session.status === 'missing' || session.status === 'unauthorized'}
+		{@render notice('alert')}
+	{/if}
+
+	{@render children()}
+{/snippet}
+
+<!-- What a pane holds. Usage and agents have their own padding; the others reach the edges. -->
+{#snippet body(pane: RightPane)}
+	{#if pane === 'session'}
+		<div class="p-4"><UsagePanel {session} /></div>
+		<div class="border-t p-4">
+			<AgentHub {session} canControl={app.canControl} active={agentId ?? 'lead'} />
+		</div>
+	{:else if pane === 'browser'}
+		<!-- Over the chat the panel is as tall as what is in it, as it was in its sheet. -->
+		<BrowserPanel
+			{session}
+			canControl={app.canControl}
+			active={ui.pane === 'browser'}
+			fill={viewport.beside}
+		/>
 	{:else}
-		{@render chat()}
+		{#await import('$lib/components/CodePanel.svelte') then m}<m.default
+				{session}
+				active={ui.pane === 'code'}
+			/>{/await}
+	{/if}
+{/snippet}
+
+<!-- The head of what lies over the chat: the way back, and what it is. -->
+{#snippet coverHead(label: string, from: 'pane' | 'terminal')}
+	<header
+		class="flex h-(--header-height) shrink-0 items-center gap-2 border-b bg-sidebar pt-[env(safe-area-inset-top)] pr-3 pl-1.5"
+	>
+		<Button
+			variant="ghost"
+			size={viewport.coarse ? 'lg' : 'default'}
+			class="gap-1.5 px-2.5"
+			aria-label="Back to the chat"
+			onclick={() => backToChat(from)}
+			data-pane-back
+		>
+			<ChevronLeft /> Chat
+		</Button>
+		<h2 class="min-w-0 flex-1 truncate font-semibold">{label}</h2>
+	</header>
+{/snippet}
+
+<svelte:window {onkeydown} />
+
+<div class="relative flex min-h-0 flex-1 flex-col" data-session-frame>
+	<div class="flex min-h-0 flex-1" bind:clientWidth={rowWidth}>
+		<div
+			class="flex min-h-0 min-w-0 flex-col {resizable
+				? 'w-(--chat-column) shrink-0 max-[1100px]:w-(--chat-column-tight)'
+				: 'flex-1'}"
+			style:width={resizable && ui.chatWidth !== null
+				? `clamp(${CHAT_MIN}px, ${ui.chatWidth}px, ${(1 - PANE_SHARE) * 100}%)`
+				: undefined}
+			bind:clientWidth={chatNow}
+			inert={covering || terminalCovers}
+			data-chat-column
+		>
+			{@render chat()}
+		</div>
+		{#if resizable}
+			<!-- The handle of shadcn's Resizable, on a chat whose width is in px and not a share. A
+			     separator that has the focus and a value is a control (ARIA's window splitter). -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+			<div
+				role="separator"
+				aria-orientation="vertical"
+				aria-label="Resize the side panel"
+				aria-valuenow={chatNow}
+				aria-valuemin={CHAT_MIN}
+				aria-valuemax={chatMax}
+				tabindex="0"
+				class="relative w-px shrink-0 cursor-col-resize touch-none bg-border after:absolute after:inset-y-0 after:left-1/2 after:w-2 after:-translate-x-1/2 focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:outline-hidden data-[active=true]:bg-ring"
+				data-slot="resizable-handle"
+				data-active={dragging || undefined}
+				onpointerdown={(e) => {
+					if (e.button !== 0) return;
+					e.preventDefault();
+					e.currentTarget.setPointerCapture(e.pointerId);
+					dragging = true;
+				}}
+				onpointermove={drag}
+				onpointerup={() => {
+					if (dragging && ui.chatWidth !== null) ui.setChatWidth(ui.chatWidth);
+					dragging = false;
+				}}
+				onpointercancel={() => (dragging = false)}
+				ondblclick={() => ui.setChatWidth(null)}
+				onkeydown={resizeKey}
+			></div>
+		{/if}
+		<!-- One place for the pane at every width, so that what is open in it (a file being edited)
+		     stays when the window is made narrower: beside the chat it is a column, over it a layer. -->
+		<div
+			bind:this={paneEl}
+			class={viewport.beside
+				? `min-w-0 overflow-hidden ${
+						glides ? 'transition-[width] duration-(--duration-base) ease-(--ease-drawer)' : ''
+					} ${wide(ui.pane) ? 'flex-1' : ui.pane ? 'w-(--pane-width) shrink-0' : 'w-0'}`
+				: covering
+					? 'absolute inset-0 z-20 flex flex-col bg-background'
+					: 'hidden'}
+			data-right-pane={ui.pane ? 'open' : 'closed'}
+			data-pane={ui.pane ?? undefined}
+			data-pane-cover={covering ? '' : undefined}
+			data-sliding={sliding || undefined}
+		>
+			{#if shown && !drawer}
+				{#if covering}{@render coverHead(NAME[shown], 'pane')}{/if}
+				<aside
+					class="scroll-thin min-h-0 overflow-y-auto overscroll-contain {viewport.beside
+						? 'h-full'
+						: 'flex-1'} {shown === 'session'
+						? `bg-sidebar ${viewport.beside ? 'w-(--pane-width) border-l' : ''}`
+						: ''}"
+					aria-label={NAME[shown]}
+					inert={!ui.pane}
+				>
+					{@render body(shown)}
+				</aside>
+			{/if}
+		</div>
+	</div>
+
+	{#if terminal}
+		<div
+			class={terminalCovers
+				? 'absolute inset-0 z-30 flex flex-col bg-terminal'
+				: 'h-(--terminal-height) max-h-1/2 shrink-0 border-t bg-terminal'}
+			bind:this={dockEl}
+			data-terminal-dock={terminalCovers ? 'cover' : 'below'}
+			data-pane-cover={terminalCovers ? '' : undefined}
+		>
+			{#if terminalCovers}{@render coverHead('Terminal', 'terminal')}{/if}
+			<div class="min-h-0 flex-1 {terminalCovers ? '' : 'h-full'}">
+				{#await import('$lib/components/TerminalPanel.svelte') then m}<m.default
+						{session}
+						active
+					/>{/await}
+			</div>
+		</div>
 	{/if}
 </div>
 
-<Sheet
-	open={ui.sheet !== null}
-	title={ui.sheet === 'usage'
-		? 'Usage'
-		: ui.sheet === 'browser'
-			? 'Browser'
-			: ui.sheet === 'code'
-				? 'Code'
-				: ui.sheet === 'terminal'
-					? 'Terminal'
-					: 'Agents'}
-	onclose={() => ui.guard?.(() => (ui.sheet = null)) || (ui.sheet = null)}
+<!-- A phone: usage and agents come in from the right, and the panes menu from the bottom. -->
+<SideSheet.Root open={drawer} onOpenChange={(v) => !v && ui.openPane(null)}>
+	<SideSheet.Content
+		side="right"
+		showCloseButton={false}
+		class="gap-0 bg-sidebar p-0 data-[side=right]:w-(--pane-width) data-[side=right]:max-w-[calc(100vw-3rem)]"
+	>
+		<SideSheet.Header class="sr-only">
+			<SideSheet.Title>{NAME.session}</SideSheet.Title>
+			<SideSheet.Description>What the session used, its plan and its agents.</SideSheet.Description>
+		</SideSheet.Header>
+		<div
+			class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+		>
+			{@render body('session')}
+		</div>
+	</SideSheet.Content>
+</SideSheet.Root>
+
+<Drawer.Root
+	open={ui.panes && !viewport.beside}
+	onOpenChange={(v) => (ui.panes = v)}
+	shouldScaleBackground={false}
 >
-	<Segmented
-		class="mb-4"
-		label="Panel"
-		value={ui.sheet ?? 'agents'}
-		onchange={(v) => ui.guard?.(() => (ui.sheet = v)) || (ui.sheet = v)}
-		options={[
-			{ value: 'agents', label: 'Agents' },
-			{ value: 'usage', label: 'Usage' },
-			{ value: 'browser', label: 'Browser' },
-			...(app.canReadFiles ? [{ value: 'code' as const, label: 'Code' }] : []),
-			...(app.canTerminal ? [{ value: 'terminal' as const, label: 'Terminal' }] : [])
-		]}
-	/>
-	<!-- In the sheet the Browser panel reaches the edges too, past the padding of the sheet's body. -->
-	{#if ui.sheet === 'usage'}<UsagePanel {session} />{:else if ui.sheet === 'code'}<div
-			class="-mx-4 -mb-4 h-[calc(var(--shell-h)*0.6)] border-t"
+	<Drawer.Content class="px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+		<Drawer.Title class="sr-only">Panes</Drawer.Title>
+		<Drawer.Description class="px-3 pt-3 pb-2 text-sm text-muted-foreground"
+			>Open beside the chat</Drawer.Description
 		>
-			{#await import('$lib/components/CodePanel.svelte') then m}<m.default {session} />{/await}
-		</div>{:else if ui.sheet === 'terminal'}<div
-			class="-mx-4 -mb-4 h-[calc(var(--shell-h)*0.6)] border-t"
-		>
-			{#await import('$lib/components/TerminalPanel.svelte') then m}<m.default
-					{session}
-					active
-				/>{/await}
-		</div>{:else if ui.sheet === 'browser'}<BrowserPanel
-			{session}
-			canControl={app.canControl}
-			class="-mx-4 -mb-4 border-t"
-		/>{:else}<AgentHub {session} canControl={app.canControl} active={agentId ?? 'lead'} />{/if}
-</Sheet>
+		{@render panesMenu()}
+	</Drawer.Content>
+</Drawer.Root>
 
 <Sheet
 	open={ask === 'rename'}
