@@ -35,6 +35,7 @@
 	import Minus from '@lucide/svelte/icons/minus';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
+	import { app } from '$lib/app.svelte';
 
 	let {
 		session,
@@ -279,6 +280,31 @@ ${shown.body}`
 	</div>
 {/snippet}
 
+<!-- The branch in a box as tall as a small control, and beside it how far it is from its upstream.
+     Neither is a button here: on `azazel remote` the page does not push, pull or switch branches. -->
+{#snippet branchBox(status: GitStatus)}
+	<div class="flex items-center gap-1.5 pb-2" data-git-status>
+		<div class="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border pr-2 pl-2.5">
+			<GitBranch class="size-3.5 shrink-0 text-muted-foreground" />
+			<span class="min-w-0 truncate font-mono text-(length:--text-label)"
+				>{status.detached
+					? `detached at ${status.head ?? ''}`
+					: (status.branch ?? 'no commits')}</span
+			>
+		</div>
+		{#if status.upstream}
+			<div
+				class="flex h-8 shrink-0 items-center rounded-lg border px-2.5 font-mono text-xs text-muted-foreground"
+				title={status.upstream}
+			>
+				<span aria-hidden="true">↑{status.ahead} ↓{status.behind}</span><span class="sr-only"
+					>{status.ahead} ahead, {status.behind} behind {status.upstream}</span
+				>
+			</div>
+		{/if}
+	</div>
+{/snippet}
+
 {#if error && !notRepo}<p class="p-2 text-sm text-destructive" role="alert">{error}</p>{/if}
 {#if notRepo}
 	{#if notrepo && mode === 'changes'}{@render notrepo()}{:else}
@@ -288,28 +314,24 @@ ${shown.body}`
 	{#if !status}
 		{#if !error}{@render skeleton()}{/if}
 	{:else}
-		<!-- The branch in a box as tall as a small control, and beside it how far it is from its
-		     upstream. Neither is a button: the page does not push, pull or switch branches. -->
-		<div class="flex items-center gap-1.5 pb-2" data-git-status>
-			<div class="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border pr-2 pl-2.5">
-				<GitBranch class="size-3.5 shrink-0 text-muted-foreground" />
-				<span class="min-w-0 truncate font-mono text-(length:--text-label)"
-					>{status.detached
-						? `detached at ${status.head ?? ''}`
-						: (status.branch ?? 'no commits')}</span
-				>
-			</div>
-			{#if status.upstream}
-				<div
-					class="flex h-8 shrink-0 items-center rounded-lg border px-2.5 font-mono text-xs text-muted-foreground"
-					title={status.upstream}
-				>
-					<span aria-hidden="true">↑{status.ahead} ↓{status.behind}</span><span class="sr-only"
-						>{status.ahead} ahead, {status.behind} behind {status.upstream}</span
-					>
-				</div>
-			{/if}
-		</div>
+		{#if canWrite && app.accounts && app.fullAccess && session.state?.cwd}
+			<!-- On `azazel serve` a project of the workspaces gets branch and remote controls, loaded
+			     when first needed; until then, and outside a project, the read-only box. -->
+			{#await import('$lib/components/projects/GitControls.svelte')}
+				{@render branchBox(status)}
+			{:then m}
+				<m.default
+					cwd={session.state.cwd}
+					{status}
+					fallback={() => branchBox(status!)}
+					onchanged={() => {
+						session.writes++;
+					}}
+				/>
+			{/await}
+		{:else}
+			{@render branchBox(status)}
+		{/if}
 		{#if writeError}<p class="px-2 pb-2 text-sm text-destructive" role="alert">{writeError}</p>{/if}
 		{#if status.files.length === 0}
 			<p class="p-2 text-sm text-muted-foreground">Nothing has changed yet.</p>
