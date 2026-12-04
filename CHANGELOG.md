@@ -14,6 +14,10 @@ GitHub are its section here.
 - The remote page's settings window is redrawn after the design boards: the list of panes with a search field at the left, every setting a row in a bordered group, and 32px controls throughout; on a phone it fills the screen, with the list as its first page. General gains "Install as an app", Keyboard shortcuts gains "Restore default keys", and permission rules are one row each with Remove.
 - The panes of the web page's session view are restyled: usage is a context meter over a table of its numbers with the build plan below, agents are a tree with their times and Stop buttons, a session with sub-agents has a row of agent chips over its chat (with Stop on an agent's page), the code pane shows the branch in a box, file rows with + and − counts and a full-width Commit button, a file opens with its name and folder path above the code, and the terminal has a Shell tab with its folder and close button and, on a phone, keys as tall as a finger.
 
+### Fixed
+
+- Opening a sub-agent's page on the web page by its address, or reloading it, shows what the agent said before; it used to show only its live tool call.
+
 ## [0.34.0] - 2026-12-04
 
 ### Changed
