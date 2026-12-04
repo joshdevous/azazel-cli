@@ -1,5 +1,7 @@
 //! What `/diff` and `/commit` need from git: the working tree's changes file by file, and a
-//! commit made as the user. Nothing here amends a commit or pushes.
+//! commit made as the user. The terminal commands never amend a commit or push; the page's Git
+//! panel (`azazel serve`) also switches branches, fetches, pulls (fast-forward only) and pushes,
+//! through [`fetch`], [`pull`] and [`push`], each with a fixed command line and no prompts.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -50,6 +52,7 @@ fn git(dir: &Path) -> Command {
             "--no-pager",
         ])
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .envs(azazel_core::process::no_prompts_env())
         .stdin(Stdio::null())
         .kill_on_drop(true);
     command
@@ -560,6 +563,83 @@ pub fn clean_message(reply: &str) -> String {
         .and_then(|rest| rest.strip_suffix('"'))
         .filter(|inner| !inner.contains('"'));
     unquoted.unwrap_or(text).trim().to_string()
+}
+
+/// A branch name git accepts, and that cannot be taken for an option.
+async fn checked_branch(top: &Path, name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 200 || name.starts_with('-') {
+        return Err("that is not a branch name".to_string());
+    }
+    run(top, &["check-ref-format", "--branch", name])
+        .await
+        .map(|_| ())
+        .map_err(|_| "that is not a branch name".to_string())
+}
+
+/// The current branch (`None` when `HEAD` is detached) and the local branches.
+pub async fn branches(top: &Path) -> Result<(Option<String>, Vec<String>), String> {
+    let list = run(top, &["for-each-ref", "--format=%(refname:short)", "refs/heads"]).await?;
+    let current = run(top, &["branch", "--show-current"]).await?.trim().to_string();
+    let mut names: Vec<String> = list.lines().map(str::to_string).collect();
+    // Before the first commit the branch exists only as `HEAD`.
+    if !current.is_empty() && !names.contains(&current) {
+        names.push(current.clone());
+    }
+    Ok(((!current.is_empty()).then_some(current), names))
+}
+
+/// Makes the branch `name` at `HEAD` and switches to it.
+pub async fn create_branch(top: &Path, name: &str) -> Result<(), String> {
+    checked_branch(top, name).await?;
+    run(top, &["switch", "-c", name]).await.map(|_| ())
+}
+
+/// Switches to the existing branch `name`.
+pub async fn switch(top: &Path, name: &str) -> Result<(), String> {
+    checked_branch(top, name).await?;
+    run(top, &["switch", name]).await.map(|_| ())
+}
+
+pub async fn fetch(top: &Path) -> Result<String, String> {
+    run(top, &["fetch", "--prune"]).await
+}
+
+/// Fast-forward only: a pull never makes a merge commit or rewrites history.
+pub async fn pull(top: &Path) -> Result<String, String> {
+    run(top, &["pull", "--ff-only"]).await
+}
+
+/// Pushes the current branch; one that has no upstream yet is pushed to `origin` and set to track it.
+pub async fn push(top: &Path) -> Result<String, String> {
+    if run(
+        top,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    )
+    .await
+    .is_ok()
+    {
+        run(top, &["push"]).await
+    } else {
+        run(top, &["push", "-u", "origin", "HEAD"]).await
+    }
+}
+
+/// The address of `origin` with any user name, password or token taken out, for display.
+pub async fn remote_url(top: &Path) -> Option<String> {
+    let url = run(top, &["remote", "get-url", "origin"]).await.ok()?;
+    let url = url.trim();
+    let shown = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let (host, tail) = rest.split_once('/').map_or((rest, None), |(h, t)| (h, Some(t)));
+            let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+            match tail {
+                Some(tail) => format!("{scheme}://{host}/{tail}"),
+                None => format!("{scheme}://{host}"),
+            }
+        }
+        None => url.to_string(),
+    };
+    Some(azazel_tui::text::redact(&shown).into_owned())
 }
 
 /// What a commit came to.

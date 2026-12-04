@@ -496,6 +496,47 @@ impl Sessions for BackgroundSessions {
         .map_err(login_error)
     }
 
+    async fn projects(&self) -> Result<Value, StartError> {
+        super::projects::projects(&self.rules).await
+    }
+
+    async fn project_clone(&self, repo: &str) -> Result<Value, StartError> {
+        super::projects::clone(&self.rules, repo).await
+    }
+
+    async fn project_mkdir(&self, name: &str) -> Result<Value, StartError> {
+        super::projects::mkdir(&self.rules, name).await
+    }
+
+    async fn project_git(&self, project: &str, op: &str, args: Value) -> Result<Value, StartError> {
+        super::projects::run_git(&self.rules, project, op, args).await
+    }
+
+    async fn github(&self) -> Result<Value, StartError> {
+        let login = crate::github::signed_in(&self.paths.home).await;
+        Ok(serde_json::json!({ "signed_in": login.is_some(), "login": login }))
+    }
+
+    async fn github_sign_in(&self, token: &str) -> Result<Value, StartError> {
+        let login = crate::github::sign_in(token, &self.paths.home)
+            .await
+            .map_err(StartError::Invalid)?;
+        Ok(serde_json::json!({ "signed_in": true, "login": login }))
+    }
+
+    async fn github_sign_out(&self) -> Result<(), StartError> {
+        crate::github::sign_out(&self.paths.home)
+            .await
+            .map_err(StartError::Failed)
+    }
+
+    async fn github_repos(&self, query: Option<&str>) -> Result<Value, StartError> {
+        let rows = crate::github::repos(query, &self.paths.home)
+            .await
+            .map_err(StartError::Failed)?;
+        Ok(serde_json::json!({ "repos": rows }))
+    }
+
     async fn keys(&self) -> Result<BTreeMap<String, String>, StartError> {
         let file = self.paths.home.join("web-keys.json");
         tokio::task::spawn_blocking(move || match std::fs::read(&file) {

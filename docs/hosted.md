@@ -239,6 +239,14 @@ it again with `docker compose up -d --build`; `/data` keeps everything.
 
 The page sets up model providers (an API key, or a browser sign-in finished by pasting the code) through `/api/providers`; see [Signing in on a server](models-and-logins.md#signing-in-on-a-server). Keys go into `auth.json` of `/data` and are never sent back.
 
+## GitHub
+
+The page signs in to GitHub with a personal access token (a fine-grained token with Contents and Pull requests access is enough). `PUT /api/github/token` pipes it on standard input to `gh auth login --with-token`, then runs `gh auth setup-git`, so `git` uses `gh` as its credential helper. `gh` keeps the token in `GH_CONFIG_DIR` (`/data/gh` in the image); azazel keeps no copy and never puts it in an argument, a log or a response. `DELETE /api/github` signs out. `gh` and `git` run without prompts and with a 30 s (`gh`) or 120 s (`git`) limit. Hooks of a repository run as they do in a terminal.
+
+## Projects
+
+Every folder under `[serve] workspaces` (and each `owner/repo` one level below) is a project with an opaque id. The page can clone `owner/repo` into `<workspaces>/<owner>/<repo>` (only that form: no URLs, paths or `file:`), make an empty folder, and use the Git panel in a project: status, diff, stage, unstage, commit, branches, create branch, switch, fetch, pull (`--ff-only`), push (`-u origin HEAD` when the branch has no upstream) and open a pull request. File names from the page are resolved through links and must stay inside the project; secret files (`.env`, keys) are never staged. A cloned repository is not trusted: its first session asks for trust on the page. All of these need a control device.
+
 ## Settings
 
 The `[serve]` keys are in [configuration](configuration.md#features).

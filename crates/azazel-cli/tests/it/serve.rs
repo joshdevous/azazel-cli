@@ -676,3 +676,160 @@ token_url = \"{uri}/token\"
     let (status, _) = server.request("POST", "/api/providers/openai/login/finish", &headers, &finish);
     assert_eq!(status, 400);
 }
+
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git").current_dir(dir).args(args).output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn github_and_projects_sign_in_clone_edit_commit_send_and_open_a_pull_request() {
+    use serde_json::{Value, json};
+    let sandbox = Sandbox::new();
+    let root = sandbox.dir.path();
+    // A bare repository GitHub would hold, and the clone `fake-gh` hands out for it.
+    let bare = root.join("remote.git");
+    git_in(root, &["init", "-q", "--bare", "-b", "main", "remote.git"]);
+    let data = root.join("bin/gh-data");
+    std::fs::create_dir_all(data.join("api")).unwrap();
+    let seed = data.join("clone/octo-hello");
+    git_in(
+        root,
+        &["clone", "-q", bare.to_str().unwrap(), seed.to_str().unwrap()],
+    );
+    git_in(&seed, &["checkout", "-q", "-b", "main"]);
+    std::fs::write(seed.join("a.txt"), "one\n").unwrap();
+    git_in(&seed, &["add", "."]);
+    git_in(
+        &seed,
+        &[
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "first",
+        ],
+    );
+    git_in(&seed, &["push", "-q", "origin", "main"]);
+    std::fs::copy(
+        crate::common::fixture_program("fake-gh"),
+        root.join("bin")
+            .join(format!("gh{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .unwrap();
+    std::fs::write(data.join("api/user.json"), r#"{"login":"octo"}"#).unwrap();
+    std::fs::write(
+        data.join("api/user_repos.json"),
+        r#"[{"full_name":"octo/hello","private":true,"description":"d","pushed_at":"2026-01-01T00:00:00Z"},{"full_name":"octo/other","private":false,"description":null,"pushed_at":null}]"#,
+    )
+    .unwrap();
+    std::fs::write(data.join("repo.json"), r#"{"defaultBranchRef":{"name":"main"}}"#).unwrap();
+
+    let mut command = sandbox.command(&[]);
+    let path = std::env::join_paths(std::iter::once(root.join("bin")).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    command
+        .env("PATH", path)
+        .env("AZAZEL_ADMIN_USER", USER)
+        .env("AZAZEL_ADMIN_PASSWORD", PASSWORD)
+        .env("GIT_AUTHOR_NAME", "T")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "T")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+    let server = Server::start(command);
+    let origin = format!("http://127.0.0.1:{}", server.port);
+    let bearer = format!("Bearer {}", server.login(USER, PASSWORD).1.unwrap());
+    let headers = [
+        ("X-Azazel", "1"),
+        ("Origin", origin.as_str()),
+        ("Authorization", bearer.as_str()),
+    ];
+    let call = |method: &str, path: &str, body: Value| -> (u16, Value, String) {
+        let (status, text) = server.request(method, path, &headers, &body.to_string());
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null), text)
+    };
+
+    let token = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+    assert_eq!(call("GET", "/api/github", json!({})).1["signed_in"], false);
+    let (status, state, text) = call("PUT", "/api/github/token", json!({ "token": token }));
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(state["login"], "octo");
+    assert!(!text.contains(token));
+    assert_eq!(std::fs::read_to_string(data.join("token")).unwrap(), token);
+    let (_, bad, text) = call("PUT", "/api/github/token", json!({ "token": "no spaces ok?" }));
+    assert!(bad["error"].is_string() && !text.contains("no spaces"), "{text}");
+
+    let (_, repos, text) = call("GET", "/api/github/repos?query=HEL", json!({}));
+    assert_eq!(repos["repos"].as_array().unwrap().len(), 1, "{text}");
+    assert!(!text.contains(token));
+
+    for name in [
+        "../x",
+        "file:///x",
+        "https://github.com/a/b",
+        "a/b/c",
+        "-o/x",
+        "a/..",
+    ] {
+        let (status, _, text) = call("POST", "/api/projects/clone", json!({ "repo": name }));
+        assert_eq!(status, 400, "{name}: {text}");
+    }
+    assert_eq!(
+        call("POST", "/api/projects/mkdir", json!({ "name": "../up" })).0,
+        400
+    );
+    assert_eq!(
+        call("POST", "/api/projects/mkdir", json!({ "name": "scratch" })).0,
+        200
+    );
+
+    let (status, project, text) = call("POST", "/api/projects/clone", json!({ "repo": "octo/hello" }));
+    assert_eq!(status, 200, "{text}");
+    let id = project["id"].as_str().unwrap().to_string();
+    assert!(call("GET", "/api/projects", json!({})).2.contains("octo/hello"));
+
+    let clone = root.join("workspaces/octo/hello");
+    std::fs::write(clone.join("a.txt"), "two\n").unwrap();
+    let git = |op: &str| format!("/api/projects/{id}/git/{op}");
+    let (_, branch, text) = call("POST", &git("branch"), json!({ "name": "feature" }));
+    assert_eq!(branch["branch"], "feature", "{text}");
+    let (_, status, text) = call("GET", &git("status"), json!({}));
+    assert_eq!(status["files"][0]["path"], "a.txt", "{text}");
+    assert!(!status["remote"].as_str().unwrap_or_default().contains('@'));
+    assert_eq!(
+        call("POST", &git("stage"), json!({ "paths": ["../../etc/passwd"] })).0,
+        400
+    );
+    assert_eq!(call("POST", &git("stage"), json!({ "paths": ["a.txt"] })).0, 200);
+    let (code, _, text) = call("POST", &git("commit"), json!({ "message": "change a" }));
+    assert_eq!(code, 200, "{text}");
+    let (code, _, text) = call("POST", &git("push"), json!({}));
+    assert_eq!(code, 200, "{text}");
+    assert_eq!(
+        git_in(&bare, &["log", "-1", "--format=%s", "feature"]),
+        "change a"
+    );
+    let (code, pr, text) = call("POST", &git("pr"), json!({ "title": "Change a", "body": "why" }));
+    assert_eq!(code, 200, "{text}");
+    assert_eq!(pr["url"], "https://github.com/tester/repo/pull/9");
+    assert!(
+        std::fs::read_to_string(data.join("pr.md"))
+            .unwrap()
+            .starts_with("Change a")
+    );
+
+    assert_eq!(call("DELETE", "/api/github", json!({})).0, 204);
+    assert_eq!(call("GET", "/api/github", json!({})).1["signed_in"], false);
+    let log = std::fs::read_to_string(data.join("calls.log")).unwrap();
+    assert!(!log.contains(token), "the token reached an argument");
+}

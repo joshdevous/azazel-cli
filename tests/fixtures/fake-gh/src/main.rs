@@ -32,6 +32,11 @@
 //! - `fake-gh pr review <n> --comment --body-file <file>` writes the body to `gh-data/review-<n>.md`.
 //!   Both fail when not signed in.
 //!
+//! - `fake-gh auth login --with-token` reads a token from standard input, keeps it in `gh-data/token` and
+//!   signs in; it fails when a word of its arguments looks like a token. `auth setup-git` succeeds,
+//!   `auth status` succeeds when signed in, `auth logout` signs out;
+//! - `fake-gh api user/repos?…` prints `gh-data/api/user_repos.json`.
+//!
 //! Every call adds a line to `gh-data/calls.log`: its arguments, with a tab between them.
 
 use std::io::Write;
@@ -70,6 +75,38 @@ fn main() -> ExitCode {
     }
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
+        ["auth", "login", rest @ ..] => {
+            if args
+                .iter()
+                .any(|a| a.starts_with("ghp_") || a.starts_with("github_pat_") || a.starts_with("gho_"))
+            {
+                return fail("a token must not be passed as an argument");
+            }
+            if !rest.contains(&"--with-token") {
+                return fail("--with-token is required");
+            }
+            let mut token = String::new();
+            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut token);
+            if token.trim().is_empty() {
+                return fail("no token on standard input");
+            }
+            let _ = std::fs::write(data.join("token"), token.trim());
+            let _ = std::fs::write(data.join("signed-in"), "");
+            ExitCode::SUCCESS
+        }
+        ["auth", "setup-git", ..] => ExitCode::SUCCESS,
+        ["auth", "status", ..] => {
+            if data.join("signed-in").exists() {
+                ExitCode::SUCCESS
+            } else {
+                fail("You are not logged into any GitHub hosts.")
+            }
+        }
+        ["auth", "logout", ..] => {
+            let _ = std::fs::remove_file(data.join("signed-in"));
+            let _ = std::fs::remove_file(data.join("token"));
+            ExitCode::SUCCESS
+        }
         ["auth", "token", ..] => {
             if data.join("signed-in").exists() {
                 println!("gho_fakefakefakefakefakefakefakefakefake");
@@ -128,6 +165,11 @@ fn main() -> ExitCode {
                 println!("{{}}");
                 return ExitCode::SUCCESS;
             }
+            let path = if path.starts_with("user/repos") {
+                "user/repos"
+            } else {
+                path
+            };
             let name: String = path
                 .chars()
                 .map(|c| match c {

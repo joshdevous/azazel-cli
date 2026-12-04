@@ -271,6 +271,9 @@ page does goes through the routes below.
 | `GET /api/keys` | a device | The key bindings the person changed on the page: action id to key (`mod+k`; empty is no key). |
 | `PUT /api/keys` | a control device | Changes some of them, one entry at a time: `{"keys": {"new-chat": "mod+j", "stop": "", "sidebar": null}}` sets, unbinds or restores the default. Only keys the page can record are accepted; at most 20 entries. Answers with all of them. They are kept in `web-keys.json` in the home folder. |
 | `/api/providers…` | a control device, `remote.full_access` | Model providers: list, API key, forget, browser sign-in. See [Signing in on a server](models-and-logins.md#signing-in-on-a-server). |
+| `GET /api/projects`, `POST /api/projects/clone` `{"repo": "owner/repo"}`, `POST /api/projects/mkdir` `{"name"}` | a control device, `remote.full_access` | The workspaces' folders as projects, cloning from GitHub and new folders (`azazel serve`). See [GitHub and Projects](hosted.md#github). |
+| `GET /api/projects/{id}/git/{status,diff,branches}`, `POST …/git/{stage,unstage,commit,branch,switch,fetch,pull,push,pr}` | a control device, `remote.full_access`, `X-Azazel: 1` | The Git panel's operations in one project; paths stay inside the project. |
+| `GET /api/github`, `PUT /api/github/token`, `DELETE /api/github`, `GET /api/github/repos?query=` | a control device, `remote.full_access` | GitHub sign-in with a token (never echoed) and the repository list (cached 60 s). |
 | `GET /api/ws/{id}` | a device | Upgrades to a WebSocket on one session. |
 | `GET /api/term/{id}?rows=&cols=` | a control device, `remote.full_access` | Upgrades to a WebSocket carrying a shell in the session's folder (see [The Terminal pane](#the-terminal-pane)). |
 | `POST /api/preview` | a control device, `remote.full_access` | `{"port": 5173}` answers `{"url": "/preview/5173/<cap>/"}` (see [Previews](#previews)). Needs `X-Azazel: 1`. |

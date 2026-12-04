@@ -4,6 +4,7 @@
 //! sessions it can reach, the tunnel to another device, and the terminal it is run from.
 
 pub(crate) mod background;
+pub(crate) mod projects;
 mod qr;
 pub(crate) mod start;
 pub(crate) mod terminal;

@@ -106,7 +106,7 @@ impl Rules {
     }
 
     /// The folders of `[remote] folders` that exist.
-    fn roots(&self) -> Vec<PathBuf> {
+    pub(crate) fn roots(&self) -> Vec<PathBuf> {
         self.roots
             .iter()
             .filter_map(|root| self.path(root))

@@ -287,6 +287,12 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (_, p) if p == "/api/providers" || p.starts_with("/api/providers/") => {
             providers(shared, req, &p["/api/providers".len()..]).await
         }
+        (_, p) if p == "/api/projects" || p.starts_with("/api/projects/") => {
+            projects(shared, req, &p["/api/projects".len()..]).await
+        }
+        (_, p) if p == "/api/github" || p.starts_with("/api/github/") => {
+            github(shared, req, &p["/api/github".len()..]).await
+        }
         (Method::POST, "/api/links") => links(shared, req).await,
         (Method::POST, "/api/folders") => folders(shared, req).await,
         (Method::POST, "/api/history") => history(shared, req).await,
@@ -755,6 +761,187 @@ async fn providers(shared: &Arc<Shared>, req: Request<Incoming>, rest: &str) -> 
                 .await
             {
                 Ok(row) => json_reply(200, json!(row)),
+                Err(why) => start_error(why),
+            }
+        }
+        _ => error(404, "no such route"),
+    }
+}
+
+/// What a request's JSON body holds, as an object; an empty body is `{}`.
+fn json_object(bytes: &[u8]) -> Option<Value> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Some(json!({}));
+    }
+    serde_json::from_slice::<Value>(bytes)
+        .ok()
+        .filter(Value::is_object)
+}
+
+/// `name=value` pairs of a query string, percent-decoded.
+fn query_pairs(query: Option<&str>) -> Value {
+    fn decode(text: &str) -> String {
+        let bytes = text.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut at = 0;
+        while at < bytes.len() {
+            match bytes[at] {
+                b'+' => out.push(b' '),
+                b'%' if bytes.len() >= at + 3 => {
+                    match text
+                        .get(at + 1..at + 3)
+                        .and_then(|h| u8::from_str_radix(h, 16).ok())
+                    {
+                        Some(byte) => {
+                            out.push(byte);
+                            at += 2;
+                        }
+                        None => out.push(b'%'),
+                    }
+                }
+                other => out.push(other),
+            }
+            at += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    let mut map = serde_json::Map::new();
+    for pair in query.unwrap_or_default().split('&').filter(|p| !p.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        map.insert(decode(name), Value::String(decode(value)));
+    }
+    Value::Object(map)
+}
+
+/// The git operations that only read, and those that change the repository or GitHub.
+const GIT_READS: [&str; 3] = ["status", "diff", "branches"];
+const GIT_CHANGES: [&str; 9] = [
+    "stage", "unstage", "commit", "branch", "switch", "fetch", "pull", "push", "pr",
+];
+
+/// Projects: the folders of the workspaces, cloning into them, new folders, and the git panel's
+/// operations in one of them. A control device of a server that allows what the terminal can.
+async fn projects(shared: &Arc<Shared>, req: Request<Incoming>, rest: &str) -> Res {
+    let get = req.method() == Method::GET;
+    match signed_in(shared, &req, !get).await {
+        Ok((_, device)) => {
+            if let Err(why) = crate::policy::git_allowed(device.access, shared.grants) {
+                return error(403, &why);
+            }
+        }
+        Err(res) => return *res,
+    }
+    let rest = rest.to_string();
+    let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
+    let method = req.method().clone();
+    match (method, parts.as_slice()) {
+        (Method::GET, [""]) => match shared.sessions.projects().await {
+            Ok(rows) => json_reply(200, rows),
+            Err(why) => start_error(why),
+        },
+        (Method::POST, ["clone"]) | (Method::POST, ["mkdir"]) => {
+            let clone = parts[0] == "clone";
+            let bytes = match body(req).await {
+                Ok(bytes) => bytes,
+                Err(res) => return *res,
+            };
+            let field = if clone { "repo" } else { "name" };
+            let Some(text) = json_object(&bytes)
+                .and_then(|v| v[field].as_str().map(str::to_string))
+                .filter(|t| t.len() <= 200)
+            else {
+                return error(400, &format!("send {{\"{field}\": \"…\"}}"));
+            };
+            let done = if clone {
+                shared.sessions.project_clone(&text).await
+            } else {
+                shared.sessions.project_mkdir(&text).await
+            };
+            match done {
+                Ok(project) => json_reply(200, project),
+                Err(why) => start_error(why),
+            }
+        }
+        (method, [id, "git", op]) => {
+            if id.is_empty()
+                || id.len() > 64
+                || !id.chars().all(|c| c.is_ascii_alphanumeric())
+                || !((method == Method::GET && GIT_READS.contains(op))
+                    || (method == Method::POST && GIT_CHANGES.contains(op)))
+            {
+                return error(404, "no such route");
+            }
+            let args = if method == Method::GET {
+                query_pairs(req.uri().query())
+            } else {
+                let bytes = match body(req).await {
+                    Ok(bytes) => bytes,
+                    Err(res) => return *res,
+                };
+                match json_object(&bytes) {
+                    Some(args) => args,
+                    None => return error(400, "send a JSON object"),
+                }
+            };
+            match shared.sessions.project_git(id, op, args).await {
+                Ok(done) => json_reply(200, done),
+                Err(why) => start_error(why),
+            }
+        }
+        _ => error(404, "no such route"),
+    }
+}
+
+#[derive(Deserialize)]
+struct TokenBody {
+    token: String,
+}
+
+/// GitHub: whether it is signed in, the token, and the repositories. The token goes in once and
+/// comes out nowhere.
+async fn github(shared: &Arc<Shared>, req: Request<Incoming>, rest: &str) -> Res {
+    let get = req.method() == Method::GET;
+    match signed_in(shared, &req, !get).await {
+        Ok((_, device)) => {
+            if let Err(why) = crate::policy::git_allowed(device.access, shared.grants) {
+                return error(403, &why);
+            }
+        }
+        Err(res) => return *res,
+    }
+    let query = query_pairs(req.uri().query());
+    let method = req.method().clone();
+    match (method, rest) {
+        (Method::GET, "") => match shared.sessions.github().await {
+            Ok(state) => json_reply(200, state),
+            Err(why) => start_error(why),
+        },
+        (Method::DELETE, "") => match shared.sessions.github_sign_out().await {
+            Ok(()) => reply(204, "application/json", Bytes::new()),
+            Err(why) => start_error(why),
+        },
+        (Method::PUT, "/token") => {
+            let bytes = match body(req).await {
+                Ok(bytes) => bytes,
+                Err(res) => return *res,
+            };
+            let Ok(TokenBody { token }) = serde_json::from_slice::<TokenBody>(&bytes) else {
+                return error(400, "send {\"token\": \"…\"}");
+            };
+            if token.len() > 512 {
+                return error(400, "that token is too long");
+            }
+            match shared.sessions.github_sign_in(&token).await {
+                Ok(state) => json_reply(200, state),
+                Err(why) => start_error(why),
+            }
+        }
+        (Method::GET, "/repos") => {
+            let search = query["query"]
+                .as_str()
+                .filter(|q| !q.is_empty() && q.len() <= 100);
+            match shared.sessions.github_repos(search).await {
+                Ok(rows) => json_reply(200, rows),
                 Err(why) => start_error(why),
             }
         }

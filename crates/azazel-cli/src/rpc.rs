@@ -10,7 +10,7 @@
 pub(crate) mod admin;
 pub(crate) mod browser;
 pub(crate) mod files;
-mod gitview;
+pub(crate) mod gitview;
 pub(crate) mod session;
 
 use std::collections::{HashMap, VecDeque};

@@ -425,6 +425,16 @@ pub fn providers_allowed(access: Access, grants: Grants) -> Result<(), String> {
     }
 }
 
+/// Whether a device may use the projects, git and GitHub routes: they run git and `gh` as the
+/// server's user and change what every session sees, so they are held to the terminal's rule.
+pub fn git_allowed(access: Access, grants: Grants) -> Result<(), String> {
+    match (access, grants.full_access) {
+        (Access::View, _) => Err("this is a view link: projects and git need a control link".to_string()),
+        (_, false) => Err("projects and git need `remote.full_access`".to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// Whether a device may open the servers the agent started on this machine (`/preview/{port}/`):
 /// a page served from there reaches whatever the host's localhost does, so it is held to the
 /// terminal's rule.
@@ -482,6 +492,13 @@ mod tests {
         assert!(providers_allowed(Access::Control, full()).is_ok());
         assert!(providers_allowed(Access::Control, Grants::default()).is_err());
         assert!(providers_allowed(Access::View, full()).is_err());
+    }
+
+    #[test]
+    fn git_needs_a_control_device_and_full_access() {
+        assert!(git_allowed(Access::Control, full()).is_ok());
+        assert!(git_allowed(Access::Control, Grants::default()).is_err());
+        assert!(git_allowed(Access::View, full()).is_err());
     }
 
     /// The configuration's own gate, as the server is started with.

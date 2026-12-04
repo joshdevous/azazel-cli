@@ -274,6 +274,187 @@ pub async fn post_review(gh_program: &Path, cwd: &Path, number: u64, body: &str)
     gh::run(gh_program, &args, cwd, &[], TIMEOUT).await.map(|_| ())
 }
 
+/// The program `azazel serve` runs for GitHub: `gh` on `PATH`.
+const GH: &str = "gh";
+const HOST: &str = "github.com";
+
+async fn gh_in(args: &[&str], cwd: &Path) -> Result<String, String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    gh::run(
+        Path::new(GH),
+        &args,
+        cwd,
+        &azazel_core::process::no_prompts_env(),
+        TIMEOUT,
+    )
+    .await
+}
+
+/// The login of the signed-in account, `None` when `gh` has none (or is missing).
+pub async fn signed_in(cwd: &Path) -> Option<String> {
+    gh_in(&["auth", "status", "--hostname", HOST], cwd).await.ok()?;
+    let user = gh_in(&["api", "user"], cwd).await.ok()?;
+    serde_json::from_str::<serde_json::Value>(&user)
+        .ok()?
+        .get("login")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Signs `gh` in with a personal access token, which goes in on standard input and nowhere else,
+/// and makes `gh` git's credential helper. Errors never contain the token.
+pub async fn sign_in(token: &str, cwd: &Path) -> Result<String, String> {
+    use tokio::io::AsyncWriteExt;
+    let token = token.trim();
+    if !(8..=512).contains(&token.len())
+        || !token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err("that does not look like a GitHub token".to_string());
+    }
+    let mut child = tokio::process::Command::new(GH)
+        .args([
+            "auth",
+            "login",
+            "--hostname",
+            HOST,
+            "--git-protocol",
+            "https",
+            "--with-token",
+        ])
+        .current_dir(cwd)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("NO_COLOR", "1")
+        .envs(azazel_core::process::no_prompts_env())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| "`gh` could not be started; is it installed?".to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(format!("{token}\n").as_bytes()).await;
+    }
+    let status = tokio::time::timeout(TIMEOUT, child.wait())
+        .await
+        .map_err(|_| "GitHub did not answer in time".to_string())?
+        .map_err(|_| "`gh` could not be run".to_string())?;
+    if !status.success() {
+        return Err("GitHub did not accept that token".to_string());
+    }
+    gh_in(&["auth", "setup-git", "--hostname", HOST], cwd)
+        .await
+        .map_err(|_| "`gh auth setup-git` failed".to_string())?;
+    invalidate_repos();
+    signed_in(cwd)
+        .await
+        .ok_or_else(|| "GitHub did not say who this token is".to_string())
+}
+
+pub async fn sign_out(cwd: &Path) -> Result<(), String> {
+    invalidate_repos();
+    gh_in(&["auth", "logout", "--hostname", HOST], cwd)
+        .await
+        .map(|_| ())
+        .map_err(|_| "could not sign out of GitHub".to_string())
+}
+
+type RepoCache = Option<(std::time::Instant, serde_json::Value)>;
+static REPOS: std::sync::Mutex<RepoCache> = std::sync::Mutex::new(None);
+
+fn invalidate_repos() {
+    *REPOS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// The repositories the account can reach (`full_name`, `private`, `description`, `pushed_at`),
+/// cached for 60 s, narrowed by a case-insensitive `query`.
+pub async fn repos(query: Option<&str>, cwd: &Path) -> Result<Vec<serde_json::Value>, String> {
+    let cached = REPOS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(60))
+        .map(|(_, rows)| rows.clone());
+    let rows = match cached {
+        Some(rows) => rows,
+        None => {
+            let text = gh_in(&["api", "user/repos?per_page=100&sort=pushed"], cwd)
+                .await
+                .map_err(|_| "GitHub could not list the repositories; is it signed in?".to_string())?;
+            let all: Vec<serde_json::Value> = serde_json::from_str(&text)
+                .map_err(|_| "GitHub answered with something unexpected".to_string())?;
+            let rows = serde_json::Value::Array(
+                all.iter()
+                    .map(|r| {
+                        serde_json::json!({
+                            "full_name": r["full_name"],
+                            "private": r["private"],
+                            "description": r["description"],
+                            "pushed_at": r["pushed_at"],
+                        })
+                    })
+                    .collect(),
+            );
+            *REPOS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some((std::time::Instant::now(), rows.clone()));
+            rows
+        }
+    };
+    let needle = query.map(str::to_lowercase);
+    Ok(rows
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| {
+            needle.as_ref().is_none_or(|n| {
+                r["full_name"]
+                    .as_str()
+                    .is_some_and(|f| f.to_lowercase().contains(n))
+            })
+        })
+        .collect())
+}
+
+/// Whether `full_name` is `owner/repo` in GitHub's character set: no URL, no path, no `..`.
+pub fn valid_repo(full_name: &str) -> bool {
+    let Some((owner, repo)) = full_name.split_once('/') else {
+        return false;
+    };
+    (1..=39).contains(&owner.len())
+        && owner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !owner.starts_with('-')
+        && !owner.ends_with('-')
+        && (1..=100).contains(&repo.len())
+        && repo
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && repo != "."
+        && repo != ".."
+}
+
+/// Clones `owner/repo` into `into`, which must not exist (its parent is made).
+pub async fn clone(full_name: &str, into: &Path) -> Result<(), String> {
+    if !valid_repo(full_name) {
+        return Err("name a repository as owner/repo".to_string());
+    }
+    if into.exists() {
+        return Err("that repository is already cloned".to_string());
+    }
+    let parent = into.parent().ok_or("no folder to clone into")?;
+    std::fs::create_dir_all(parent).map_err(|_| "the workspaces folder is not writable".to_string())?;
+    let into_text = into.to_string_lossy().into_owned();
+    match gh_in(&["repo", "clone", full_name, &into_text], parent).await {
+        Ok(_) => Ok(()),
+        Err(why) => {
+            tracing::warn!("clone of {full_name} failed: {}", azazel_tui::text::redact(&why));
+            let _ = std::fs::remove_dir_all(into);
+            Err("the repository could not be cloned; check the name and that GitHub is signed in".to_string())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]

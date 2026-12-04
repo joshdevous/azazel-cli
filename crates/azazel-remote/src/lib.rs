@@ -320,6 +320,58 @@ pub trait Sessions: Send + Sync + 'static {
             "providers cannot be set up from here".to_string(),
         ))
     }
+    /// The folders of the server's workspaces that can be worked in, as `{"projects": [...]}`.
+    async fn projects(&self) -> Result<serde_json::Value, StartError> {
+        Err(StartError::Refused(
+            "projects cannot be managed from here".to_string(),
+        ))
+    }
+    /// Clones the GitHub repository `owner/repo` into the workspaces; the new project.
+    async fn project_clone(&self, _repo: &str) -> Result<serde_json::Value, StartError> {
+        Err(StartError::Refused(
+            "projects cannot be managed from here".to_string(),
+        ))
+    }
+    /// Makes an empty folder `name` in the workspaces; the new project.
+    async fn project_mkdir(&self, _name: &str) -> Result<serde_json::Value, StartError> {
+        Err(StartError::Refused(
+            "projects cannot be managed from here".to_string(),
+        ))
+    }
+    /// One git operation (`status`, `stage`, `push`, …) in the project `project`, with the
+    /// arguments the page sent as a JSON object. Never a token or a credential in the answer.
+    async fn project_git(
+        &self,
+        _project: &str,
+        _op: &str,
+        _args: serde_json::Value,
+    ) -> Result<serde_json::Value, StartError> {
+        Err(StartError::Refused("git cannot be used from here".to_string()))
+    }
+    /// Whether GitHub is signed in, and as whom (`{"signed_in": bool, "login": …}`).
+    async fn github(&self) -> Result<serde_json::Value, StartError> {
+        Err(StartError::Refused(
+            "GitHub cannot be set up from here".to_string(),
+        ))
+    }
+    /// Signs in to GitHub with a personal access token; the same answer as [`Sessions::github`].
+    async fn github_sign_in(&self, _token: &str) -> Result<serde_json::Value, StartError> {
+        Err(StartError::Refused(
+            "GitHub cannot be set up from here".to_string(),
+        ))
+    }
+    /// Signs out of GitHub.
+    async fn github_sign_out(&self) -> Result<(), StartError> {
+        Err(StartError::Refused(
+            "GitHub cannot be set up from here".to_string(),
+        ))
+    }
+    /// The repositories the signed-in account can reach, narrowed by `query`.
+    async fn github_repos(&self, _query: Option<&str>) -> Result<serde_json::Value, StartError> {
+        Err(StartError::Refused(
+            "GitHub cannot be set up from here".to_string(),
+        ))
+    }
     /// Starts a session and answers with its id.
     async fn start(&self, _new: NewSession) -> Result<String, StartError> {
         Err(StartError::Refused(

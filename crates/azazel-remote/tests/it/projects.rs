@@ -1,0 +1,160 @@
+//! The projects, git and GitHub routes: who may call them, and that nothing reaches the stub when refused.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use async_trait::async_trait;
+use azazel_remote::{Access, Conn, Options, Server, SessionInfo, Sessions, StartError};
+use serde_json::{Value, json};
+
+use crate::common::*;
+
+#[derive(Default)]
+struct Stub {
+    calls: AtomicUsize,
+}
+
+impl Stub {
+    fn hit(&self) -> Result<Value, StartError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(json!({}))
+    }
+}
+
+#[async_trait]
+impl Sessions for Stub {
+    async fn list(&self) -> Vec<SessionInfo> {
+        Vec::new()
+    }
+    async fn open(&self, _id: &str) -> Result<Conn, String> {
+        Err("none".into())
+    }
+    async fn projects(&self) -> Result<Value, StartError> {
+        self.hit()
+    }
+    async fn project_clone(&self, _r: &str) -> Result<Value, StartError> {
+        self.hit()
+    }
+    async fn project_mkdir(&self, _n: &str) -> Result<Value, StartError> {
+        self.hit()
+    }
+    async fn project_git(&self, _p: &str, _o: &str, _a: Value) -> Result<Value, StartError> {
+        self.hit()
+    }
+    async fn github(&self) -> Result<Value, StartError> {
+        self.hit()
+    }
+    async fn github_sign_in(&self, _t: &str) -> Result<Value, StartError> {
+        self.hit()
+    }
+    async fn github_sign_out(&self) -> Result<(), StartError> {
+        self.hit().map(|_| ())
+    }
+    async fn github_repos(&self, _q: Option<&str>) -> Result<Value, StartError> {
+        self.hit()
+    }
+}
+
+async fn start(full_access: bool) -> (Server, Arc<Stub>) {
+    let stub = Arc::new(Stub::default());
+    let options = Options {
+        full_access,
+        ..options()
+    };
+    (Server::start(options, stub.clone()).await.unwrap(), stub)
+}
+
+const ROUTES: [(&str, &str, &str); 9] = [
+    ("GET", "/api/projects", ""),
+    ("POST", "/api/projects/clone", r#"{"repo":"a/b"}"#),
+    ("POST", "/api/projects/mkdir", r#"{"name":"x"}"#),
+    ("GET", "/api/projects/abc123/git/status", ""),
+    ("POST", "/api/projects/abc123/git/push", "{}"),
+    ("GET", "/api/github", ""),
+    ("PUT", "/api/github/token", r#"{"token":"ghp_abcdefgh"}"#),
+    ("DELETE", "/api/github", ""),
+    ("GET", "/api/github/repos", ""),
+];
+
+#[tokio::test]
+async fn without_full_access_or_with_a_view_link_every_route_is_refused() {
+    let (plain, stub) = start(false).await;
+    let bearer = format!("Bearer {}", pair(&plain, Access::Control).await);
+    for (method, path, body) in ROUTES {
+        let headers = [("Authorization", bearer.as_str()), ("X-Azazel", "1")];
+        assert_eq!(
+            request(plain.port(), method, path, &headers, body).await.status,
+            403,
+            "{method} {path}"
+        );
+    }
+    let (full, full_stub) = start(true).await;
+    let view = format!("Bearer {}", pair(&full, Access::View).await);
+    for (method, path, body) in ROUTES {
+        let headers = [("Authorization", view.as_str()), ("X-Azazel", "1")];
+        assert_eq!(
+            request(full.port(), method, path, &headers, body).await.status,
+            403,
+            "{method} {path}"
+        );
+    }
+    assert_eq!(
+        stub.calls.load(Ordering::SeqCst) + full_stub.calls.load(Ordering::SeqCst),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_change_needs_the_header_and_a_cookie_one_needs_the_servers_origin() {
+    let (server, stub) = start(true).await;
+    let link = server.link(Access::Control);
+    let body = json!({ "secret": secret(&link.url) }).to_string();
+    let paired = request(server.port(), "POST", "/api/pair", &[("X-Azazel", "1")], &body).await;
+    let cookie = paired.headers["set-cookie"]
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let own = format!("http://127.0.0.1:{}", server.port());
+    for (method, path, body) in ROUTES.into_iter().filter(|r| r.0 != "GET") {
+        for headers in [
+            vec![("Cookie", cookie.as_str()), ("Origin", own.as_str())],
+            vec![("Cookie", cookie.as_str()), ("X-Azazel", "1")],
+            vec![
+                ("Cookie", cookie.as_str()),
+                ("X-Azazel", "1"),
+                ("Origin", "https://evil.example"),
+            ],
+        ] {
+            assert_eq!(
+                request(server.port(), method, path, &headers, body).await.status,
+                403,
+                "{method} {path}"
+            );
+        }
+    }
+    assert_eq!(stub.calls.load(Ordering::SeqCst), 0);
+    let good = [
+        ("Cookie", cookie.as_str()),
+        ("X-Azazel", "1"),
+        ("Origin", own.as_str()),
+    ];
+    assert_eq!(
+        request(
+            server.port(),
+            "POST",
+            "/api/projects/abc123/git/push",
+            &good,
+            "{}"
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        request(server.port(), "POST", "/api/projects/abc123/git/rm", &good, "{}")
+            .await
+            .status,
+        404
+    );
+}

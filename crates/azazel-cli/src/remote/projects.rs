@@ -1,0 +1,304 @@
+//! The folders of the server's workspaces as projects, and the git panel's operations in them.
+//! A project id is a hash of the folder's real path; the page never names a path, and every path
+//! it sends is resolved by `rpc::gitview`, which keeps it inside the project.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use azazel_remote::StartError;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::start::Rules;
+use crate::git;
+use crate::rpc::gitview;
+
+const GIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+struct Project {
+    id: String,
+    name: String,
+    path: PathBuf,
+    git: bool,
+    modified: u64,
+}
+
+fn id_of(path: &Path) -> String {
+    let digest = Sha256::digest(path.to_string_lossy().as_bytes());
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+fn modified(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs())
+}
+
+fn dirs(path: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .filter(|p| {
+            !p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        })
+        .collect()
+}
+
+/// The folders one level below a workspace, and the repositories one level below those
+/// (`owner/repo`, where a clone goes). A link that leaves the workspace is not listed.
+fn list(rules: &Rules) -> Vec<Project> {
+    let mut found = Vec::new();
+    for root in rules.roots() {
+        let mut add = |path: PathBuf, git: bool| {
+            let real = azazel_core::paths::canonical(&path);
+            if real.starts_with(&root) && real != root {
+                let name = path
+                    .strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                found.push(Project {
+                    id: id_of(&real),
+                    name,
+                    modified: modified(&real),
+                    path: real,
+                    git,
+                });
+            }
+        };
+        for child in dirs(&root) {
+            if child.join(".git").exists() {
+                add(child, true);
+                continue;
+            }
+            let repos: Vec<PathBuf> = dirs(&child)
+                .into_iter()
+                .filter(|g| g.join(".git").exists())
+                .collect();
+            if repos.is_empty() {
+                add(child, false);
+            }
+            for repo in repos {
+                add(repo, true);
+            }
+        }
+    }
+    found.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
+    found
+}
+
+fn row(p: &Project) -> Value {
+    json!({ "id": p.id, "name": p.name, "git": p.git, "modified": p.modified })
+}
+
+/// A fixed text for the page; what git or `gh` said goes to the log, redacted.
+fn failed(what: &str, why: &str) -> StartError {
+    tracing::warn!("{what}: {}", azazel_tui::text::redact(why));
+    let first = azazel_tui::text::redact(why.lines().next().unwrap_or_default()).into_owned();
+    let cut = first.floor_char_boundary(300);
+    StartError::Invalid(format!("{what} failed: {}", &first[..cut]))
+}
+
+pub(crate) async fn projects(rules: &Rules) -> Result<Value, StartError> {
+    let rules = rules.clone();
+    let rows = tokio::task::spawn_blocking(move || list(&rules).iter().map(row).collect::<Vec<_>>())
+        .await
+        .map_err(|e| StartError::Failed(e.to_string()))?;
+    Ok(json!({ "projects": rows }))
+}
+
+fn first_root(rules: &Rules) -> Result<PathBuf, StartError> {
+    rules
+        .roots()
+        .into_iter()
+        .next()
+        .ok_or_else(|| StartError::Refused("this server has no workspaces folder".to_string()))
+}
+
+pub(crate) async fn clone(rules: &Rules, repo: &str) -> Result<Value, StartError> {
+    if !crate::github::valid_repo(repo) {
+        return Err(StartError::Invalid("name a repository as owner/repo".to_string()));
+    }
+    let into = first_root(rules)?.join(repo);
+    crate::github::clone(repo, &into)
+        .await
+        .map_err(StartError::Invalid)?;
+    let real = azazel_core::paths::canonical(&into);
+    // A clone is not trusted: its first session asks (`confirm_in_request`).
+    Ok(json!({ "id": id_of(&real), "name": repo, "git": true, "modified": modified(&real) }))
+}
+
+pub(crate) async fn mkdir(rules: &Rules, name: &str) -> Result<Value, StartError> {
+    let ok = (1..=100).contains(&name.len())
+        && !name.starts_with('.')
+        && name.trim() == name
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b' '));
+    if !ok {
+        return Err(StartError::Invalid(
+            "a folder name uses letters, digits, spaces, `-`, `_` and `.`, and does not start with a dot"
+                .to_string(),
+        ));
+    }
+    let path = first_root(rules)?.join(name);
+    let made = path.clone();
+    tokio::task::spawn_blocking(move || std::fs::create_dir(made))
+        .await
+        .map_err(|e| StartError::Failed(e.to_string()))?
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                StartError::Invalid("a folder with that name exists".to_string())
+            } else {
+                tracing::warn!("mkdir: {e}");
+                StartError::Failed("the folder could not be made".to_string())
+            }
+        })?;
+    let real = azazel_core::paths::canonical(&path);
+    Ok(json!({ "id": id_of(&real), "name": name, "git": false, "modified": modified(&real) }))
+}
+
+/// Files whose names say they hold credentials: never staged or committed from the page.
+fn secret(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    name.starts_with(".env")
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || name.ends_with(".pem")
+        || name.ends_with(".key")
+}
+
+fn text_arg<'a>(args: &'a Value, name: &str, max: usize) -> Result<&'a str, StartError> {
+    args[name]
+        .as_str()
+        .filter(|t| !t.is_empty() && t.len() <= max && !t.contains('\0'))
+        .ok_or_else(|| StartError::Invalid(format!("send `{name}`")))
+}
+
+fn paths_arg(args: &Value) -> Result<Vec<String>, StartError> {
+    args["paths"]
+        .as_array()
+        .filter(|a| !a.is_empty() && a.len() <= 500)
+        .and_then(|a| a.iter().map(|p| p.as_str().map(str::to_string)).collect())
+        .ok_or_else(|| StartError::Invalid("send `paths`: a list of 1 to 500 paths".to_string()))
+}
+
+fn cut(text: &str, max: usize) -> String {
+    let text = azazel_tui::text::redact(text.trim()).into_owned();
+    let at = text.floor_char_boundary(max);
+    text[..at].to_string()
+}
+
+pub(crate) async fn run_git(
+    rules: &Rules,
+    project: &str,
+    op: &str,
+    args: Value,
+) -> Result<Value, StartError> {
+    let (rules, wanted) = (rules.clone(), project.to_string());
+    let found = tokio::task::spawn_blocking(move || list(&rules).into_iter().find(|p| p.id == wanted))
+        .await
+        .map_err(|e| StartError::Failed(e.to_string()))?
+        .ok_or_else(|| StartError::Invalid("there is no such project".to_string()))?;
+    if !found.git {
+        return Err(StartError::Invalid(
+            "this folder is not a git repository".to_string(),
+        ));
+    }
+    match tokio::time::timeout(GIT_TIMEOUT, git_op(&found.path, op, &args)).await {
+        Ok(done) => done,
+        Err(_) => Err(StartError::Failed(format!(
+            "git {op} did not finish in {} s",
+            GIT_TIMEOUT.as_secs()
+        ))),
+    }
+}
+
+async fn git_op(root: &Path, op: &str, args: &Value) -> Result<Value, StartError> {
+    let what = format!("git {op}");
+    let bad = |why: String| failed(&what, &why);
+    let top = || async {
+        git::toplevel(root)
+            .await
+            .ok_or_else(|| StartError::Invalid("this folder is not a git repository".to_string()))
+    };
+    match op {
+        "status" => {
+            let status = gitview::status(root, secret).await.map_err(bad)?;
+            let mut value = serde_json::to_value(&status).map_err(|e| StartError::Failed(e.to_string()))?;
+            value["remote"] = json!(git::remote_url(&top().await?).await);
+            Ok(value)
+        }
+        "diff" => {
+            let path = text_arg(args, "path", 1000)?;
+            let status = gitview::status(root, secret).await.map_err(bad)?;
+            if !status.files.iter().any(|f| f.path == path) {
+                return Err(StartError::Invalid("that file has no changes".to_string()));
+            }
+            let diff = git::file_against_head(&top().await?, path).await.map_err(bad)?;
+            Ok(json!({ "path": path, "diff": diff.map(|d| cut(&d.text, 400_000)) }))
+        }
+        "stage" | "unstage" => {
+            let paths = paths_arg(args)?;
+            let done = if op == "stage" {
+                gitview::stage(root, &paths, secret).await
+            } else {
+                gitview::unstage(root, &paths, secret).await
+            };
+            Ok(json!({ "paths": done.map_err(bad)?.paths }))
+        }
+        "commit" => {
+            let message = text_arg(args, "message", 100_000)?;
+            let amend = args["amend"].as_bool().unwrap_or(false);
+            let done = gitview::commit(root, message, amend, secret).await.map_err(bad)?;
+            Ok(json!({ "hash": done.hash, "short": done.short }))
+        }
+        "branches" => {
+            let (current, names) = git::branches(&top().await?).await.map_err(bad)?;
+            Ok(json!({ "current": current, "branches": names }))
+        }
+        "branch" | "switch" => {
+            let name = text_arg(args, "name", 200)?;
+            let top = top().await?;
+            let done = if op == "branch" {
+                git::create_branch(&top, name).await
+            } else {
+                git::switch(&top, name).await
+            };
+            done.map_err(bad)?;
+            Ok(json!({ "branch": name }))
+        }
+        "fetch" | "pull" | "push" => {
+            let top = top().await?;
+            let out = match op {
+                "fetch" => git::fetch(&top).await,
+                "pull" => git::pull(&top).await,
+                _ => git::push(&top).await,
+            };
+            Ok(json!({ "output": cut(&out.map_err(bad)?, 4000) }))
+        }
+        "pr" => {
+            let title = text_arg(args, "title", 256)?;
+            let body = args["body"].as_str().unwrap_or_default();
+            if body.len() > 20_000 {
+                return Err(StartError::Invalid("the description is too long".to_string()));
+            }
+            let gh = Path::new("gh");
+            let plan = crate::github::plan(gh, root).await.map_err(bad)?;
+            let url = crate::github::create_pull_request(gh, &plan, title, body)
+                .await
+                .map_err(bad)?;
+            Ok(json!({ "url": url }))
+        }
+        _ => Err(StartError::Invalid("no such git operation".to_string())),
+    }
+}
