@@ -383,10 +383,11 @@
 	{:else}
 		<!-- One row, the same in every state: a button that moves when the state changes is harder
 		     to find again. The title and the address are two lines of one block, so each has the
-		     whole width between the globe and the badge. -->
+		     whole width between the globe and the badge. On a phone it is the boards' 52px bar, so the
+		     44px buttons keep room for their focus ring. -->
 		<header
 			bind:this={head}
-			class="flex h-12 shrink-0 items-center gap-2 border-b pr-2.5 pl-4"
+			class="flex {touch ? 'h-13' : 'h-12'} shrink-0 items-center gap-2 border-b pr-2.5 pl-4"
 			data-browser-header
 		>
 			<Globe class="size-4 shrink-0 text-muted-foreground @max-xs:hidden" aria-hidden="true" />

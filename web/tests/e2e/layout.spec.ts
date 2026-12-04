@@ -2112,10 +2112,12 @@ function browserHolds(b: BrowserBoxes, state: string, fill: boolean, fills = fal
 	expect(Math.abs(b.panel.right - b.room.right), said('the panel ends at the edge')).toBeLessThan(
 		1
 	);
-	// One header, 48px tall, then the rest: every part spans the panel, under the part before it.
+	// One header, 48px tall (52 on a phone, around its 44px touch buttons), then the rest: every
+	// part spans the panel, under the part before it.
 	expect(b.parts.header, said('the header is there')).toBeDefined();
 	expect(Math.abs(b.parts.header.top - b.panel.top), said('the header is first')).toBeLessThan(1.5);
-	expect(Math.abs(b.parts.header.height - 48), said('the header is one row')).toBeLessThan(near);
+	const headH = b.touch ? 52 : 48;
+	expect(Math.abs(b.parts.header.height - headH), said('the header is one row')).toBeLessThan(near);
 	let above = b.panel.top;
 	for (const [name, part] of Object.entries(b.parts)) {
 		expect(Math.abs(part.left - b.panel.left), said(`${name} starts at the edge`)).toBeLessThan(
