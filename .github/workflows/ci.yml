@@ -230,11 +230,14 @@ jobs:
           echo 'set man-db/auto-update false' | sudo debconf-communicate > /dev/null
           sudo dpkg-reconfigure man-db
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends $LINUX_PACKAGES
-      - run: cargo build -p azazel-cli --features test-support,remote
+      # `fake-gh` plays GitHub's `gh` for the Projects tests of `azazel serve`.
+      - run: cargo build -p azazel-cli --features test-support,remote,serve -p fake-gh
       - uses: actions/upload-artifact@v4
         with:
           name: azazel-test-binary
-          path: target/debug/azazel
+          path: |
+            target/debug/azazel
+            target/debug/fake-gh
           if-no-files-found: error
           retention-days: 1
 
@@ -276,7 +279,7 @@ jobs:
         with:
           name: azazel-test-binary
           path: ${{ runner.temp }}/azazel-bin
-      - run: chmod +x "$RUNNER_TEMP/azazel-bin/azazel"
+      - run: chmod +x "$RUNNER_TEMP/azazel-bin/azazel" "$RUNNER_TEMP/azazel-bin/fake-gh"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -292,6 +295,7 @@ jobs:
           else bun run test:e2e --grep-invert "$GREP_INVERT"; fi
         env:
           AZAZEL_BIN: ${{ runner.temp }}/azazel-bin/azazel
+          AZAZEL_FAKE_GH: ${{ runner.temp }}/azazel-bin/fake-gh
           GREP: ${{ matrix.grep }}
           GREP_INVERT: ${{ matrix.grep-invert }}
       - if: failure()

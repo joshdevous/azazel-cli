@@ -101,6 +101,7 @@ bun run test:e2e    # Playwright against a real `azazel remote`; see below
   background session (`tests/fixtures/scripts/web_session.json`). They need a binary built with
   `--features test-support,remote` (`cargo build -p azazel-cli --features test-support,remote`; the test uses
   `target/debug/azazel` of `CARGO_TARGET_DIR` or `AZAZEL_BIN`) and `bunx playwright install chromium` once.
+  The tests of `azazel serve` need `serve` in the features and `fake-gh` beside the binary (`-p fake-gh` in the same build) or at `AZAZEL_FAKE_GH`.
 - **CI** starts every job at once: the `web` job checks the page; clippy and the tests run on Linux runners
   of their own (the tests embed the placeholder page, which is all they need); the `e2e-binary` job builds
   the page and the binary the browser tests drive, and the `e2e` job runs those tests on seven runners, split
