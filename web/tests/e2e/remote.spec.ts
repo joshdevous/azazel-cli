@@ -2431,3 +2431,47 @@ test('on azazel serve, a folder nobody trusted is asked about in the page', asyn
 	await ask.getByRole('button', { name: 'Trust', exact: true }).click();
 	await page.waitForURL(/\/s\/[^/]+$/);
 });
+
+test('on azazel serve, Projects signs GitHub in with a token, lists the repositories and clones one', async ({
+	page,
+	hostedGitHub: hosted
+}) => {
+	const token = 'ghp_0123456789abcdefghijklmnopqrstuvwxyz';
+	await page.goto(`${hosted.url}/login`);
+	await page.getByLabel('User name').fill(hosted.user);
+	await page.getByLabel('Password').fill(hosted.password);
+	await page.getByRole('button', { name: 'Sign in' }).click();
+	await expect(page).not.toHaveURL(/\/login/);
+	await page.locator('[data-projects-link]').first().click();
+	await expect(page).toHaveURL(/\/projects$/);
+	await expect(page.getByText('No projects yet')).toBeVisible();
+
+	await page.getByRole('button', { name: 'Clone from GitHub' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Clone from GitHub' });
+	const field = sheet.getByLabel('Personal access token');
+	await field.fill(token);
+	await sheet.getByRole('button', { name: 'Sign in', exact: true }).click();
+	// The token is gone from the field and never shown back.
+	await expect(sheet).toContainText('Signed in to GitHub as octo');
+	await expect(sheet.getByLabel('Personal access token')).toHaveCount(0);
+	await expect(page.locator('body')).not.toContainText(token);
+
+	const repos = sheet.getByRole('list', { name: 'Repositories' });
+	await expect(repos.getByRole('button')).toHaveCount(2);
+	await sheet.getByLabel('Search repositories, or type owner/repo').fill('hel');
+	await expect(repos.getByRole('button')).toHaveCount(1);
+	await repos.getByRole('button', { name: /octo\/hello/ }).click();
+	await sheet.getByRole('button', { name: 'Clone octo/hello' }).click();
+	await expect(sheet).toHaveCount(0, { timeout: 30_000 });
+
+	const card = page.locator('[data-project="octo/hello"]');
+	await expect(card).toBeVisible();
+	await expect(card).toContainText('git');
+	expect(existsSync(join(hosted.dir, 'workspaces', 'octo', 'hello', 'README.md'))).toBe(true);
+
+	// A card starts a session in its folder through New chat.
+	await card.click();
+	await expect(page.getByRole('dialog', { name: 'New chat' }).getByLabel('Folder')).toHaveValue(
+		/octo.hello$/
+	);
+});

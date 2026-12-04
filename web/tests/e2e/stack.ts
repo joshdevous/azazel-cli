@@ -13,7 +13,7 @@ import {
 	writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const root = resolve(import.meta.dirname, '../../..');
@@ -370,6 +370,11 @@ export class Stack {
 	}
 }
 
+/** The stand-in for `gh` (tests/fixtures/fake-gh), built beside the binary; AZAZEL_FAKE_GH names another. */
+const fakeGh =
+	process.env.AZAZEL_FAKE_GH ??
+	join(dirname(binary), process.platform === 'win32' ? 'fake-gh.exe' : 'fake-gh');
+
 /** `azazel serve --insecure-http` with one account, in a home and project of its own. */
 export class ServeStack {
 	readonly dir = mkdtempSync(join(tmpdir(), 'azazel-serve-e2e-'));
@@ -377,6 +382,67 @@ export class ServeStack {
 	readonly password = 'a long test password';
 	url = '';
 	private child: ChildProcess | null = null;
+	private extraEnv: Record<string, string> = {};
+
+	/**
+	 * GitHub as `fake-gh` plays it, as `gh` first on PATH: the account `octo` with the repositories
+	 * octo/hello and octo/other, octo/hello being a bare repository here that git clones in place of
+	 * github.com. Call before `start`.
+	 */
+	fakeGitHub() {
+		if (!existsSync(fakeGh))
+			throw new Error(`${fakeGh} is missing: build it with cargo build -p fake-gh`);
+		const bin = join(this.dir, 'bin');
+		const data = join(bin, 'gh-data');
+		mkdirSync(join(data, 'api'), { recursive: true });
+		cpSync(fakeGh, join(bin, process.platform === 'win32' ? 'gh.exe' : 'gh'));
+		writeFileSync(join(data, 'api', 'user.json'), '{"login":"octo"}');
+		writeFileSync(
+			join(data, 'api', 'user_repos.json'),
+			JSON.stringify([
+				{ full_name: 'octo/hello', private: true, description: 'Says hello', pushed_at: null },
+				{ full_name: 'octo/other', private: false, description: null, pushed_at: null }
+			])
+		);
+		const gitconfig = join(this.dir, 'gitconfig');
+		writeFileSync(gitconfig, '');
+		const bare = join(this.dir, 'remote.git');
+		const seed = join(this.dir, 'seed');
+		const env: Record<string, string> = {
+			GIT_CONFIG_NOSYSTEM: '1',
+			GIT_CONFIG_GLOBAL: gitconfig,
+			GIT_AUTHOR_NAME: 'T',
+			GIT_AUTHOR_EMAIL: 't@example.invalid',
+			GIT_COMMITTER_NAME: 'T',
+			GIT_COMMITTER_EMAIL: 't@example.invalid'
+		};
+		const git = (cwd: string, ...args: string[]) => {
+			const out = spawnSync('git', args, {
+				cwd,
+				env: { ...process.env, ...env },
+				encoding: 'utf8'
+			});
+			if (out.status !== 0) throw new Error(`git ${args.join(' ')}: ${out.stderr}`);
+		};
+		git(this.dir, 'init', '-q', '--bare', '-b', 'main', bare);
+		git(this.dir, 'clone', '-q', bare, seed);
+		git(seed, 'checkout', '-q', '-B', 'main');
+		writeFileSync(join(seed, 'README.md'), 'hello\n');
+		git(seed, 'add', '.');
+		git(seed, 'commit', '-q', '-m', 'first');
+		git(seed, 'push', '-q', 'origin', 'main');
+		// Windows names the variable Path; the copy of the environment keeps that name.
+		const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+		const sep = process.platform === 'win32' ? ';' : ':';
+		this.extraEnv = {
+			...env,
+			[pathKey]: `${bin}${sep}${process.env[pathKey] ?? ''}`,
+			GIT_CONFIG_COUNT: '1',
+			GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`,
+			GIT_CONFIG_VALUE_0: 'https://github.com/octo/hello.git'
+		};
+		return this;
+	}
 
 	async start() {
 		if (!existsSync(binary))
@@ -402,6 +468,7 @@ export class ServeStack {
 			{
 				env: {
 					...process.env,
+					...this.extraEnv,
 					AZAZEL_HOME: join(this.dir, 'home'),
 					AZAZEL_ADMIN_USER: this.user,
 					AZAZEL_ADMIN_PASSWORD: this.password
@@ -512,11 +579,27 @@ export function seedInstallSeen() {
 	localStorage.setItem('azazel-install-seen', '1');
 }
 
-export const test = base.extend<{ manual: Stack; auto: Stack; hosted: ServeStack }>({
+export const test = base.extend<{
+	manual: Stack;
+	auto: Stack;
+	hosted: ServeStack;
+	hostedGitHub: ServeStack;
+}>({
 	// eslint-disable-next-line no-empty-pattern
 	hosted: async ({}, use) => {
 		const stack = new ServeStack();
 		try {
+			await stack.start();
+			await use(stack);
+		} finally {
+			await stack.stop();
+		}
+	},
+	// eslint-disable-next-line no-empty-pattern
+	hostedGitHub: async ({}, use) => {
+		const stack = new ServeStack();
+		try {
+			stack.fakeGitHub();
 			await stack.start();
 			await use(stack);
 		} finally {

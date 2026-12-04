@@ -251,3 +251,9 @@ Every folder under `[serve] workspaces` (and each `owner/repo` one level below) 
 
 The `[serve]` keys are in [configuration](configuration.md#features).
 
+
+## The Projects page
+
+On `azazel serve` the web page has a **Projects** link in the sidebar. It lists the folders of the workspaces, the most recently changed first, with a search field. **Clone from GitHub** signs GitHub in first when it is not (a personal access token, typed into a masked field and never shown back), then lists your repositories by owner and name; a name typed as `owner/repo` can be cloned too. **New folder** makes an empty folder; its name follows the same rules as the server's. A project's card opens New chat on its folder; a clone nobody trusted yet asks first.
+
+In a session whose folder is a project, the Git panel adds a branch switcher with **New branch**, and **Fetch**, **Pull**, **Push** and **Open pull request**. Push and the pull request ask for confirmation, since both change GitHub. While a session works in the project, the server refuses switching, pulling and pushing and the panel shows why. Settings > Providers shows the signed-in GitHub account with **Sign out**.

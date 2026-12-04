@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- `azazel serve`: the web page has a Projects page (sidebar, Projects) listing the workspaces by recency, with Clone from GitHub (sign in with a token, search your repositories) and New folder; the Git panel of a project gets a branch switcher, New branch, Fetch, Pull, Push and Open pull request (Push and the pull request ask first); Settings > Providers shows the GitHub account with Sign out.
+
 ## [0.39.0] - 2026-12-04
 
 ### Added
