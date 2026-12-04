@@ -19,6 +19,7 @@ GitHub are its section here.
 
 ### Fixed
 
+- An agent's slot is now freed before its result is published, so a script or agent that starts the next agents the moment one finishes no longer finds them queued (`agents.run` failed with "the agent left no result").
 - A bracketed paste whose end never arrives (`ESC [ 200 ~` without `ESC [ 201 ~`) no longer freezes the question popup and every key after it: the paste is delivered after a second of silence (#21).
 
 ## [0.38.0] - 2026-12-04

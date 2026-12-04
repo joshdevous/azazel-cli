@@ -1110,13 +1110,15 @@ impl Inner {
                         }
                         (None, false) => (MemberState::Done, said),
                     };
-                    self.finish(&id, state, report, json).await;
+                    // The slot goes before the result is published: a caller that starts the next
+                    // agent the moment it sees this one finished must find the slot free.
                     self.update(&id, |member| member.slot = None);
+                    self.finish(&id, state, report, json).await;
                 }
                 AgentEvent::Failed { error } => {
+                    self.update(&id, |member| member.slot = None);
                     self.finish(&id, MemberState::Failed(error.clone()), error, None)
                         .await;
-                    self.update(&id, |member| member.slot = None);
                 }
                 _ => {}
             }
