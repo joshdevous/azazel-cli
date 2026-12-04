@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-04
+
 ### Added
 
 - `azazel serve` can sign in to GitHub with a token (`PUT /api/github/token`, through `gh`), list and clone repositories into the workspaces, make folders, and run the Git panel's operations in a project: stage, unstage, commit, branches, switch, fetch, pull (fast-forward only), push and open a pull request. The routes need a control device and `remote.full_access`.
