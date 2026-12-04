@@ -21,6 +21,7 @@
 	import Search from '@lucide/svelte/icons/search';
 	import MessagesSquare from '@lucide/svelte/icons/messages-square';
 	import History from '@lucide/svelte/icons/history';
+	import Folders from '@lucide/svelte/icons/folders';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
@@ -44,6 +45,7 @@
 		ui.search = true;
 	};
 	const inInbox = $derived(page.url.pathname === '/inbox');
+	const inProjects = $derived(page.url.pathname === '/projects');
 	const searchLabel = $derived(
 		waiting ? `Search sessions, ${waiting} need you` : 'Search sessions'
 	);
@@ -158,6 +160,28 @@
 							>
 						{/if}
 					</Sidebar.MenuItem>
+					{#if app.accounts && app.canControl}
+						<Sidebar.MenuItem>
+							<Sidebar.MenuButton
+								tooltipContent="Projects"
+								isActive={inProjects}
+								class="gap-2.5 px-2.5 text-sidebar-foreground/85 [&>svg]:text-muted-foreground"
+								data-projects-link
+							>
+								{#snippet child({ props })}
+									<a
+										{...props}
+										href="/projects"
+										aria-current={inProjects ? 'page' : undefined}
+										onclick={close}
+									>
+										<Folders />
+										<span>Projects</span>
+									</a>
+								{/snippet}
+							</Sidebar.MenuButton>
+						</Sidebar.MenuItem>
+					{/if}
 					{#if folded}
 						<Sidebar.MenuItem>
 							<Sidebar.MenuButton
