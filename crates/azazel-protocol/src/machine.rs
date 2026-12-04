@@ -17,6 +17,24 @@ pub enum Allow {
     Full,
 }
 
+/// Every tool a session on a machine runs there instead of on the server.
+pub const ROUTED_TOOLS: [&str; 10] = [
+    "read", "glob", "grep", "write", "edit", "patch", "ast_grep", "shell", "job", "pty",
+];
+
+impl Allow {
+    /// Whether this level lets the server use `tool`.
+    pub fn grants(self, tool: &str) -> bool {
+        let needed = match tool {
+            "read" | "glob" | "grep" => Allow::Read,
+            "write" | "edit" | "patch" | "ast_grep" => Allow::Edit,
+            "shell" | "job" | "pty" => Allow::Full,
+            _ => return false,
+        };
+        self >= needed
+    }
+}
+
 /// A tool the PC offers, as the model sees it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WireTool {
@@ -181,6 +199,13 @@ pub enum FromHub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allow_levels_nest() {
+        assert!(Allow::Read.grants("grep") && !Allow::Read.grants("write"));
+        assert!(Allow::Edit.grants("patch") && !Allow::Edit.grants("shell"));
+        assert!(Allow::Full.grants("pty") && !Allow::Full.grants("web_fetch"));
+    }
 
     #[test]
     fn a_call_round_trips_as_one_object() {

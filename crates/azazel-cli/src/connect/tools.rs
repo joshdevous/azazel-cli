@@ -1,0 +1,362 @@
+//! The tool sets of the sessions a server runs on this PC, and the rules every call is held to.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use azazel_agent::tool::{ToolCtx, ToolOutput, UpdateSink};
+use azazel_agent::{AgentInfo, Services, ToolSource};
+use azazel_ai::Block;
+use azazel_core::Paths;
+use azazel_core::config::{Config, ConnectAllow};
+use azazel_core::ext::{ExtCtx, Registry};
+use azazel_core::paths::canonical;
+use azazel_core::process::Shell;
+use azazel_protocol::machine::{
+    Allow, MACHINE_WIRE, ROUTED_TOOLS, ToConnector, ToServer, WireBlock, WireOutput, WireTool,
+};
+use azazel_tools::CoreToolsExt;
+use serde_json::Value;
+use tokio::sync::mpsc::UnboundedSender;
+use tokio_util::sync::CancellationToken;
+
+pub fn allow_of(allow: ConnectAllow) -> Allow {
+    match allow {
+        ConnectAllow::Read => Allow::Read,
+        ConnectAllow::Edit => Allow::Edit,
+        ConnectAllow::Full => Allow::Full,
+    }
+}
+
+/// The configured folders, `~` expanded and resolved through links; those that do not exist are
+/// dropped.
+pub fn folders_of(configured: &[String]) -> Vec<PathBuf> {
+    configured
+        .iter()
+        .map(|f| azazel_tools::util::resolve_path(Path::new("/"), f))
+        .filter(|f| f.is_dir())
+        .map(|f| canonical(&f))
+        .collect()
+}
+
+pub struct State {
+    home: Paths,
+    shell: Shell,
+    shell_timeout: Duration,
+    read_guard: azazel_core::config::ReadGuard,
+    patch: azazel_core::config::PatchMode,
+    folders: Vec<PathBuf>,
+    allow: Allow,
+    sessions: Mutex<HashMap<String, Arc<Registry>>>,
+    calls: Mutex<HashMap<String, CancellationToken>>,
+}
+
+fn lead(session: &str, agent: &str) -> AgentInfo {
+    AgentInfo {
+        id: agent.to_string(),
+        def: if agent == "lead" { "lead" } else { "agent" }.to_string(),
+        parent: None,
+        depth: 0,
+        session_id: session.to_string(),
+    }
+}
+
+impl State {
+    pub fn new(paths: &Paths, config: &Config, folders: Vec<PathBuf>, allow: Allow) -> State {
+        State {
+            home: paths.clone(),
+            shell: Shell::resolve(&config.tools.shell),
+            shell_timeout: Duration::from_secs(config.tools.shell_timeout_secs),
+            read_guard: config.tools.read_guard,
+            patch: config.tools.patch,
+            folders,
+            allow,
+            sessions: Mutex::default(),
+            calls: Mutex::default(),
+        }
+    }
+
+    fn registry(&self, session: &str, cwd: &Path) -> Result<Arc<Registry>, String> {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = sessions.get(session) {
+            return Ok(found.clone());
+        }
+        let services = Arc::new(Services::new());
+        let registry = Arc::new(Registry::new(ExtCtx {
+            services,
+            cwd: cwd.to_path_buf(),
+            session_id: session.to_string(),
+        }));
+        registry.publish();
+        let artifacts = self.home.home.join("connect-artifacts").join(
+            session
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .take(40)
+                .collect::<String>(),
+        );
+        registry
+            .load(&CoreToolsExt {
+                shell: self.shell.clone(),
+                shell_timeout: self.shell_timeout,
+                artifacts_dir: artifacts,
+                read_guard: self.read_guard,
+                patch: self.patch,
+                routed: Vec::new(),
+            })
+            .map_err(|e| e.to_string())?;
+        sessions.insert(session.to_string(), registry.clone());
+        Ok(registry)
+    }
+
+    /// What this PC offers, with the specs of the tools as they are here.
+    pub async fn hello(&self, name: &str) -> ToServer {
+        let tools = match self.registry("hello", &self.folders[0]) {
+            Ok(registry) => registry
+                .tools
+                .tools(&lead("hello", "lead"))
+                .into_iter()
+                .filter(|t| ROUTED_TOOLS.contains(&t.name()) && self.allow.grants(t.name()))
+                .map(|t| WireTool {
+                    name: t.name().to_string(),
+                    description: t.description().to_string(),
+                    schema: t.schema(),
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        self.sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove("hello");
+        ToServer::Hello {
+            v: MACHINE_WIRE,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            os: std::env::consts::OS.to_string(),
+            name: name.to_string(),
+            folders: self.folders.iter().map(|f| f.display().to_string()).collect(),
+            allow: self.allow,
+            tools,
+        }
+    }
+
+    pub fn stop_all(&self) {
+        for token in self.calls.lock().unwrap_or_else(PoisonError::into_inner).values() {
+            token.cancel();
+        }
+        self.sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    pub fn handle(self: &Arc<Self>, message: ToConnector, out: &UnboundedSender<ToServer>) {
+        match message {
+            ToConnector::Call {
+                call,
+                session,
+                agent,
+                tool,
+                input,
+                cwd,
+                ..
+            } => {
+                let (state, out) = (self.clone(), out.clone());
+                let token = CancellationToken::new();
+                self.calls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(call.clone(), token.clone());
+                tokio::spawn(async move {
+                    let output = state
+                        .run(&call, &session, &agent, &tool, input, &cwd, token, &out)
+                        .await;
+                    state
+                        .calls
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&call);
+                    let _ = out.send(ToServer::Done {
+                        v: MACHINE_WIRE,
+                        call,
+                        output,
+                    });
+                });
+            }
+            ToConnector::Cancel { call, .. } => {
+                if let Some(token) = self
+                    .calls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(&call)
+                {
+                    token.cancel();
+                }
+            }
+            ToConnector::EndSession { session, .. } => {
+                self.sessions
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&session);
+            }
+            ToConnector::Folders { request, .. } => {
+                let result = serde_json::json!({ "folders": self.folders.iter().map(|f| f.display().to_string()).collect::<Vec<_>>() });
+                let _ = out.send(ToServer::FoldersResult {
+                    v: MACHINE_WIRE,
+                    request,
+                    result,
+                });
+            }
+            ToConnector::Git { request, .. } => {
+                let result = serde_json::json!({ "error": "git is not available on connected machines yet" });
+                let _ = out.send(ToServer::GitResult {
+                    v: MACHINE_WIRE,
+                    request,
+                    result,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run(
+        &self,
+        call: &str,
+        session: &str,
+        agent: &str,
+        tool: &str,
+        input: Value,
+        cwd: &str,
+        cancel: CancellationToken,
+        out: &UnboundedSender<ToServer>,
+    ) -> WireOutput {
+        if !self.allow.grants(tool) {
+            let why = format!(
+                "this PC does not allow `{tool}` (allow = \"{}\")",
+                allow_name(self.allow)
+            );
+            eprintln!("azazel: refused {tool}: {why}");
+            return WireOutput::error(why);
+        }
+        let Some(cwd) = self.inside(Path::new(cwd)) else {
+            eprintln!("azazel: refused {tool}: {cwd} is outside the shared folders");
+            return WireOutput::error(format!("{cwd} is outside the folders this PC shares"));
+        };
+        if let Err(why) = self.confine(tool, &input, &cwd) {
+            eprintln!("azazel: refused {tool}: {why}");
+            return WireOutput::error(why);
+        }
+        let registry = match self.registry(session, &cwd) {
+            Ok(r) => r,
+            Err(why) => return WireOutput::error(why),
+        };
+        let info = lead(session, agent);
+        let Some(found) = registry.tools.tools(&info).into_iter().find(|t| t.name() == tool) else {
+            return WireOutput::error(format!("this PC has no `{tool}` tool"));
+        };
+        let sender = out.clone();
+        let call_id = call.to_string();
+        let ctx = ToolCtx {
+            agent_id: info.id.clone(),
+            session_id: session.to_string(),
+            agent: info,
+            call_id: call.to_string(),
+            cwd,
+            cancel,
+            update: UpdateSink::new(move |text| {
+                let _ = sender.send(ToServer::Update {
+                    v: MACHINE_WIRE,
+                    call: call_id.clone(),
+                    update: text,
+                });
+            }),
+            services: registry.services.clone(),
+        };
+        println!("{session}: {tool}");
+        wire(found.call(input, &ctx).await)
+    }
+
+    /// `path` resolved through links, when it is inside a shared folder.
+    fn inside(&self, path: &Path) -> Option<PathBuf> {
+        let path = canonical(path);
+        self.folders.iter().any(|f| path.starts_with(f)).then_some(path)
+    }
+
+    /// Every path a file tool is given must be inside a shared folder. The shell is not held to
+    /// this: it starts in a shared folder and can go anywhere, which is what `allow = "full"` says.
+    fn confine(&self, tool: &str, input: &Value, cwd: &Path) -> Result<(), String> {
+        let mut paths: Vec<String> = Vec::new();
+        match tool {
+            "read" | "write" | "edit" | "glob" | "grep" => {
+                if let Some(p) = input.get("path").and_then(Value::as_str) {
+                    paths.push(p.to_string());
+                }
+            }
+            "ast_grep" => {
+                if let Some(list) = input.get("paths").and_then(Value::as_array) {
+                    paths.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
+                }
+            }
+            "patch" => {
+                let text = input
+                    .get("patch_text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                for line in text.lines() {
+                    for prefix in [
+                        "*** Add File: ",
+                        "*** Delete File: ",
+                        "*** Update File: ",
+                        "*** Move to: ",
+                    ] {
+                        if let Some(p) = line.strip_prefix(prefix) {
+                            paths.push(p.trim().to_string());
+                        }
+                    }
+                }
+            }
+            "shell" => {
+                if let Some(p) = input.get("cwd").and_then(Value::as_str) {
+                    paths.push(p.to_string());
+                }
+            }
+            _ => {}
+        }
+        for p in paths {
+            if p.contains("://") {
+                return Err(format!("{p}: only files in the shared folders can be used here"));
+            }
+            let full = azazel_tools::util::resolve_path(cwd, &p);
+            if self.inside(&full).is_none() {
+                return Err(format!("{p} is outside the folders this PC shares"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn allow_name(allow: Allow) -> &'static str {
+    match allow {
+        Allow::Read => "read",
+        Allow::Edit => "edit",
+        Allow::Full => "full",
+    }
+}
+
+fn wire(output: ToolOutput) -> WireOutput {
+    WireOutput {
+        content: output
+            .content
+            .into_iter()
+            .filter_map(|b| match b {
+                Block::Text { text } => Some(WireBlock::Text { text }),
+                Block::Image { mime, data } => Some(WireBlock::Image { mime, data }),
+                _ => None,
+            })
+            .collect(),
+        is_error: output.is_error,
+        details: output.details,
+    }
+}
