@@ -288,19 +288,26 @@ ${shown.body}`
 	{#if !status}
 		{#if !error}{@render skeleton()}{/if}
 	{:else}
-		<div class="flex flex-wrap items-center gap-2 px-2 pb-2 text-xs" data-git-status>
-			<GitBranch class="size-4 shrink-0 text-muted-foreground" />
-			<span class="min-w-0 truncate font-mono"
-				>{status.detached
-					? `detached at ${status.head ?? ''}`
-					: (status.branch ?? 'no commits')}</span
-			>
-			{#if status.upstream}
-				<Badge variant="outline" title={status.upstream}
-					><span aria-hidden="true">↑{status.ahead} ↓{status.behind}</span><span class="sr-only"
-						>{status.ahead} ahead, {status.behind} behind {status.upstream}</span
-					></Badge
+		<!-- The branch in a box as tall as a small control, and beside it how far it is from its
+		     upstream. Neither is a button: the page does not push, pull or switch branches. -->
+		<div class="flex items-center gap-1.5 pb-2" data-git-status>
+			<div class="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border pr-2 pl-2.5">
+				<GitBranch class="size-3.5 shrink-0 text-muted-foreground" />
+				<span class="min-w-0 truncate font-mono text-(length:--text-label)"
+					>{status.detached
+						? `detached at ${status.head ?? ''}`
+						: (status.branch ?? 'no commits')}</span
 				>
+			</div>
+			{#if status.upstream}
+				<div
+					class="flex h-8 shrink-0 items-center rounded-lg border px-2.5 font-mono text-xs text-muted-foreground"
+					title={status.upstream}
+				>
+					<span aria-hidden="true">↑{status.ahead} ↓{status.behind}</span><span class="sr-only"
+						>{status.ahead} ahead, {status.behind} behind {status.upstream}</span
+					>
+				</div>
 			{/if}
 		</div>
 		{#if writeError}<p class="px-2 pb-2 text-sm text-destructive" role="alert">{writeError}</p>{/if}
@@ -310,12 +317,12 @@ ${shown.body}`
 		{#if status.truncated}<p class="px-2 pb-2 text-xs text-muted-foreground">
 				Only the first {status.files.length} changed files are listed.
 			</p>{/if}
-		<ul class="flex flex-col gap-0.5">
+		<ul class="flex flex-col gap-px">
 			{#each shown as { node, depth } (node.path + node.dir)}
 				<li aria-level={depth + 1} class="flex flex-wrap items-center">
 					<button
 						type="button"
-						class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+						class="flex h-8.5 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent pointer-coarse:max-md:h-11"
 						style="padding-left: {depth * 12 + 8}px"
 						aria-expanded={node.dir ? !closed.has(node.path) : openFile === node.path}
 						onclick={() => (node.dir ? fold(node.path) : toggle(node.path))}
@@ -325,13 +332,12 @@ ${shown.body}`
 									class="size-4 shrink-0"
 								/>{/if}
 						{/if}
-						<span class="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}
+						<span class="min-w-0 flex-1 truncate" title={node.path}
 							>{node.name}{node.dir ? '/' : ''}</span
 						>
 						<span class="shrink-0 text-xs {TONE[node.state]}">{LABEL[node.state]}</span>
-						<span class="shrink-0 text-xs tabular-nums text-muted-foreground"
-							>+{node.added} −{node.removed}</span
-						>
+						<span class="num shrink-0 text-xs text-success">+{node.added}</span>
+						<span class="num shrink-0 text-xs text-destructive">−{node.removed}</span>
 					</button>
 					{#if canWrite}
 						<div class="flex shrink-0 gap-1">
@@ -396,14 +402,15 @@ ${shown.body}`
 					void commit();
 				}}
 			>
-				<Label for="git-message">Commit message</Label>
 				<Textarea
 					id="git-message"
-					rows={3}
-					placeholder="Message for the staged files"
+					rows={2}
+					aria-label="Commit message"
+					placeholder="Commit message"
+					class="min-h-14 resize-none"
 					bind:value={message}
 				/>
-				<div class="flex flex-wrap items-center gap-3">
+				<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
 					{#if status?.head}
 						<div class="flex items-center gap-2">
 							<Checkbox
@@ -416,9 +423,10 @@ ${shown.body}`
 					{/if}
 					<Button
 						type="submit"
-						class="ml-auto"
+						size="sm"
+						class="min-w-32 flex-1 bg-primary text-primary-foreground hover:bg-primary/85"
 						disabled={working || planMode || !canCommit(message, stagedN, amend)}
-						>Commit{stagedN ? ` (${stagedN})` : ''}</Button
+						>Commit{stagedN ? ` ${stagedN} file${stagedN === 1 ? '' : 's'}` : ''}</Button
 					>
 				</div>
 			</form>

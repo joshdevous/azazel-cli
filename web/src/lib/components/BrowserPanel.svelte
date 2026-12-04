@@ -382,7 +382,7 @@
 		     whole width between the globe and the badge. -->
 		<header
 			bind:this={head}
-			class="flex h-12 shrink-0 items-center gap-2 border-b px-3"
+			class="flex h-12 shrink-0 items-center gap-2 border-b pr-2.5 pl-4"
 			data-browser-header
 		>
 			<Globe class="size-4 shrink-0 text-muted-foreground @max-xs:hidden" aria-hidden="true" />
@@ -440,7 +440,7 @@
 			{/if}
 		</header>
 		{#if live.error}
-			<div class="shrink-0 border-b p-3" data-browser-error>
+			<div class="shrink-0 border-b px-2.5 py-3" data-browser-error>
 				<Alert.Root variant="destructive" role="alert">
 					<Alert.Description>{live.error}</Alert.Description>
 				</Alert.Root>
@@ -482,7 +482,7 @@
 				     group and the one addon gives up the padding and the margin the stock one reaches
 				     past the border with, so nothing overhangs the group. -->
 				<form
-					class="grid shrink-0 gap-1.5 border-b px-3 py-2"
+					class="grid shrink-0 gap-1.5 border-b px-2.5 py-2"
 					onsubmit={go}
 					novalidate
 					data-browser-address
@@ -624,7 +624,7 @@
 				</div>
 				{#if NOTE[status]}
 					<div
-						class="grid shrink-0 gap-1 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+						class="grid shrink-0 gap-1 px-4 py-2.5 text-(length:--text-label) leading-relaxed text-muted-foreground"
 						data-browser-note
 					>
 						<p>{NOTE[status]}</p>

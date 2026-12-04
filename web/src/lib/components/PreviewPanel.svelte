@@ -31,20 +31,21 @@
 </script>
 
 <section aria-label="Preview" class="grid gap-3 p-4" data-preview>
+	<h3 class="text-(length:--text-label) text-label">Preview</h3>
 	<p class="text-sm text-muted-foreground">
 		Open a server the agent started on this machine. Start it with a relative base (Vite: <code
 			class="font-mono">--base ./</code
 		>).
 	</p>
-	<form class="flex gap-2" onsubmit={open}>
+	<form class="flex gap-1.5" onsubmit={open}>
 		<Input
 			bind:value={port}
 			inputmode="numeric"
 			placeholder="Port, e.g. 5173"
 			aria-label="Port to preview"
-			class="flex-1"
+			class="num min-w-0 flex-1"
 		/>
-		<Button type="submit" disabled={!valid}>Open</Button>
+		<Button type="submit" variant="outline" class="shrink-0 px-3" disabled={!valid}>Open</Button>
 	</form>
 	{#if error}<p role="alert" class="text-sm text-destructive">{error}</p>{/if}
 </section>

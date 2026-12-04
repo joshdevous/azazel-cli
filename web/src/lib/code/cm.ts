@@ -29,11 +29,17 @@ const style = HighlightStyle.define([
 const theme = EditorView.theme({
 	'&': {
 		height: '100%',
-		fontSize: '12px',
+		fontSize: 'var(--text-label)',
 		color: 'var(--syntax-variable)',
 		backgroundColor: 'transparent'
 	},
-	'.cm-scroller': { fontFamily: 'var(--font-mono, ui-monospace, monospace)', overflow: 'auto' },
+	'.cm-scroller': {
+		fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+		lineHeight: '1.75',
+		overflow: 'auto'
+	},
+	// The column of line numbers: 24px of digits, 16px before them and 18px to the code.
+	'.cm-lineNumbers .cm-gutterElement': { minWidth: '24px', padding: '0 18px 0 16px' },
 	'.cm-gutters': {
 		backgroundColor: 'transparent',
 		color: 'var(--muted-foreground)',

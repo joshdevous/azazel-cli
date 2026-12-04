@@ -24,6 +24,7 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import type { EditorView } from '@codemirror/view';
 	import { toasts } from '$lib/toasts.svelte';
+	import { basename } from '$lib/format';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import { changedOnDisk, textMatchesHash } from '$lib/code/disk';
 	import Pencil from '@lucide/svelte/icons/pencil';
@@ -345,15 +346,16 @@
 
 <div data-code class="flex h-full min-h-0 flex-col" aria-label="Code">
 	{#if current}
-		<div class="flex shrink-0 items-center gap-2 border-b px-3 py-2">
+		<!-- The file's row: 44px, its name as the one tab there is, then what can be done with it. -->
+		<div class="flex h-11 shrink-0 items-center gap-2 border-b px-2.5">
 			<Button
 				variant="ghost"
 				size="icon-sm"
 				aria-label="Back to the list"
 				onclick={() => leave(() => (current = null))}><ArrowLeft /></Button
 			>
-			<span class="min-w-0 flex-1 truncate font-mono text-xs" title={current.path}
-				>{current.path}</span
+			<span class="min-w-0 flex-1 truncate text-sm font-medium" title={current.path}
+				>{basename(current.path)}</span
 			>
 			{#if current.range.invalid_utf8}<Badge variant="outline">Not UTF-8</Badge>{/if}
 			{#if dirty}<Badge variant="secondary" data-dirty>Unsaved</Badge>{/if}
@@ -378,8 +380,16 @@
 				>
 			{/if}
 		</div>
+		<!-- Where the file is, one folder after another. -->
+		<p
+			class="shrink-0 truncate px-4 pt-2.5 pb-1.5 text-xs text-muted-foreground"
+			title={current.path}
+			data-code-path
+		>
+			{current.path.split(/[\\/]/).join(' / ')}
+		</p>
 		{#if masked && app.canControl}
-			<p class="px-3 py-2 text-xs text-muted-foreground" role="status" data-masked-why>
+			<p class="px-4 py-2 text-xs text-muted-foreground" role="status" data-masked-why>
 				Edit is unavailable: some lines are hidden as secrets, and saving would overwrite them.
 			</p>
 		{/if}
@@ -408,7 +418,7 @@
 		{/if}
 		{#if paged}
 			<div
-				class="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs text-muted-foreground"
+				class="flex shrink-0 items-center gap-2 border-b px-2.5 py-1.5 text-xs text-muted-foreground"
 			>
 				<Button
 					variant="ghost"
@@ -437,7 +447,7 @@
 			<div bind:this={host} data-viewer class="min-h-0 flex-1 overflow-hidden font-mono"></div>
 		{/if}
 	{:else}
-		<div class="flex h-14 shrink-0 items-center border-b px-3">
+		<div class="flex h-(--header-height) shrink-0 items-center gap-2 border-b px-2.5">
 			<Segmented
 				label="Code view"
 				bind:value={view}
@@ -491,18 +501,18 @@
 						onclick={up}><ArrowLeft /> {dir}</Button
 					>
 				{/if}
-				<ul class="flex flex-col">
+				<ul class="flex flex-col gap-px">
 					{#each entries as e (e.name)}
 						<li>
 							<button
 								type="button"
-								class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent disabled:opacity-50"
+								class="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-sm hover:bg-accent disabled:opacity-50 pointer-coarse:max-md:h-11"
 								disabled={e.kind === 'symlink' || e.kind === 'other'}
 								onclick={() => (e.kind === 'dir' ? open(join(e.name)) : show(join(e.name)))}
 							>
-								{#if e.kind === 'dir'}<Folder class="size-4 shrink-0" />{:else}<FileText
-										class="size-4 shrink-0"
-									/>{/if}
+								{#if e.kind === 'dir'}<Folder
+										class="size-3.5 shrink-0 text-muted-foreground"
+									/>{:else}<FileText class="size-3.5 shrink-0 text-muted-foreground" />{/if}
 								<span class="min-w-0 flex-1 truncate"
 									>{e.name}{e.kind === 'symlink' ? ' (link)' : ''}</span
 								>

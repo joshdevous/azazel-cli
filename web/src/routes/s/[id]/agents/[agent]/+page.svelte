@@ -1,16 +1,17 @@
 <script lang="ts">
-	// One sub-agent: its transcript, and a box to message it.
+	// One sub-agent: the bar of the session's agents, its transcript, and a box to message it.
 	import { page } from '$app/state';
 	import { getSession } from '$lib/context';
 	import { app } from '$lib/app.svelte';
 	import { rowsToItems, type Item } from '$lib/session/reduce';
 	import type { Row } from '$lib/protocol';
 	import { toasts } from '$lib/toasts.svelte';
+	import { viewport } from '$lib/media.svelte';
+	import AgentBar from '$lib/components/AgentBar.svelte';
+	import Tip from '$lib/components/Tip.svelte';
 	import Transcript from '$lib/components/Transcript.svelte';
-	import StateDot from '$lib/components/StateDot.svelte';
-	import { Button } from '$lib/components/ui/button';
 	import * as InputGroup from '$lib/components/ui/input-group';
-	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 
 	const session = getSession();
 	const agent = $derived(page.params.agent as string);
@@ -60,17 +61,7 @@
 	}
 </script>
 
-<div class="flex h-10 shrink-0 items-center gap-2 border-b px-4" data-agent-bar>
-	<Button variant="ghost" size="sm" class="-ml-2" href="/s/{encodeURIComponent(session.id)}"
-		><ArrowLeft /> Lead</Button
-	>
-	<StateDot state={member?.state ?? 'idle'} />
-	<span class="truncate font-mono text-xs font-medium">{agent}</span>
-	<span class="shrink-0 text-xs text-muted-foreground">{member?.state ?? 'gone'}</span>
-	{#if member?.activity}
-		<span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">· {member.activity}</span>
-	{/if}
-</div>
+<AgentBar {session} current={agent} canControl={app.canControl} />
 
 <Transcript
 	{items}
@@ -86,18 +77,30 @@
 		onsubmit={(e) => (e.preventDefault(), send())}
 	>
 		<div class="mx-auto w-full max-w-[calc(var(--chat-measure)+3rem)] px-4 md:px-6">
-			<InputGroup.Root>
-				<InputGroup.Input
-					placeholder="Message {agent}…"
+			<InputGroup.Root class="min-h-14 rounded-[1.75rem] bg-card pr-1.5 pl-2.5 shadow-lift">
+				<!-- Enter sends, as it did in the one-line field; Shift and Enter make a new line. -->
+				<InputGroup.Textarea
+					rows={1}
+					placeholder="Message {agent} directly"
 					aria-label="Message {agent}"
+					enterkeyhint="send"
+					class="scroll-thin max-h-50 min-h-0"
 					bind:value={text}
+					onkeydown={(e) => {
+						if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+						e.preventDefault();
+						void send();
+					}}
 				/>
 				<InputGroup.Addon align="inline-end">
-					<InputGroup.Button
+					<Tip
 						type="submit"
+						text="Send"
 						variant="default"
-						class="bg-primary text-primary-foreground hover:bg-primary/85"
-						disabled={sending || !text.trim()}>Send</InputGroup.Button
+						size={viewport.coarse && !viewport.wide ? 'icon-lg' : 'icon-sm'}
+						class="shrink-0 bg-primary text-primary-foreground hover:bg-primary/85"
+						aria-label="Send"
+						disabled={sending || !text.trim()}><ArrowUp /></Tip
 					>
 				</InputGroup.Addon>
 			</InputGroup.Root>

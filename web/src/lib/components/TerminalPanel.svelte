@@ -9,6 +9,10 @@
 	import { app } from '$lib/app.svelte';
 	import { KEYS, applyCtrl, onClose } from '$lib/terminal';
 	import { Button } from '$lib/components/ui/button';
+	import Tip from './Tip.svelte';
+	import { viewport } from '$lib/media.svelte';
+	import Plus from '@lucide/svelte/icons/plus';
+	import X from '@lucide/svelte/icons/x';
 	import type { Terminal } from '@xterm/xterm';
 	import type { FitAddon } from '@xterm/addon-fit';
 	import '@xterm/xterm/css/xterm.css';
@@ -203,42 +207,100 @@
 	function closeShell() {
 		if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'close' }));
 	}
+	// On a phone the keys are as tall as a finger and share the row.
+	const touch = $derived(viewport.coarse && !viewport.wide);
+	const over = $derived(status === 'ended' || status === 'failed');
 </script>
 
-<section aria-label="Terminal" class="flex h-full min-h-0 flex-col" data-terminal>
-	<div class="min-h-0 flex-1 bg-terminal p-1">
+<section aria-label="Terminal" class="flex h-full min-h-0 flex-col bg-terminal" data-terminal>
+	<!-- The one shell there is, as the tab it would be among several; the folder it started in; and
+	     the button that ends it or starts another. -->
+	<div class="flex min-h-11 shrink-0 items-center gap-1 px-2.5 py-1" data-terminal-head>
+		<div
+			class="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-selected px-3 text-sm font-medium"
+		>
+			<span
+				class="size-1.5 rounded-full {status === 'open' ? 'bg-primary' : 'bg-muted-foreground/50'}"
+				aria-hidden="true"
+			></span>
+			Shell
+		</div>
+		<span
+			class="ml-auto min-w-0 truncate px-2 font-mono text-xs text-muted-foreground"
+			title={session.state?.cwd}>{session.state?.cwd ?? ''}</span
+		>
+		{#if over}
+			<Tip
+				text="New shell"
+				side="top"
+				size={touch ? 'icon-lg' : 'icon-sm'}
+				class="shrink-0"
+				aria-label="New shell"
+				onclick={again}><Plus /></Tip
+			>
+		{:else}
+			<Tip
+				text="Close shell"
+				side="top"
+				size={touch ? 'icon-lg' : 'icon-sm'}
+				class="shrink-0"
+				aria-label="Close shell"
+				onclick={closeShell}><X /></Tip
+			>
+		{/if}
+	</div>
+	<div class="min-h-0 flex-1 px-4 pt-1 pb-3">
 		<div bind:this={host} class="h-full w-full font-mono" data-terminal-screen></div>
 	</div>
 	{#if note || status !== 'open'}
 		<p
-			class="shrink-0 border-t px-3 py-1 text-xs text-muted-foreground"
+			class="shrink-0 border-t px-4 py-1.5 text-xs text-muted-foreground"
 			role="status"
 			data-terminal-state={status}
 		>
 			{note || (status === 'connecting' ? 'Connecting…' : '')}
 		</p>
 	{/if}
-	<div class="flex shrink-0 flex-wrap gap-1 border-t p-1" role="group" aria-label="Terminal keys">
-		{#each KEYS as [label, data, name] (name)}
-			<Button variant="outline" size="sm" aria-label={name} onclick={() => press(data)}
-				>{label}</Button
-			>
-		{/each}
+	<!-- On a phone seven keys share a row, each as tall as a finger, and Copy and Paste share the
+	     row below: nine in one row left a key narrower than the word on it. Elsewhere a key is as
+	     wide as its label. -->
+	{#snippet key(
+		label: string,
+		onclick: () => void,
+		name?: string,
+		pressed?: boolean,
+		half?: boolean
+	)}
 		<Button
-			variant={ctrl ? 'default' : 'outline'}
-			size="sm"
-			aria-pressed={ctrl}
-			onclick={() => {
+			variant={pressed ? 'default' : 'secondary'}
+			size={touch ? 'lg' : 'sm'}
+			class="font-mono {touch ? `min-w-0 px-0 ${half ? 'col-span-7' : 'col-span-2'}` : ''}"
+			aria-label={name}
+			aria-pressed={pressed}
+			{onclick}>{label}</Button
+		>
+	{/snippet}
+	<div
+		class="shrink-0 gap-1.5 border-t p-2 {touch ? 'grid grid-cols-14' : 'flex flex-wrap'}"
+		role="group"
+		aria-label="Terminal keys"
+	>
+		{#each KEYS.slice(0, 2) as [label, data, name] (name)}
+			{@render key(label, () => press(data), name)}
+		{/each}
+		{@render key(
+			'Ctrl',
+			() => {
 				ctrl = !ctrl;
 				term?.focus();
-			}}>Ctrl</Button
-		>
-		<Button variant="outline" size="sm" onclick={copy}>Copy</Button>
-		<Button variant="outline" size="sm" onclick={paste}>Paste</Button>
-		{#if status === 'ended' || status === 'failed'}
-			<Button variant="outline" size="sm" onclick={again}>New shell</Button>
-		{:else}
-			<Button variant="outline" size="sm" onclick={closeShell}>Close shell</Button>
-		{/if}
+			},
+			undefined,
+			ctrl
+		)}
+		{#each KEYS.slice(2) as [label, data, name] (name)}
+			{@render key(label, () => press(data), name)}
+		{/each}
+		{@render key('Copy', copy, undefined, undefined, true)}
+		{@render key('Paste', paste, undefined, undefined, true)}
 	</div>
 </section>

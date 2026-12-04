@@ -1,9 +1,9 @@
 <script lang="ts">
-	// What the session used: the context window, cost and tokens, the provider's usage windows and
-	// the agent's plan. Each group is a small Card; every meter is a Progress filled in the accent.
+	// What the session used: the context window over a table of its numbers, the provider's usage
+	// windows and the agent's plan. Sections are parted by a rule that runs to the edges of the pane;
+	// every meter is a Progress filled in the accent.
 	import type { Session } from '$lib/session/session.svelte';
 	import { cost, resetsIn, tokens } from '$lib/format';
-	import * as Card from '$lib/components/ui/card';
 	import { Progress } from '$lib/components/ui/progress';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import CircleDot from '@lucide/svelte/icons/circle-dot';
@@ -24,111 +24,99 @@
 	};
 	const fill = (p: number, bad = false) =>
 		bad || p > 85 ? FILL.full : p > 65 ? FILL.high : FILL.ok;
-	const heading = 'mb-2 flex h-5 items-center text-xs font-medium text-muted-foreground';
+	// The pane pads its content by 1rem: a section's rule reaches past that, to the pane's edges.
+	const group = '-mx-4 grid gap-3 border-b px-4 py-4 first:pt-0 last:border-b-0 last:pb-0';
+	const head = 'flex items-baseline justify-between gap-3';
+	const label = 'min-w-0 truncate text-(length:--text-label) text-label';
+	const count = 'num shrink-0 text-xs text-muted-foreground';
+	const bar = 'h-1.5 rounded-[3px]';
 </script>
 
-<section aria-label="Usage" class="grid gap-6" data-usage>
-	{#snippet meter(label: string, used: number, note: string, bad = false)}
-		<div class="grid gap-1.5">
-			<div class="flex items-baseline justify-between gap-3">
-				<span class="min-w-0 truncate text-sm font-medium">{label}</span>
-				<span class="num shrink-0 text-xs text-muted-foreground">{Math.round(used)}% used</span>
+<section aria-label="Usage" class="grid" data-usage>
+	{#if st}
+		<div class={group}>
+			<div class={head}>
+				<h3 class={label}>Context</h3>
+				<span class={count}
+					><span class="text-foreground">{tokens(st.context_tokens)}</span> / {tokens(
+						st.context_window
+					)}</span
+				>
 			</div>
 			<Progress
-				value={Math.round(used)}
+				value={Math.round(pct)}
 				max={100}
-				aria-label="{label} used"
-				class={fill(used, bad)}
+				aria-label="Context window used"
+				class="{bar} {fill(pct)}"
 			/>
-			{#if note}<p class="num text-xs text-muted-foreground">{note}</p>{/if}
-		</div>
-	{/snippet}
-
-	{#if st}
-		<div>
-			<h3 class={heading}>Context</h3>
-			<Card.Root size="sm">
-				<Card.Content>
-					{@render meter(
-						'Context window',
-						pct,
-						`${tokens(st.context_tokens)} of ${tokens(st.context_window)} tokens`
-					)}
-				</Card.Content>
-			</Card.Root>
-		</div>
-
-		<div>
-			<h3 class={heading}>This session</h3>
-			<!-- The numbers are what the reader came for: larger, on one edge, their labels beneath. -->
-			<Card.Root size="sm">
-				<Card.Content>
-					<dl class="grid grid-cols-3 gap-3">
-						{#each [['Cost', cost(st.usage.cost_usd)], ['Input', tokens(st.usage.input ?? 0)], ['Output', tokens(st.usage.output ?? 0)]] as [k, v] (k)}
-							<div class="flex min-w-0 flex-col-reverse">
-								<dt class="text-xs text-muted-foreground">{k}</dt>
-								<dd class="num truncate text-base font-medium">{v}</dd>
-							</div>
-						{/each}
-					</dl>
-				</Card.Content>
-			</Card.Root>
-			<p class="num mt-2 text-xs text-muted-foreground">
-				{st.requests} request{st.requests === 1 ? '' : 's'} · {tokens(st.usage.cache_read ?? 0)} read
-				from cache
-			</p>
+			<!-- The numbers are what the reader came for: one to a row, each on the right edge. -->
+			<dl class="overflow-hidden rounded-[0.625rem] border">
+				{#each [['Input', tokens(st.usage.input ?? 0)], ['Output', tokens(st.usage.output ?? 0)], ['Read from cache', tokens(st.usage.cache_read ?? 0)], ['Requests', String(st.requests)], ['Session cost', cost(st.usage.cost_usd)]] as [k, v] (k)}
+					<div class="flex h-9 items-center justify-between gap-3 border-b px-3 last:border-b-0">
+						<dt class="min-w-0 truncate text-base">{k}</dt>
+						<dd class="num shrink-0 text-(length:--text-label)">{v}</dd>
+					</div>
+				{/each}
+			</dl>
 		</div>
 	{/if}
 
 	{#each session.usage as a (a.provider + a.account)}
-		<div>
-			<h3 class={heading}>
-				<span class="truncate">{a.provider} <span class="font-normal">· {a.account}</span></span>
-			</h3>
-			<Card.Root size="sm">
-				<Card.Content class="grid gap-4">
-					{#each a.windows as w (w.name + (w.scope ?? ''))}
-						{@render meter(
-							`${w.name}${w.scope ? ` · ${w.scope}` : ''}`,
-							w.used * 100,
-							w.resets_at ? `Resets in ${resetsIn(w.resets_at)}` : '',
-							w.status === 'rejected'
-						)}
-					{/each}
-				</Card.Content>
-			</Card.Root>
+		<div class={group}>
+			<div class={head}>
+				<h3 class={label}>{a.provider} · {a.account}</h3>
+			</div>
+			{#each a.windows as w (w.name + (w.scope ?? ''))}
+				{@const used = w.used * 100}
+				<div class="grid gap-1.5">
+					<div class="flex items-baseline justify-between gap-3">
+						<span class="min-w-0 truncate text-base">{w.name}{w.scope ? ` · ${w.scope}` : ''}</span>
+						<span class={count}>{Math.round(used)}% used</span>
+					</div>
+					<Progress
+						value={Math.round(used)}
+						max={100}
+						aria-label="{w.name}{w.scope ? ` · ${w.scope}` : ''} used"
+						class="{bar} {fill(used, w.status === 'rejected')}"
+					/>
+					{#if w.resets_at}
+						<p class="num text-xs text-muted-foreground">Resets in {resetsIn(w.resets_at)}</p>
+					{/if}
+				</div>
+			{/each}
 		</div>
 	{/each}
 
 	{#if todo.length}
-		<div>
-			<h3 class="{heading} justify-between">
-				<span>Plan</span><span class="num font-normal">{done}/{todo.length}</span>
-			</h3>
-			<Card.Root size="sm">
-				<Card.Content>
-					<ul class="grid gap-2">
-						{#each todo as t (t.text)}
-							<li class="flex gap-2 text-sm leading-5">
-								<!-- The icon's box is as tall as the first line, so the two share a centre. -->
-								<span class="grid h-5 shrink-0 place-items-center" aria-hidden="true">
-									{#if t.status === 'done'}
-										<CircleCheck class="size-4 text-success" />
-									{:else if t.status === 'in_progress'}
-										<CircleDot class="size-4 text-primary-text" />
-									{:else}
-										<Circle class="size-4 text-muted-foreground" />
-									{/if}
-								</span>
-								<span class={t.status === 'done' ? 'text-muted-foreground line-through' : ''}
-									>{t.text}</span
-								>
-								<span class="sr-only">{t.status.replace('_', ' ')}</span>
-							</li>
-						{/each}
-					</ul>
-				</Card.Content>
-			</Card.Root>
+		<div class={group}>
+			<div class={head}>
+				<h3 class={label}>Build plan</h3>
+				<span class={count}>{done} / {todo.length}</span>
+			</div>
+			<ol class="grid gap-2">
+				{#each todo as t (t.text)}
+					<li class="flex gap-2.5 text-base leading-5">
+						<!-- The icon's box is as tall as the first line, so the two share a centre. -->
+						<span class="grid h-5 shrink-0 place-items-center" aria-hidden="true">
+							{#if t.status === 'done'}
+								<CircleCheck class="size-4 text-success" />
+							{:else if t.status === 'in_progress'}
+								<CircleDot class="size-4 text-primary-text" />
+							{:else}
+								<Circle class="size-4 text-muted-foreground" />
+							{/if}
+						</span>
+						<span
+							class={t.status === 'done'
+								? 'text-muted-foreground line-through'
+								: t.status === 'in_progress'
+									? 'font-medium'
+									: 'text-muted-foreground'}>{t.text}</span
+						>
+						<span class="sr-only">{t.status.replace('_', ' ')}</span>
+					</li>
+				{/each}
+			</ol>
 		</div>
 	{/if}
 </section>

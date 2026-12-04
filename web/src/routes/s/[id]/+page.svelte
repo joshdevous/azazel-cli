@@ -6,6 +6,7 @@
 	import { toasts } from '$lib/toasts.svelte';
 	import { entryFor } from '$lib/session/tree';
 	import type { Item } from '$lib/session/reduce';
+	import AgentBar from '$lib/components/AgentBar.svelte';
 	import Transcript from '$lib/components/Transcript.svelte';
 	import Composer from '$lib/components/Composer.svelte';
 	import RewindSheet from '$lib/components/RewindSheet.svelte';
@@ -40,6 +41,8 @@
 		})
 	);
 	const lead = $derived(session.model.items.filter((i) => i.agent === 'lead'));
+	// The bar of agents stands over the chat once the lead has started one.
+	const team = $derived(session.model.roster.some((m) => m.id !== 'lead'));
 	// Requests are answered in the order they arrived; the rest wait behind the first.
 	const request = $derived(session.model.requests[0]);
 	const more = $derived(session.model.requests.length - 1);
@@ -77,6 +80,8 @@
 		}
 	}
 </script>
+
+{#if team}<AgentBar {session} current="lead" canControl={app.canControl} />{/if}
 
 <Transcript
 	items={lead}
