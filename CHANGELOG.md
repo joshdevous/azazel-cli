@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-04
+
 ### Fixed
 
 - A bracketed paste whose end never arrives (`ESC [ 200 ~` without `ESC [ 201 ~`) no longer freezes the question popup and every key after it: the paste is delivered after a second of silence (#21).
