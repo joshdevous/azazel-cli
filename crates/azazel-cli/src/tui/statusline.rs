@@ -458,6 +458,8 @@ pub(super) struct StatusLine<'a> {
     pub cost: Option<f64>,
     /// The cost from which it is shown as a warning; 0 never warns.
     pub warn_cost: f64,
+    /// What the sub-agents have cost, finished and running, nested ones included.
+    pub agents_cost: f64,
     pub billing: &'a Billing,
     /// The account of the lead's provider that requests go out with.
     pub account: Option<&'a str>,
@@ -620,10 +622,16 @@ impl StatusLine<'_> {
             Name::Cost => match self.billing {
                 Billing::Metered => self.cost.map(|cost| {
                     let warns = self.warn_cost > 0.0 && cost >= self.warn_cost;
-                    Segment::new(
-                        if warns { Role::Warning } else { Role::Muted },
-                        status::cost(cost, theme),
-                    )
+                    // With sub-agents that cost something: the whole chat, then the lead's share.
+                    let text = match self.agents_cost > 0.0 {
+                        true => format!(
+                            "{} ({})",
+                            status::cost(cost + self.agents_cost, theme),
+                            status::cost(cost, theme)
+                        ),
+                        false => status::cost(cost, theme),
+                    };
+                    Segment::new(if warns { Role::Warning } else { Role::Muted }, text)
                 }),
                 Billing::Subscription { .. } => None,
             },
@@ -777,6 +785,7 @@ pub(super) fn sample(billing: &Billing) -> StatusLine<'_> {
         busy: true,
         cost: Some(0.42),
         warn_cost: 0.0,
+        agents_cost: 0.0,
         billing,
         account: Some("work"),
         account_email: Some("j***@example.com"),
@@ -828,6 +837,7 @@ mod tests {
             busy: true,
             cost: Some(0.42),
             warn_cost: 0.0,
+            agents_cost: 0.0,
             billing,
             account: None,
             account_email: None,
@@ -1057,6 +1067,8 @@ mod tests {
         assert!(painted(&line, 160, &theme).contains(&theme.paint(Role::Muted, "$0.42")));
         line.cost = Some(12.345);
         assert!(shown(&line, 160, &theme).contains(" · $12.3 · "));
+        line.agents_cost = 1.5;
+        assert!(shown(&line, 160, &theme).contains(" · $13.8 ($12.3) · "));
         line.cost = None;
         assert!(!shown(&line, 160, &theme).contains('$'));
     }

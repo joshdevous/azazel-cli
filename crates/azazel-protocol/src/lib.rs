@@ -1918,6 +1918,9 @@ pub struct CostReport {
     /// The lead's requests and what they used; `usage.cost_usd` is absent when no price is known.
     pub requests: u32,
     pub usage: Usage,
+    /// The lead's cost plus every sub-agent's; absent when no sub-agent has cost anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_cost_usd: Option<f64>,
     /// What the figure leaves out, when something is (a service tier without prices).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,

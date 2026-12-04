@@ -5154,6 +5154,14 @@
         "usage": {
           "$ref": "#/$defs/Usage"
         },
+        "total_cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "The lead's cost plus every sub-agent's; absent when no sub-agent has cost anything."
+        },
         "note": {
           "type": [
             "string",

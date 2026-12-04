@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- The status bar's `cost` item shows the whole chat's cost with its sub-agents, `$1.20 ($0.42)` (total, then the lead's share), once a sub-agent has cost something; `/cost` and the web page's Usage settings show "with sub-agents" / "Total with agents" too. Only for token-priced models (issue #20).
+
 ## [0.32.0] - 2026-12-03
 
 ### Changed

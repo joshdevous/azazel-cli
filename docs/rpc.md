@@ -104,7 +104,7 @@ Every command has a `type` and should carry an `id` of your choosing; the respon
 | `set_setting` | `path`, `value`, `scope?` (`session`, `home`, `project`; default `session`) | Changes one setting in the scope given; see the notes below | `{"setting": <row of get_settings>, "message"}` |
 | `get_theme` | `light?` | The colours of the configured theme | `{"name", "light", "roles": {"text": "#rrggbb", ...}}` |
 | `get_context` | | What the lead's last request was made of | `null` before a request, else `{"agent", "request", "model?", "window", "estimate", "reported?", "tokens", "categories": [{"kind", "name", "label", "items", "estimate", "tokens"}]}` |
-| `get_cost` | | Tokens and money of the session | `{"requests", "usage", "note?", "cache_hit_rate?", "models": [{"model", "requests", "input", "cache_read", "cache_write", "hit_rate?"}], "side": [{"purpose", "usage"}], "warming?"}` |
+| `get_cost` | | Tokens and money of the session | `{"requests", "usage", "total_cost_usd?", "note?", "cache_hit_rate?", "models": [{"model", "requests", "input", "cache_read", "cache_write", "hit_rate?"}], "side": [{"purpose", "usage"}], "warming?"}` |
 | `trust_project` | `trusted?` (default true) | As `/trust yes` or `/trust no` | `{"root", "trusted", "saved", "message"}` |
 | `add_dir` | `path` | As `/add-dir` | `{"dirs", "message"}` |
 | `forget_approvals` | | As `/forget-approvals` | `{"count", "message"}` |

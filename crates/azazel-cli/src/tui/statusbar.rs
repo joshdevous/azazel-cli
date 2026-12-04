@@ -186,6 +186,12 @@ impl Tui {
             busy: self.busy,
             cost: usage.cost_usd,
             warn_cost: self.env.config.limits.warn_cost_usd,
+            agents_cost: self
+                .roster
+                .iter()
+                .filter(|member| member.id != azazel_team::LEAD)
+                .filter_map(|member| member.cost_usd)
+                .sum(),
             billing: &facts.billing,
             account: facts.account.as_deref(),
             account_email: facts.account_email.as_deref(),

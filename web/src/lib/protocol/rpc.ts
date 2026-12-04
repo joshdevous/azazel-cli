@@ -2048,6 +2048,10 @@ export interface CostReport {
 	requests: number;
 	usage: Usage1;
 	/**
+	 * The lead's cost plus every sub-agent's; absent when no sub-agent has cost anything.
+	 */
+	total_cost_usd?: number | null;
+	/**
 	 * What the figure leaves out, when something is (a service tier without prices).
 	 */
 	note?: string | null;

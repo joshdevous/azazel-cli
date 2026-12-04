@@ -111,12 +111,36 @@ pub fn routed_label(via: Option<&str>, model: &str) -> String {
     }
 }
 
+/// What the sub-agents have cost, finished and running, nested ones included.
+pub fn agents_cost(app: &App) -> f64 {
+    app.registry
+        .services
+        .get::<azazel_team::Team>()
+        .map(|team| {
+            team.list()
+                .iter()
+                .filter(|member| member.id != azazel_team::LEAD)
+                .filter_map(|member| member.cost_usd)
+                .sum()
+        })
+        .unwrap_or(0.0)
+}
+
 fn cost(app: &App, active: &Active) -> String {
     let status = active.lead.status();
     let usage = status.usage;
     let cost = match usage.cost_usd {
         Some(cost) => format!("${cost:.4}"),
         None => "unknown (no price is known for this model)".to_string(),
+    };
+    let agents = agents_cost(app);
+    let cost = match (usage.cost_usd, agents > 0.0) {
+        (Some(lead), true) => format!(
+            "{cost}
+with sub-agents: ${:.4}",
+            lead + agents
+        ),
+        _ => cost,
     };
     let cost = match app.router.tier() {
         Some(tier) => format!("{cost}\n{}", crate::routing::tier_cost_note(tier)),

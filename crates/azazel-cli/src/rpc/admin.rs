@@ -321,9 +321,15 @@ pub(crate) fn get_cost(app: &App, lead: &AgentHandle, session: &SessionStore) ->
             usage: super::session::usage(&usage),
         })
         .collect();
+    let agents = crate::reports::agents_cost(app);
     CostReport {
         requests: status.requests,
         usage: super::session::usage(&status.usage),
+        total_cost_usd: status
+            .usage
+            .cost_usd
+            .filter(|_| agents > 0.0)
+            .map(|lead| lead + agents),
         note,
         cache_hit_rate: cache.session().hit_rate(),
         models: cache

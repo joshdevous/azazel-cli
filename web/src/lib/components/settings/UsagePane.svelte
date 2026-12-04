@@ -38,6 +38,9 @@
 				</dl>
 			</Card.Content>
 		</Card.Root>
+		{#if c.total_cost_usd != null}
+			<p class="num mt-2 text-xs text-muted-foreground" data-total-cost>Total with agents: {usd(c.total_cost_usd)}</p>
+		{/if}
 		<p class="num mt-2 text-xs text-muted-foreground">
 			{tokens(u?.cache_read ?? 0)} read from cache, {tokens(u?.cache_write ?? 0)} written to it · {c.requests}
 			{c.requests === 1 ? 'request' : 'requests'}.{c.note ? ` ${c.note}` : ''}
