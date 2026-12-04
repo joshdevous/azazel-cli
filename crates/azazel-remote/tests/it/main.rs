@@ -6,6 +6,7 @@
 mod accounts;
 mod common;
 mod http;
+mod machines;
 mod preview;
 mod projects;
 mod providers;
