@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["vendor"]
 members = [
     "crates/*",
     "xtask",
@@ -313,3 +314,8 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2 # third-party hot code (serde_json, syntect, image, unicode-*) stays fast in dev builds
+
+# crossterm 0.29 with one change (vendor/crossterm/src/event/source/unix/mio.rs): a bracketed paste
+# whose end never arrives is delivered after 1 s of silence instead of swallowing the keyboard (#21).
+[patch.crates-io]
+crossterm = { path = "vendor/crossterm" }

@@ -7,7 +7,7 @@ GitHub are its section here.
 
 ### Fixed
 
-- A terminal's focus report (`ESC [ I`, `ESC [ O`) split across two reads no longer types `[I` into the input or a popup, which left the UI looking frozen (#21).
+- A bracketed paste whose end never arrives (`ESC [ 200 ~` without `ESC [ 201 ~`) no longer freezes the question popup and every key after it: the paste is delivered after a second of silence (#21).
 
 ## [0.38.0] - 2026-12-04
 

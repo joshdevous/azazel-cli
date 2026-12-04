@@ -108,3 +108,70 @@ fn a_fast_stream_is_not_drawn_once_per_event() {
     assert!(frames > 0, "the terminal showed no frames: {shown:?}");
     assert!(frames < WORDS / 10, "{frames} frames for {WORDS} events");
 }
+
+/// A bracketed paste whose end never arrives (a terminal that lost it, or a paste cut short)
+/// must not swallow the keyboard: after a moment of silence the popup takes keys again (#21).
+#[cfg(unix)]
+#[test]
+fn an_unterminated_paste_does_not_freeze_a_question() {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join(".azazel")).unwrap();
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 40,
+            cols: 120,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+    let mut command = CommandBuilder::new(assert_cmd::cargo::cargo_bin("azazel"));
+    command.env("AZAZEL_HOME", dir.path().join("home"));
+    command.env("AZAZEL_MOCK_SCRIPT", super::common::script_fixture("forms.json"));
+    command.args(["--set", "session.auto_name=false", "--no-memory", "--cwd"]);
+    command.arg(&project);
+    let mut child = pair.slave.spawn_command(command).unwrap();
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    let mut writer = pair.master.take_writer().unwrap();
+    let (sender, received) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 8192];
+        while let Ok(read) = reader.read(&mut buffer) {
+            if read == 0
+                || sender
+                    .send(String::from_utf8_lossy(&buffer[..read]).into_owned())
+                    .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let mut shown = String::new();
+    let mut wait_for = |wanted: &str, limit: Duration| {
+        let end = Instant::now() + limit;
+        while !shown.contains(wanted) {
+            let left = end.saturating_duration_since(Instant::now());
+            match received.recv_timeout(left) {
+                Ok(more) => shown.push_str(&more),
+                Err(_) => return false,
+            }
+        }
+        true
+    };
+    assert!(wait_for("mock/lead", LIMIT));
+    writer.write_all(b"go\r").unwrap();
+    assert!(wait_for("The agent asks", LIMIT));
+    // The paste starts and never ends; then the user presses tab for the next question.
+    writer.write_all(b"\x1b[200~abc").unwrap();
+    writer.flush().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    writer.write_all(b"\t").unwrap();
+    writer.flush().unwrap();
+    let moved = wait_for("Anything else I should know?", Duration::from_secs(10));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(moved, "tab did nothing after an unterminated paste");
+}
