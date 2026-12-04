@@ -214,6 +214,7 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
     if accounts
         && !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
         && header(&req, ORIGIN).is_none()
+        && path != "/api/machines/pair"
         && !header(&req, "authorization").is_some_and(|v| v.starts_with("Bearer "))
     {
         return error(403, "a request must say where it comes from (`Origin`)");
@@ -247,6 +248,14 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             revoke_sessions(shared, &req, Some(&p["/api/account/sessions/".len()..])).await
         }
         (Method::POST, "/api/pair") => pair(shared, peer, req).await,
+        (Method::GET, "/api/machines/ws") => machine_socket(shared, &mut req).await,
+        (Method::POST, "/api/machines/pair") => machine_pair(shared, peer, req).await,
+        (Method::GET, "/api/machines") => machines(shared, &req).await,
+        (Method::POST, "/api/machines/code") => machine_code(shared, &req).await,
+        (Method::DELETE, p) if p.starts_with("/api/machines/") => {
+            machine_revoke(shared, &req, &p["/api/machines/".len()..]).await
+        }
+        (Method::GET, "/api/folders") => machine_folders(shared, &req).await,
         (Method::GET, "/api/me") => match signed_in(shared, &req, false).await {
             Ok((_, device)) => json_reply(
                 200,
@@ -329,7 +338,8 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             _,
             "/api/pair" | "/api/me" | "/api/sessions" | "/api/links" | "/api/logout" | "/api/folders"
             | "/api/history" | "/api/search" | "/api/uploads" | "/api/transcribe" | "/api/devices"
-            | "/api/keys" | "/api/push" | "/api/preview",
+            | "/api/keys" | "/api/push" | "/api/preview" | "/api/machines" | "/api/machines/code"
+            | "/api/machines/pair" | "/api/machines/ws",
         ) => error(405, "that route does not take this method"),
         (_, p) if p.starts_with("/api/ws/") || p.starts_with("/api/term/") => {
             error(405, "that route does not take this method")
@@ -1189,6 +1199,11 @@ async fn start(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
     if new.cwd.trim().is_empty() && new.resume.is_none() {
         return error(400, "`cwd` names the folder the session works in");
     }
+    if new.machine.is_some()
+        && let Err(why) = crate::policy::machines_allowed(device.access, shared.grants)
+    {
+        return error(403, &why);
+    }
     if let Some(mode) = &new.mode
         && let Err(why) = crate::check(
             Access::Control,
@@ -1207,6 +1222,153 @@ async fn start(shared: &Arc<Shared>, req: Request<Incoming>) -> Res {
         Ok(id) => json_reply(200, json!({ "id": id })),
         Err(why) => start_error(why),
     }
+}
+
+/// The signed-in device of a machine route, when it may use machines at all.
+async fn machine_user(shared: &Shared, req: &Request<Incoming>, changes: bool) -> Result<Device, Box<Res>> {
+    let (_, device) = signed_in(shared, req, changes).await?;
+    crate::policy::machines_allowed(device.access, shared.grants)
+        .map_err(|why| Box::new(error(403, &why)))?;
+    Ok(device)
+}
+
+async fn machines(shared: &Arc<Shared>, req: &Request<Incoming>) -> Res {
+    if let Err(res) = machine_user(shared, req, false).await {
+        return *res;
+    }
+    match shared.sessions.machines().await {
+        Ok(rows) => json_reply(200, json!({ "machines": rows })),
+        Err(why) => start_error(why),
+    }
+}
+
+async fn machine_code(shared: &Arc<Shared>, req: &Request<Incoming>) -> Res {
+    if let Err(res) = machine_user(shared, req, true).await {
+        return *res;
+    }
+    match shared.sessions.machine_code().await {
+        Ok(code) => json_reply(200, serde_json::to_value(code).unwrap_or_default()),
+        Err(why) => start_error(why),
+    }
+}
+
+async fn machine_revoke(shared: &Arc<Shared>, req: &Request<Incoming>, id: &str) -> Res {
+    if let Err(res) = machine_user(shared, req, true).await {
+        return *res;
+    }
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return error(404, "no such route");
+    }
+    match shared.sessions.machine_revoke(id).await {
+        Ok(()) => reply(204, "application/json", Bytes::new()),
+        Err(why) => start_error(why),
+    }
+}
+
+async fn machine_folders(shared: &Arc<Shared>, req: &Request<Incoming>) -> Res {
+    if let Err(res) = machine_user(shared, req, false).await {
+        return *res;
+    }
+    let query = query_pairs(req.uri().query());
+    let Some(machine) = query["machine"]
+        .as_str()
+        .filter(|m| !m.is_empty() && m.len() <= 64)
+    else {
+        return error(400, "give `?machine=<id>`");
+    };
+    let under = query["under"].as_str().filter(|u| !u.trim().is_empty());
+    match shared.sessions.machine_folders(machine, under).await {
+        Ok(folders) => json_reply(200, serde_json::to_value(folders).unwrap_or_default()),
+        Err(why) => start_error(why),
+    }
+}
+
+#[derive(Deserialize)]
+struct MachinePairBody {
+    code: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    os: String,
+}
+
+/// The connector trades a code for its token. Not a browser, so there is no cookie and no `Origin`;
+/// guessing is limited like `/api/pair`.
+async fn machine_pair(shared: &Arc<Shared>, peer: IpAddr, req: Request<Incoming>) -> Res {
+    let bytes = match body(req).await {
+        Ok(bytes) => bytes,
+        Err(res) => return *res,
+    };
+    let Ok(wanted) = serde_json::from_slice::<MachinePairBody>(&bytes) else {
+        return error(400, "send {\"code\": \"…\", \"name\": \"…\"}");
+    };
+    if !shared.auth.machine_open(peer) {
+        let mut res = error(429, "too many attempts: wait a minute");
+        res.headers_mut().insert(RETRY_AFTER, value("60"));
+        return res;
+    }
+    let name: String = wanted.name.chars().take(64).collect();
+    let os: String = wanted.os.chars().take(32).collect();
+    match shared.sessions.machine_pair(&wanted.code, &name, &os).await {
+        Ok(paired) => json_reply(200, serde_json::to_value(paired).unwrap_or_default()),
+        Err(StartError::Invalid(_)) => {
+            shared.auth.machine_failed(peer);
+            error(
+                401,
+                "that code does not work: it was used, it expired, or it is wrong",
+            )
+        }
+        Err(why) => start_error(why),
+    }
+}
+
+/// The connector's WebSocket: a machine token as `Authorization: Bearer`, no cookie, no `Origin`.
+async fn machine_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>) -> Res {
+    let Some(token) = header(req, "authorization")
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|t| t.trim().to_string())
+    else {
+        return error(
+            401,
+            "a machine connects with `Authorization: Bearer <machine token>`",
+        );
+    };
+    let wants = |name: &str, wanted: &str| {
+        header(req, name).is_some_and(|v| v.split(',').any(|part| part.trim().eq_ignore_ascii_case(wanted)))
+    };
+    let Some(key) = header(req, "sec-websocket-key").map(str::to_string) else {
+        return error(400, "this route is a WebSocket");
+    };
+    if !wants("upgrade", "websocket")
+        || !wants("connection", "upgrade")
+        || header(req, "sec-websocket-version") != Some("13")
+    {
+        return error(400, "this route is a WebSocket (version 13)");
+    }
+    let link = match shared.sessions.machine_attach(&token).await {
+        Ok(link) => link,
+        Err(StartError::Invalid(_)) => return error(401, "that machine is not paired, or was revoked"),
+        Err(why) => return start_error(why),
+    };
+    let accept = derive_accept_key(key.as_bytes());
+    let upgraded = hyper::upgrade::on(&mut *req);
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        let Ok(upgraded) = upgraded.await else { return };
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MESSAGE_LIMIT))
+            .max_frame_size(Some(MESSAGE_LIMIT));
+        let socket =
+            WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config)).await;
+        ws::machine(shared, socket, link).await;
+    });
+    let mut res = Response::new(Full::default());
+    *res.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
+    let headers = res.headers_mut();
+    headers.insert(UPGRADE, value("websocket"));
+    headers.insert(CONNECTION, value("Upgrade"));
+    headers.insert("sec-websocket-accept", value(&accept));
+    res
 }
 
 /// `terminal`: the socket carries a shell (`/api/term/`), which only a device the grants allow may open.

@@ -152,6 +152,7 @@ impl Sessions for Fake {
             started: "2026-11-15T10:00:00Z".into(),
             error: None,
             agents: 0,
+            machine: None,
         }]
     }
 

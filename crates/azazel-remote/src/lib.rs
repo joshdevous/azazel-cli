@@ -91,6 +91,9 @@ pub struct SessionInfo {
     /// How many sub-agents are at work.
     #[serde(default)]
     pub agents: u32,
+    /// The connected machine whose files and commands it uses; `None` is the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// A connection to one session: the lines it sends (`hello` first) and a way to send it lines.
@@ -137,6 +140,46 @@ pub struct NewSession {
     /// serve`): without it such a folder is answered with [`StartError::NeedsTrust`].
     #[serde(default)]
     pub trust: bool,
+    /// The id of a connected machine (`GET /api/machines`) to work on; the server when not given.
+    #[serde(default)]
+    pub machine: Option<String>,
+}
+
+/// One connected machine, as `GET /api/machines` lists it. Never its token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineInfo {
+    pub id: String,
+    pub name: String,
+    pub os: String,
+    pub online: bool,
+    /// RFC 3339; when the machine was last connected or heard from.
+    pub last_seen: Option<String>,
+    /// What the machine allows: `read`, `edit` or `full`.
+    pub allow: String,
+    pub folders: Vec<String>,
+}
+
+/// A one-time code that pairs a machine, and when it stops working.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineCode {
+    pub code: String,
+    /// RFC 3339.
+    pub expires: String,
+}
+
+/// A machine that was paired: the token is shown to the connector once and kept only as a hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachinePaired {
+    pub id: String,
+    pub token: String,
+    pub name: String,
+}
+
+/// The two ends of a connector's WebSocket, as text messages: what the machine sent, and what is
+/// sent to it. Dropping `to_machine`'s sender ends the connection.
+pub struct MachineLink {
+    pub from_machine: mpsc::Sender<String>,
+    pub to_machine: mpsc::Receiver<String>,
 }
 
 /// An earlier session of this machine that a browser may go on with.
@@ -370,6 +413,43 @@ pub trait Sessions: Send + Sync + 'static {
     async fn github_repos(&self, _query: Option<&str>) -> Result<serde_json::Value, StartError> {
         Err(StartError::Refused(
             "GitHub cannot be set up from here".to_string(),
+        ))
+    }
+    /// The machines paired with this server.
+    async fn machines(&self) -> Result<Vec<MachineInfo>, StartError> {
+        Err(StartError::Refused(
+            "connected machines are not available here".to_string(),
+        ))
+    }
+    /// Mints a code a machine pairs with.
+    async fn machine_code(&self) -> Result<MachineCode, StartError> {
+        Err(StartError::Refused(
+            "connected machines are not available here".to_string(),
+        ))
+    }
+    /// Pairs a machine with a code. A code that does not work is `Err(Invalid)`, which the
+    /// server counts against the caller's address.
+    async fn machine_pair(&self, _code: &str, _name: &str, _os: &str) -> Result<MachinePaired, StartError> {
+        Err(StartError::Refused(
+            "connected machines are not available here".to_string(),
+        ))
+    }
+    /// Forgets a machine and tells its connector to stop.
+    async fn machine_revoke(&self, _id: &str) -> Result<(), StartError> {
+        Err(StartError::Refused(
+            "connected machines are not available here".to_string(),
+        ))
+    }
+    /// Takes the WebSocket of the machine that owns `token`. `Err(Invalid)` is an unknown token.
+    async fn machine_attach(&self, _token: &str) -> Result<MachineLink, StartError> {
+        Err(StartError::Refused(
+            "connected machines are not available here".to_string(),
+        ))
+    }
+    /// The folders of a connected machine, or those inside `under`.
+    async fn machine_folders(&self, _machine: &str, _under: Option<&str>) -> Result<Folders, StartError> {
+        Err(StartError::Refused(
+            "connected machines are not available here".to_string(),
         ))
     }
     /// Starts a session and answers with its id.

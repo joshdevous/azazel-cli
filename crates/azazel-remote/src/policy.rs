@@ -435,6 +435,16 @@ pub fn git_allowed(access: Access, grants: Grants) -> Result<(), String> {
     }
 }
 
+/// Whether a device may list, pair and revoke connected machines: a machine runs the agents'
+/// commands as a user of that PC, so it is held to the terminal's rule.
+pub fn machines_allowed(access: Access, grants: Grants) -> Result<(), String> {
+    match (access, grants.full_access) {
+        (Access::View, _) => Err("this is a view link: machines need a control link".to_string()),
+        (_, false) => Err("machines need `remote.full_access`".to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// Whether a device may open the servers the agent started on this machine (`/preview/{port}/`):
 /// a page served from there reaches whatever the host's localhost does, so it is held to the
 /// terminal's rule.
@@ -499,6 +509,9 @@ mod tests {
         assert!(git_allowed(Access::Control, full()).is_ok());
         assert!(git_allowed(Access::Control, Grants::default()).is_err());
         assert!(git_allowed(Access::View, full()).is_err());
+        assert!(machines_allowed(Access::Control, full()).is_ok());
+        assert!(machines_allowed(Access::Control, Grants::default()).is_err());
+        assert!(machines_allowed(Access::View, full()).is_err());
     }
 
     /// The configuration's own gate, as the server is started with.

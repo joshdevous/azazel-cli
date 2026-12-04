@@ -55,6 +55,9 @@ struct Inner {
     per_address: HashMap<IpAddr, Window>,
     all: Option<Window>,
     in_a_row: u32,
+    /// Failed machine pairings, counted apart from browser pairings.
+    machine_address: HashMap<IpAddr, Window>,
+    machine_all: Option<Window>,
 }
 
 pub(crate) struct Auth {
@@ -142,6 +145,35 @@ impl Auth {
         };
         inner.devices.insert(digest, device.clone());
         Ok((token, device))
+    }
+
+    /// Whether `from` may try a machine code now (the limits of [`Auth::pair`]).
+    pub fn machine_open(&self, from: IpAddr) -> bool {
+        let at = since_epoch(self.clock.now());
+        let mut inner = self.lock();
+        let all = inner
+            .machine_all
+            .get_or_insert_with(|| Window::new(MINUTE, IN_ALL))
+            .open(at);
+        let one = inner
+            .machine_address
+            .entry(from)
+            .or_insert_with(|| Window::new(MINUTE, PER_ADDRESS))
+            .open(at);
+        all && one
+    }
+
+    /// Counts a machine code that did not work.
+    pub fn machine_failed(&self, from: IpAddr) {
+        let at = since_epoch(self.clock.now());
+        let mut inner = self.lock();
+        if let Some(all) = inner.machine_all.as_mut() {
+            all.record(at);
+        }
+        if let Some(window) = inner.machine_address.get_mut(&from) {
+            window.record(at);
+        }
+        inner.machine_address.retain(|_, window| !window.is_idle(at));
     }
 
     /// The device a token belongs to, while it is signed in.

@@ -341,6 +341,7 @@ impl Sessions for BackgroundSessions {
                 started: entry.started,
                 error: entry.last_error,
                 agents: entry.agents,
+                machine: None,
             })
             .collect()
     }

@@ -119,6 +119,62 @@ fn only_allowed(line: String, listings: &mut Vec<Value>, grants: Grants) -> Stri
     frame.to_string()
 }
 
+/// The socket of a connected machine: its messages go to the link, the link's go out. Ends when
+/// either side does, or when the machine stops answering pings.
+pub(crate) async fn machine<S>(
+    shared: Arc<Shared>,
+    mut socket: WebSocketStream<S>,
+    mut link: crate::MachineLink,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let keepalive = shared.keepalive;
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + keepalive.every, keepalive.every);
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut answer_by: Option<tokio::time::Instant> = None;
+    loop {
+        let silent = async {
+            match answer_by {
+                Some(by) => tokio::time::sleep_until(by).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = shared.cancel.cancelled() => return close(&mut socket, 1001, "the server stopped").await,
+            _ = silent => return close(&mut socket, 4410, "no answer to a ping").await,
+            _ = ping.tick() => {
+                match tokio::time::timeout(SEND_LIMIT, socket.send(Message::Ping(Vec::new().into()))).await {
+                    Ok(Ok(())) => {
+                        answer_by.get_or_insert(tokio::time::Instant::now() + keepalive.wait);
+                    }
+                    _ => return,
+                }
+            }
+            line = link.to_machine.recv() => {
+                let Some(line) = line else {
+                    return close(&mut socket, 4401, "this machine was revoked or replaced").await;
+                };
+                match tokio::time::timeout(SEND_LIMIT, socket.send(Message::text(line))).await {
+                    Ok(Ok(())) => {}
+                    _ => return,
+                }
+            }
+            message = socket.next() => {
+                answer_by = None;
+                match message {
+                    Some(Ok(Message::Text(text))) => {
+                        if link.from_machine.send(text.as_str().to_string()).await.is_err() {
+                            return;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                    Some(Ok(_)) => {}
+                }
+            }
+        }
+    }
+}
+
 pub(crate) async fn run<S>(
     shared: Arc<Shared>,
     mut socket: WebSocketStream<S>,
