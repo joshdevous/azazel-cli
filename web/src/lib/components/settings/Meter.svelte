@@ -1,6 +1,8 @@
 <script lang="ts">
-	// A Progress with its label, its figure and a note beneath: a usage window, the context.
+	// A usage window as a settings row: its name and when it resets, the share used at the right,
+	// and a thin Progress under the text.
 	import { Progress } from '$lib/components/ui/progress';
+	import Row from './Row.svelte';
 
 	let {
 		label,
@@ -20,13 +22,16 @@
 	);
 </script>
 
-<div class="grid gap-1.5 py-2">
-	<div class="flex items-baseline justify-between gap-3">
-		<span class="min-w-0 truncate text-sm font-medium">{label}</span>
-		<span class="num shrink-0 text-xs text-muted-foreground"
-			>{figure ?? `${Math.round(pct)}% used`}</span
-		>
-	</div>
-	<Progress value={Math.round(pct)} max={100} aria-label="{label} used" class={fill} />
-	{#if note}<p class="num text-xs text-muted-foreground">{note}</p>{/if}
-</div>
+<Row {label} hint={note || undefined}>
+	{#snippet extra()}
+		<Progress
+			value={Math.round(pct)}
+			max={100}
+			aria-label="{label} used"
+			class="mt-1.5 mb-1 h-1 {fill}"
+		/>
+	{/snippet}
+	<span class="num shrink-0 text-(length:--text-label) text-muted-foreground"
+		>{figure ?? `${Math.round(pct)}%`}</span
+	>
+</Row>

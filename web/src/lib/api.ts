@@ -14,6 +14,15 @@ export interface DeviceRow {
 	terminals_opened?: number;
 }
 
+/** A row of `GET /api/providers`: a name and whether it is signed in, never a key or a token. */
+export interface ProviderRow {
+	id: string;
+	name: string;
+	signed_in: boolean;
+	/** The account of a sign-in that is not the default one. */
+	account?: string;
+}
+
 /** `GET /api/setup`: only a server with an account (`azazel serve`) answers it. */
 export interface Setup {
 	accounts: true;
@@ -188,6 +197,29 @@ export const api = {
 	devices: async () => (await call<{ devices: DeviceRow[] }>('/api/devices')).devices,
 	/** Signs every device out, this one included. */
 	signOutAll: () => call<void>('/api/devices', { method: 'DELETE' }),
+	/** The model providers that take a key or a sign-in (a control device with full access only). */
+	providers: async () => (await call<{ providers: ProviderRow[] }>('/api/providers')).providers,
+	/** Stores an API key on the computer; the answer never holds it. */
+	setProviderKey: (id: string, key: string) =>
+		call<void>(`/api/providers/${encodeURIComponent(id)}/key`, {
+			method: 'PUT',
+			body: JSON.stringify({ key })
+		}),
+	/** Forgets the stored key or sign-in of a provider. */
+	removeProvider: (id: string) =>
+		call<void>(`/api/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+	/** Starts a browser sign-in: the address to open, and the id to finish it with. */
+	providerLogin: (id: string) =>
+		call<{ id: string; url: string }>(`/api/providers/${encodeURIComponent(id)}/login`, {
+			method: 'POST',
+			body: '{}'
+		}),
+	/** Finishes it with the code, or the address the browser ended up at. */
+	providerLoginFinish: (id: string, login_id: string, code_or_url: string) =>
+		call<unknown>(`/api/providers/${encodeURIComponent(id)}/login/finish`, {
+			method: 'POST',
+			body: JSON.stringify({ login_id, code_or_url })
+		}),
 	sessions: async () => (await call<{ sessions: SessionInfo[] }>('/api/sessions')).sessions,
 	pair: (secret: string) =>
 		call<Me>('/api/pair', { method: 'POST', body: JSON.stringify({ secret }) }),

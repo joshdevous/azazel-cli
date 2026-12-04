@@ -11,6 +11,9 @@
 	import { toasts } from '$lib/toasts.svelte';
 	import { onMount } from 'svelte';
 	import { disablePush, enablePush, pushState, pushSupported } from '$lib/push';
+	import { installKind, installSteps, isStandalone } from '$lib/install';
+	import Sheet from '$lib/components/Sheet.svelte';
+	import { Button } from '$lib/components/ui/button';
 	import Section from './Section.svelte';
 	import Row from './Row.svelte';
 
@@ -37,7 +40,13 @@
 
 	// null: this server sends no push (or the browser cannot receive it).
 	let pushed = $state<boolean | null>(null);
+	// An installed page has nothing left to install.
+	let installable = $state(false);
+	let installing = $state(false);
+	let steps = $state<string[]>([]);
 	onMount(async () => {
+		installable = !isStandalone();
+		steps = installSteps(installKind(navigator.userAgent, navigator.maxTouchPoints));
 		if (pushSupported()) pushed = await pushState();
 	});
 	async function pushToggle(on: boolean) {
@@ -66,7 +75,7 @@
 	}
 </script>
 
-<Section title="Theme" id="set-theme">
+<Section title="Theme" id="set-theme" card={false}>
 	<RadioGroup.Root
 		aria-labelledby="set-theme"
 		class="sm:grid-cols-3"
@@ -113,25 +122,29 @@
 			</Field.Label>
 		{/each}
 	</RadioGroup.Root>
-	{#if app.theme === 'terminal'}
-		<p class="mt-2 text-xs leading-relaxed text-muted-foreground" data-terminal-theme>
-			{#if app.terminal}
-				Following <span class="font-mono text-foreground"
-					>{app.terminal.name || 'the terminal'}</span
-				>{app.terminal.light ? ' (light)' : ''}.
-				{#if fellBack}
-					{fellBack} colour{fellBack === 1 ? '' : 's'} kept the built-in value: the terminal's
-					{fellBack === 1 ? 'was' : 'were'} too faint to read here.
+	{#snippet footer()}
+		{#if app.theme === 'terminal'}
+			<span data-terminal-theme>
+				{#if app.terminal}
+					Following <span class="font-mono text-foreground"
+						>{app.terminal.name || 'the terminal'}</span
+					>{app.terminal.light ? ' (light)' : ''}.
+					{#if fellBack}
+						{fellBack} colour{fellBack === 1 ? '' : 's'} kept the built-in value: the terminal's
+						{fellBack === 1 ? 'was' : 'were'} too faint to read here.
+					{/if}
+				{:else}
+					The terminal's theme arrives when a session is open. Until then this is the dark theme.
 				{/if}
-			{:else}
-				The terminal's theme arrives when a session is open. Until then this is the dark theme.
-			{/if}
-		</p>
-	{/if}
+			</span>
+		{:else}
+			Kept in this browser.
+		{/if}
+	{/snippet}
 </Section>
 
-<Section title="Reading">
-	<Row label="Text size" hint="Scales the whole page." id="set-size" orientation="responsive">
+<Section title="Look">
+	<Row label="Text size" hint="Scales the whole page" id="set-size" orientation="responsive">
 		<Segmented
 			class="w-56 shrink-0"
 			labelledby="set-size"
@@ -140,26 +153,9 @@
 			options={SIZES.map(([value, label]) => ({ value, label }))}
 		/>
 	</Row>
-</Section>
-
-<Section title="Message box">
-	<Row label="Enter" for="set-enter" orientation="responsive">
-		<NativeSelect.Root
-			id="set-enter"
-			value={app.enter}
-			onchange={(e) => app.setEnter(e.currentTarget.value as EnterKey)}
-		>
-			{#each ENTER as [v, label] (v)}
-				<NativeSelect.Option value={v}>{label}</NativeSelect.Option>
-			{/each}
-		</NativeSelect.Root>
-	</Row>
-</Section>
-
-<Section title="Transcript">
 	<Row
 		label="Thinking"
-		hint="Follow terminal uses the terminal's tui.show_thinking setting."
+		hint="Follow terminal uses the terminal's tui.show_thinking setting"
 		id="set-thinking"
 		orientation="responsive"
 	>
@@ -177,10 +173,25 @@
 	</Row>
 </Section>
 
-<Section title="Notifications">
+<Section title="Message box">
+	<Row label="Enter" for="set-enter" orientation="responsive">
+		<NativeSelect.Root
+			id="set-enter"
+			size="sm"
+			value={app.enter}
+			onchange={(e) => app.setEnter(e.currentTarget.value as EnterKey)}
+		>
+			{#each ENTER as [v, label] (v)}
+				<NativeSelect.Option value={v}>{label}</NativeSelect.Option>
+			{/each}
+		</NativeSelect.Root>
+	</Row>
+</Section>
+
+<Section title="Alerts">
 	<Row
-		label="Notify when a session needs you"
-		hint="A browser notification while this page is in the background. It stays on this device."
+		label="Notifications"
+		hint="In this browser, when a session needs you and this page is in the background"
 		id="set-notify"
 	>
 		<Switch
@@ -193,10 +204,37 @@
 	{#if pushed !== null}
 		<Row
 			label="Push notifications"
-			hint="Reach this device when the page is closed: a session needs you or has finished. The push says only that, never what it is about."
+			hint="Reach this device when the page is closed. Only says a session needs you or has finished, never the content"
 			id="set-push"
 		>
 			<Switch aria-labelledby="set-push" checked={pushed} onCheckedChange={(v) => pushToggle(v)} />
 		</Row>
 	{/if}
 </Section>
+
+{#if installable}
+	<Section title="App">
+		<Row label="Install as an app" hint="Adds azazel to this device">
+			<Button variant="outline" size="sm" class="shrink-0" onclick={() => (installing = true)}
+				>Install</Button
+			>
+		</Row>
+	</Section>
+{/if}
+
+<Sheet
+	open={installing}
+	title="Keep azazel on your home screen"
+	onclose={() => (installing = false)}
+	data-install-steps
+>
+	<p class="mb-3 text-sm text-muted-foreground">
+		It opens like an app, in its own window, and a locked phone picks the session up where it was.
+	</p>
+	<ol class="grid list-decimal gap-1.5 pl-5 text-sm marker:text-muted-foreground">
+		{#each steps as step (step)}<li>{step}</li>{/each}
+	</ol>
+	{#snippet footer()}
+		<Button onclick={() => (installing = false)}>Got it</Button>
+	{/snippet}
+</Sheet>

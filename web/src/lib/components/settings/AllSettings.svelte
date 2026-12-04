@@ -9,25 +9,29 @@
 	import type { SaveTo, SettingChanged, SettingList, SettingRow } from '$lib/protocol';
 	import { Switch } from '$lib/components/ui/switch';
 	import { Button } from '$lib/components/ui/button';
-	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
 	import * as NativeSelect from '$lib/components/ui/native-select';
 	import * as InputGroup from '$lib/components/ui/input-group';
 	import * as CodeBlock from '$lib/components/ui/code-block';
-	import * as Field from '$lib/components/ui/field';
 	import Tip from '$lib/components/Tip.svelte';
 	import { Loaded } from './load.svelte';
 	import Unavailable from './Unavailable.svelte';
 	import ListEditor from './ListEditor.svelte';
 	import ScopeSelect from './ScopeSelect.svelte';
 	import Row from './Row.svelte';
+	import Section from './Section.svelte';
+	import Note from './Note.svelte';
+	import Tag from './Tag.svelte';
+	import { find } from './search.svelte';
+	import { viewport } from '$lib/media.svelte';
 	import Search from '@lucide/svelte/icons/search';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
 	const rows = new Loaded<SettingList>(() => hostRpc<SettingList>({ type: 'get_settings' }));
 	onMount(() => void rows.load());
 
-	let query = $state('');
+	// What is searched for: typed beside the list of panes, or on a phone above this list.
+	const query = $derived(find.query);
 	let page = $state('');
 	let scope = $state<SaveTo>('session');
 
@@ -95,54 +99,59 @@
 </script>
 
 {#if rows.state !== 'ready'}
-	<Unavailable of={rows} what="settings" />
+	<Section title="Every setting">
+		<Unavailable of={rows} what="settings" />
+	</Section>
 {:else}
-	<!-- Stays in view while the list scrolls under it; the pane's own top padding is taken back. -->
-	<div class="sticky -top-4 z-10 -mx-1 -mt-4 grid gap-2 bg-popover px-1 pt-4 pb-2">
-		<div class="flex flex-wrap items-center gap-2">
-			<InputGroup.Root class="min-w-40 flex-1">
+	{#if !viewport.wide}
+		<!-- Stays in view while the list scrolls under it; the pane's own top padding is taken back. -->
+		<div class="sticky -top-4 z-10 -mt-4 shrink-0 bg-popover pt-4 pb-1">
+			<InputGroup.Root>
 				<InputGroup.Addon><Search /></InputGroup.Addon>
 				<InputGroup.Input
 					type="search"
-					bind:value={query}
+					bind:value={find.query}
 					placeholder="Search {all.length} settings…"
 					aria-label="Search settings"
 				/>
 			</InputGroup.Root>
-			{#if app.canControl}
-				<ScopeSelect bind:value={scope} project={rows.data?.project ?? false} />
-			{/if}
 		</div>
-		<!-- Wrapped, not scrolled sideways: every page is in view without a gesture. -->
-		<div class="flex flex-wrap gap-1" role="group" aria-label="Pages">
-			{#each ['', ...pages] as p (p)}
-				{@const on = page === p && !query.trim()}
-				<Button
-					variant={on ? 'secondary' : 'ghost'}
-					size="sm"
-					class="shrink-0 font-normal {on ? '' : 'text-muted-foreground'}"
-					aria-pressed={on}
-					onclick={() => {
-						page = p;
-						query = '';
-					}}>{p || 'All'}</Button
-				>
-			{/each}
-		</div>
+	{/if}
+	{#if app.canControl}
+		<Section title="Scope">
+			<Row
+				label="Save changes for"
+				hint="A change for this session takes only the settings a running session applies at once"
+				orientation="responsive"
+			>
+				<ScopeSelect bind:value={scope} project={rows.data?.project ?? false} bare />
+			</Row>
+		</Section>
+	{/if}
+	<!-- Wrapped, not scrolled sideways: every page is in view without a gesture. -->
+	<div class="flex shrink-0 flex-wrap gap-1" role="group" aria-label="Pages">
+		{#each ['', ...pages] as p (p)}
+			{@const on = page === p && !query.trim()}
+			<Button
+				variant={on ? 'secondary' : 'ghost'}
+				size="sm"
+				class="shrink-0 font-normal {on ? '' : 'text-muted-foreground'}"
+				aria-pressed={on}
+				onclick={() => {
+					page = p;
+					find.query = '';
+				}}>{p || 'All'}</Button
+			>
+		{/each}
 	</div>
 
 	{#each tree as p (p.page)}
-		<section aria-label={p.page} data-settings-page={p.page}>
+		<section class="flex shrink-0 flex-col gap-5" aria-label={p.page} data-settings-page={p.page}>
 			{#if !page || query.trim()}
-				<h3 class="mt-4 mb-1 text-base font-semibold tracking-tight">{p.page}</h3>
+				<h3 class="-mb-2 px-3 text-base leading-5 font-semibold">{p.page}</h3>
 			{/if}
 			{#each p.groups as g (g.group)}
-				{#if g.group !== p.page || p.groups.length > 1}
-					<h4 class="mt-4 flex min-h-8 items-center text-xs font-medium text-muted-foreground">
-						{g.group}
-					</h4>
-				{/if}
-				<Field.Group class="gap-0">
+				<Section title={g.group} level={4}>
 					{#each g.rows as r (r.path)}
 						{@const id = idOf(r)}
 						{@const wide = r.kind === 'list' || r.kind === 'role' || r.kind === 'table'}
@@ -155,17 +164,17 @@
 							data-kind={r.kind}
 						>
 							{#snippet badges()}
-								{#if r.source}<Badge variant="secondary">{SOURCE[r.source] ?? r.source}</Badge>{/if}
+								{#if r.source}<Tag>{SOURCE[r.source] ?? r.source}</Tag>{/if}
 								{#if r.gated}
-									<Badge
-										variant="outline"
-										title="A project's config may set this only once the project is trusted."
-										>needs trust</Badge
+									<Tag title="A project's config may set this only once the project is trusted."
+										>needs trust</Tag
 									>
 								{/if}
 							{/snippet}
 							{#snippet extra()}
-								<p class="font-mono text-xs break-all text-muted-foreground">
+								<p
+									class="font-mono text-(length:--text-label) leading-[1.125rem] break-all text-muted-foreground"
+								>
 									{r.path}{r.live ? '' : ' · applies on restart'}
 								</p>
 							{/snippet}
@@ -179,6 +188,7 @@
 									/>
 								{:else if (r.kind === 'choice' || r.kind === 'theme') && r.choices?.length}
 									<NativeSelect.Root
+										size="sm"
 										aria-labelledby="{id}-l"
 										value={String(r.value ?? '')}
 										disabled={locked(r)}
@@ -190,7 +200,7 @@
 									</NativeSelect.Root>
 								{:else if r.kind === 'number'}
 									<Input
-										class="num w-24 text-right"
+										class="num h-(--control-sm) w-24 text-right"
 										type="number"
 										step="any"
 										aria-labelledby="{id}-l"
@@ -203,7 +213,7 @@
 										}}
 									/>
 								{:else if r.kind === 'role'}
-									<Button variant="outline" onclick={() => (ui.settings = 'models')}
+									<Button variant="outline" size="sm" onclick={() => (ui.settings = 'models')}
 										>Edit in Models</Button
 									>
 								{:else if r.kind === 'list'}
@@ -224,7 +234,7 @@
 									</CodeBlock.Root>
 								{:else}
 									<Input
-										class="w-48 max-w-full font-mono text-xs md:text-xs"
+										class="h-(--control-sm) w-48 max-w-full font-mono text-xs md:text-xs"
 										aria-labelledby="{id}-l"
 										value={String(r.value ?? '')}
 										disabled={locked(r)}
@@ -243,12 +253,12 @@
 							</div>
 						</Row>
 					{/each}
-				</Field.Group>
+				</Section>
 			{/each}
 		</section>
 	{:else}
-		<p class="py-8 text-center text-sm text-muted-foreground">
-			No setting matches “{query.trim()}”.
-		</p>
+		<Section title="Every setting">
+			<Note>No setting matches “{query.trim()}”.</Note>
+		</Section>
 	{/each}
 {/if}

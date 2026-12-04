@@ -1,8 +1,9 @@
 <script lang="ts">
-	// One setting: its name and what it does at the left, its control at the right. It is a Field;
-	// `responsive` stacks the control under the text when the pane is narrow, `vertical` always.
+	// One setting: its name, a note and tags at the left, its control at the right, 60px tall above its rule.
+	// `responsive` lets the control wrap under the text when the pane is narrow; `vertical` always
+	// puts it underneath, for a control that needs the whole width.
 	import type { Snippet } from 'svelte';
-	import * as Field from '$lib/components/ui/field';
+	import { Label } from '$lib/components/ui/label';
 	import { cn } from '$lib/utils';
 
 	let {
@@ -12,6 +13,7 @@
 		for: htmlFor,
 		orientation = 'horizontal',
 		mono = false,
+		lead,
 		badges,
 		extra,
 		children,
@@ -26,29 +28,51 @@
 		for?: string;
 		orientation?: 'horizontal' | 'vertical' | 'responsive';
 		mono?: boolean;
-		/** Badges after the name. */
+		/** A mark before the name: a legend dot. */
+		lead?: Snippet;
+		/** Tags after the name. */
 		badges?: Snippet;
-		/** More lines under the hint. */
+		/** More lines under the note. */
 		extra?: Snippet;
 		children?: Snippet;
 		class?: string;
 		[k: `data-${string}`]: string | boolean | undefined;
 	} = $props();
+
+	const name = $derived(cn('min-w-0 wrap-anywhere', mono ? 'font-mono text-sm' : 'text-base'));
 </script>
 
-<Field.Field {orientation} class={cn('border-b py-3 last:border-b-0', className)} {...rest}>
-	<Field.Content class="min-w-0">
-		{#if htmlFor}
-			<Field.Label for={htmlFor} {id} class={cn('flex-wrap leading-5', mono && 'font-mono')}>
-				{label}{@render badges?.()}
-			</Field.Label>
-		{:else}
-			<Field.Title {id} class={cn('flex-wrap leading-5', mono && 'font-mono')}>
-				{label}{@render badges?.()}
-			</Field.Title>
+<div
+	role="group"
+	data-slot="settings-row"
+	class={cn(
+		'flex min-h-[3.8125rem] gap-x-3 gap-y-2 border-b py-1.5 pr-3 pl-4 last:border-b-0',
+		orientation === 'vertical' ? 'flex-col justify-center py-3' : 'items-center',
+		orientation === 'responsive' && 'flex-wrap',
+		className
+	)}
+	{...rest}
+>
+	<div
+		class={cn(
+			'flex min-w-0 flex-col',
+			orientation !== 'vertical' && 'flex-1',
+			orientation === 'responsive' && 'basis-40'
+		)}
+	>
+		<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+			{@render lead?.()}
+			{#if htmlFor}
+				<Label for={htmlFor} {id} class={cn(name, 'leading-5 font-normal')}>{label}</Label>
+			{:else}
+				<span {id} class={cn(name, 'leading-5')}>{label}</span>
+			{/if}
+			{@render badges?.()}
+		</div>
+		{#if hint}
+			<p class="text-(length:--text-label) leading-[1.125rem] text-muted-foreground">{hint}</p>
 		{/if}
-		{#if hint}<Field.Description class="text-xs">{hint}</Field.Description>{/if}
 		{@render extra?.()}
-	</Field.Content>
+	</div>
 	{@render children?.()}
-</Field.Field>
+</div>

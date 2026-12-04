@@ -2,13 +2,16 @@
 	// The settings window: a Dialog holding vertical Tabs, the list of panes on the left and the open
 	// pane beside it. On a phone it fills the screen and the list is its first page.
 	import { tick, type Component } from 'svelte';
-	import { ui, PANES, type Pane } from '$lib/ui.svelte';
 	import { viewport } from '$lib/media.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Tabs from '$lib/components/ui/tabs';
+	import * as InputGroup from '$lib/components/ui/input-group';
 	import { Button } from '$lib/components/ui/button';
+	import { SETTINGS_PANES, show, shown, type SettingsPane } from './panes';
+	import { find } from './search.svelte';
 	import General from './General.svelte';
 	import Models from './Models.svelte';
+	import Providers from './Providers.svelte';
 	import Permissions from './Permissions.svelte';
 	import UsagePane from './UsagePane.svelte';
 	import ContextPane from './ContextPane.svelte';
@@ -19,57 +22,67 @@
 	import X from '@lucide/svelte/icons/x';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
-	import Cpu from '@lucide/svelte/icons/cpu';
-	import Shield from '@lucide/svelte/icons/shield';
-	import Gauge from '@lucide/svelte/icons/gauge';
-	import Layers from '@lucide/svelte/icons/layers';
-	import Settings2 from '@lucide/svelte/icons/settings-2';
-	import Smartphone from '@lucide/svelte/icons/smartphone';
-	import Keyboard from '@lucide/svelte/icons/keyboard';
-	import Info from '@lucide/svelte/icons/info';
+	import Search from '@lucide/svelte/icons/search';
 
-	const VIEW: Record<Pane, { icon: Component<{ class?: string }>; view: Component }> = {
-		general: { icon: SlidersHorizontal, view: General },
-		models: { icon: Cpu, view: Models },
-		permissions: { icon: Shield, view: Permissions },
-		usage: { icon: Gauge, view: UsagePane },
-		context: { icon: Layers, view: ContextPane },
-		all: { icon: Settings2, view: AllSettings },
-		devices: { icon: Smartphone, view: Devices },
-		shortcuts: { icon: Keyboard, view: Shortcuts },
-		about: { icon: Info, view: About }
+	const VIEW: Record<SettingsPane, Component> = {
+		general: General,
+		models: Models,
+		providers: Providers,
+		permissions: Permissions,
+		devices: Devices,
+		shortcuts: Shortcuts,
+		usage: UsagePane,
+		context: ContextPane,
+		about: About,
+		all: AllSettings
 	};
 
 	let body = $state<HTMLElement | null>(null);
 
-	const open = $derived(ui.settings !== null);
+	const open = $derived(shown() !== null);
 	// Wide: a pane is always open. A phone: '' is the list.
-	const pane = $derived<Pane | ''>(
-		ui.settings === null ? '' : ui.settings === '' && viewport.wide ? 'general' : ui.settings
-	);
-	const title = $derived(PANES.find(([id]) => id === pane)?.[1] ?? 'Settings');
-	const View = $derived(pane ? VIEW[pane].view : null);
+	const pane = $derived.by<SettingsPane | ''>(() => {
+		const s = shown();
+		return s === null ? '' : s === '' && viewport.wide ? 'general' : s;
+	});
+	const title = $derived(SETTINGS_PANES.find(([id]) => id === pane)?.[1] ?? 'Settings');
+	const View = $derived(pane ? VIEW[pane] : null);
 	const showList = $derived(viewport.wide || pane === '');
 
 	$effect(() => {
 		void pane;
 		body?.scrollTo({ top: 0 });
 	});
+	// What was searched for is forgotten with the window.
+	$effect(() => {
+		if (!open) find.query = '';
+	});
 
 	async function back() {
 		const from = pane;
-		ui.settings = '';
+		show('');
 		await tick();
 		document.getElementById(`set-tab-${from}`)?.focus();
 	}
+	/** Searching looks through every setting, so it shows that pane. */
+	function search(text: string) {
+		find.query = text;
+		if (text.trim() && pane !== 'all') show('all');
+	}
 </script>
 
-<Dialog.Root {open} onOpenChange={(v) => !v && (ui.settings = null)}>
+<Dialog.Root {open} onOpenChange={(v) => !v && show(null)}>
 	<Dialog.Content
 		showCloseButton={false}
 		data-settings
-		class="flex h-(--shell-h) max-w-none gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none md:h-[min(42rem,calc(var(--shell-h)-4rem))] md:max-w-[min(56rem,calc(100%-3rem))] md:rounded-xl md:ring-1"
+		class="flex h-(--shell-h) max-w-none gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none md:h-[min(38.75rem,calc(var(--shell-h)-4rem))] md:max-w-[min(57.5rem,calc(100%-3rem))] md:rounded-dialog md:ring-1"
+		onOpenAutoFocus={(e) => {
+			// The pane that is open, not the search field: a key pressed next belongs to the window.
+			const tab = document.getElementById(`set-tab-${pane}`);
+			if (!tab) return;
+			e.preventDefault();
+			tab.focus();
+		}}
 	>
 		<Dialog.Description class="sr-only">Settings of this page and of azazel</Dialog.Description>
 		<!-- With the pane beside the list, moving through the list shows each pane; on a phone a tab
@@ -77,36 +90,55 @@
 		<Tabs.Root
 			orientation="vertical"
 			activationMode={viewport.wide ? 'automatic' : 'manual'}
-			bind:value={() => pane, (v) => (ui.settings = v as Pane)}
+			bind:value={() => pane, (v) => show(v as SettingsPane)}
 			class="h-full min-h-0 w-full gap-0"
 		>
 			{#if showList}
-				<div class="flex min-h-0 shrink-0 flex-col bg-sidebar max-md:w-full md:w-56 md:border-r">
-					<div class="flex h-14 shrink-0 items-center justify-between px-4">
-						<Dialog.Title class="leading-(--control-sm)">Settings</Dialog.Title>
-						{#if !viewport.wide}
+				<div class="flex min-h-0 shrink-0 flex-col bg-sidebar max-md:w-full md:w-52 md:border-r">
+					{#if viewport.wide}
+						<Dialog.Title class="sr-only">Settings</Dialog.Title>
+					{:else}
+						<div class="flex h-14 shrink-0 items-center justify-between px-4">
+							<Dialog.Title class="leading-(--control-sm)">Settings</Dialog.Title>
 							<Button
 								variant="ghost"
 								size="icon-sm"
 								class="-mr-1.5"
 								aria-label="Close settings"
-								onclick={() => (ui.settings = null)}><X /></Button
+								onclick={() => show(null)}><X /></Button
 							>
+						</div>
+					{/if}
+					<div
+						class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 md:py-2.5"
+					>
+						{#if viewport.wide}
+							<InputGroup.Root class="mb-1.5">
+								<InputGroup.Addon><Search /></InputGroup.Addon>
+								<InputGroup.Input
+									type="search"
+									value={find.query}
+									oninput={(e) => search(e.currentTarget.value)}
+									placeholder="Search"
+									aria-label="Search settings"
+									autocomplete="off"
+									spellcheck={false}
+								/>
+							</InputGroup.Root>
 						{/if}
-					</div>
-					<div class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
 						<Tabs.List
 							aria-label="Settings"
-							class="w-full items-stretch justify-start gap-0.5 rounded-none bg-transparent p-0"
+							class="w-full items-stretch justify-start gap-px rounded-none bg-transparent p-0"
 						>
-							{#each PANES as [id, label] (id)}
-								{@const Icon = VIEW[id].icon}
+							{#each SETTINGS_PANES as [id, label] (id)}
 								<Tabs.Trigger
 									value={id}
 									id="set-tab-{id}"
-									class="h-10 flex-none gap-2 px-2 font-normal md:h-8"
+									class="h-11 flex-none gap-2 rounded-lg px-2.5 text-base font-normal data-active:font-medium md:h-[1.875rem] {id ===
+									'all'
+										? 'mt-2'
+										: ''}"
 								>
-									<Icon />
 									<span class="min-w-0 flex-1 truncate text-left" data-row-text>{label}</span>
 									{#if !viewport.wide}<ChevronRight class="opacity-60" />{/if}
 								</Tabs.Trigger>
@@ -118,9 +150,17 @@
 				<Dialog.Title class="sr-only">Settings</Dialog.Title>
 			{/if}
 			{#if pane && View}
-				<div class="flex min-h-0 min-w-0 flex-1 flex-col">
-					<div class="flex h-14 shrink-0 items-center gap-2 border-b px-4 md:px-6">
-						{#if !viewport.wide}
+				<div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+					{#if viewport.wide}
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							class="absolute top-4 right-4 z-10 text-muted-foreground"
+							aria-label="Close settings"
+							onclick={() => show(null)}><X /></Button
+						>
+					{:else}
+						<div class="flex h-14 shrink-0 items-center gap-2 border-b px-4">
 							<Button
 								variant="ghost"
 								size="icon-sm"
@@ -128,27 +168,35 @@
 								aria-label="All settings panes"
 								onclick={back}><ChevronLeft /></Button
 							>
-						{/if}
-						<h2
-							id="settings-title"
-							class="min-w-0 flex-1 truncate text-sm leading-(--control-sm) font-medium"
-						>
-							{title}
-						</h2>
-						<Button
-							variant="ghost"
-							size="icon-sm"
-							class="-mr-1.5"
-							aria-label="Close settings"
-							onclick={() => (ui.settings = null)}><X /></Button
-						>
-					</div>
+							<h2
+								id="settings-title"
+								class="min-w-0 flex-1 truncate text-title leading-(--control-sm) font-semibold"
+							>
+								{title}
+							</h2>
+							<Button
+								variant="ghost"
+								size="icon-sm"
+								class="-mr-1.5"
+								aria-label="Close settings"
+								onclick={() => show(null)}><X /></Button
+							>
+						</div>
+					{/if}
 					<Tabs.Content
 						bind:ref={body}
 						value={pane}
-						class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 md:px-6"
+						class="scroll-thin flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain p-4 md:px-6 md:py-[1.375rem]"
 						data-pane={pane}
 					>
+						{#if viewport.wide}
+							<h2
+								id="settings-title"
+								class="shrink-0 truncate pr-10 text-title leading-[1.3125rem] font-semibold"
+							>
+								{title}
+							</h2>
+						{/if}
 						{#key pane}<View />{/key}
 					</Tabs.Content>
 				</div>

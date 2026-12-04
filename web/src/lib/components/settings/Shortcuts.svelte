@@ -10,6 +10,7 @@
 	import * as Kbd from '$lib/components/ui/kbd';
 	import Section from './Section.svelte';
 	import Row from './Row.svelte';
+	import Note from './Note.svelte';
 
 	const mac = isMac(typeof navigator === 'undefined' ? '' : navigator.platform);
 	const join = (combo: string) => keysOf(combo, mac).join(mac ? '' : '+');
@@ -56,13 +57,25 @@
 		} else void save(id, combo);
 	}
 	const focus = (el: HTMLElement) => el.focus();
+	const changed = $derived(Object.keys(keys.map));
+	/** Puts every key back; the server takes twenty changes in one write. */
+	async function restore() {
+		try {
+			const ids = [...changed];
+			for (let i = 0; i < ids.length; i += 20)
+				await keys.patch(Object.fromEntries(ids.slice(i, i + 20).map((id) => [id, null])));
+			said = 'Every key is the default again.';
+		} catch (e) {
+			fail(e);
+		}
+	}
 </script>
 
 <Section title="Anywhere">
 	{#each bindable as a (a.id)}
 		{@const combo = keyOf(a, keys.map)}
-		<Row label={a.title}>
-			<div class="flex flex-wrap items-center justify-end gap-2" data-binding={a.id}>
+		<Row label={a.title} orientation="responsive">
+			<div class="flex shrink-0 flex-wrap items-center justify-end gap-2" data-binding={a.id}>
 				{#if recording === a.id}
 					<Button
 						variant="outline"
@@ -109,7 +122,7 @@
 			</div>
 		</Row>
 		{#if pending?.id === a.id}
-			<p class="px-1 pb-2 text-sm text-destructive" role="alert" data-conflict>
+			<Note role="alert" class="border-b text-destructive" data-conflict>
 				{join(pending.combo)} is already “{pending.other.title}”.
 				<Button
 					variant="link"
@@ -118,15 +131,15 @@
 					>Use it here, and unbind the other</Button
 				>
 				<Button variant="ghost" size="sm" onclick={() => (pending = null)}>Cancel</Button>
-			</p>
+			</Note>
 		{:else if refused?.id === a.id}
-			<p class="px-1 pb-2 text-sm text-destructive" role="alert" data-conflict>
+			<Note role="alert" class="border-b text-destructive" data-conflict>
 				{refused.message}
-			</p>
+			</Note>
 		{/if}
 	{/each}
-	<Row label="Jump to session 1–9">
-		<div class="flex flex-wrap items-center justify-end gap-2" data-binding="session-jump">
+	<Row label="Jump to session 1–9" orientation="responsive">
+		<div class="flex shrink-0 flex-wrap items-center justify-end gap-2" data-binding="session-jump">
 			{#if keyOf(jump, keys.map)}
 				<Kbd.Group class="shrink-0"
 					><Kbd.Root>{mac ? '⌘' : 'Ctrl'}</Kbd.Root><Kbd.Root>1–9</Kbd.Root></Kbd.Group
@@ -157,8 +170,8 @@
 			>{#each keysOf('mod+f', mac) as k, i (i)}<Kbd.Root>{k}</Kbd.Root>{/each}</Kbd.Group
 		>
 	</Row>
-	<p class="sr-only" role="status" aria-live="polite">{said}</p>
 </Section>
+<p class="sr-only" role="status" aria-live="polite">{said}</p>
 
 <Section title="In the message box">
 	{#each COMPOSER_KEYS as [combo, label] (combo)}
@@ -169,3 +182,18 @@
 		</Row>
 	{/each}
 </Section>
+
+{#if app.canControl}
+	<Section title="Reset">
+		<Row label="Restore default keys" hint="Change puts a new key on an action above">
+			<Button
+				variant="outline"
+				size="sm"
+				class="shrink-0"
+				disabled={!changed.length}
+				aria-label="Restore default keys"
+				onclick={restore}>Reset</Button
+			>
+		</Row>
+	</Section>
+{/if}

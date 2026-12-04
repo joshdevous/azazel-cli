@@ -54,7 +54,7 @@
 	</ul>
 	{#if !disabled}
 		<Input
-			class="font-mono text-xs md:text-xs"
+			class="h-(--control-sm) font-mono text-xs md:text-xs"
 			bind:value={draft}
 			{placeholder}
 			aria-label="Add to {label}"

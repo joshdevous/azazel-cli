@@ -5,6 +5,14 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- The remote page's settings have a Providers pane. With full access (`azazel serve`, or `azazel remote` with `remote.full_access`) it lists the model providers, saves an API key, starts a browser sign-in and finishes it with the code or address pasted back, and signs a provider out. A saved key is never shown back.
+
+### Changed
+
+- The remote page's settings window is redrawn after the design boards: the list of panes with a search field at the left, every setting a row in a bordered group, and 32px controls throughout; on a phone it fills the screen, with the list as its first page. General gains "Install as an app", Keyboard shortcuts gains "Restore default keys", and permission rules are one row each with Remove.
+
 ## [0.34.0] - 2026-12-04
 
 ### Changed

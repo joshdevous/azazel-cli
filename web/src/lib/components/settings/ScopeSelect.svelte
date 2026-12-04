@@ -5,18 +5,31 @@
 	import { app } from '$lib/app.svelte';
 	import type { SaveTo } from '$lib/protocol';
 
-	let { value = $bindable(), project = true }: { value: SaveTo; project?: boolean } = $props();
+	let {
+		value = $bindable(),
+		project = true,
+		bare = false
+	}: {
+		value: SaveTo;
+		project?: boolean;
+		/** Only the select: the row it stands in names it. */
+		bare?: boolean;
+	} = $props();
 	const uid = $props.id();
 </script>
 
 <!-- The select is as wide as its longest option ("Every session (needs full access)"), which a
      phone has no room for beside a heading: it gives way, the label does not. -->
 <div class="flex min-w-0 items-center gap-2">
-	<Label for="{uid}-scope" class="shrink-0 text-xs font-normal text-muted-foreground"
-		>Save for</Label
-	>
+	{#if !bare}
+		<Label
+			for="{uid}-scope"
+			class="shrink-0 text-(length:--text-label) font-normal text-muted-foreground">Save for</Label
+		>
+	{/if}
 	<NativeSelect.Root
 		id="{uid}-scope"
+		size="sm"
 		bind:value
 		class="min-w-0"
 		aria-label="Where a change is saved"

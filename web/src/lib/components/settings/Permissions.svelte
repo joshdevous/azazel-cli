@@ -1,5 +1,6 @@
 <script lang="ts">
-	// The mode of the open session, and the allow, ask and deny rules (editable with full access).
+	// The mode of the open session, and the allow, ask and deny rules: one row a rule, with Remove
+	// and a field that adds one (with full access).
 	import { onMount } from 'svelte';
 	import { app } from '$lib/app.svelte';
 	import { ui } from '$lib/ui.svelte';
@@ -8,14 +9,12 @@
 	import { MODES } from '$lib/protocol';
 	import type { SaveTo, SettingChanged, SettingList } from '$lib/protocol';
 	import * as NativeSelect from '$lib/components/ui/native-select';
-	import * as RadioGroup from '$lib/components/ui/radio-group';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
-	import * as Field from '$lib/components/ui/field';
 	import { Button } from '$lib/components/ui/button';
-	import { Label } from '$lib/components/ui/label';
+	import { Input } from '$lib/components/ui/input';
 	import { Loaded } from './load.svelte';
 	import Unavailable from './Unavailable.svelte';
-	import ListEditor from './ListEditor.svelte';
+	import Note from './Note.svelte';
 	import Section from './Section.svelte';
 	import Row from './Row.svelte';
 
@@ -39,6 +38,7 @@
 	const modes = $derived(MODES.filter((m) => m !== 'bypass' || app.me?.allow_bypass));
 	let confirmBypass = $state(false);
 	let scope = $state<SaveTo>('home');
+	let draft = $state<Record<string, string>>({});
 	const fail = (e: unknown) => toasts.push(e instanceof Error ? e.message : String(e), 'error');
 	const rule = (path: string) => settings.data?.settings.find((r) => r.path === path);
 	const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
@@ -65,74 +65,132 @@
 			void settings.load(true);
 		}
 	}
+	function add(path: string, items: string[]) {
+		const v = (draft[path] ?? '').trim();
+		draft[path] = '';
+		if (v && !items.includes(v)) void setRule(path, [...items, v]);
+	}
 </script>
 
 <Section title="Mode of this session" id="perm-mode">
 	{#if !ui.session}
-		<p class="py-2 text-xs text-muted-foreground">Open a session to see and change its mode.</p>
+		<Note>Open a session to see and change its mode.</Note>
 	{:else}
-		<!-- Bound through functions: the group shows the session's mode, never a choice that was not
-		     confirmed. -->
-		<RadioGroup.Root
-			aria-labelledby="perm-mode"
-			disabled={!app.canControl}
-			bind:value={() => mode ?? '', (m) => void setMode(m)}
+		<!-- The select shows the session's mode, never a choice that was not confirmed. -->
+		<Row
+			label="Mode"
+			hint={mode ? ABOUT[mode] : undefined}
+			for="perm-mode-select"
+			orientation="responsive"
 		>
-			{#each modes as m (m)}
-				<Field.Label for="perm-mode-{m}">
-					<Field.Field orientation="horizontal">
-						<RadioGroup.Item value={m} id="perm-mode-{m}" />
-						<Field.Content>
-							<Field.Title class="font-mono text-xs {m === 'bypass' ? 'text-destructive' : ''}"
-								>{m}</Field.Title
-							>
-							<Field.Description class="text-xs">{ABOUT[m]}</Field.Description>
-						</Field.Content>
-					</Field.Field>
-				</Field.Label>
-			{/each}
-		</RadioGroup.Root>
+			<NativeSelect.Root
+				id="perm-mode-select"
+				size="sm"
+				class="font-mono {mode === 'bypass' ? 'text-destructive' : ''}"
+				value={mode ?? ''}
+				disabled={!app.canControl}
+				onchange={(e) => {
+					const m = e.currentTarget.value;
+					e.currentTarget.value = mode ?? '';
+					void setMode(m);
+				}}
+			>
+				{#each modes as m (m)}
+					<NativeSelect.Option value={m}>{m}</NativeSelect.Option>
+				{/each}
+			</NativeSelect.Root>
+		</Row>
 	{/if}
 </Section>
 
-<Section title="Rules">
-	{#snippet action()}
-		{#if settings.state === 'ready' && app.fullAccess}
-			<div class="flex shrink-0 items-center gap-2">
-				<Label for="perm-scope" class="text-xs font-normal text-muted-foreground">Save for</Label>
-				<NativeSelect.Root id="perm-scope" bind:value={scope} aria-label="Where rules are saved">
+{#if settings.state !== 'ready'}
+	<Section title="Rules">
+		<Unavailable of={settings} what="rules" />
+	</Section>
+{:else}
+	{#if app.fullAccess}
+		<Section title="Rules">
+			<Row
+				label="Save changes for"
+				hint="Where a rule you add or remove is written"
+				for="perm-scope"
+				orientation="responsive"
+			>
+				<NativeSelect.Root id="perm-scope" size="sm" bind:value={scope}>
 					<NativeSelect.Option value="home">Every session</NativeSelect.Option>
 					<NativeSelect.Option value="project" disabled={!settings.data?.project}
 						>This project</NativeSelect.Option
 					>
 					<NativeSelect.Option value="session">This session</NativeSelect.Option>
 				</NativeSelect.Root>
-			</div>
-		{/if}
-	{/snippet}
-	{#if settings.state !== 'ready'}
-		<Unavailable of={settings} what="rules" />
-	{:else}
-		{#each RULES as [path, label, hint] (path)}
-			{@const r = rule(path)}
-			<Row {label} {hint} orientation="vertical" data-rules={label.toLowerCase()}>
-				<ListEditor
-					items={list(r?.value)}
-					label="{label} rules"
-					placeholder="tool(pattern), then Enter"
-					disabled={!app.fullAccess || !r}
-					onchange={(v) => setRule(path, v)}
-				/>
 			</Row>
-		{/each}
-		{#if !app.fullAccess}
-			<p class="mt-2 text-xs leading-relaxed text-muted-foreground">
-				Rules can be read here. Changing them changes what agents may do on the computer, so it
-				needs full access.
-			</p>
-		{/if}
+		</Section>
 	{/if}
-</Section>
+	{#each RULES as [path, label, hint] (path)}
+		{@const r = rule(path)}
+		{@const items = list(r?.value)}
+		{@const editable = app.fullAccess && !!r}
+		<Section title="Always {label.toLowerCase()}" foot={hint} data-rules={label.toLowerCase()}>
+			<ul aria-label="{label} rules" class={editable ? 'border-b' : ''}>
+				{#each items as it, i (it)}
+					<li class="border-b last:border-b-0">
+						<Row label={it} mono class="border-b-0">
+							{#if editable}
+								<Button
+									variant="outline"
+									size="sm"
+									class="shrink-0"
+									aria-label="Remove {it}"
+									onclick={() =>
+										setRule(
+											path,
+											items.filter((_, j) => j !== i)
+										)}>Remove</Button
+								>
+							{/if}
+						</Row>
+					</li>
+				{:else}
+					<li><Note>None</Note></li>
+				{/each}
+			</ul>
+			{#if editable}
+				<Row
+					label="Add a rule"
+					hint="A tool name and a pattern"
+					for="perm-add-{label}"
+					orientation="responsive"
+				>
+					<form
+						class="flex min-w-0 shrink-0 gap-2"
+						onsubmit={(e) => {
+							e.preventDefault();
+							add(path, items);
+						}}
+					>
+						<Input
+							id="perm-add-{label}"
+							class="h-(--control-sm) w-44 min-w-0 font-mono text-xs md:text-xs"
+							bind:value={draft[path]}
+							placeholder="tool(pattern)"
+							autocomplete="off"
+							spellcheck="false"
+						/>
+						<Button type="submit" variant="outline" size="sm" disabled={!draft[path]?.trim()}
+							>Add</Button
+						>
+					</form>
+				</Row>
+			{/if}
+		</Section>
+	{/each}
+	{#if !app.fullAccess}
+		<p class="shrink-0 px-3 text-(length:--text-label) leading-[1.125rem] text-muted-foreground">
+			Rules can be read here. Changing them changes what agents may do on the computer, so it needs
+			full access.
+		</p>
+	{/if}
+{/if}
 
 <AlertDialog.Root open={confirmBypass} onOpenChange={(v) => !v && (confirmBypass = false)}>
 	<AlertDialog.Content>

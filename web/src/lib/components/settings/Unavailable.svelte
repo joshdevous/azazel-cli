@@ -4,20 +4,21 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 
 	let { of, what }: { of: Loaded<unknown>; what: string } = $props();
+	const NOTE = 'px-4 py-3 text-(length:--text-label) leading-[1.125rem] text-muted-foreground';
 </script>
 
 {#if of.state === 'loading'}
-	<div class="grid gap-2 py-2" aria-busy="true" aria-label="Loading {what}">
+	<div class="grid gap-2 px-4 py-3" aria-busy="true" aria-label="Loading {what}">
 		<Skeleton class="h-4 w-3/4" />
 		<Skeleton class="h-4 w-1/2" />
 		<Skeleton class="h-4 w-2/3" />
 	</div>
 {:else if of.state === 'none'}
-	<p class="py-2 text-xs leading-relaxed text-muted-foreground" data-unavailable="none">
+	<p class={NOTE} data-unavailable="none">
 		Open or start a session to see {what}: it is read through a running session.
 	</p>
 {:else if of.state === 'unavailable'}
-	<p class="py-2 text-xs leading-relaxed text-muted-foreground" data-unavailable>
+	<p class={NOTE} data-unavailable>
 		{what.charAt(0).toUpperCase() + what.slice(1)}: not available from this device.
 		{#if of.detail}<span class="block">{of.detail}</span>{/if}
 	</p>
