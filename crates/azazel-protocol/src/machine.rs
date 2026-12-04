@@ -141,9 +141,9 @@ pub enum ToConnector {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ToHub {
-    /// `bind` is the id of the background session; the hub refuses one not bound to the machine.
+    /// The hub refuses a call for a session that was not started on `machine`.
     Call {
-        bind: String,
+        machine: String,
         call: String,
         session: String,
         agent: String,
@@ -155,9 +155,12 @@ pub enum ToHub {
         call: String,
     },
     End {
+        machine: String,
         session: String,
     },
-    Info,
+    Info {
+        machine: String,
+    },
 }
 
 /// The serve process to a session process.

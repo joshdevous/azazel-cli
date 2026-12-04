@@ -76,7 +76,7 @@ detach = ["dep:interprocess", "dep:process-wrap", "dep:winsafe"]
 # browser or a phone.
 remote = ["dep:azazel-remote", "detach"]
 # `azazel serve`: the same server behind a user name and password, for a machine nobody sits at.
-serve = ["remote"]
+serve = ["remote", "connect"]
 # `azazel connect`: a PC that a hosted azazel runs tools on, over a WebSocket the PC dials out.
 connect = ["detach", "dep:tokio-tungstenite"]
 test-support = ["azazel-ai/test-support", "azazel-browser?/test-support"]
@@ -137,6 +137,7 @@ tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+rand.workspace = true
 which.workspace = true
 zip.workspace = true
 

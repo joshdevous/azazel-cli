@@ -1099,6 +1099,14 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub coordinator: bool,
 
+    /// The connected machine this session's files and commands are on (set by `azazel serve`)
+    #[arg(long, global = true, hide = true, value_name = "ID")]
+    pub machine: Option<String>,
+
+    /// With --machine: the folder on that machine the session works in
+    #[arg(long, global = true, hide = true, value_name = "DIR")]
+    pub machine_cwd: Option<String>,
+
     /// Refuse `git push` for the lead as well as for sub-agents (set for runs a trigger starts)
     #[arg(long, global = true, hide = true)]
     pub never_push: bool,
@@ -1438,6 +1446,12 @@ impl Cli {
         }
         if let Some(key) = &self.api_key {
             value("--api-key", key.into());
+        }
+        if let Some(machine) = &self.machine {
+            value("--machine", machine.into());
+        }
+        if let Some(dir) = &self.machine_cwd {
+            value("--machine-cwd", dir.into());
         }
         let switches = [
             (self.no_tools, "--no-tools"),
