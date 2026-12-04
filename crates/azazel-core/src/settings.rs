@@ -688,6 +688,22 @@ pub const NOT_EDITABLE: &[(&str, &str)] = &[
         "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
     ),
     (
+        "serve.machine_wait_secs",
+        "Settings of `azazel serve`, a server that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "connect.folders",
+        "Settings of `azazel connect`, a program that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "connect.allow",
+        "Settings of `azazel connect`, a program that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
+        "connect.name",
+        "Settings of `azazel connect`, a program that is started from the command line: set in the config file or with `--set`.",
+    ),
+    (
         "embeddings",
         "The embedding endpoint needs its provider and its model together: written as [embeddings] in \
          the config file.",

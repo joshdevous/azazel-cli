@@ -476,6 +476,19 @@ config_table!(ServeConfig {
     workspaces: String = "~/workspaces".to_string(),
     /// Hide secrets in the messages and tool results sent to a browser.
     redact: bool = true,
+    /// Seconds a tool call for a connected PC that is offline waits for it to reconnect before it
+    /// fails.
+    machine_wait_secs: u64 = 60,
+});
+config_table!(ConnectConfig {
+    /// The folders a server's sessions may work in on this PC; none connects nothing. `~` is the
+    /// home directory. Every path a file tool is given must be inside one.
+    folders: Vec<String> = Vec::new(),
+    /// What the server may do here: `read` (read, glob, grep), `edit` (and write, edit, patch,
+    /// ast_grep) or `full` (and shell, job, pty).
+    allow: ConnectAllow = ConnectAllow::Full,
+    /// The name this PC shows on the server; the host name when empty.
+    name: String = String::new(),
 });
 config_table!(GuardsConfig {
     /// Send the lead back once when it stops on changed code and ran no build or test since.
@@ -878,6 +891,10 @@ config_enum!(
     CheckReport { Delta = "delta", All = "all", Off = "off" } default Delta
 );
 config_enum!(
+    /// What `azazel connect` lets the server do on this PC.
+    ConnectAllow { Read = "read", Edit = "edit", Full = "full" } default Full
+);
+config_enum!(
     /// `range`: the lines an edit changes must have been read; `file`: any read of the file
     /// will do; `off`: no check.
     ReadGuard { Range = "range", File = "file", Off = "off" } default Range
@@ -1017,6 +1034,7 @@ pub struct Config {
     pub web: WebConfig,
     pub remote: RemoteConfig,
     pub serve: ServeConfig,
+    pub connect: ConnectConfig,
     pub mcp: McpConfig,
     pub media: MediaConfig,
     pub lsp: LspConfig,
@@ -1105,6 +1123,7 @@ impl Default for Config {
             web: WebConfig::default(),
             remote: RemoteConfig::default(),
             serve: ServeConfig::default(),
+            connect: ConnectConfig::default(),
             mcp: McpConfig::default(),
             media: MediaConfig::default(),
             lsp: LspConfig::default(),
@@ -1140,7 +1159,7 @@ impl Default for Config {
 }
 
 /// Top-level tables; an `AZAZEL_<TABLE>__<KEY>` environment variable overrides a key in one of them.
-pub const TABLES: [&str; 47] = [
+pub const TABLES: [&str; 48] = [
     "review",
     "roles",
     "providers",
@@ -1159,6 +1178,7 @@ pub const TABLES: [&str; 47] = [
     "web",
     "remote",
     "serve",
+    "connect",
     "mcp",
     "media",
     "lsp",
@@ -1724,7 +1744,7 @@ pub fn concatenates(path: &[String]) -> bool {
 /// What a project's configuration may set only once the project is trusted, as `(table, key)`; no
 /// key means the whole table. Each of these names a program to run or widens permissions.
 /// `permissions.mode` joins them when it is `bypass`; see [`gated_settings`].
-const TRUST_GATED: [(&str, Option<&str>); 33] = [
+const TRUST_GATED: [(&str, Option<&str>); 35] = [
     ("hooks", None),
     // They choose which models, and so which providers and accounts, the work is sent to.
     ("roles", None),
@@ -1769,6 +1789,9 @@ const TRUST_GATED: [(&str, Option<&str>); 33] = [
     ("remote", None),
     // A project must not decide who reaches a server, where its certificate is, or where it works.
     ("serve", None),
+    // Which folders and which tools a server may use on this PC.
+    ("connect", Some("folders")),
+    ("connect", Some("allow")),
 ];
 
 /// Every trust-gated setting as the docs name it (`hooks`, `permissions.allow`), `permissions.mode`
