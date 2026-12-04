@@ -50,6 +50,36 @@ export interface SignInRecord {
 	why: string;
 }
 
+/** A row of `GET /api/projects` (`azazel serve`): a folder under the workspaces, by an opaque id. */
+export interface ProjectRow {
+	id: string;
+	/** The folder's path under the workspaces, `/` between its parts (`octo/hello`). */
+	name: string;
+	git: boolean;
+	/** Seconds since 1970 of the folder's last change. */
+	modified: number;
+}
+
+/** `GET /api/github`: whether GitHub is signed in on the server, and as whom. Never a token. */
+export interface GitHubState {
+	signed_in: boolean;
+	login?: string | null;
+}
+
+/** A row of `GET /api/github/repos`. */
+export interface RepoRow {
+	full_name: string;
+	private: boolean;
+	description?: string | null;
+	pushed_at?: string | null;
+}
+
+/** `GET /api/projects/<id>/git/branches`. */
+export interface Branches {
+	current: string | null;
+	branches: string[];
+}
+
 /** `POST /api/transcribe`: a WAV recording in, its text out. */
 export async function transcribe(wav: Blob): Promise<string> {
 	const res = await fetch('/api/transcribe', {
@@ -273,6 +303,37 @@ export const api = {
 				body: JSON.stringify({ query })
 			})
 		).hits,
+	/** The projects of `azazel serve`, the most recently changed first. */
+	projects: async () => (await call<{ projects: ProjectRow[] }>('/api/projects')).projects,
+	/** Clones `owner/repo` from GitHub into the workspaces. */
+	cloneProject: (repo: string) =>
+		call<ProjectRow>('/api/projects/clone', { method: 'POST', body: JSON.stringify({ repo }) }),
+	/** Makes an empty folder in the workspaces. */
+	makeFolder: (name: string) =>
+		call<ProjectRow>('/api/projects/mkdir', { method: 'POST', body: JSON.stringify({ name }) }),
+	projectBranches: (id: string) =>
+		call<Branches>(`/api/projects/${encodeURIComponent(id)}/git/branches`),
+	/** A git operation of a project that changes something. */
+	projectGit: <T = Record<string, unknown>>(
+		id: string,
+		op: 'branch' | 'switch' | 'fetch' | 'pull' | 'push' | 'pr',
+		args: Record<string, unknown> = {}
+	) =>
+		call<T>(`/api/projects/${encodeURIComponent(id)}/git/${op}`, {
+			method: 'POST',
+			body: JSON.stringify(args)
+		}),
+	github: () => call<GitHubState>('/api/github'),
+	/** Signs GitHub in on the server; the answer never holds the token. */
+	githubSignIn: (token: string) =>
+		call<GitHubState>('/api/github/token', { method: 'PUT', body: JSON.stringify({ token }) }),
+	githubSignOut: () => call<void>('/api/github', { method: 'DELETE' }),
+	githubRepos: async (query?: string) =>
+		(
+			await call<{ repos: RepoRow[] }>(
+				`/api/github/repos${query?.trim() ? `?query=${encodeURIComponent(query.trim())}` : ''}`
+			)
+		).repos,
 	start: async (body: NewSession) =>
 		(await call<{ id: string }>('/api/sessions', { method: 'POST', body: JSON.stringify(body) })).id
 };
