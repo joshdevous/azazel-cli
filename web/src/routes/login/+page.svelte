@@ -1,21 +1,21 @@
 <script lang="ts">
+	// The sign-in page of `azazel serve` (docs/hosted.md): user and password, then the 6-digit code of
+	// an authenticator app (or a recovery code) when the account has one. One card in the middle of
+	// the window, as the Getting-In boards draw it.
 	import { tabs } from '$lib/tabs.svelte';
-	// The sign-in page of `azazel serve` (docs/hosted.md): user and password, then the code of an
-	// authenticator app when the account has one. One Card in the middle, as the pairing screen.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { ApiError, api } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { landing, signIn, type SignIn } from '$lib/login';
-	import Brand from '$lib/components/Brand.svelte';
+	import GateCard from '$lib/components/GateCard.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
-	import { Switch } from '$lib/components/ui/switch';
-	import { Label } from '$lib/components/ui/label';
-	import * as Card from '$lib/components/ui/card';
+	import * as InputOTP from '$lib/components/ui/input-otp';
 	import * as Field from '$lib/components/ui/field';
 	import * as Alert from '$lib/components/ui/alert';
 	import { Spinner } from '$lib/components/ui/spinner';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 
 	let user = $state('');
 	let password = $state('');
@@ -25,6 +25,7 @@
 	let busy = $state(false);
 	let result = $state<SignIn | null>(null);
 	let noAccount = $state(false);
+	let codeField = $state<HTMLInputElement | null>(null);
 	// A deadline, not a counter: a throttled background tab still counts down right.
 	let until = $state(0);
 	let now = $state(Date.now());
@@ -66,9 +67,9 @@
 			};
 	}
 
-	async function submit(e: SubmitEvent) {
-		e.preventDefault();
-		if (busy) return;
+	async function submit(e?: SubmitEvent) {
+		e?.preventDefault();
+		if (busy || wait > 0) return;
 		busy = true;
 		result = await signIn(user, password, step === 'code' ? code : undefined, recovery);
 		busy = false;
@@ -78,118 +79,172 @@
 		} else if (result.kind === 'totp') {
 			step = 'code';
 			result = null;
+			await focusCode();
 		} else if (result.kind === 'no-account') noAccount = true;
 		else if (result.kind === 'limited') {
 			now = Date.now();
 			until = now + result.seconds * 1000;
 		} else if (result.kind === 'wrong' && step === 'code') {
-			result = { kind: 'wrong', message: 'That code is wrong or has expired.' };
+			result = {
+				kind: 'wrong',
+				message: recovery
+					? 'That recovery code is wrong or was used already.'
+					: 'That code is wrong or has expired.'
+			};
+			code = '';
+			await focusCode();
 		}
 	}
+
+	async function focusCode() {
+		await tick();
+		codeField?.focus();
+	}
+
+	async function switchCode() {
+		recovery = !recovery;
+		code = '';
+		result = null;
+		await focusCode();
+	}
+
+	function back() {
+		step = 'password';
+		code = '';
+		recovery = false;
+		result = null;
+	}
+
+	const failed = $derived(result?.kind === 'wrong' || result?.kind === 'error');
 </script>
 
 <svelte:head><title>Sign in · azazel</title></svelte:head>
 
-<div
-	class="flex h-(--shell-h) overflow-y-auto bg-background p-4 pt-[max(1rem,env(safe-area-inset-top))]"
->
-	<Card.Root class="m-auto w-full max-w-md" data-login>
-		<form onsubmit={submit}>
-			<Card.Header>
-				<div class="mb-4"><Brand /></div>
-				<Card.Title role="heading" aria-level={1} class="text-lg">Sign in</Card.Title>
-				<Card.Description>
-					{step === 'code'
-						? 'Enter the code of your authenticator app.'
-						: 'Sign in to the azazel server.'}
-				</Card.Description>
-			</Card.Header>
-			<Card.Content class="grid gap-4 py-4">
-				{#if noAccount}
-					<Alert.Root data-state="no-account">
-						<Alert.Title>There is no account yet</Alert.Title>
-						<Alert.Description>
-							Start the server with <code class="font-mono">AZAZEL_ADMIN_USER</code> and
-							<code class="font-mono">AZAZEL_ADMIN_PASSWORD</code> (or
-							<code class="font-mono">AZAZEL_ADMIN_PASSWORD_FILE</code>) set, then reload this page.
-						</Alert.Description>
-					</Alert.Root>
-				{/if}
-				{#if wait > 0}
-					<Alert.Root variant="destructive" role="alert" data-state="limited">
-						<Alert.Description>Too many attempts. Try again in {waitText}.</Alert.Description>
-					</Alert.Root>
-				{:else if result?.kind === 'wrong' || result?.kind === 'error'}
-					<Alert.Root variant="destructive" role="alert" data-state="wrong">
-						<Alert.Description>{result.message}</Alert.Description>
-					</Alert.Root>
-				{/if}
-				{#if step === 'password'}
-					<Field.Field>
-						<Field.Label for="login-user">User name</Field.Label>
-						<Input
-							id="login-user"
-							name="user"
-							autocomplete="username"
-							autocapitalize="none"
-							required
-							bind:value={user}
-						/>
-					</Field.Field>
-					<Field.Field>
-						<Field.Label for="login-password">Password</Field.Label>
-						<Input
-							id="login-password"
-							name="password"
-							type="password"
-							autocomplete="current-password"
-							required
-							bind:value={password}
-						/>
-					</Field.Field>
-				{:else}
-					<Field.Field>
-						<Field.Label for="login-code">{recovery ? 'Recovery code' : 'Code'}</Field.Label>
-						<Input
-							id="login-code"
-							name={recovery ? 'recovery' : 'totp'}
-							inputmode={recovery ? 'text' : 'numeric'}
-							autocomplete="one-time-code"
-							required
-							bind:value={code}
-						/>
-						<div class="flex items-center gap-2">
-							<Switch
-								id="login-recovery"
-								checked={recovery}
-								onCheckedChange={(v) => {
-									recovery = v;
-									code = '';
-								}}
-							/>
-							<Label for="login-recovery">Use a recovery code</Label>
-						</div>
-					</Field.Field>
-				{/if}
-			</Card.Content>
-			<Card.Footer class="gap-2">
-				<Button type="submit" class="flex-1" disabled={busy || wait > 0}>
-					{#if busy}<Spinner />{/if}
-					{step === 'code' ? 'Verify' : 'Sign in'}
-				</Button>
-				{#if step === 'code'}
-					<Button
-						type="button"
-						variant="outline"
-						onclick={() => {
-							step = 'password';
-							code = '';
-							recovery = false;
-							result = null;
-						}}>Back</Button
-					>
-				{/if}
-			</Card.Footer>
-		</form>
-	</Card.Root>
-</div>
+<GateCard data-login>
+	<form onsubmit={submit} class="flex flex-col gap-4" novalidate={step === 'code'}>
+		<div class="flex flex-col gap-2">
+			<h1 class="text-page font-semibold">{step === 'code' ? 'Enter your code' : 'Sign in'}</h1>
+			{#if step === 'code'}
+				<p class="text-base text-muted-foreground">
+					{recovery
+						? 'Type one of the recovery codes you saved when you turned two-step sign-in on.'
+						: 'Type the 6-digit code from your authenticator app.'}
+				</p>
+			{/if}
+		</div>
+		{#if noAccount}
+			<Alert.Root data-state="no-account">
+				<Alert.Title>There is no account yet</Alert.Title>
+				<Alert.Description>
+					<p>
+						Start the server with <code class="font-mono">AZAZEL_ADMIN_USER</code> and
+						<code class="font-mono">AZAZEL_ADMIN_PASSWORD</code> (or
+						<code class="font-mono">AZAZEL_ADMIN_PASSWORD_FILE</code>) set, then reload this page.
+					</p>
+				</Alert.Description>
+			</Alert.Root>
+		{/if}
+		{#if step === 'password'}
+			<Field.Field class="gap-1.5">
+				<Field.Label for="login-user" class="font-normal text-muted-foreground"
+					>User name</Field.Label
+				>
+				<Input
+					id="login-user"
+					name="user"
+					autocomplete="username"
+					autocapitalize="none"
+					required
+					bind:value={user}
+				/>
+			</Field.Field>
+			<Field.Field class="gap-1.5">
+				<Field.Label for="login-password" class="font-normal text-muted-foreground"
+					>Password</Field.Label
+				>
+				<Input
+					id="login-password"
+					name="password"
+					type="password"
+					autocomplete="current-password"
+					required
+					bind:value={password}
+				/>
+			</Field.Field>
+		{:else if recovery}
+			<Field.Field class="gap-1.5">
+				<Field.Label for="login-code" class="font-normal text-muted-foreground"
+					>Recovery code</Field.Label
+				>
+				<Input
+					id="login-code"
+					name="recovery"
+					autocomplete="off"
+					autocapitalize="none"
+					spellcheck={false}
+					class="font-mono"
+					aria-invalid={failed || undefined}
+					bind:ref={codeField}
+					bind:value={code}
+				/>
+			</Field.Field>
+		{:else}
+			<!-- One field drawn as six cells: a pasted or autofilled code fills them all. -->
+			<InputOTP.Root
+				inputId="login-code"
+				name="totp"
+				aria-label="Code"
+				maxlength={6}
+				pattern="^\d+$"
+				pushPasswordManagerStrategy="none"
+				bind:inputRef={codeField}
+				bind:value={code}
+			>
+				{#snippet children({ cells })}
+					<InputOTP.Group>
+						{#each cells as cell, i (i)}
+							<InputOTP.Slot {cell} aria-invalid={failed || undefined} />
+						{/each}
+					</InputOTP.Group>
+				{/snippet}
+			</InputOTP.Root>
+		{/if}
+		<Button type="submit" class="w-full font-semibold" disabled={busy || wait > 0}>
+			{#if busy}<Spinner />{/if}
+			{step === 'code' ? 'Verify' : 'Sign in'}
+		</Button>
+		{#if step === 'code'}
+			<div class="-my-1 flex items-center justify-between gap-2">
+				<Button type="button" variant="ghost" class="-ml-3 text-muted-foreground" onclick={back}
+					><ArrowLeft />Back</Button
+				>
+				<Button
+					type="button"
+					variant="ghost"
+					class="-mr-3 text-muted-foreground"
+					onclick={switchCode}
+					>{recovery ? 'Use the app instead' : 'Use a recovery code instead'}</Button
+				>
+			</div>
+		{/if}
+		{#if wait > 0}
+			<Alert.Root
+				variant="destructive"
+				role="alert"
+				class="border-0 bg-destructive/10 px-3"
+				data-state="limited"
+			>
+				<Alert.Description>Too many attempts. Try again in {waitText}.</Alert.Description>
+			</Alert.Root>
+		{:else if result?.kind === 'wrong' || result?.kind === 'error'}
+			<Alert.Root
+				variant="destructive"
+				role="alert"
+				class="border-0 bg-destructive/10 px-3"
+				data-state="wrong"
+			>
+				<Alert.Description>{result.message}</Alert.Description>
+			</Alert.Root>
+		{/if}
+	</form>
+</GateCard>

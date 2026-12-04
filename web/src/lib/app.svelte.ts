@@ -55,6 +55,8 @@ class App {
 	/** The server's version when this page first heard from it: the code in this tab is that version's. */
 	private loadedVersion: string | undefined;
 	error = $state<string | null>(null);
+	/** This device was signed out while the page was open: the link page says so instead of welcoming. */
+	left = $state(false);
 
 	theme = $state<ThemeChoice>('dark');
 	/** The terminal's theme, as the last session reported it; kept so the next visit starts in it. */
@@ -168,6 +170,7 @@ class App {
 			this.loadedVersion ??= this.me.version;
 			// Only a server with an account answers this; the pairing server's 404 is the answer "no".
 			if (!secret) await this.hasAccounts();
+			this.left = false;
 			this.auth = 'ok';
 		} catch (e) {
 			this.me = null;
@@ -264,6 +267,7 @@ class App {
 		tabs.announceAuth('out');
 		if (this.accounts) return this.signedOut();
 		this.me = null;
+		this.left = true;
 		this.auth = 'needs-link';
 	}
 	/** Another tab signed out: the cookie is gone for this one too. */
@@ -271,6 +275,7 @@ class App {
 		if (this.auth !== 'ok') return;
 		if (this.accounts) return void this.signedOut();
 		this.me = null;
+		this.left = true;
 		this.auth = 'needs-link';
 	}
 	/** Another tab signed in: ask again who this device is. */

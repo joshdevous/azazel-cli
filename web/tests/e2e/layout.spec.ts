@@ -3914,7 +3914,7 @@ for (const view of VIEWS)
 				await expect(page).not.toHaveURL(new RegExp('/login'));
 				await page.goto(`${hosted.url}/settings/security`);
 				await expect(page.locator('[data-security]')).toBeVisible();
-				await expect(page.getByText('this one', { exact: true })).toBeVisible();
+				await expect(page.getByText('This browser', { exact: true })).toBeVisible();
 				await settle(page);
 				await page.locator('[data-security]').evaluate((el) => el.setAttribute('data-audit', ''));
 				const security = await page.evaluate(audit, '[data-audit]');

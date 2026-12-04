@@ -35,6 +35,40 @@ export function shortPath(path: string, keep = 3): string {
 	return parts.length <= keep ? path : `…/${parts.slice(-keep).join('/')}`;
 }
 
+/** A browser's user-agent as a person names it: `Chrome on Windows`; the raw string when it is not known. */
+export function browserName(agent: string): string {
+	const a = agent.trim();
+	if (!a) return 'Unknown browser';
+	const browser = /Edg(e|A|iOS)?\//.test(a)
+		? 'Edge'
+		: /OPR\/|Opera/.test(a)
+			? 'Opera'
+			: /Firefox\/|FxiOS\//.test(a)
+				? 'Firefox'
+				: /Chrome\/|CriOS\/|Chromium\//.test(a)
+					? 'Chrome'
+					: /Safari\//.test(a)
+						? 'Safari'
+						: null;
+	const system = /iPhone/.test(a)
+		? 'iPhone'
+		: /iPad/.test(a)
+			? 'iPad'
+			: /Android/.test(a)
+				? 'Android'
+				: /Windows/.test(a)
+					? 'Windows'
+					: /Mac OS X|Macintosh/.test(a)
+						? 'macOS'
+						: /CrOS/.test(a)
+							? 'ChromeOS'
+							: /Linux/.test(a)
+								? 'Linux'
+								: null;
+	if (browser && system) return `${browser} on ${system}`;
+	return browser ?? system ?? a;
+}
+
 export function ago(iso: string, now = Date.now()): string {
 	const s = Math.max(0, (now - Date.parse(iso)) / 1000);
 	if (s < 60) return 'just now';

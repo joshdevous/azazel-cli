@@ -14,7 +14,7 @@ test('signs in, shows the sessions, and a revoke-all sends back to the sign-in p
 
 	await page.goto(`${hosted.url}/settings/security`);
 	const list = page.getByRole('list', { name: 'Signed-in sessions' });
-	await expect(list.getByText('this one')).toBeVisible();
+	await expect(list.getByText('This browser')).toBeVisible();
 	await page.getByRole('button', { name: 'Sign everyone out…' }).click();
 	await page.getByRole('button', { name: 'Sign everyone out', exact: true }).click();
 	await expect(page).toHaveURL(/\/login/);

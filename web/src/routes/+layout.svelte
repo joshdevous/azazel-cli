@@ -227,6 +227,7 @@
 		<Welcome
 			mode={app.auth === 'needs-link' ? 'needs-link' : 'error'}
 			error={app.error}
+			left={app.left}
 			onretry={() => app.init()}
 		/>
 	{/if}

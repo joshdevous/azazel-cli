@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Changed
+
+- The remote page's ways in are redrawn after the design boards: linking a device, a link that did not work, a signed-out device, a server it cannot reach and a page that failed are each one centred card, and the link page takes a pasted link and copies the command. `azazel serve`'s sign-in asks for the two-step code in six boxes (a pasted code fills them) with "Use a recovery code instead", and Settings, Security lists the password and two-step sign-in as rows, names each signed-in browser ("Chrome on Windows"), and opens changing the password and setting up two-step sign-in in a sheet with numbered steps and Copy and Download for the recovery codes.
+
 ## [0.36.0] - 2026-12-04
 
 ### Changed

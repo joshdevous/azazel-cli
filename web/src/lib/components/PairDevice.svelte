@@ -6,7 +6,6 @@
 	import { app } from '$lib/app.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Alert from '$lib/components/ui/alert';
-	import * as CodeBlock from '$lib/components/ui/code-block';
 	import Sheet from './Sheet.svelte';
 
 	let { open, onclose }: { open: boolean; onclose: () => void } = $props();
@@ -62,24 +61,29 @@
 		{#if !link}
 			<Button class="w-full" disabled={busy} onclick={make}>Make a link</Button>
 		{:else}
-			<!-- The one place with colours that are not tokens: a QR code is black on white in every
-			     theme, or a camera cannot read it. -->
-			<div
-				class="mx-auto w-48 rounded-lg bg-white p-2 text-black ring-1 ring-foreground/10 [&>svg]:h-auto [&>svg]:w-full"
-				role="img"
-				aria-label="QR code of the link"
-				data-qr
-			>
-				<!-- eslint-disable-next-line svelte/no-at-html-tags -->
-				{@html svg}
+			<!-- The code at 120px beside the link and its button, as the Getting-In board draws it. -->
+			<div class="flex items-center gap-4">
+				<!-- The one place with colours that are not tokens: a QR code is black on white in every
+				     theme, or a camera cannot read it. -->
+				<div
+					class="size-30 shrink-0 rounded-lg bg-white p-1.5 text-black ring-1 ring-foreground/10 [&>svg]:size-full"
+					role="img"
+					aria-label="QR code of the link"
+					data-qr
+				>
+					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+					{@html svg}
+				</div>
+				<div class="flex min-w-0 flex-col gap-2">
+					<code class="line-clamp-4 font-mono text-xs break-all select-all" data-link
+						>{link.url}</code
+					>
+					<Button variant="outline" class="self-start" onclick={copy}
+						>{copied ? 'Copied' : 'Copy link'}</Button
+					>
+				</div>
 			</div>
-			<CodeBlock.Root size="sm">
-				<CodeBlock.Content code={link.url} wrap class="break-all" />
-			</CodeBlock.Root>
-			<Button variant="outline" class="w-full" onclick={copy}
-				>{copied ? 'Copied' : 'Copy link'}</Button
-			>
-			<p class="text-xs leading-relaxed text-muted-foreground">
+			<p class="text-sm text-muted-foreground">
 				Expires {new Date(link.expires).toLocaleTimeString([], {
 					hour: '2-digit',
 					minute: '2-digit'
