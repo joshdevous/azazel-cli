@@ -1,0 +1,159 @@
+//! The wire between `azazel connect` (a PC) and `azazel serve`: one JSON object per WebSocket text
+//! message, each with `v: 1`. Not part of the RPC `Command` and `Frame` enums.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The version every message carries; it grows when a change would break an older connector.
+pub const MACHINE_WIRE: u32 = 1;
+
+/// What a PC lets the server do: `read` (read, glob, grep), `edit` (and write, edit, patch,
+/// ast_grep) or `full` (and shell, job, pty).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Allow {
+    Read,
+    Edit,
+    Full,
+}
+
+/// A tool the PC offers, as the model sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WireTool {
+    pub name: String,
+    pub description: String,
+    pub schema: Value,
+}
+
+/// One block of a tool result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WireBlock {
+    Text { text: String },
+    /// `data` is base64.
+    Image { mime: String, data: String },
+}
+
+/// The result of a call.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct WireOutput {
+    pub content: Vec<WireBlock>,
+    pub is_error: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+}
+
+impl WireOutput {
+    pub fn error(text: impl Into<String>) -> Self {
+        WireOutput {
+            content: vec![WireBlock::Text { text: text.into() }],
+            is_error: true,
+            details: None,
+        }
+    }
+}
+
+/// Connector to server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToServer {
+    Hello {
+        v: u32,
+        version: String,
+        os: String,
+        name: String,
+        folders: Vec<String>,
+        allow: Allow,
+        tools: Vec<WireTool>,
+    },
+    Update {
+        v: u32,
+        call: String,
+        update: String,
+    },
+    Done {
+        v: u32,
+        call: String,
+        output: WireOutput,
+    },
+    FoldersResult {
+        v: u32,
+        request: String,
+        result: Value,
+    },
+    GitResult {
+        v: u32,
+        request: String,
+        result: Value,
+    },
+    Pong {
+        v: u32,
+    },
+}
+
+/// Server to connector.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToConnector {
+    Welcome {
+        v: u32,
+        machine_id: String,
+    },
+    Call {
+        v: u32,
+        call: String,
+        session: String,
+        agent: String,
+        tool: String,
+        input: Value,
+        cwd: String,
+    },
+    Cancel {
+        v: u32,
+        call: String,
+    },
+    EndSession {
+        v: u32,
+        session: String,
+    },
+    Folders {
+        v: u32,
+        request: String,
+        #[serde(default)]
+        under: Option<String>,
+    },
+    Git {
+        v: u32,
+        request: String,
+        cwd: String,
+        op: String,
+    },
+    Ping {
+        v: u32,
+    },
+    /// The machine was revoked: the connector forgets its token and ends.
+    Revoked {
+        v: u32,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_round_trips_as_one_object() {
+        let call = ToConnector::Call {
+            v: MACHINE_WIRE,
+            call: "c1".into(),
+            session: "s".into(),
+            agent: "lead".into(),
+            tool: "write".into(),
+            input: serde_json::json!({"path": "a"}),
+            cwd: "/p".into(),
+        };
+        let text = serde_json::to_string(&call).unwrap();
+        assert!(text.contains(r#""type":"call""#));
+        assert_eq!(serde_json::from_str::<ToConnector>(&text).unwrap(), call);
+    }
+}

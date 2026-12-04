@@ -10,6 +10,8 @@
 
 mod parse;
 
+pub mod machine;
+
 use schemars::JsonSchema;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
