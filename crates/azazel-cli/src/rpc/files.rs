@@ -321,6 +321,7 @@ pub(crate) fn search_text(
 }
 
 /// The size of the file `relative`, resolved and confined as [`read_file`] does, before it is read.
+#[cfg(any(feature = "remote", feature = "connect"))]
 pub(crate) fn file_size(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<u64, String> {
     let real = resolve(root, relative, is_secret)?;
     match std::fs::metadata(&real) {
@@ -330,6 +331,7 @@ pub(crate) fn file_size(root: &Path, relative: &str, is_secret: IsSecret<'_>) ->
 }
 
 /// One directory of a project as the page's file panel has it: [`list_tree`] as JSON.
+#[cfg(any(feature = "remote", feature = "connect"))]
 pub(crate) fn project_list(
     root: &Path,
     relative: &str,
@@ -339,6 +341,7 @@ pub(crate) fn project_list(
 }
 
 /// A text file of a project as the page's file panel has it: at most 1 MiB, never a binary file.
+#[cfg(any(feature = "remote", feature = "connect"))]
 pub(crate) fn project_read(
     root: &Path,
     relative: &str,

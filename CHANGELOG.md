@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- Projects on a connected PC now have **Files** and **Terminal** on `azazel serve`, and the **Where** picker in New chat opens a PC's shared folders to pick a subfolder (`GET /api/folders?machine=<id>&path=<folder>`). Files are read through the PC with the usual limits (1 MiB, no binary or secret files); the terminal runs on the PC and needs that PC's `allow = "full"`.
+
 ## [0.42.0] - 2026-12-05
 
 ### Added
