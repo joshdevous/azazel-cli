@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-05
+
 ### Added
 
 - `azazel connect <server>` connects a PC to a hosted azazel, so the page can start sessions whose files and commands are on that PC. `[connect] folders` and `allow` (`read`, `edit` by default, `full`; or `--allow`) limit what the server may do there; `[serve] machine_wait_secs` is how long a call waits for an offline PC.
