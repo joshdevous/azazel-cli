@@ -205,19 +205,12 @@ pub(crate) async fn files(
 ) -> Result<Value, StartError> {
     let root = folder_of(rules, id).await?;
     let path = path.to_string();
-    let done = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        if !read {
-            let list = crate::rpc::files::list_tree(&root, &path, &is_secret)?;
-            return serde_json::to_value(list).map_err(|e| e.to_string());
+    let done = tokio::task::spawn_blocking(move || {
+        if read {
+            crate::rpc::files::project_read(&root, &path, &is_secret)
+        } else {
+            crate::rpc::files::project_list(&root, &path, &is_secret)
         }
-        if crate::rpc::files::file_size(&root, &path, &is_secret)? > crate::rpc::files::MAX_RANGE_BYTES {
-            return Err(format!("`{path}` is larger than 1 MiB"));
-        }
-        let file = crate::rpc::files::read_file(&root, &path, None, None, true, &is_secret)?;
-        if file.binary {
-            return Err(format!("`{path}` is a binary file"));
-        }
-        serde_json::to_value(file).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| StartError::Failed(e.to_string()))?;

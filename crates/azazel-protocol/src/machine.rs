@@ -109,9 +109,41 @@ pub enum ToServer {
         request: String,
         result: Value,
     },
+    /// The answer to a [`ToConnector::Fs`]: `{"ok": …}` or `{"error": "…"}`.
+    FsResult {
+        v: u32,
+        request: String,
+        result: Value,
+    },
+    /// What happened to the terminal `pty` the server opened here.
+    Pty {
+        v: u32,
+        pty: String,
+        event: PtyEvent,
+    },
     Pong {
         v: u32,
     },
+}
+
+/// What the PC reports of a terminal. `data` is base64.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum PtyEvent {
+    Opened,
+    Output { data: String },
+    Exit,
+    Error { message: String },
+}
+
+/// What the server asks of a terminal on the PC. `data` is base64.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum PtyOp {
+    Open { cwd: String, rows: u16, cols: u16 },
+    Input { data: String },
+    Resize { rows: u16, cols: u16 },
+    Close,
 }
 
 /// Server to connector.
@@ -150,6 +182,24 @@ pub enum ToConnector {
         request: String,
         cwd: String,
         op: String,
+    },
+    /// Looks into the shared folders: `op` is `dirs` (the subfolders of the folder `path`, or the
+    /// shared folders when it is empty), `list` (one directory of the project folder `root`, `path`
+    /// relative to it) or `file` (a text file of `root`).
+    Fs {
+        v: u32,
+        request: String,
+        op: String,
+        #[serde(default)]
+        root: String,
+        #[serde(default)]
+        path: String,
+    },
+    /// A terminal on the PC; only with `allow = "full"`.
+    Pty {
+        v: u32,
+        pty: String,
+        op: PtyOp,
     },
     Ping {
         v: u32,

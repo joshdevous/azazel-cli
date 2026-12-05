@@ -96,6 +96,17 @@ impl Shell {
         matches!(self.kind, ShellKind::Bash | ShellKind::Sh)
     }
 
+    /// The line that replaces the shell that runs it with an interactive one. The path is quoted
+    /// as a literal: single quotes on POSIX, a PowerShell single-quoted string otherwise.
+    pub fn interactive_command(&self) -> String {
+        let program = self.program.display().to_string();
+        if self.is_posix() {
+            format!("exec '{}' -i", program.replace('\'', r"'\''"))
+        } else {
+            format!("& '{}' -NoLogo", program.replace('\'', "''"))
+        }
+    }
+
     /// Arguments that make the shell run `script`.
     fn args(&self, script: &str) -> Vec<String> {
         if self.is_posix() {
@@ -944,6 +955,18 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
+
+    #[test]
+    fn a_shell_path_is_quoted_as_a_literal() {
+        let shell = |program: &str, kind| Shell {
+            program: program.into(),
+            kind,
+        };
+        let posix = shell("/opt/it's $HOME/`x`/bash", ShellKind::Bash).interactive_command();
+        assert_eq!(posix, r"exec '/opt/it'\''s $HOME/`x`/bash' -i");
+        let ps = shell(r"C:\it's $x\pwsh.exe", ShellKind::Pwsh).interactive_command();
+        assert_eq!(ps, r"& 'C:\it''s $x\pwsh.exe' -NoLogo");
+    }
 
     #[test]
     fn output_buffer_keeps_head_and_tail_and_counts_the_gap() {

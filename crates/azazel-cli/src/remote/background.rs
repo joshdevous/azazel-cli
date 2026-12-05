@@ -333,17 +333,6 @@ pub(crate) async fn transcribe(
         })
 }
 
-/// The line that replaces the shell that runs it with an interactive one. The path is quoted
-/// as a literal: single quotes on POSIX, a PowerShell single-quoted string otherwise.
-fn interactive_command(shell: &azazel_core::process::Shell) -> String {
-    let program = shell.program.display().to_string();
-    if shell.is_posix() {
-        format!("exec '{}' -i", program.replace('\'', r"'\''"))
-    } else {
-        format!("& '{}' -NoLogo", program.replace('\'', "''"))
-    }
-}
-
 #[async_trait]
 impl Sessions for BackgroundSessions {
     fn can_terminal(&self) -> bool {
@@ -366,7 +355,7 @@ impl Sessions for BackgroundSessions {
             .unwrap_or_default();
         let shell = azazel_core::process::Shell::resolve(&configured);
         // An interactive shell, replacing the one that runs the line.
-        let command = interactive_command(&shell);
+        let command = shell.interactive_command();
         let terminal = self.terminals.start(
             &shell,
             &command,
@@ -961,24 +950,6 @@ fn hide(value: &mut Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn a_shell_path_is_quoted_as_a_literal() {
-        let shell = |program: &str, kind| azazel_core::process::Shell {
-            program: program.into(),
-            kind,
-        };
-        let posix = interactive_command(&shell(
-            "/opt/it's $HOME/`x`/bash",
-            azazel_core::process::ShellKind::Bash,
-        ));
-        assert_eq!(posix, r"exec '/opt/it'\''s $HOME/`x`/bash' -i");
-        let ps = interactive_command(&shell(
-            r"C:\it's $x\pwsh.exe",
-            azazel_core::process::ShellKind::Pwsh,
-        ));
-        assert_eq!(ps, r"& 'C:\it''s $x\pwsh.exe' -NoLogo");
-    }
 
     #[test]
     fn uploads_never_make_a_folder_a_project_of_its_own() {
