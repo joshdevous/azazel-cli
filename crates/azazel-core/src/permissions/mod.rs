@@ -158,7 +158,9 @@ pub(crate) fn holds_credentials(path: &Path, azazel_home: &Path, project_root: &
 /// (its home, its project) say nothing about the PC.
 pub const PC_PATH: &str = "pc:";
 
-/// A protected name on a PC: anything below a `.git` or `.azazel` folder, and shell profiles.
+/// A protected name on a PC or for a PC: anything below a `.git` or `.azazel` folder, and shell
+/// profiles. Judged by the name alone, in the spellings Windows treats alike: either separator,
+/// any case, trailing dots and spaces, and an alternate data stream (`.git:x`).
 pub fn pc_protected(subject: &str) -> bool {
     const PROFILES: [&str; 7] = [
         ".bashrc",
@@ -169,13 +171,16 @@ pub fn pc_protected(subject: &str) -> bool {
         "profile.ps1",
         "microsoft.powershell_profile.ps1",
     ];
-    let text = subject
-        .strip_prefix(PC_PATH)
-        .unwrap_or(subject)
-        .replace(std::path::MAIN_SEPARATOR, "/")
-        .to_ascii_lowercase();
-    let name = text.rsplit('/').next().unwrap_or_default();
-    text.split('/').any(|part| part == ".git" || part == ".azazel") || PROFILES.contains(&name)
+    let text = subject.strip_prefix(PC_PATH).unwrap_or(subject);
+    let parts: Vec<String> = text
+        .split(['/', '\\'])
+        .map(|part| {
+            let part = part.split(':').next().unwrap_or_default();
+            part.trim_end_matches(['.', ' ']).to_ascii_lowercase()
+        })
+        .collect();
+    parts.iter().any(|p| p == ".git" || p == ".azazel")
+        || parts.last().is_some_and(|name| PROFILES.contains(&name.as_str()))
 }
 
 pub struct MatchCtx<'a> {

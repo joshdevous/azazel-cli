@@ -309,6 +309,9 @@ mod tests {
             })
         };
         assert!(check("secrets/key.txt").is_err());
+        for p in [".GIT/config", ".git./HEAD", ".git\\hooks\\x", ".git:stream", "folderB/.azazel/config.toml", "sub/.azazel/x"] {
+            assert_eq!(check(p), Ok(true), "{p}");
+        }
         assert_eq!(check(".git/hooks/x"), Ok(true));
         assert_eq!(check("src/a.rs"), Ok(false));
     }

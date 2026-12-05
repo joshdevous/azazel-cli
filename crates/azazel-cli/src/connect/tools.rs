@@ -363,7 +363,7 @@ impl State {
             let writes = matches!(tool, "write" | "edit" | "patch" | "ast_grep");
             if writes
                 && self.allow != Allow::Full
-                && forms.iter().any(|f| self.permissions.is_protected(tool, f))
+                && azazel_core::permissions::pc_protected(&p)
             {
                 return Err(format!(
                     "{p} is protected (.git, .azazel, shell profiles): writing it needs allow = \"full\" on this PC"
@@ -443,7 +443,18 @@ mod tests {
         let state = state(dir.path(), Allow::Edit);
         let cwd = canonical(&dir.path().join("shared"));
         let w = |p: &str| serde_json::json!({ "path": p });
-        for p in [".git/hooks/x", ".azazel/config.toml", ".bashrc", ".env"] {
+        for p in [
+            ".git/hooks/x",
+            ".azazel/config.toml",
+            ".bashrc",
+            ".env",
+            ".GIT/config",
+            ".git./HEAD",
+            ".git\\hooks\\x",
+            ".git:stream",
+            "folderB/.azazel/config.toml",
+            "sub/.azazel/x",
+        ] {
             assert!(state.confine("write", &w(p), &cwd).is_err(), "{p}");
         }
         assert!(state.confine("write", &w("src/a.rs"), &cwd).is_ok());
