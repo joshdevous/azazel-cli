@@ -1269,6 +1269,7 @@ const LIGHT_COMMANDS: &[&str] = &[
     "memory",
     "index",
     "rag",
+    "connect",
 ];
 
 /// The number of single-character edits (insertions, deletions, substitutions and swaps of two
