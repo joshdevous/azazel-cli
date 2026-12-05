@@ -7,6 +7,7 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import type { Session } from '$lib/session/session.svelte';
+	import { projectSource } from '$lib/code/source';
 	import type { FileRange, TextHit, TreeEntry } from '$lib/protocol';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { app } from '$lib/app.svelte';
@@ -30,12 +31,22 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Save from '@lucide/svelte/icons/save';
 
-	let { session, active = true }: { session: Session; active?: boolean } = $props();
+	// A session (changes, history, search, editing) or, with `project`, one project of `azazel serve`:
+	// its files, read-only.
+	let {
+		session,
+		project,
+		active = true
+	}: { session?: Session; project?: string; active?: boolean } = $props();
+	const source = $derived(session ?? projectSource(project ?? ''));
+	const canWrite = $derived(!!session && app.canControl);
 
 	const WHOLE = 4 * 1024 * 1024;
 	const RANGE = 1024 * 1024;
 
-	let view = $state<'changes' | 'history' | 'files' | 'search'>('changes');
+	let view = $state<'changes' | 'history' | 'files' | 'search'>(
+		untrack(() => (session ? 'changes' : 'files'))
+	);
 	let quick = $state(false);
 	let search = $state({
 		query: '',
@@ -62,7 +73,7 @@
 	let listed = $state(false);
 	async function open(path: string) {
 		try {
-			const r = await session.listTree(path);
+			const r = await source.listTree(path);
 			dir = r.path;
 			entries = r.entries;
 			truncated = r.truncated;
@@ -98,7 +109,7 @@
 		masked = r.size <= WHOLE && !r.binary && !(await textMatchesHash(r.text, r.sha256));
 	}
 	const editable = $derived(
-		app.canControl &&
+		canWrite &&
 			current !== null &&
 			!current.range.binary &&
 			!current.range.invalid_utf8 &&
@@ -112,6 +123,7 @@
 		const sent = cm.state.sliceDoc();
 		saving = true;
 		try {
+			if (!session) return;
 			const done = await session.writeFile(path, sent, range.sha256 ?? '');
 			// The user may have typed, gone Back or opened another file while the write was in flight.
 			if (current?.path !== path) return;
@@ -134,11 +146,11 @@
 		if (!current) return;
 		const path = current.path;
 		try {
-			const now = await session.readFile(path, 0, undefined, true);
+			const now = await source.readFile(path, 0, undefined, true);
 			if (current?.path !== path || now.binary || now.size > WHOLE) return;
 			let text = now.text;
 			for (let at = now.offset + now.len; at < now.size;) {
-				const next = await session.readFile(path, at);
+				const next = await source.readFile(path, at);
 				if (next.len === 0) break;
 				text += next.text;
 				at = next.offset + next.len;
@@ -150,9 +162,9 @@
 		}
 	}
 	// The agent finished a write while a file is open: look at the disk again.
-	let seenWrites = untrack(() => session.writes);
+	let seenWrites = untrack(() => session?.writes);
 	$effect(() => {
-		const n = session.writes;
+		const n = session?.writes;
 		if (n === seenWrites) return;
 		seenWrites = n;
 		if (current && !current.range.binary) untrack(() => void checkDisk());
@@ -229,7 +241,7 @@
 			edit = false;
 			dirty = false;
 			disk = null;
-			const first = await session.readFile(path, 0, undefined, true);
+			const first = await source.readFile(path, 0, undefined, true);
 			if (wanted !== path) return;
 			if (first.binary) {
 				current = { path, range: first };
@@ -240,7 +252,7 @@
 				let text = first.text;
 				let at = first.offset + first.len;
 				while (at < first.size) {
-					const next = await session.readFile(path, at);
+					const next = await source.readFile(path, at);
 					if (wanted !== path) return;
 					if (next.len === 0) break;
 					text += next.text;
@@ -263,7 +275,7 @@
 		const at = by > 0 ? range.offset + range.len : Math.max(0, range.offset - RANGE);
 		if (at >= range.size) return;
 		try {
-			const next = await session.readFile(path, at);
+			const next = await source.readFile(path, at);
 			if (current?.path !== path) return;
 			current = { path, range: { ...next, lines: range.lines, sha256: range.sha256 } };
 			note = null;
@@ -342,7 +354,7 @@
 	</AlertDialog.Content>
 </AlertDialog.Root>
 
-<QuickOpen {session} bind:open={quick} onopen={(p) => show(p)} />
+<QuickOpen {source} bind:open={quick} onopen={(p) => show(p)} />
 
 <div data-code class="flex h-full min-h-0 flex-col" aria-label="Code">
 	{#if current}
@@ -359,7 +371,7 @@
 			>
 			{#if current.range.invalid_utf8}<Badge variant="outline">Not UTF-8</Badge>{/if}
 			{#if dirty}<Badge variant="secondary" data-dirty>Unsaved</Badge>{/if}
-			{#if masked && app.canControl}
+			{#if masked && canWrite}
 				<Badge variant="outline" data-masked>Edit unavailable</Badge>
 			{/if}
 			{#if editable && !edit}
@@ -388,7 +400,7 @@
 		>
 			{current.path.split(/[\\/]/).join(' / ')}
 		</p>
-		{#if masked && app.canControl}
+		{#if masked && canWrite}
 			<p class="px-4 py-2 text-xs text-muted-foreground" role="status" data-masked-why>
 				Edit is unavailable: some lines are hidden as secrets, and saving would overwrite them.
 			</p>
@@ -448,16 +460,20 @@
 		{/if}
 	{:else}
 		<div class="flex h-(--header-height) shrink-0 items-center gap-2 border-b px-2.5">
-			<Segmented
-				label="Code view"
-				bind:value={view}
-				options={[
-					{ value: 'changes', label: 'Changes' },
-					{ value: 'history', label: 'History' },
-					{ value: 'files', label: 'Files' },
-					{ value: 'search', label: 'Search' }
-				]}
-			/>
+			{#if session}
+				<Segmented
+					label="Code view"
+					bind:value={view}
+					options={[
+						{ value: 'changes', label: 'Changes' },
+						{ value: 'history', label: 'History' },
+						{ value: 'files', label: 'Files' },
+						{ value: 'search', label: 'Search' }
+					]}
+				/>
+			{:else}
+				<span class="px-2 text-sm font-medium">Files</span>
+			{/if}
 			<Button
 				variant="ghost"
 				size="icon-sm"
@@ -468,9 +484,9 @@
 		</div>
 		<div class="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
 			{#if error}<p class="p-2 text-sm text-destructive" role="alert">{error}</p>{/if}
-			{#if view === 'history'}
+			{#if session && view === 'history'}
 				<GitPanel {session} mode="history" {active} />
-			{:else if view === 'changes'}
+			{:else if session && view === 'changes'}
 				<GitPanel {session} mode="changes" {active} onopen={show} canWrite={app.canControl}>
 					{#snippet notrepo()}
 						<p class="p-2 text-sm text-muted-foreground">
@@ -490,7 +506,7 @@
 						</ul>
 					{/snippet}
 				</GitPanel>
-			{:else if view === 'search'}
+			{:else if session && view === 'search'}
 				<CodeSearch {session} onopen={show} kept={search} />
 			{:else}
 				{#if dir}

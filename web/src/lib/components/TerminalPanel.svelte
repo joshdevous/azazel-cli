@@ -4,7 +4,6 @@
 	// reconnect is drawn again at the width the shell has. Below the screen a row of keys sends
 	// what a phone keyboard has none of: Esc, Tab, Ctrl, the arrows.
 	import { onDestroy, onMount } from 'svelte';
-	import type { Session } from '$lib/session/session.svelte';
 	import { termUrl } from '$lib/api';
 	import { app } from '$lib/app.svelte';
 	import { KEYS, applyCtrl, onClose } from '$lib/terminal';
@@ -17,7 +16,13 @@
 	import type { FitAddon } from '@xterm/addon-fit';
 	import '@xterm/xterm/css/xterm.css';
 
-	let { session, active = true }: { session: Session; active?: boolean } = $props();
+	// `id` is a session's, or with `project` a project's of `azazel serve`; `cwd` is only shown.
+	let {
+		id,
+		project = false,
+		cwd = '',
+		active = true
+	}: { id: string; project?: boolean; cwd?: string; active?: boolean } = $props();
 	let host = $state<HTMLDivElement>();
 	let status = $state<'connecting' | 'open' | 'ended' | 'failed'>('connecting');
 	let note = $state('');
@@ -69,7 +74,7 @@
 	function connect() {
 		if (!term || gone) return;
 		status = 'connecting';
-		const url = termUrl(session.id, { rows: term.rows, cols: term.cols });
+		const url = termUrl(id, { rows: term.rows, cols: term.cols }, location, project);
 		const ws = new WebSocket(url);
 		ws.binaryType = 'arraybuffer';
 		socket = ws;
@@ -225,9 +230,8 @@
 			></span>
 			Shell
 		</div>
-		<span
-			class="ml-auto min-w-0 truncate px-2 font-mono text-xs text-muted-foreground"
-			title={session.state?.cwd}>{session.state?.cwd ?? ''}</span
+		<span class="ml-auto min-w-0 truncate px-2 font-mono text-xs text-muted-foreground" title={cwd}
+			>{cwd}</span
 		>
 		{#if over}
 			<Tip

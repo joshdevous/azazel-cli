@@ -25,6 +25,8 @@
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
 	import FolderDown from '@lucide/svelte/icons/folder-down';
+	import SquareTerminal from '@lucide/svelte/icons/square-terminal';
+	import FileText from '@lucide/svelte/icons/file-text';
 
 	let projects = $state.raw<ProjectRow[] | null>(null);
 	let root = $state<string | null>(null);
@@ -32,6 +34,7 @@
 	let query = $state('');
 	let sheet = $state<'clone' | 'folder' | null>(null);
 	let seen = $state({ clone: false, folder: false });
+	let tools = $state<{ kind: 'terminal' | 'files'; p: ProjectRow } | null>(null);
 
 	async function load() {
 		try {
@@ -167,7 +170,7 @@
 							<ul class="grid grid-cols-[repeat(auto-fill,minmax(min(16.25rem,100%),1fr))] gap-3">
 								{#each g.projects as p (p.id)}
 									{@const n = sessionsIn(pathOf(p), sessions.list)}
-									<li>
+									<li class="flex flex-col gap-1">
 										<button
 											type="button"
 											class="flex w-full flex-col gap-2.5 rounded-xl border bg-card p-4 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:hover:bg-card"
@@ -203,6 +206,25 @@
 													>{/if}
 											</span>
 										</button>
+										<div class="flex gap-1">
+											<Button
+												variant="ghost"
+												size="sm"
+												class="flex-1"
+												data-project-files={p.name}
+												onclick={() => (tools = { kind: 'files', p })}><FileText />Files</Button
+											>
+											{#if app.canTerminal}
+												<Button
+													variant="ghost"
+													size="sm"
+													class="flex-1"
+													data-project-terminal={p.name}
+													onclick={() => (tools = { kind: 'terminal', p })}
+													><SquareTerminal />Terminal</Button
+												>
+											{/if}
+										</div>
 									</li>
 								{/each}
 							</ul>
@@ -230,6 +252,16 @@
 			open={sheet === 'folder'}
 			onclose={() => (sheet = null)}
 			ondone={(p) => added(p, 'Made')}
+		/>
+	{/await}
+{/if}
+{#if tools}
+	{#await import('$lib/components/projects/ProjectTools.svelte') then m}
+		<m.default
+			kind={tools.kind}
+			id={tools.p.id}
+			name={tools.p.name}
+			onclose={() => (tools = null)}
 		/>
 	{/await}
 {/if}

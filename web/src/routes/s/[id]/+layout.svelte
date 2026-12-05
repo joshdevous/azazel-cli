@@ -760,7 +760,8 @@
 			{#if terminalCovers}{@render coverHead('Terminal', 'terminal')}{/if}
 			<div class="min-h-0 flex-1 {terminalCovers ? '' : 'h-full'}">
 				{#await import('$lib/components/TerminalPanel.svelte') then m}<m.default
-						{session}
+						id={session.id}
+						cwd={session.state?.cwd}
 						active
 					/>{/await}
 			</div>

@@ -1,6 +1,15 @@
 // The HTTP half of the remote API (docs/remote.md): pairing, who am I, the session list, links,
 // starting a session in a folder, and going on with an earlier one.
-import type { Folders, Me, NewSession, SavedSession, SessionHit, SessionInfo } from '$lib/protocol';
+import type {
+	FileRange,
+	Folders,
+	Me,
+	NewSession,
+	SavedSession,
+	SessionHit,
+	SessionInfo,
+	TreeList
+} from '$lib/protocol';
 
 /** A row of `GET /api/devices`: a short label, never a token. */
 export interface DeviceRow {
@@ -327,6 +336,16 @@ export const api = {
 		).hits,
 	/** The projects of `azazel serve`, the most recently changed first. */
 	projects: async () => (await call<{ projects: ProjectRow[] }>('/api/projects')).projects,
+	/** One directory of a project (at most 1000 entries); `path` is relative to it. */
+	projectFiles: (id: string, path: string) =>
+		call<TreeList>(
+			`/api/projects/${encodeURIComponent(id)}/files?path=${encodeURIComponent(path)}`
+		),
+	/** A text file of a project, up to 1 MiB; refused when binary. */
+	projectFile: (id: string, path: string) =>
+		call<FileRange>(
+			`/api/projects/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`
+		),
 	/** Clones `owner/repo` from GitHub into the workspaces. */
 	cloneProject: (repo: string) =>
 		call<ProjectRow>('/api/projects/clone', { method: 'POST', body: JSON.stringify({ repo }) }),
@@ -375,12 +394,17 @@ export function pairSecret(hash: string): string | null {
 	return m ? m[1] : null;
 }
 
+/** The terminal socket of a session, or with `project` of a project's folder (`azazel serve`). */
 export function termUrl(
 	id: string,
 	size: { rows: number; cols: number },
-	loc: Pick<Location, 'protocol' | 'host'> = location
+	loc: Pick<Location, 'protocol' | 'host'> = location,
+	project = false
 ): string {
-	return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}/api/term/${encodeURIComponent(id)}?rows=${size.rows}&cols=${size.cols}`;
+	const path = project
+		? `/api/projects/${encodeURIComponent(id)}/terminal`
+		: `/api/term/${encodeURIComponent(id)}`;
+	return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}${path}?rows=${size.rows}&cols=${size.cols}`;
 }
 
 export function wsUrl(id: string, loc: Pick<Location, 'protocol' | 'host'> = location): string {

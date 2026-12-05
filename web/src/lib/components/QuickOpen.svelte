@@ -1,14 +1,14 @@
 <script lang="ts">
 	// Quick open: type part of a file name, pick one, Enter. The server ranks the matches.
-	import type { Session } from '$lib/session/session.svelte';
+	import type { FileSource } from '$lib/code/source';
 	import * as Command from '$lib/components/ui/command';
 	import FileText from '@lucide/svelte/icons/file-text';
 
 	let {
-		session,
+		source,
 		open = $bindable(false),
 		onopen
-	}: { session: Session; open: boolean; onopen: (path: string) => void } = $props();
+	}: { source: FileSource; open: boolean; onopen: (path: string) => void } = $props();
 
 	let query = $state('');
 	let files = $state.raw<string[]>([]);
@@ -21,7 +21,7 @@
 		const mine = ++asked;
 		const t = setTimeout(
 			() =>
-				session.findFiles(q).then(
+				source.findFiles(q).then(
 					(r) => {
 						if (mine !== asked) return;
 						files = r.files;
@@ -44,7 +44,7 @@
 	bind:open
 	shouldFilter={false}
 	title="Open a file"
-	description="Find a file in the session's folder by name"
+	description="Find a file in the folder by name"
 	class="top-[calc(var(--shell-h)*0.12)] sm:max-w-xl"
 >
 	<Command.Input placeholder="Open a file…" aria-label="Open a file" bind:value={query} />
