@@ -2512,6 +2512,54 @@ test('on azazel serve, a project opens a terminal and a file read-only', async (
 	expect(errors).toEqual([]);
 });
 
+test('on azazel serve, a project on a PC with full access opens a terminal and a file', async ({
+	page
+}) => {
+	test.setTimeout(120_000);
+	const hosted = new ServeStack().script({ lead: [{ reply: { text: 'Done.' } }] });
+	try {
+		await hosted.start();
+		await page.setViewportSize({ width: 1440, height: 900 });
+		const errors = pageErrors(page);
+		await signInServe(page, hosted);
+		const made = await pageApi<{ code: string }>(page, '/api/machines/code', {});
+		hosted.connectPc(made.code, 'full');
+		mkdirSync(hosted.pcShared, { recursive: true });
+		writeFileSync(join(hosted.pcShared, 'a.txt'), 'hello from a pc' + String.fromCharCode(10));
+		await expect
+			.poll(
+				async () => {
+					const r = await page.request.get(`${hosted.url}/api/machines`);
+					return JSON.stringify(await r.json());
+				},
+				{ timeout: 30_000 }
+			)
+			.toContain('"online":true');
+		await page.goto(`${hosted.url}/projects`);
+
+		await page.locator('[data-project-terminal*="testpc"]').click();
+		const screen = page.locator(`[data-project-tools="terminal"] ${TERMINAL}`);
+		await expect(screen.locator('.xterm-helper-textarea')).toBeAttached();
+		await expect(page.locator('[data-terminal-state]')).toHaveCount(0, { timeout: 30_000 });
+		await screen.locator('.xterm-helper-textarea').focus();
+		await page.keyboard.type('echo h$((0+1))i');
+		await page.keyboard.press('Enter');
+		await expect(screen.locator('.xterm-rows > div').filter({ hasText: /^h1i$/ })).toHaveCount(1);
+		await page
+			.locator('[data-project-tools]')
+			.getByRole('button', { name: 'Close', exact: true })
+			.click();
+
+		await page.locator('[data-project-files*="testpc"]').click();
+		const code = page.locator('[data-project-tools="files"] [data-code]');
+		await code.getByRole('button', { name: /a\.txt/ }).click();
+		await expect(code.locator('[data-viewer]')).toContainText('hello from a pc');
+		expect(errors).toEqual([]);
+	} finally {
+		await hosted.stop();
+	}
+});
+
 test('on azazel serve, a PC is connected from Settings, a session starts on it and it is revoked', async ({
 	page
 }) => {

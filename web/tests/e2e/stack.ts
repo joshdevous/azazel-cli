@@ -394,14 +394,14 @@ export class ServeStack {
 	 * Runs `azazel connect` with `code` as a second computer would: a home of its own named `testpc`
 	 * that shares one folder. It is stopped with the server.
 	 */
-	connectPc(code: string) {
+	connectPc(code: string, allow: 'read' | 'edit' | 'full' = 'edit') {
 		const home = join(this.dir, 'pc', 'home');
 		mkdirSync(home, { recursive: true });
 		mkdirSync(this.pcShared, { recursive: true });
 		mkdirSync(join(this.dir, 'pc', 'cwd', '.azazel'), { recursive: true });
 		writeFileSync(
 			join(home, 'config.toml'),
-			`[connect]\nfolders = [${JSON.stringify(this.pcShared)}]\nallow = "edit"\nname = "testpc"\n`
+			`[connect]\nfolders = [${JSON.stringify(this.pcShared)}]\nallow = "${allow}"\nname = "testpc"\n`
 		);
 		const env: Record<string, string | undefined> = { ...process.env, AZAZEL_HOME: home };
 		delete env.AZAZEL_MOCK_SCRIPT;
