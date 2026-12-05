@@ -91,25 +91,21 @@ const MAX_PTYS: usize = 4;
 /// What a terminal on a machine keeps to replay to a browser that comes back.
 const SCROLLBACK: usize = 256 * 1024;
 
-/// The id of the project `root` (a shared folder of a machine): letters and digits only, so that
-/// it passes as any project id does.
+/// The id of the project `root` (a shared folder of a machine): the machine id and the folder in
+/// base64url, which is all the page's project id may hold.
 pub fn project_id(machine: &str, root: &str) -> String {
-    let hex: String = root.bytes().map(|b| format!("{b:02x}")).collect();
-    format!("pc{machine}{hex}")
+    format!("pc{machine}{}", URL_SAFE_NO_PAD.encode(root))
 }
 
 /// The machine and folder a [`project_id`] names.
 pub fn parse_project(id: &str) -> Option<(String, String)> {
     let rest = id.strip_prefix("pc")?;
-    let (machine, hex) = rest.split_at_checked(12)?;
-    if hex.is_empty() || hex.len() % 2 != 0 || !hex.is_ascii() {
-        return None;
-    }
-    let bytes: Option<Vec<u8>> = (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
-        .collect();
-    Some((machine.to_string(), String::from_utf8(bytes?).ok()?))
+    let (machine, folder) = rest.split_at_checked(12)?;
+    let bytes = URL_SAFE_NO_PAD.decode(folder).ok()?;
+    Some((
+        machine.to_string(),
+        String::from_utf8(bytes).ok().filter(|f| !f.is_empty())?,
+    ))
 }
 
 /// One terminal on a machine, as the browser's terminal socket drives it.
@@ -1021,5 +1017,18 @@ mod tests {
             }
         }
         assert!(seen, "the PC never got the close");
+    }
+
+    #[test]
+    fn a_long_folder_survives_the_project_id() {
+        let root = format!("/shared/{}", "d/".repeat(195));
+        assert!(root.len() >= 390);
+        let id = project_id("abcdefghijkl", &root);
+        assert!(id.len() <= 1024);
+        assert!(
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        );
+        assert_eq!(parse_project(&id), Some(("abcdefghijkl".to_string(), root)));
     }
 }

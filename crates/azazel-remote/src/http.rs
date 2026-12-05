@@ -863,7 +863,11 @@ const GIT_CHANGES: [&str; 9] = [
 /// Projects: the folders of the workspaces, cloning into them, new folders, and the git panel's
 /// operations in one of them. A control device of a server that allows what the terminal can.
 fn valid_project_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 600 && id.chars().all(|c| c.is_ascii_alphanumeric())
+    !id.is_empty()
+        && id.len() <= 1024
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 async fn projects(shared: &Arc<Shared>, req: Request<Incoming>, rest: &str) -> Res {

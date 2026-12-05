@@ -450,13 +450,11 @@ fn a_machine_session_has_no_eval_debug_or_run_code_tools() {
 }
 
 fn project_id(machine: &str, root: &Path) -> String {
-    let hex: String = root
-        .display()
-        .to_string()
-        .bytes()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("pc{machine}{hex}")
+    use base64::Engine;
+    format!(
+        "pc{machine}{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(root.display().to_string())
+    )
 }
 
 fn q(text: &str) -> String {
