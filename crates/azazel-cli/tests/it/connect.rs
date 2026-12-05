@@ -421,3 +421,21 @@ fn two_sessions_on_one_pc_may_reuse_a_provider_call_id() {
     let _ = pc.kill();
     let _ = pc.wait();
 }
+
+#[test]
+fn a_machine_session_has_no_eval_debug_or_run_code_tools() {
+    let world = World::new("full");
+    let server = world.server(script(&[crate::common::text("done")]));
+    let (mut pc, id) = world.connected(&server);
+    let shared = shared_folder(&server);
+    server.start_session(&id, &shared);
+    wait_requests(&world, &server, 1);
+    let names = crate::common::tool_names(&world.requests()[0]);
+    assert!(names.contains(&"write".to_string()), "{names:?}");
+    for gone in ["eval", "run_code"] {
+        assert!(!names.contains(&gone.to_string()), "{names:?}");
+    }
+    assert!(!names.iter().any(|n| n.starts_with("debug")), "{names:?}");
+    let _ = pc.kill();
+    let _ = pc.wait();
+}

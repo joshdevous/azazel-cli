@@ -838,10 +838,12 @@ impl App {
             warn_cost_usd: config.limits.warn_cost_usd,
         })?;
         registry.services.insert(Arc::new(
+            // `eval`, `run_code` and the debug tools run on the server, not on the machine, and
+            // would reach the server's files and credentials: not offered in machine sessions.
             azazel_tools::eval::EvalSettings::from_switches(
-                config.tools.eval.python,
-                config.tools.eval.javascript,
-                eval_luau(&config.tools.eval),
+                config.tools.eval.python && cli.machine.is_none(),
+                config.tools.eval.javascript && cli.machine.is_none(),
+                eval_luau(&config.tools.eval) && cli.machine.is_none(),
             )
             .with_background_max_secs(config.tools.eval.background_max_secs)
             .with_background_approvals(
@@ -902,10 +904,12 @@ impl App {
             })?;
         }
         #[cfg(feature = "debug")]
-        registry.load(&azazel_tools::debug::DebugExt {
+        if cli.machine.is_none() {
+            registry.load(&azazel_tools::debug::DebugExt {
             adapters: config.debug.adapters.clone(),
             timeout: Duration::from_secs(config.debug.timeout_secs),
-        })?;
+            })?;
+        }
         registry.load(&azazel_tools::web::WebExt {
             search: config.web.search.clone(),
             searxng_url: config.web.searxng_url.clone(),
@@ -1197,7 +1201,7 @@ impl App {
         }
         // After MCP so scripts can add servers, and before the router so they can add providers.
         #[cfg(feature = "lua")]
-        if !cli.skips(Discovery::Extensions) || !run.scripts.is_empty() {
+        if cli.machine.is_none() && (!cli.skips(Discovery::Extensions) || !run.scripts.is_empty()) {
             registry.load(&azazel_lua::LuaExt::new(
                 paths.clone(),
                 trusted,
