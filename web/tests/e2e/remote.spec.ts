@@ -2603,7 +2603,8 @@ test('on azazel serve, a PC is connected from Settings, a session starts on it a
 		await expect(where.getByRole('radio')).toHaveCount(2);
 		await where.getByRole('radio', { name: /testpc/ }).click();
 		const folders = chat.getByRole('list', { name: 'Folders' });
-		await expect(folders.getByRole('button')).toHaveCount(1);
+		await expect(folders.getByRole('listitem')).toHaveCount(1);
+		await expect(folders.getByRole('button', { name: /^Open / })).toHaveCount(1);
 		await folders.getByRole('button').first().click();
 		await expect(chat.getByRole('textbox', { name: 'Folder on testpc' })).toHaveValue(/shared$/);
 		await chat.getByRole('button', { name: 'Start', exact: true }).click();
