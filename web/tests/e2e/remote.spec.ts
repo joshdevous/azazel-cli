@@ -2530,6 +2530,15 @@ test('on azazel serve, a PC is connected from Settings, a session starts on it a
 			/testpc/
 		);
 
+		// On a phone the PC's name goes under the title, whole: the title gives way first.
+		await page.setViewportSize({ width: 390, height: 844 });
+		const pcName = page.locator('[data-session-machine] .truncate');
+		await expect(pcName).toBeVisible();
+		await expect
+			.poll(() => pcName.evaluate((el) => el.scrollWidth - el.clientWidth))
+			.toBeLessThanOrEqual(0);
+		await page.setViewportSize({ width: 1440, height: 900 });
+
 		// Revoke asks first; the list is then empty again.
 		const again = await openSettings(page);
 		await again.getByRole('tab', { name: 'Machines', exact: true }).click();

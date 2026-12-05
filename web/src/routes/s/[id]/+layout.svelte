@@ -517,7 +517,9 @@
 				: 'flex-1'}"
 		>
 			<h1
-				class="flex h-(--control-sm) max-w-full min-w-0 items-center gap-2 rounded-full border px-3 text-base font-medium"
+				class="flex h-(--control-sm) max-w-full min-w-0 items-center gap-2 rounded-full border px-3 text-base font-medium {pcName
+					? 'max-md:h-(--control-touch) max-md:pr-4'
+					: ''}"
 				title={where
 					? (pcName ? `${pcName}: ` : '') +
 						homePath(where) +
@@ -526,14 +528,19 @@
 				data-session-title
 			>
 				<StateDot state={stateName} />
-				<span class="truncate">{title}</span>
-				{#if pcName}<span
-						class="flex max-w-[40%] min-w-0 shrink items-center gap-1 text-sm font-normal text-muted-foreground"
-						data-session-machine
-						><Monitor class="size-3.5 shrink-0" aria-hidden="true" /><span class="truncate"
-							><span class="sr-only">on </span>{pcName}</span
-						></span
-					>{/if}
+				<!-- On a phone the pill is about 120px wide, too narrow for the title and the PC's name side
+				     by side (the name was cut to one letter): the name goes under the title as a second line.
+				     From md up the wrapper is `contents`, so both sit in the pill's row as before. -->
+				<span class="flex min-w-0 flex-col md:contents">
+					<span class="truncate {pcName ? 'max-md:leading-5' : ''}">{title}</span>
+					{#if pcName}<span
+							class="flex max-w-[40%] min-w-0 shrink items-center gap-1 text-sm font-normal text-muted-foreground max-md:max-w-full max-md:text-(length:--text-label) max-md:leading-4"
+							data-session-machine
+							><Monitor class="size-3.5 shrink-0 max-md:size-3" aria-hidden="true" /><span
+								class="truncate"><span class="sr-only">on </span>{pcName}</span
+							></span
+						>{/if}
+				</span>
 				<!-- The agent's name takes what the title leaves and ends in an ellipsis. -->
 				{#if agentId}<span class="min-w-16 flex-1 truncate font-normal text-muted-foreground"
 						>/ {agentId}</span

@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- On a phone, the name of the connected PC beside a session's title on the hosted page is no longer cut to one letter: the title ends in an ellipsis first.
+
 ## [0.41.0] - 2026-12-05
 
 ### Added
