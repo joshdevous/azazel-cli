@@ -82,7 +82,15 @@ impl State {
         // shortcut: a rule the config holds that does not parse leaves the built-in lists only;
         // upgrade when the connector reports config problems.
         let permissions = PermissionState::new(&scoped, &loaded)
-            .or_else(|_| PermissionState::new(&scoped, &LoadedConfig { config: Config::default(), ..loaded }))
+            .or_else(|_| {
+                PermissionState::new(
+                    &scoped,
+                    &LoadedConfig {
+                        config: Config::default(),
+                        ..loaded
+                    },
+                )
+            })
             .map(Arc::new)
             .unwrap_or_else(|e| unreachable!("default permissions failed: {e}"));
         State {
@@ -398,7 +406,12 @@ mod tests {
         let shared = root.join("shared");
         std::fs::create_dir_all(&shared).unwrap();
         let paths = Paths::discover(root, Some(&root.join("home").display().to_string()));
-        State::new(&paths, &Config::default(), folders_of(&[shared.display().to_string()]), allow)
+        State::new(
+            &paths,
+            &Config::default(),
+            folders_of(&[shared.display().to_string()]),
+            allow,
+        )
     }
 
     #[test]
@@ -417,7 +430,11 @@ mod tests {
             assert!(state.confine("patch", &input, &cwd).is_err(), "{line}");
         }
         let ok = "*** Begin Patch\n*** Update File: a.txt\n*** Move to: b.txt\n*** End Patch";
-        assert!(state.confine("patch", &serde_json::json!({ "patch_text": ok }), &cwd).is_ok());
+        assert!(
+            state
+                .confine("patch", &serde_json::json!({ "patch_text": ok }), &cwd)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -440,10 +457,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = Arc::new(state(dir.path(), Allow::Read));
         let cwd = canonical(&dir.path().join("shared"));
-        std::fs::write(cwd.join(".env"), "answer=hunter2
-").unwrap();
-        std::fs::write(cwd.join("a.txt"), "answer=public
-").unwrap();
+        std::fs::write(
+            cwd.join(".env"),
+            "answer=hunter2
+",
+        )
+        .unwrap();
+        std::fs::write(
+            cwd.join("a.txt"),
+            "answer=public
+",
+        )
+        .unwrap();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let out = state
             .run(
@@ -457,7 +482,16 @@ mod tests {
                 &tx,
             )
             .await;
-        let text = format!("{:?}", out.content.iter().map(|b| match b { WireBlock::Text { text } => text.clone(), _ => String::new() }).collect::<Vec<_>>());
+        let text = format!(
+            "{:?}",
+            out.content
+                .iter()
+                .map(|b| match b {
+                    WireBlock::Text { text } => text.clone(),
+                    _ => String::new(),
+                })
+                .collect::<Vec<_>>()
+        );
         assert!(text.contains("public") && !text.contains("hunter2"), "{text}");
     }
 

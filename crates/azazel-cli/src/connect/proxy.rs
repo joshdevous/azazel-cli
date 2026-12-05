@@ -170,7 +170,11 @@ impl Tool for Proxy {
         if let Some(text) = input.get("patch_text").and_then(Value::as_str) {
             paths.extend(azazel_tools::patch::named_paths(text));
         }
-        out.extend(paths.into_iter().map(|p| format!("{}{p}", azazel_core::permissions::PC_PATH)));
+        out.extend(
+            paths
+                .into_iter()
+                .map(|p| format!("{}{p}", azazel_core::permissions::PC_PATH)),
+        );
         out
     }
     async fn call(&self, input: Value, ctx: &ToolCtx) -> ToolOutput {
@@ -275,13 +279,23 @@ mod tests {
         };
         let state = PermissionState::new(&paths, &loaded).unwrap();
         let proxy = Proxy {
-            spec: WireTool { name: "write".into(), description: String::new(), schema: Value::Null },
+            spec: WireTool {
+                name: "write".into(),
+                description: String::new(),
+                schema: Value::Null,
+            },
             home: dir.path().to_path_buf(),
             machine: "m".into(),
             host: String::new(),
             cwd: String::new(),
         };
-        let agent = AgentInfo { id: "lead".into(), def: "lead".into(), parent: None, depth: 0, session_id: "s".into() };
+        let agent = AgentInfo {
+            id: "lead".into(),
+            def: "lead".into(),
+            parent: None,
+            depth: 0,
+            session_id: "s".into(),
+        };
         let check = |path: &str| {
             let input = serde_json::json!({ "path": path });
             let subjects = proxy.subjects(&input);

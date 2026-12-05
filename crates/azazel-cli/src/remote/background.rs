@@ -138,7 +138,14 @@ impl BackgroundSessions {
         args.splice(at..at, extra);
         // What proves to the hub that this process is the session it names (see `Machines::bound`).
         let secret = registry.secret_for(&id);
-        match crate::detach::start_with_env(home, args, &id, vec![(crate::connect::SECRET_ENV.to_string(), secret)]).await {
+        match crate::detach::start_with_env(
+            home,
+            args,
+            &id,
+            vec![(crate::connect::SECRET_ENV.to_string(), secret)],
+        )
+        .await
+        {
             Ok(()) => {
                 self.note_started(&id);
                 Ok(id)

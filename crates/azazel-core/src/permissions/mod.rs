@@ -169,7 +169,11 @@ pub fn pc_protected(subject: &str) -> bool {
         "profile.ps1",
         "microsoft.powershell_profile.ps1",
     ];
-    let text = subject.strip_prefix(PC_PATH).unwrap_or(subject).replace(std::path::MAIN_SEPARATOR, "/").to_ascii_lowercase();
+    let text = subject
+        .strip_prefix(PC_PATH)
+        .unwrap_or(subject)
+        .replace(std::path::MAIN_SEPARATOR, "/")
+        .to_ascii_lowercase();
     let name = text.rsplit('/').next().unwrap_or_default();
     text.split('/').any(|part| part == ".git" || part == ".azazel") || PROFILES.contains(&name)
 }
@@ -962,16 +966,13 @@ impl PermissionState {
         let protected = !self.bypass()
             && call.access == Access::Write
             && subject_kind(call.tool) == SubjectKind::Path
-            && call
-                .subjects
-                .iter()
-                .any(|s| {
-                    if s.starts_with(PC_PATH) {
-                        pc_protected(s)
-                    } else {
-                        ctx.forms(s).iter().any(|path| self.is_protected(call.tool, path))
-                    }
-                });
+            && call.subjects.iter().any(|s| {
+                if s.starts_with(PC_PATH) {
+                    pc_protected(s)
+                } else {
+                    ctx.forms(s).iter().any(|path| self.is_protected(call.tool, path))
+                }
+            });
         Ok(protected)
     }
 
@@ -1157,9 +1158,13 @@ impl PermissionState {
             return if skip_prompt { Verdict::Allow } else { prompt() };
         }
 
-        let paths_inside =
-            || kind != SubjectKind::Path
-                || call.subjects.iter().all(|s| !s.starts_with(PC_PATH) && self.inside_roots(&ctx.resolve(s)));
+        let paths_inside = || {
+            kind != SubjectKind::Path
+                || call
+                    .subjects
+                    .iter()
+                    .all(|s| !s.starts_with(PC_PATH) && self.inside_roots(&ctx.resolve(s)))
+        };
         let by_mode = match (mode, call.access) {
             _ if local => true,
             (PermissionMode::Auto, _) => true,

@@ -906,8 +906,8 @@ impl App {
         #[cfg(feature = "debug")]
         if cli.machine.is_none() {
             registry.load(&azazel_tools::debug::DebugExt {
-            adapters: config.debug.adapters.clone(),
-            timeout: Duration::from_secs(config.debug.timeout_secs),
+                adapters: config.debug.adapters.clone(),
+                timeout: Duration::from_secs(config.debug.timeout_secs),
             })?;
         }
         registry.load(&azazel_tools::web::WebExt {

@@ -162,6 +162,7 @@ pub enum ToConnector {
 
 /// A session process to the serve process, as JSON lines on the machine's local socket.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)] // one short-lived message per line; boxing would change nothing on the wire
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ToHub {
     /// The hub refuses a call for a session that was not started on `machine`.

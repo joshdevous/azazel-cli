@@ -322,7 +322,9 @@ mod tests {
             let _ = s.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:1/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         });
         let base = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
-        let Err(err) = pair(&base, "CODE", "pc").await else { panic!("a redirect was accepted") };
+        let Err(err) = pair(&base, "CODE", "pc").await else {
+            panic!("a redirect was accepted")
+        };
         assert!(err.contains("307"), "{err}");
         server.join().unwrap();
     }

@@ -139,10 +139,6 @@ impl World {
         server
     }
 
-    fn connector(&self, server: &Server, code: &str) -> Child {
-        self.connector_with(server, code, &[])
-    }
-
     fn connector_with(&self, server: &Server, code: &str, extra: &[&str]) -> Child {
         Command::new(assert_cmd::cargo::cargo_bin("azazel"))
             .env("AZAZEL_HOME", self.dir.path().join("pc/home"))
@@ -417,7 +413,9 @@ fn two_sessions_on_one_pc_may_reuse_a_provider_call_id() {
     let shared = shared_folder(&server);
     server.start_session(&id, &shared);
     server.start_session(&id, &shared);
-    eventually("both files", || shared.join("one.txt").exists() && shared.join("two.txt").exists());
+    eventually("both files", || {
+        shared.join("one.txt").exists() && shared.join("two.txt").exists()
+    });
     let _ = pc.kill();
     let _ = pc.wait();
 }
