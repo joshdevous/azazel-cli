@@ -170,11 +170,7 @@ impl Tool for Proxy {
         if let Some(text) = input.get("patch_text").and_then(Value::as_str) {
             paths.extend(azazel_tools::patch::named_paths(text));
         }
-        out.extend(
-            paths
-                .into_iter()
-                .map(|p| format!("{}{p}", azazel_core::permissions::PC_PATH)),
-        );
+        out.extend(paths.iter().map(|p| self.pc_subject(p)));
         out
     }
     async fn call(&self, input: Value, ctx: &ToolCtx) -> ToolOutput {
@@ -186,6 +182,22 @@ impl Tool for Proxy {
 }
 
 impl Proxy {
+    /// A PC path as a rule sees it: `/` for separators and, inside the machine's folder, relative
+    /// to it, so a relative rule (`write(secrets/**)`) matches absolute and Windows spellings.
+    fn pc_subject(&self, path: &str) -> String {
+        let path = path.replace('\\', "/");
+        let base = self.cwd.replace('\\', "/");
+        let base = base.trim_end_matches('/');
+        let lower = |t: &str| if cfg!(windows) { t.to_ascii_lowercase() } else { t.to_string() };
+        let relative = match path.get(..base.len()) {
+            Some(head) if !base.is_empty() && lower(head) == lower(base) => {
+                path[base.len()..].strip_prefix('/').map(str::to_string)
+            }
+            _ => None,
+        };
+        format!("{}{}", azazel_core::permissions::PC_PATH, relative.unwrap_or(path))
+    }
+
     async fn send(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, String> {
         let name = super::hub_socket(&self.home, &self.machine).map_err(|e| e.to_string())?;
         let (mut reader, mut writer) = socket::connect(&name)
@@ -287,7 +299,7 @@ mod tests {
             home: dir.path().to_path_buf(),
             machine: "m".into(),
             host: String::new(),
-            cwd: String::new(),
+            cwd: "/pc/shared".into(),
         };
         let agent = AgentInfo {
             id: "lead".into(),
@@ -309,6 +321,8 @@ mod tests {
             })
         };
         assert!(check("secrets/key.txt").is_err());
+        assert!(check("/pc/shared/secrets/key.txt").is_err());
+        assert!(check("\\pc\\shared\\secrets\\key.txt").is_err());
         for p in [".GIT/config", ".git./HEAD", ".git\\hooks\\x", ".git:stream", "folderB/.azazel/config.toml", "sub/.azazel/x"] {
             assert_eq!(check(p), Ok(true), "{p}");
         }
