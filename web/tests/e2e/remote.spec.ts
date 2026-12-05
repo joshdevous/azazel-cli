@@ -2477,6 +2477,41 @@ test('on azazel serve, Projects signs GitHub in with a token, lists the reposito
 	).toHaveValue(/octo.hello$/);
 });
 
+test('on azazel serve, a project opens a terminal and a file read-only', async ({
+	page,
+	hosted
+}) => {
+	test.setTimeout(90_000);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const errors = pageErrors(page);
+	const dir = join(hosted.dir, 'workspaces', 'notes');
+	mkdirSync(join(dir, '.git'), { recursive: true });
+	writeFileSync(join(dir, 'a.txt'), 'hello from a project\n');
+	await signInServe(page, hosted);
+	await page.goto(`${hosted.url}/projects`);
+
+	await page.locator('[data-project-terminal="notes"]').click();
+	const screen = page.locator(`[data-project-tools="terminal"] ${TERMINAL}`);
+	await expect(screen.locator('.xterm-helper-textarea')).toBeAttached();
+	await expect(page.locator('[data-terminal-state]')).toHaveCount(0, { timeout: 30_000 });
+	await screen.locator('.xterm-helper-textarea').focus();
+	await page.keyboard.type('echo h$((0+1))i');
+	await page.keyboard.press('Enter');
+	await expect(screen.locator('.xterm-rows > div').filter({ hasText: /^h1i$/ })).toHaveCount(1);
+	await page
+		.locator('[data-project-tools]')
+		.getByRole('button', { name: 'Close', exact: true })
+		.click();
+	await expect(page.locator('[data-project-tools]')).toHaveCount(0);
+
+	await page.locator('[data-project-files="notes"]').click();
+	const code = page.locator('[data-project-tools="files"] [data-code]');
+	await code.getByRole('button', { name: /a\.txt/ }).click();
+	await expect(code.locator('[data-viewer]')).toContainText('hello from a project');
+	await expect(code.locator('[data-edit]')).toHaveCount(0);
+	expect(errors).toEqual([]);
+});
+
 test('on azazel serve, a PC is connected from Settings, a session starts on it and it is revoked', async ({
 	page
 }) => {
