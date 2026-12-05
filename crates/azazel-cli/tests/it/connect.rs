@@ -403,3 +403,21 @@ fn the_allow_flag_overrides_the_configured_level() {
     let _ = pc.kill();
     let _ = pc.wait();
 }
+
+#[test]
+fn two_sessions_on_one_pc_may_reuse_a_provider_call_id() {
+    let world = World::new("edit");
+    let server = world.server(script(&[
+        crate::common::call("c1", "write", json!({ "path": "one.txt", "content": "1" })),
+        crate::common::call("c1", "write", json!({ "path": "two.txt", "content": "2" })),
+        crate::common::text("done"),
+        crate::common::text("done"),
+    ]));
+    let (mut pc, id) = world.connected(&server);
+    let shared = shared_folder(&server);
+    server.start_session(&id, &shared);
+    server.start_session(&id, &shared);
+    eventually("both files", || shared.join("one.txt").exists() && shared.join("two.txt").exists());
+    let _ = pc.kill();
+    let _ = pc.wait();
+}

@@ -446,7 +446,9 @@ impl Machines {
                 }
             }
         });
-        let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+        // The session's call ids and the hub's own: providers reuse ids (`call_1`), so two sessions
+        // on one machine would otherwise share a cancel token and a pending entry.
+        let calls: Arc<Mutex<HashMap<String, String>>> = Arc::default();
         let mut line = String::new();
         loop {
             line.clear();
@@ -477,6 +479,7 @@ impl Machines {
                     }
                 }
                 ToHub::Cancel { call } => {
+                    let call = lock(&calls).get(&call).cloned().unwrap_or(call);
                     self.send(
                         id,
                         &ToConnector::Cancel {
@@ -513,7 +516,9 @@ impl Machines {
                         });
                         continue;
                     }
-                    lock(&calls).push(call.clone());
+                    let unique = format!("{host}/{call}/{}", rand::random::<u32>());
+                    lock(&calls).insert(call, unique.clone());
+                    let call = unique;
                     let (this, reply, id) = (self.clone(), reply.clone(), id.to_string());
                     tokio::spawn(async move {
                         this.run_call(&id, reply, call, session, agent, tool, input, cwd)
@@ -523,8 +528,16 @@ impl Machines {
             }
         }
         // The session went away: what it still had running is stopped.
-        let left = std::mem::take(&mut *lock(&calls));
+        let left: Vec<String> = std::mem::take(&mut *lock(&calls)).into_values().collect();
         for call in left {
+            // Only what has not finished: a finished call's id means nothing to the machine.
+            if !lock(&self.inner)
+                .online
+                .get(id)
+                .is_some_and(|o| o.pending.contains_key(&call))
+            {
+                continue;
+            }
             self.send(
                 id,
                 &ToConnector::Cancel {
