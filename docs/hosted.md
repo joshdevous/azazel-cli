@@ -266,6 +266,8 @@ What the server can do on the PC depends on `[connect] allow` (default `edit`) o
 
 File tools refuse any path outside the shared folders, after resolving links. The PC prints each call it runs and each it refuses. Memory, the code index, language-server checks and worktrees for sub-agents are off in these sessions; sub-agents share the lead's folder. If the PC is offline, a call waits `[serve] machine_wait_secs` for it to return and then fails; a call cut off mid-run is reported as possibly unfinished. Revoking the machine on the Machines page disconnects it, and the PC deletes its pairing. Wrong codes are limited like sign-in guesses. Needs `remote.full_access` and a control device.
 
+On the PC, run `git config --global safe.bareRepository explicit`: a file tool with `allow = "edit"` refuses to plant a bare repository, but this also stops git from using one it finds by accident.
+
 ## Settings
 
 The `[serve]` keys are in [configuration](configuration.md#features).

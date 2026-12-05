@@ -348,6 +348,7 @@ impl State {
             }
             _ => {}
         }
+        let mut written: Vec<PathBuf> = Vec::new();
         for p in paths {
             if p.contains("://") {
                 return Err(format!("{p}: only files in the shared folders can be used here"));
@@ -382,9 +383,50 @@ impl State {
                     "{p} is protected (.git, .azazel, shell profiles): writing it needs allow = \"full\" on this PC"
                 ));
             }
+            if writes {
+                written.push(inside);
+            }
+        }
+        if self.allow != Allow::Full && plants_bare_repository(&written) {
+            return Err(
+                "this would make a bare git repository (HEAD, config, objects, refs); that needs allow = \"full\" on this PC"
+                    .to_string(),
+            );
         }
         Ok(())
     }
+}
+
+/// Whether writing `paths` (one call's) makes or completes a bare repository: git run inside one
+/// takes its `config` for its own, and `core.fsmonitor` or a hook there runs a program. Looks at
+/// the disk and at the other paths of the call, so `config` and `objects/x` in one patch count.
+fn plants_bare_repository(paths: &[PathBuf]) -> bool {
+    let is = |p: &Path, names: &[&str]| {
+        p.file_name()
+            .is_some_and(|n| names.contains(&n.to_string_lossy().to_ascii_lowercase().as_str()))
+    };
+    let has_dir = |dir: &Path, name: &str| {
+        dir.join(name).exists()
+            || paths.iter().any(|p| {
+                p.strip_prefix(dir)
+                    .ok()
+                    .and_then(|r| r.components().next())
+                    .is_some_and(|c| c.as_os_str().eq_ignore_ascii_case(name))
+            })
+    };
+    paths.iter().any(|p| {
+        let named = is(p, &["config", "head"])
+            && p.parent()
+                .is_some_and(|dir| has_dir(dir, "objects") || has_dir(dir, "refs"));
+        // Below `objects` or `refs`, beside a `HEAD` and a `config` that are already there.
+        let below = p.ancestors().skip(1).any(|dir| {
+            is(dir, &["objects", "refs"])
+                && dir
+                    .parent()
+                    .is_some_and(|repo| repo.join("HEAD").exists() && repo.join("config").exists())
+        });
+        named || below
+    })
 }
 
 fn allow_name(allow: Allow) -> &'static str {
@@ -503,6 +545,40 @@ mod tests {
             edit.confine("write", &serde_json::json!({ "path": "src/a.rs" }), &cwd)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_planted_bare_repository_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), Allow::Edit);
+        let shared = canonical(&dir.path().join("shared"));
+        let patch = |text: &str| serde_json::json!({ "patch_text": format!("*** Begin Patch
+{text}
+*** End Patch") });
+        // Both halves in one call.
+        let both = patch("*** Add File: evil/Config
++x
+*** Add File: evil/objects/a
++x");
+        assert!(state.confine("patch", &both, &shared).is_err());
+        // A lone `config` is fine until `objects` exists beside it.
+        let lone = serde_json::json!({ "path": "evil/config" });
+        assert!(state.confine("write", &lone, &shared).is_ok());
+        std::fs::create_dir_all(shared.join("evil/refs")).unwrap();
+        assert!(state.confine("write", &lone, &shared).is_err());
+        assert!(
+            state
+                .confine("write", &serde_json::json!({ "path": "evil/HEAD" }), &shared)
+                .is_err()
+        );
+        // `objects` or `refs` next to an existing HEAD and config.
+        std::fs::create_dir_all(shared.join("repo")).unwrap();
+        std::fs::write(shared.join("repo/HEAD"), "ref: refs/heads/main").unwrap();
+        std::fs::write(shared.join("repo/config"), "").unwrap();
+        let obj = serde_json::json!({ "path": "repo/objects/pack/x" });
+        assert!(state.confine("write", &obj, &shared).is_err());
+        let full = self::state(dir.path(), Allow::Full);
+        assert!(full.confine("write", &obj, &shared).is_ok());
     }
 
     #[test]
