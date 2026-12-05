@@ -176,10 +176,26 @@ pub fn pc_protected(subject: &str) -> bool {
         .split(['/', '\\'])
         .map(|part| {
             let part = part.split(':').next().unwrap_or_default();
+            // Invisible characters do not change the name Windows opens.
+            let part: String = part
+                .chars()
+                .filter(|c| {
+                    !matches!(c,
+                        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}'..='\u{1160}' | '\u{17B4}'..='\u{17B5}'
+                        | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                        | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}')
+                })
+                .collect();
             part.trim_end_matches(['.', ' ']).to_ascii_lowercase()
         })
         .collect();
-    parts.iter().any(|p| p == ".git" || p == ".azazel")
+    // `GIT~1` is the short name Windows gives `.git`.
+    let short = |p: &str, stem: &str| {
+        p.strip_prefix(stem)
+            .and_then(|r| r.strip_prefix('~'))
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    };
+    parts.iter().any(|p| p == ".git" || p == ".azazel" || short(p, "git") || short(p, "azazel"))
         || parts.last().is_some_and(|name| PROFILES.contains(&name.as_str()))
 }
 
