@@ -372,7 +372,10 @@ impl State {
                     .find(|f| inside.starts_with(f))
                     .unwrap_or(&inside),
             );
-            let protected = azazel_core::permissions::pc_protected(&p)
+            // The PC's azazel home holds its config and credentials, whatever it is named.
+            let in_home = inside.starts_with(canonical(&self.home.home));
+            let protected = in_home
+                || azazel_core::permissions::pc_protected(&p)
                 || real.is_ok_and(|r| azazel_core::permissions::pc_protected(&r.to_string_lossy()));
             if writes && self.allow != Allow::Full && protected {
                 return Err(format!(
@@ -478,6 +481,28 @@ mod tests {
             }
         }
         assert!(state.confine("write", &w("src/a.rs"), &shared).is_ok());
+    }
+
+    #[test]
+    fn the_azazel_home_inside_a_shared_folder_is_protected_whatever_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        let home = shared.join("myhome");
+        std::fs::create_dir_all(&home).unwrap();
+        let paths = Paths::discover(dir.path(), Some(&home.display().to_string()));
+        let cwd = canonical(&shared);
+        let w = serde_json::json!({ "path": "myhome/config.toml" });
+        let edit = State::new(
+            &paths,
+            &Config::default(),
+            folders_of(&[shared.display().to_string()]),
+            Allow::Edit,
+        );
+        assert!(edit.confine("write", &w, &cwd).is_err());
+        assert!(
+            edit.confine("write", &serde_json::json!({ "path": "src/a.rs" }), &cwd)
+                .is_ok()
+        );
     }
 
     #[test]
