@@ -9,7 +9,8 @@ use azazel_agent::tool::{ToolCtx, ToolOutput, UpdateSink};
 use azazel_agent::{AgentInfo, Services, ToolSource};
 use azazel_ai::Block;
 use azazel_core::Paths;
-use azazel_core::config::{Config, ConnectAllow};
+use azazel_core::PermissionState;
+use azazel_core::config::{Config, ConnectAllow, LoadedConfig};
 use azazel_core::ext::{ExtCtx, Registry};
 use azazel_core::paths::canonical;
 use azazel_core::process::Shell;
@@ -48,6 +49,8 @@ pub struct State {
     patch: azazel_core::config::PatchMode,
     folders: Vec<PathBuf>,
     allow: Allow,
+    /// The PC's own rules for what is protected and what holds secrets, as for a local session.
+    permissions: Arc<PermissionState>,
     sessions: Mutex<HashMap<String, Arc<Registry>>>,
     calls: Mutex<HashMap<String, CancellationToken>>,
 }
@@ -64,7 +67,23 @@ fn lead(session: &str, agent: &str) -> AgentInfo {
 
 impl State {
     pub fn new(paths: &Paths, config: &Config, folders: Vec<PathBuf>, allow: Allow) -> State {
+        let root = folders.first().cloned().unwrap_or_else(|| paths.cwd.clone());
+        let scoped = Paths::discover(&root, Some(&paths.home.display().to_string()));
+        let loaded = LoadedConfig {
+            config: config.clone(),
+            layers: Vec::new(),
+            models_files: Vec::new(),
+            ignored: Vec::new(),
+            warnings: Vec::new(),
+        };
+        // shortcut: a rule the config holds that does not parse leaves the built-in lists only;
+        // upgrade when the connector reports config problems.
+        let permissions = PermissionState::new(&scoped, &loaded)
+            .or_else(|_| PermissionState::new(&scoped, &LoadedConfig { config: Config::default(), ..loaded }))
+            .map(Arc::new)
+            .unwrap_or_else(|e| unreachable!("default permissions failed: {e}"));
         State {
+            permissions,
             home: paths.clone(),
             shell: Shell::resolve(&config.tools.shell),
             shell_timeout: Duration::from_secs(config.tools.shell_timeout_secs),
@@ -83,6 +102,7 @@ impl State {
             return Ok(found.clone());
         }
         let services = Arc::new(Services::new());
+        services.insert(self.permissions.clone());
         let registry = Arc::new(Registry::new(ExtCtx {
             services,
             cwd: cwd.to_path_buf(),
@@ -322,6 +342,22 @@ impl State {
             if self.inside(&full).is_none() {
                 return Err(format!("{p} is outside the folders this PC shares"));
             }
+            if tool == "shell" {
+                continue;
+            }
+            let forms = [full.clone(), canonical(&full)];
+            if forms.iter().any(|f| self.permissions.is_secret(f)) {
+                return Err(format!("{p} holds secrets; it is not shared with the server"));
+            }
+            let writes = matches!(tool, "write" | "edit" | "patch" | "ast_grep");
+            if writes
+                && self.allow != Allow::Full
+                && forms.iter().any(|f| self.permissions.is_protected(tool, f))
+            {
+                return Err(format!(
+                    "{p} is protected (.git, .azazel, shell profiles): writing it needs allow = \"full\" on this PC"
+                ));
+            }
         }
         Ok(())
     }
@@ -379,5 +415,46 @@ mod tests {
         }
         let ok = "*** Begin Patch\n*** Update File: a.txt\n*** Move to: b.txt\n*** End Patch";
         assert!(state.confine("patch", &serde_json::json!({ "patch_text": ok }), &cwd).is_ok());
+    }
+
+    #[test]
+    fn protected_names_and_secret_files_are_refused_on_the_pc() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), Allow::Edit);
+        let cwd = canonical(&dir.path().join("shared"));
+        let w = |p: &str| serde_json::json!({ "path": p });
+        for p in [".git/hooks/x", ".azazel/config.toml", ".bashrc", ".env"] {
+            assert!(state.confine("write", &w(p), &cwd).is_err(), "{p}");
+        }
+        assert!(state.confine("write", &w("src/a.rs"), &cwd).is_ok());
+        assert!(state.confine("read", &w(".env"), &cwd).is_err());
+        let full = self::state(dir.path(), Allow::Full);
+        assert!(full.confine("write", &w(".git/hooks/x"), &cwd).is_ok());
+    }
+
+    #[tokio::test]
+    async fn grep_over_a_folder_withholds_secret_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(state(dir.path(), Allow::Read));
+        let cwd = canonical(&dir.path().join("shared"));
+        std::fs::write(cwd.join(".env"), "answer=hunter2
+").unwrap();
+        std::fs::write(cwd.join("a.txt"), "answer=public
+").unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let out = state
+            .run(
+                "c1",
+                "s",
+                "lead",
+                "grep",
+                serde_json::json!({ "pattern": "answer" }),
+                &cwd.display().to_string(),
+                CancellationToken::new(),
+                &tx,
+            )
+            .await;
+        let text = format!("{:?}", out.content.iter().map(|b| match b { WireBlock::Text { text } => text.clone(), _ => String::new() }).collect::<Vec<_>>());
+        assert!(text.contains("public") && !text.contains("hunter2"), "{text}");
     }
 }

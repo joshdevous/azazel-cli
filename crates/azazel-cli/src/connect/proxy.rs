@@ -120,13 +120,20 @@ impl Tool for Proxy {
         }
     }
     fn subjects(&self, input: &Value) -> Vec<String> {
-        // Paths are the PC's, not the server's: judging them against the server's folders would
-        // mark every relative path protected. The connector confines them to the shared folders.
-        ["command"]
+        // The PC's paths, by name: deny, ask and secret rules and protected names (.git, shell
+        // profiles) match them as written; the connector confines them to the shared folders.
+        let mut out: Vec<String> = ["command", "path"]
             .iter()
             .filter_map(|k| input.get(k).and_then(Value::as_str))
             .map(str::to_string)
-            .collect()
+            .collect();
+        if let Some(list) = input.get("paths").and_then(Value::as_array) {
+            out.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
+        }
+        if let Some(text) = input.get("patch_text").and_then(Value::as_str) {
+            out.extend(azazel_tools::patch::named_paths(text));
+        }
+        out
     }
     async fn call(&self, input: Value, ctx: &ToolCtx) -> ToolOutput {
         match self.send(input, ctx).await {
@@ -202,5 +209,54 @@ fn output_of(output: WireOutput) -> ToolOutput {
 
         is_error: output.is_error,
         details: output.details,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use azazel_core::config::{Config, LoadedConfig};
+    use azazel_core::permissions::Call;
+    use azazel_core::{Paths, PermissionState};
+
+    #[test]
+    fn a_path_deny_rule_and_protected_names_see_a_pc_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj = dir.path().join("proj");
+        std::fs::create_dir_all(proj.join(".azazel")).unwrap();
+        let paths = Paths::discover(&proj, Some(&dir.path().join("home").display().to_string()));
+        let mut config = Config::default();
+        config.permissions.deny = vec!["write(secrets/**)".to_string()];
+        let loaded = LoadedConfig {
+            config,
+            layers: Vec::new(),
+            models_files: Vec::new(),
+            ignored: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let state = PermissionState::new(&paths, &loaded).unwrap();
+        let proxy = Proxy {
+            spec: WireTool { name: "write".into(), description: String::new(), schema: Value::Null },
+            home: dir.path().to_path_buf(),
+            machine: "m".into(),
+            host: String::new(),
+            cwd: String::new(),
+        };
+        let agent = AgentInfo { id: "lead".into(), def: "lead".into(), parent: None, depth: 0, session_id: "s".into() };
+        let check = |path: &str| {
+            let input = serde_json::json!({ "path": path });
+            let subjects = proxy.subjects(&input);
+            state.precheck(&Call {
+                agent: &agent,
+                tool: "write",
+                access: proxy.access(&input),
+                subjects: &subjects,
+                shell: None,
+                command: None,
+            })
+        };
+        assert!(check("secrets/key.txt").is_err());
+        assert_eq!(check(".git/hooks/x"), Ok(true));
+        assert_eq!(check("src/a.rs"), Ok(false));
     }
 }
