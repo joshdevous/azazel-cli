@@ -67,6 +67,7 @@ impl Extension for ProxyExt {
                     machine: self.machine.clone(),
                     host: self.host.clone(),
                     cwd: self.cwd.clone(),
+                    os: self.info.os.clone(),
                 }));
             }
         }
@@ -133,6 +134,8 @@ struct Proxy {
     machine: String,
     host: String,
     cwd: String,
+    /// The PC's system, which says how its file names fold case.
+    os: String,
 }
 
 #[async_trait]
@@ -192,8 +195,11 @@ impl Proxy {
         let path = path.replace('\\', "/");
         let base = self.cwd.replace('\\', "/");
         let base = base.trim_end_matches('/');
+        // Case is folded by the PC's file system, not the server's.
+        let os = self.os.to_ascii_lowercase();
+        let insensitive = os.contains("windows") || os.contains("macos") || os.contains("darwin");
         let lower = |t: &str| {
-            if cfg!(windows) {
+            if insensitive {
                 t.to_ascii_lowercase()
             } else {
                 t.to_string()
@@ -314,6 +320,7 @@ mod tests {
             machine: "m".into(),
             host: String::new(),
             cwd: "/pc/shared".into(),
+            os: "linux".into(),
         };
         let agent = AgentInfo {
             id: "lead".into(),
@@ -349,5 +356,24 @@ mod tests {
         }
         assert_eq!(check(".git/hooks/x"), Ok(true));
         assert_eq!(check("src/a.rs"), Ok(false));
+    }
+
+    #[test]
+    fn case_is_folded_by_the_pcs_os_not_the_servers() {
+        let mk = |os: &str| Proxy {
+            spec: WireTool {
+                name: "write".into(),
+                description: String::new(),
+                schema: Value::Null,
+            },
+            home: std::path::PathBuf::new(),
+            machine: "m".into(),
+            host: String::new(),
+            cwd: "/Pc/Shared".into(),
+            os: os.into(),
+        };
+        assert_eq!(mk("macOS 14").pc_subject("/pc/shared/a.txt"), "pc:a.txt");
+        assert_eq!(mk("Windows 11").pc_subject("/PC/SHARED/a.txt"), "pc:a.txt");
+        assert_eq!(mk("Linux").pc_subject("/pc/shared/a.txt"), "pc:/pc/shared/a.txt");
     }
 }
