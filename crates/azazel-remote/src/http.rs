@@ -296,8 +296,12 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (_, p) if p == "/api/providers" || p.starts_with("/api/providers/") => {
             providers(shared, req, &p["/api/providers".len()..]).await
         }
-        (Method::GET, p) if p.starts_with("/api/projects/") && p.ends_with("/terminal") => {
-            let id = &p["/api/projects/".len()..p.len() - "/terminal".len()];
+        (Method::GET, p)
+            if p.strip_prefix("/api/projects/")
+                .and_then(|r| r.strip_suffix("/terminal"))
+                .is_some() =>
+        {
+            let id = p["/api/projects/".len()..].strip_suffix("/terminal").unwrap_or_default();
             if !valid_project_id(id) {
                 return error(404, "no such route");
             }

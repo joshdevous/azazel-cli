@@ -237,3 +237,16 @@ async fn a_projects_terminal_needs_a_token_and_the_servers_own_origin() {
     }
     assert_eq!(stub.calls.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_path_that_only_ends_like_the_terminal_route_is_not_found() {
+    let (full, stub) = start(true).await;
+    let bearer = format!("Bearer {}", pair(&full, Access::Control).await);
+    let headers = [("Authorization", bearer.as_str()), ("X-Azazel", "1")];
+    for path in ["/api/projects/terminal", "/api/projects//terminal", "/api/projects/a/b/terminal"] {
+        assert_eq!(request(full.port(), "GET", path, &headers, "").await.status, 404, "{path}");
+    }
+    // Without a sign-in the same path is refused, not a crash.
+    assert_eq!(request(full.port(), "GET", "/api/projects/terminal", &[], "").await.status, 401);
+    assert_eq!(stub.calls.load(Ordering::SeqCst), 0);
+}
