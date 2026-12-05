@@ -329,10 +329,17 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             Err(res) => *res,
         },
         (Method::GET, p) if p.starts_with("/api/term/") => {
-            socket(shared, place, peer, &mut req, &p["/api/term/".len()..], true).await
+            socket(shared, place, peer, &mut req, &p["/api/term/".len()..], true, false).await
+        }
+        (Method::GET, p) if p.starts_with("/api/projects/") && p.ends_with("/terminal") => {
+            let id = &p["/api/projects/".len()..p.len() - "/terminal".len()];
+            if !valid_project_id(id) {
+                return error(404, "no such route");
+            }
+            socket(shared, place, peer, &mut req, id, true, true).await
         }
         (Method::GET, p) if p.starts_with("/api/ws/") => {
-            socket(shared, place, peer, &mut req, &p["/api/ws/".len()..], false).await
+            socket(shared, place, peer, &mut req, &p["/api/ws/".len()..], false, false).await
         }
         (
             _,
@@ -831,6 +838,10 @@ const GIT_CHANGES: [&str; 9] = [
 
 /// Projects: the folders of the workspaces, cloning into them, new folders, and the git panel's
 /// operations in one of them. A control device of a server that allows what the terminal can.
+fn valid_project_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 async fn projects(shared: &Arc<Shared>, req: Request<Incoming>, rest: &str) -> Res {
     let get = req.method() == Method::GET;
     match signed_in(shared, &req, !get).await {
@@ -869,6 +880,21 @@ async fn projects(shared: &Arc<Shared>, req: Request<Incoming>, rest: &str) -> R
             };
             match done {
                 Ok(project) => json_reply(200, project),
+                Err(why) => start_error(why),
+            }
+        }
+        (Method::GET, [id, kind @ ("files" | "file")]) if valid_project_id(id) => {
+            let path = query_pairs(req.uri().query())["path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let done = if *kind == "files" {
+                shared.sessions.project_files(id, &path).await
+            } else {
+                shared.sessions.project_file(id, &path).await
+            };
+            match done {
+                Ok(done) => json_reply(200, done),
                 Err(why) => start_error(why),
             }
         }
@@ -1379,6 +1405,7 @@ async fn socket(
     req: &mut Request<Incoming>,
     id: &str,
     terminal: bool,
+    project: bool,
 ) -> Res {
     // A browser always sends `Origin` on an upgrade; with accounts one without it is refused.
     if shared.accounts.is_some() && header(req, ORIGIN).is_none() {
@@ -1433,7 +1460,7 @@ async fn socket(
         let socket =
             WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config)).await;
         if terminal {
-            crate::term::run(shared, socket, device, id, size, peer).await;
+            crate::term::run(shared, socket, device, id, size, peer, project).await;
         } else {
             ws::run(shared, socket, device, id).await;
         }

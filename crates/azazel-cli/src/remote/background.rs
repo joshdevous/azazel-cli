@@ -109,6 +109,17 @@ fn pick(
 }
 
 impl BackgroundSessions {
+    /// The secret-file rules the tools use, from the server's own configuration.
+    fn secret_check(&self) -> Result<impl Fn(&std::path::Path) -> bool + Send + Sync + 'static, StartError> {
+        let loaded = azazel_core::config::Config::load(&self.paths, &self.load).map_err(|e| {
+            tracing::warn!("files: the configuration could not be read: {e}");
+            StartError::Failed("the configuration could not be read; see the server's log".to_string())
+        })?;
+        let state = azazel_core::permissions::PermissionState::new(&self.paths, &loaded)
+            .map_err(|e| StartError::Failed(e))?;
+        Ok(move |path: &std::path::Path| state.is_secret(path))
+    }
+
     /// A session whose files and commands are on a connected machine. The agent itself runs
     /// here, in a folder of its own for its settings; only tool calls go to the machine.
     #[cfg(feature = "serve")]
@@ -368,6 +379,28 @@ impl Sessions for BackgroundSessions {
         // Where the person at this machine sees who has a shell on it.
         tracing::info!("{who} opened a terminal in {cwd} (session {session})");
         Ok(Arc::new(Shell(terminal)))
+    }
+
+    async fn project_terminal(
+        &self,
+        project: &str,
+        size: (u16, u16),
+        who: &str,
+    ) -> Result<Arc<dyn TermHandle>, String> {
+        let dir = super::projects::folder_of(&self.rules, project)
+            .await
+            .map_err(|_| "there is no such project".to_string())?;
+        self.spawn_terminal(project, &dir.to_string_lossy(), size, who).await
+    }
+
+    async fn project_files(&self, project: &str, path: &str) -> Result<Value, StartError> {
+        let secret = self.secret_check()?;
+        super::projects::files(&self.rules, secret, project, path, false).await
+    }
+
+    async fn project_file(&self, project: &str, path: &str) -> Result<Value, StartError> {
+        let secret = self.secret_check()?;
+        super::projects::files(&self.rules, secret, project, path, true).await
     }
 
     async fn uploads_folder(&self, cwd: &str) -> Option<(std::path::PathBuf, String)> {

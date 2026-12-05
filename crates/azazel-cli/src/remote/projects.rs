@@ -183,6 +183,47 @@ fn first_root(rules: &Rules) -> Result<PathBuf, StartError> {
         .ok_or_else(|| StartError::Refused("this server has no workspaces folder".to_string()))
 }
 
+/// The folder of the project `id`, as the listing has it.
+pub(crate) async fn folder_of(rules: &Rules, id: &str) -> Result<PathBuf, StartError> {
+    let (listed, wanted) = (rules.clone(), id.to_string());
+    tokio::task::spawn_blocking(move || list(&listed).into_iter().find(|p| p.id == wanted))
+        .await
+        .map_err(|e| StartError::Failed(e.to_string()))?
+        .map(|p| p.path)
+        .ok_or_else(|| StartError::Invalid("there is no such project".to_string()))
+}
+
+/// One directory of a project (at most 1,000 entries) or, with `read`, a text file of at most
+/// 1 MiB. Paths are resolved by `rpc::files`, which refuses `..`, absolute paths, links out of the
+/// project and the secret files the permission rules name.
+pub(crate) async fn files(
+    rules: &Rules,
+    is_secret: impl Fn(&Path) -> bool + Send + Sync + 'static,
+    id: &str,
+    path: &str,
+    read: bool,
+) -> Result<Value, StartError> {
+    let root = folder_of(rules, id).await?;
+    let path = path.to_string();
+    let done = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        if !read {
+            let list = crate::rpc::files::list_tree(&root, &path, &is_secret)?;
+            return serde_json::to_value(list).map_err(|e| e.to_string());
+        }
+        let file = crate::rpc::files::read_file(&root, &path, None, None, true, &is_secret)?;
+        if file.binary {
+            return Err(format!("`{path}` is a binary file"));
+        }
+        if file.size > crate::rpc::files::MAX_RANGE_BYTES {
+            return Err(format!("`{path}` is larger than 1 MiB"));
+        }
+        serde_json::to_value(file).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| StartError::Failed(e.to_string()))?;
+    done.map_err(StartError::Invalid)
+}
+
 pub(crate) async fn clone(state: &State, rules: &Rules, repo: &str) -> Result<Value, StartError> {
     if !crate::github::valid_repo(repo) {
         return Err(StartError::Invalid("name a repository as owner/repo".to_string()));

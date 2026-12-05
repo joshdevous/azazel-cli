@@ -327,6 +327,23 @@ pub trait Sessions: Send + Sync + 'static {
     ) -> Result<Arc<dyn TermHandle>, String> {
         Err("terminals are not available from here".to_string())
     }
+    /// A shell in the folder of the project `project`, confined to it (see [`Sessions::projects`]).
+    async fn project_terminal(
+        &self,
+        _project: &str,
+        _size: (u16, u16),
+        _who: &str,
+    ) -> Result<Arc<dyn TermHandle>, String> {
+        Err("terminals are not available from here".to_string())
+    }
+    /// One directory of a project, at most 1,000 entries; `path` is relative to the project.
+    async fn project_files(&self, _project: &str, _path: &str) -> Result<serde_json::Value, StartError> {
+        Err(StartError::Refused("files cannot be read from here".to_string()))
+    }
+    /// A text file of a project, at most 1 MiB; refused when it is binary.
+    async fn project_file(&self, _project: &str, _path: &str) -> Result<serde_json::Value, StartError> {
+        Err(StartError::Refused("files cannot be read from here".to_string()))
+    }
     /// The model providers that take a key or a sign-in, and whether each has a credential. Never
     /// a key or a token.
     async fn providers(&self) -> Result<Vec<ProviderRow>, StartError> {

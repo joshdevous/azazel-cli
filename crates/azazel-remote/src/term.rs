@@ -152,6 +152,7 @@ pub(crate) async fn run<S>(
     id: String,
     size: (u16, u16),
     peer: std::net::IpAddr,
+    project: bool,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -165,29 +166,39 @@ pub(crate) async fn run<S>(
     let Some(_place) = Connections::acquire(&shared.connections, &device.id) else {
         return close(&mut socket, 4409, "too many connections").await;
     };
-    // The session's own connection tells when it ends.
-    let mut conn = match shared.sessions.open(&id).await {
-        Ok(conn) => conn,
-        Err(why) => return close(&mut socket, 4404, &why).await,
+    // The session's own connection tells when it ends; a project has none.
+    let (mut conn, cwd) = if project {
+        (None, String::new())
+    } else {
+        let conn = match shared.sessions.open(&id).await {
+            Ok(conn) => conn,
+            Err(why) => return close(&mut socket, 4404, &why).await,
+        };
+        let cwd = shared
+            .sessions
+            .list()
+            .await
+            .into_iter()
+            .find(|session| session.id == id)
+            .map(|session| session.cwd);
+        let Some(cwd) = cwd else {
+            return close(&mut socket, 4404, "no such session").await;
+        };
+        (Some(conn), cwd)
     };
-    let cwd = shared
-        .sessions
-        .list()
-        .await
-        .into_iter()
-        .find(|session| session.id == id)
-        .map(|session| session.cwd);
-    let Some(cwd) = cwd else {
-        return close(&mut socket, 4404, "no such session").await;
-    };
-    let key = (device.id.clone(), id.clone());
+    let key = (device.id.clone(), if project { format!("project:{id}") } else { id.clone() });
     let spawning = shared.terms.2.lock().await;
     let entry = match shared.terms.existing_or_room(&key) {
         Err(()) => return close(&mut socket, 4429, "too many terminals open").await,
         Ok(Some(entry)) => entry,
         Ok(None) => {
             let who = format!("device {}", device.id);
-            let handle = match shared.sessions.spawn_terminal(&id, &cwd, size, &who).await {
+            let spawned = if project {
+                shared.sessions.project_terminal(&id, size, &who).await
+            } else {
+                shared.sessions.spawn_terminal(&id, &cwd, size, &who).await
+            };
+            let handle = match spawned {
                 Ok(handle) => handle,
                 Err(why) => return close(&mut socket, 4500, &why).await,
             };
@@ -238,7 +249,7 @@ pub(crate) async fn run<S>(
     }
     drop(spawning);
     tracing::info!("terminal attached: device {} session {id} from {peer}", device.id);
-    let ended = attached(&shared, &mut socket, &device, &entry, &mut conn).await;
+    let ended = attached(&shared, &mut socket, &device, &entry, conn.as_mut()).await;
     {
         let mut state = entry.state();
         state.0 -= 1;
@@ -261,7 +272,7 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     device: &Device,
     entry: &Arc<Entry>,
-    conn: &mut crate::Conn,
+    mut conn: Option<&mut crate::Conn>,
 ) -> bool {
     let (replay, (rows, columns), mut output) = entry.handle.attach();
     let ready = control(json!({ "type": "ready", "rows": rows, "cols": columns }));
@@ -326,7 +337,12 @@ async fn attached<S: AsyncRead + AsyncWrite + Unpin>(
                 return true;
             }
             // The session's lines are not for this socket; the end of the session is.
-            line = conn.frames.recv() => {
+            line = async {
+                match conn.as_mut() {
+                    Some(conn) => conn.frames.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
                 if line.is_none() {
                     // An expired or cancelled sign-in also ends the session's connection; say why.
                     if device.cancel.is_cancelled() || signed_out(shared, device).await {
