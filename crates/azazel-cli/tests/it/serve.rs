@@ -901,13 +901,21 @@ async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
     let token = server.login(USER, PASSWORD).1.unwrap();
     let origin = format!("http://127.0.0.1:{}", server.port);
     let auth = format!("Bearer {token}");
-    let headers = [("X-Azazel", "1"), ("Origin", origin.as_str()), ("Authorization", auth.as_str())];
+    let headers = [
+        ("X-Azazel", "1"),
+        ("Origin", origin.as_str()),
+        ("Authorization", auth.as_str()),
+    ];
     let (status, body) = server.request("GET", "/api/projects", &headers, "");
     assert_eq!(status, 200, "{body}");
     let listed: serde_json::Value = serde_json::from_str(body.trim()).unwrap();
     let id = listed["projects"][0]["id"].as_str().unwrap().to_string();
 
-    let get = |path: &str| server.request("GET", &format!("/api/projects/{id}/{path}"), &headers, "").0;
+    let get = |path: &str| {
+        server
+            .request("GET", &format!("/api/projects/{id}/{path}"), &headers, "")
+            .0
+    };
     assert_eq!(get("files?path="), 200);
     assert_eq!(get("file?path=a.txt"), 200);
     assert_eq!(get("file?path=..%2Foutside.txt"), 400);
@@ -919,7 +927,9 @@ async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
             .into_client_request()
             .unwrap();
         upgrade.headers_mut().insert("origin", origin.parse().unwrap());
-        upgrade.headers_mut().insert("authorization", auth.parse().unwrap());
+        upgrade
+            .headers_mut()
+            .insert("authorization", auth.parse().unwrap());
         tokio_tungstenite::connect_async(upgrade).await.unwrap().0
     };
     async fn until<S>(socket: &mut S, wanted: &str) -> String
@@ -947,7 +957,10 @@ async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
     }
     let mut socket = connect().await;
     // Typed in pieces so that the echo of the command line is not the answer.
-    socket.send(Message::binary(b"echo h$((0+1))i\r".to_vec())).await.unwrap();
+    socket
+        .send(Message::binary(b"echo h$((0+1))i\r".to_vec()))
+        .await
+        .unwrap();
     until(&mut socket, "h1i").await;
     drop(socket);
     let mut again = connect().await;

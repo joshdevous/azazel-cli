@@ -219,7 +219,10 @@ async fn a_projects_terminal_needs_a_token_and_the_servers_own_origin() {
     if let Ok(mut socket) = project_socket(full.port(), &token, "http://evil.example").await {
         use futures::StreamExt;
         let first = tokio::time::timeout(WAIT, socket.next()).await.expect("a close");
-        assert!(matches!(first, Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None | Some(Err(_))));
+        assert!(matches!(
+            first,
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None | Some(Err(_))
+        ));
     }
     assert_eq!(stub.calls.load(Ordering::SeqCst), 0);
     let own = format!("http://127.0.0.1:{}", full.port());
@@ -227,7 +230,10 @@ async fn a_projects_terminal_needs_a_token_and_the_servers_own_origin() {
     if let Ok(socket) = anonymous.as_mut() {
         use futures::StreamExt;
         let first = tokio::time::timeout(WAIT, socket.next()).await.expect("a close");
-        assert!(matches!(first, Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None | Some(Err(_))));
+        assert!(matches!(
+            first,
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None | Some(Err(_))
+        ));
     }
     assert_eq!(stub.calls.load(Ordering::SeqCst), 0);
 }

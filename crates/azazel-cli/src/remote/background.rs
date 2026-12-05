@@ -116,7 +116,7 @@ impl BackgroundSessions {
             StartError::Failed("the configuration could not be read; see the server's log".to_string())
         })?;
         let state = azazel_core::permissions::PermissionState::new(&self.paths, &loaded)
-            .map_err(|e| StartError::Failed(e))?;
+            .map_err(StartError::Failed)?;
         Ok(move |path: &std::path::Path| state.is_secret(path))
     }
 
@@ -390,7 +390,8 @@ impl Sessions for BackgroundSessions {
         let dir = super::projects::folder_of(&self.rules, project)
             .await
             .map_err(|_| "there is no such project".to_string())?;
-        self.spawn_terminal(project, &dir.to_string_lossy(), size, who).await
+        self.spawn_terminal(project, &dir.to_string_lossy(), size, who)
+            .await
     }
 
     async fn project_files(&self, project: &str, path: &str) -> Result<Value, StartError> {

@@ -186,7 +186,14 @@ pub(crate) async fn run<S>(
         };
         (Some(conn), cwd)
     };
-    let key = (device.id.clone(), if project { format!("project:{id}") } else { id.clone() });
+    let key = (
+        device.id.clone(),
+        if project {
+            format!("project:{id}")
+        } else {
+            id.clone()
+        },
+    );
     let spawning = shared.terms.2.lock().await;
     let entry = match shared.terms.existing_or_room(&key) {
         Err(()) => return close(&mut socket, 4429, "too many terminals open").await,

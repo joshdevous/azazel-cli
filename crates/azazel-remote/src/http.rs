@@ -336,10 +336,28 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
             Err(res) => *res,
         },
         (Method::GET, p) if p.starts_with("/api/term/") => {
-            socket(shared, place, peer, &mut req, &p["/api/term/".len()..], true, false).await
+            socket(
+                shared,
+                place,
+                peer,
+                &mut req,
+                &p["/api/term/".len()..],
+                true,
+                false,
+            )
+            .await
         }
         (Method::GET, p) if p.starts_with("/api/ws/") => {
-            socket(shared, place, peer, &mut req, &p["/api/ws/".len()..], false, false).await
+            socket(
+                shared,
+                place,
+                peer,
+                &mut req,
+                &p["/api/ws/".len()..],
+                false,
+                false,
+            )
+            .await
         }
         (
             _,
