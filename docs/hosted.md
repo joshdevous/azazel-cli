@@ -247,6 +247,10 @@ The page signs in to GitHub with a personal access token (a fine-grained token w
 
 Every folder under `[serve] workspaces` (and each `owner/repo` one level below) is a project with an opaque id. The page can clone `owner/repo` into `<workspaces>/<owner>/<repo>` (only that form: no URLs, paths or `file:`), make an empty folder, and use the Git panel in a project: status, diff, stage, unstage, commit, branches, create branch, switch, fetch, pull (`--ff-only`), push (`-u origin HEAD` when the branch has no upstream) and open a pull request. Cloning runs `git clone` of `https://github.com/<owner>/<repo>.git` into a temporary folder that is renamed on success, so a failed clone leaves nothing; `<owner>` must be a plain folder of clones (not a link, not a repository, no loose files). Switching, creating a branch, pull, commit and push are refused while a session works in the project. File names from the page are resolved through links and must stay inside the project; secret files (`.env`, keys) are never staged. A cloned repository is not trusted: its first session asks for trust on the page. All of these need a control device.
 
+### Terminal and files
+
+Each project card has **Files** and **Terminal**. Files lists one folder at a time (at most 1,000 entries) and opens a text file read-only (at most 1 MiB; binary files, secret files such as `.env`, `..` and links out of the project are refused); quick open filters the project's file list by letters in order. Terminal is a shell in the project folder, started as for a session's terminal and kept per device: it outlives the page, and a reconnect replays the last 256 KiB of its output. It needs a control device on a server with `remote.full_access` (always so for `azazel serve`). Projects on a connected PC have neither yet: the PC's `azazel connect` wire has no terminal operation.
+
 ## Connecting your PCs
 
 A PC can connect to the server so that sessions started on the page work on that PC's files and run commands there. The model, its keys and the session stay on the server; only tool calls travel to the PC, over a WebSocket the PC opens, so the PC needs no open port.

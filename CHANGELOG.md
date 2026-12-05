@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- On `azazel serve`, each card on the Projects page has **Files** (a read-only viewer with quick open) and **Terminal** (a shell in the project folder that keeps its last 256 KiB of output for a reconnect). The routes are `GET /api/projects/{id}/files?path=`, `…/file?path=` and `…/terminal`.
+
 ### Fixed
 
 - On a phone, the name of the connected PC beside a session's title on the hosted page is no longer cut to one letter: the title ends in an ellipsis first.
