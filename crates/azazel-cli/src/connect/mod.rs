@@ -99,7 +99,12 @@ struct Paired {
 }
 
 async fn pair(base: &reqwest::Url, code: &str, name: &str) -> Result<Paired, String> {
-    let response = azazel_ai::tls::client()
+    // No redirects: the code and the token must not follow a redirect to another host.
+    let client = azazel_ai::tls::client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response = client
         .post(format!("{}api/machines/pair", base))
         .header("x-azazel", "1")
         .json(&serde_json::json!({ "code": code, "name": name, "os": std::env::consts::OS }))
@@ -298,5 +303,27 @@ async fn connection(base: &reqwest::Url, stored: &Stored, state: &Arc<tools::Sta
                 Some(Err(e)) => return Ended::Dropped(e.to_string()),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pairing_does_not_follow_a_redirect() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:1/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        });
+        let base = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let Err(err) = pair(&base, "CODE", "pc").await else { panic!("a redirect was accepted") };
+        assert!(err.contains("307"), "{err}");
+        server.join().unwrap();
     }
 }
