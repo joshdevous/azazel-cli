@@ -867,6 +867,7 @@ impl Terminals {
     }
 
     /// Starts `command` in `shell`, in a terminal of its own, for `agent`.
+    #[allow(clippy::too_many_arguments)] // every argument is a distinct input of one process start
     pub fn start(
         &self,
         shell: &Shell,
@@ -1735,7 +1736,15 @@ mod tests {
             "Write-Output ready; Start-Sleep 600"
         };
         let terminal = terminals
-            .start(&shell, command, dir.path(), &[], "lead", ProcessPriority::Normal)
+            .start(
+                &shell,
+                command,
+                dir.path(),
+                &[],
+                &[],
+                "lead",
+                ProcessPriority::Normal,
+            )
             .unwrap();
         wait_for(&terminal, "ready").await;
         terminal.resize(12, 40);
@@ -1770,7 +1779,15 @@ mod tests {
             "Write-Output ready; Start-Sleep 600"
         };
         let terminal = terminals
-            .start(&shell, command, dir.path(), &[], "lead", ProcessPriority::Normal)
+            .start(
+                &shell,
+                command,
+                dir.path(),
+                &[],
+                &[],
+                "lead",
+                ProcessPriority::Normal,
+            )
             .unwrap();
         wait_for(&terminal, "ready").await;
         terminal.resize(12, 40);
@@ -1791,7 +1808,15 @@ mod tests {
             "Start-Sleep 600"
         };
         let terminal = terminals
-            .start(&shell, command, dir.path(), &[], "lead", ProcessPriority::Normal)
+            .start(
+                &shell,
+                command,
+                dir.path(),
+                &[],
+                &[],
+                "lead",
+                ProcessPriority::Normal,
+            )
             .unwrap();
         terminal.feed(b"\x1b[?1049h\x1b[?1h\x1b[?2004h");
         let chunk = "\x1b[3;5H\u{e9}\u{4e2d}\u{1f600}x".repeat(300);
@@ -1823,7 +1848,15 @@ mod tests {
             (Terminals::new(dir.path().to_path_buf()).for_browser(), false),
         ] {
             let terminal = terminals
-                .start(&shell, command, dir.path(), &[], "lead", ProcessPriority::Normal)
+                .start(
+                    &shell,
+                    command,
+                    dir.path(),
+                    &[],
+                    &[],
+                    "lead",
+                    ProcessPriority::Normal,
+                )
                 .unwrap();
             // Attached first: until a page is, the shell's own start-up queries are answered.
             let _attached = terminal.attach();
