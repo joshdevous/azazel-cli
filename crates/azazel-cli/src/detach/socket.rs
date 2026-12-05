@@ -30,12 +30,15 @@ pub(crate) fn name_for(home: &Path, id: &str) -> io::Result<String> {
     }
     #[cfg(unix)]
     {
-        let file = crate::running::run_dir(home).join(format!("{id}.sock"));
+        // The run directory may not exist yet (the server listens for a machine before any
+        // session has started), and binding a socket in a missing directory fails with ENOENT.
+        let file = crate::running::create_run_dir(home)?.join(format!("{id}.sock"));
         if file.as_os_str().len() <= MAX_SOCKET_PATH {
             return Ok(file.to_string_lossy().into_owned());
         }
         let dir = std::env::temp_dir().join(format!("azazel-{id}"));
         let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder.create(&dir)?;
         Ok(dir.join("s.sock").to_string_lossy().into_owned())
