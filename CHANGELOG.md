@@ -4,6 +4,7 @@ Every release of azazel, newest first. `azazel changelog` shows this file, and e
 GitHub are its section here.
 
 ## [Unreleased]
+- A `todo` frame carries the lead's whole task list, in the shape `get_state` gives, whenever the list changes and once when a session opens with one. It is logged, so a replay holds the latest.
 - The lead's `message_end` frame carries `context_tokens` and `context_window`, the figures `get_state` reports, so a client reading frames (or a replay of them) has the context size at the reply that made it.
 
 ## [0.27.0] - 2026-12-03
