@@ -380,7 +380,9 @@ impl Sessions for BackgroundSessions {
     ) -> Result<Arc<dyn TermHandle>, String> {
         #[cfg(feature = "serve")]
         if let Some((machine, root)) = crate::serve::machines::parse_project(project) {
-            let hub = self.machine_registry().map_err(|_| "no connected machines here".to_string())?;
+            let hub = self
+                .machine_registry()
+                .map_err(|_| "no connected machines here".to_string())?;
             let term = hub.open_pty(&machine, &root, size).await?;
             tracing::info!("{who} opened a terminal on machine {machine} in {root}");
             return Ok(term);

@@ -190,7 +190,10 @@ impl azazel_remote::TermHandle for PcTerm {
         (state.0.clone(), state.1, self.output.subscribe())
     }
     fn input(&self, bytes: &[u8]) -> bool {
-        self.running() && self.send(PtyOp::Input { data: B64.encode(bytes) })
+        self.running()
+            && self.send(PtyOp::Input {
+                data: B64.encode(bytes),
+            })
     }
     fn resize(&self, rows: u16, columns: u16) {
         lock(&self.state).1 = (rows, columns);
@@ -483,7 +486,10 @@ impl Machines {
             .map(|r| r.folders.clone())
             .ok_or_else(|| StartError::Invalid("no such machine".to_string()))?;
         if let Some(under) = under {
-            let listed = self.fs(id, "dirs", "", under).await.map_err(StartError::Invalid)?;
+            let listed = self
+                .fs(id, "dirs", "", under)
+                .await
+                .map_err(StartError::Invalid)?;
             return serde_json::from_value(listed)
                 .map_err(|e| StartError::Failed(format!("unexpected answer from the machine: {e}")));
         }
@@ -525,7 +531,10 @@ impl Machines {
             path: path.to_string(),
         };
         let answer = if self.send(id, &asked).await {
-            tokio::time::timeout(Duration::from_secs(20), rx).await.ok().and_then(Result::ok)
+            tokio::time::timeout(Duration::from_secs(20), rx)
+                .await
+                .ok()
+                .and_then(Result::ok)
         } else {
             None
         };
@@ -542,7 +551,12 @@ impl Machines {
     }
 
     /// A terminal on the machine, in `cwd`, which the machine confines. Needs `allow = "full"`.
-    pub async fn open_pty(self: &Arc<Self>, id: &str, cwd: &str, size: (u16, u16)) -> Result<Arc<PcTerm>, String> {
+    pub async fn open_pty(
+        self: &Arc<Self>,
+        id: &str,
+        cwd: &str,
+        size: (u16, u16),
+    ) -> Result<Arc<PcTerm>, String> {
         let name = self.name_of(id);
         let allowed = lock(&self.inner)
             .records
@@ -550,7 +564,9 @@ impl Machines {
             .find(|r| r.id == id)
             .is_some_and(|r| r.allow == Some(Allow::Full));
         if !allowed {
-            return Err(format!("{name} does not allow terminals (it needs allow = \"full\")"));
+            return Err(format!(
+                "{name} does not allow terminals (it needs allow = \"full\")"
+            ));
         }
         if !self.ready(id, self.wait).await {
             return Err(format!("{name} is offline"));

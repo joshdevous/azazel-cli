@@ -928,3 +928,44 @@ mod tests {
         assert!(Arc::ptr_eq(&kept, &after));
     }
 }
+
+#[cfg(test)]
+mod pty_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_pc_that_does_not_allow_full_refuses_a_terminal_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let paths = Paths::discover(dir.path(), Some(&dir.path().join("home").display().to_string()));
+        let state = Arc::new(State::new(
+            &paths,
+            &Config::default(),
+            folders_of(&[shared.display().to_string()]),
+            Allow::Edit,
+        ));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let open = PtyOp::Open {
+            cwd: canonical(&shared).display().to_string(),
+            rows: 24,
+            cols: 80,
+        };
+        state.handle(
+            ToConnector::Pty {
+                v: MACHINE_WIRE,
+                pty: "t1".into(),
+                op: open,
+            },
+            &tx,
+        );
+        let Some(ToServer::Pty {
+            event: PtyEvent::Error { message },
+            ..
+        }) = rx.recv().await
+        else {
+            panic!("no refusal")
+        };
+        assert!(message.contains("does not allow terminals"), "{message}");
+    }
+}

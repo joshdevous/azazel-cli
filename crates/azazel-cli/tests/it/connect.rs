@@ -448,3 +448,165 @@ fn a_machine_session_has_no_eval_debug_or_run_code_tools() {
     let _ = pc.kill();
     let _ = pc.wait();
 }
+
+fn project_id(machine: &str, root: &Path) -> String {
+    let hex: String = root
+        .display()
+        .to_string()
+        .bytes()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("pc{machine}{hex}")
+}
+
+fn q(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_pc_lists_subfolders_and_files_inside_what_it_shares() {
+    let world = World::new("edit");
+    let server = world.server(script(&[crate::common::text("done")]));
+    let (mut pc, id) = world.connected(&server);
+    let shared = shared_folder(&server);
+    std::fs::create_dir_all(shared.join("sub/inner")).unwrap();
+    std::fs::create_dir_all(shared.join(".git")).unwrap();
+    std::fs::write(shared.join("a.txt"), "hello\n").unwrap();
+    std::fs::write(shared.join(".env"), "KEY=1\n").unwrap();
+    std::fs::write(shared.join("b.bin"), [0u8, 1, 2]).unwrap();
+
+    let browse = |path: &str| {
+        server.send(
+            "GET",
+            &format!("/api/folders?machine={id}&path={}", q(path)),
+            json!(null),
+        )
+    };
+    let (status, top) = browse(&shared.display().to_string());
+    assert_eq!(status, 200, "{top}");
+    let names: Vec<&str> = top["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["sub"], "{top}");
+    let (status, inner) = browse(&shared.join("sub").display().to_string());
+    assert_eq!(status, 200, "{inner}");
+    assert_eq!(inner["folders"][0]["name"], "inner");
+    assert_eq!(browse(&format!("{}/..", shared.display())).0, 400);
+    assert_eq!(browse(&shared.parent().unwrap().display().to_string()).0, 400);
+
+    let project = project_id(&id, &shared);
+    let get = |path: &str| server.send("GET", &format!("/api/projects/{project}/{path}"), json!(null));
+    let (status, listing) = get("files?path=");
+    assert_eq!(status, 200, "{listing}");
+    assert!(listing["entries"].to_string().contains("a.txt"), "{listing}");
+    let (status, file) = get("file?path=a.txt");
+    assert_eq!(status, 200, "{file}");
+    assert_eq!(file["text"], "hello\n");
+    assert_eq!(get("file?path=..%2Fx").0, 400);
+    assert_eq!(get("file?path=.env").0, 400);
+    assert_eq!(get("file?path=b.bin").0, 400);
+    assert_eq!(get("files?path=..").0, 400);
+    let _ = pc.kill();
+    let _ = pc.wait();
+}
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn open_terminal(server: &Server, project: &str) -> Socket {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = format!("ws://127.0.0.1:{}/api/projects/{project}/terminal", server.port)
+        .into_client_request()
+        .unwrap();
+    let headers = request.headers_mut();
+    headers.insert(
+        "origin",
+        format!("http://127.0.0.1:{}", server.port).parse().unwrap(),
+    );
+    headers.insert(
+        "authorization",
+        format!("Bearer {}", server.token).parse().unwrap(),
+    );
+    tokio_tungstenite::connect_async(request).await.unwrap().0
+}
+
+/// Reads until `wanted` shows in the output (answering cursor queries), or returns the close reason.
+async fn until(socket: &mut Socket, wanted: &str) -> Result<String, String> {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::protocol::Message;
+    let mut seen = String::new();
+    tokio::time::timeout(LIMIT, async {
+        while !seen.contains(wanted) {
+            match socket.next().await {
+                Some(Ok(Message::Binary(bytes))) => {
+                    let text = String::from_utf8_lossy(&bytes);
+                    if text.contains("[6n") {
+                        let _ = socket.send(Message::binary(b"[1;1R".to_vec())).await;
+                    }
+                    seen.push_str(&text);
+                }
+                Some(Ok(Message::Close(frame))) => {
+                    return Err(frame.map(|f| f.reason.to_string()).unwrap_or_default());
+                }
+                Some(Ok(_)) => {}
+                _ => return Err("closed".to_string()),
+            }
+        }
+        Ok(seen.clone())
+    })
+    .await
+    .unwrap_or_else(|_| panic!("never saw {wanted:?} in {seen:?}"))
+}
+
+#[test]
+fn a_pc_terminal_is_refused_under_edit() {
+    let world = World::new("edit");
+    let server = world.server(script(&[crate::common::text("done")]));
+    let (mut pc, id) = world.connected(&server);
+    let project = project_id(&id, &shared_folder(&server));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let why = runtime.block_on(async {
+        let mut socket = open_terminal(&server, &project).await;
+        until(&mut socket, "never").await.unwrap_err()
+    });
+    assert!(why.contains("allow"), "{why}");
+    let _ = pc.kill();
+    let _ = pc.wait();
+}
+
+#[test]
+fn a_pc_terminal_echoes_and_replays_on_reconnect_under_full() {
+    use futures::SinkExt;
+    use tokio_tungstenite::tungstenite::protocol::Message;
+    let world = World::new("full");
+    let server = world.server(script(&[crate::common::text("done")]));
+    let (mut pc, id) = world.connected(&server);
+    let project = project_id(&id, &shared_folder(&server));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut socket = open_terminal(&server, &project).await;
+        socket
+            .send(Message::binary(b"echo h$((0+1))i\r".to_vec()))
+            .await
+            .unwrap();
+        until(&mut socket, "h1i").await.unwrap();
+        drop(socket);
+        let mut again = open_terminal(&server, &project).await;
+        until(&mut again, "h1i").await.unwrap();
+    });
+    let _ = pc.kill();
+    let _ = pc.wait();
+}

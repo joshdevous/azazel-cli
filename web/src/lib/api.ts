@@ -383,7 +383,10 @@ export const api = {
 	revokeMachine: (id: string) =>
 		call<void>(`/api/machines/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 	/** The folders a PC shares, to start a session in. */
-	machineFolders: (id: string) => call<Folders>(`/api/folders?machine=${encodeURIComponent(id)}`),
+	machineFolders: (id: string, path?: string) =>
+		call<Folders>(
+			`/api/folders?machine=${encodeURIComponent(id)}${path ? `&path=${encodeURIComponent(path)}` : ''}`
+		),
 	start: async (body: NewSession) =>
 		(await call<{ id: string }>('/api/sessions', { method: 'POST', body: JSON.stringify(body) })).id
 };

@@ -330,12 +330,20 @@ pub(crate) fn file_size(root: &Path, relative: &str, is_secret: IsSecret<'_>) ->
 }
 
 /// One directory of a project as the page's file panel has it: [`list_tree`] as JSON.
-pub(crate) fn project_list(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<serde_json::Value, String> {
+pub(crate) fn project_list(
+    root: &Path,
+    relative: &str,
+    is_secret: IsSecret<'_>,
+) -> Result<serde_json::Value, String> {
     serde_json::to_value(list_tree(root, relative, is_secret)?).map_err(|e| e.to_string())
 }
 
 /// A text file of a project as the page's file panel has it: at most 1 MiB, never a binary file.
-pub(crate) fn project_read(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<serde_json::Value, String> {
+pub(crate) fn project_read(
+    root: &Path,
+    relative: &str,
+    is_secret: IsSecret<'_>,
+) -> Result<serde_json::Value, String> {
     if file_size(root, relative, is_secret)? > MAX_RANGE_BYTES {
         return Err(format!("`{relative}` is larger than 1 MiB"));
     }

@@ -75,7 +75,7 @@
 		loading = true;
 		error = null;
 		try {
-			const got = at ? await api.machineFolders(at) : await api.folders(under);
+			const got = at ? await api.machineFolders(at, under) : await api.folders(under);
 			if (mine !== turn) return;
 			listing = got;
 			seen = [
@@ -156,9 +156,8 @@
 		}
 	}
 
-	// A PC lists the folders it shares, not what is inside them.
 	function canOpen(f: Folder) {
-		return !where && (f.kind !== 'project' || !!listing?.anywhere);
+		return where ? true : f.kind !== 'project' || !!listing?.anywhere;
 	}
 	const startable = $derived(!where || (pc !== null && choosable(pc)));
 </script>
