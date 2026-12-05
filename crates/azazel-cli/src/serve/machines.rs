@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use azazel_protocol::machine::{
-    Allow, FromHub, MACHINE_WIRE, ToConnector, ToHub, ToServer, WireOutput, WireTool,
+    Allow, FromHub, MACHINE_WIRE, PtyEvent, PtyOp, ToConnector, ToHub, ToServer, WireOutput, WireTool,
 };
 use azazel_remote::{
     Folder, FolderKind, Folders, MachineCode, MachineInfo, MachineLink, MachinePaired, StartError,
 };
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,6 +49,7 @@ struct Online {
     ready: bool,
     pending: HashMap<String, mpsc::UnboundedSender<FromHub>>,
     requests: HashMap<String, oneshot::Sender<Value>>,
+    ptys: HashMap<String, Arc<PcTerm>>,
 }
 
 #[derive(Default)]
@@ -82,6 +84,125 @@ fn now() -> String {
 /// Where the sessions of machine `id` reach the server.
 pub(crate) fn socket_name(home: &std::path::Path, id: &str) -> std::io::Result<String> {
     crate::connect::hub_socket(home, id)
+}
+
+/// Terminals the server holds open on one machine at once.
+const MAX_PTYS: usize = 4;
+/// What a terminal on a machine keeps to replay to a browser that comes back.
+const SCROLLBACK: usize = 256 * 1024;
+
+/// The id of the project `root` (a shared folder of a machine): letters and digits only, so that
+/// it passes as any project id does.
+pub fn project_id(machine: &str, root: &str) -> String {
+    let hex: String = root.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("pc{machine}{hex}")
+}
+
+/// The machine and folder a [`project_id`] names.
+pub fn parse_project(id: &str) -> Option<(String, String)> {
+    let rest = id.strip_prefix("pc")?;
+    let (machine, hex) = rest.split_at_checked(12)?;
+    if hex.is_empty() || hex.len() % 2 != 0 || !hex.is_ascii() {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect();
+    Some((machine.to_string(), String::from_utf8(bytes?).ok()?))
+}
+
+/// One terminal on a machine, as the browser's terminal socket drives it.
+pub struct PcTerm {
+    hub: std::sync::Weak<Machines>,
+    machine: String,
+    pty: String,
+    /// The last [`SCROLLBACK`] bytes, and the size; output is sent while this is held, so that a
+    /// receiver made under it misses nothing and repeats nothing.
+    state: Mutex<(Vec<u8>, (u16, u16))>,
+    output: tokio::sync::broadcast::Sender<Vec<u8>>,
+    running: std::sync::atomic::AtomicBool,
+    opened: Mutex<Option<oneshot::Sender<Result<(), String>>>>,
+}
+
+impl PcTerm {
+    fn event(&self, event: PtyEvent) {
+        match event {
+            PtyEvent::Opened => {
+                if let Some(tx) = lock(&self.opened).take() {
+                    let _ = tx.send(Ok(()));
+                }
+            }
+            PtyEvent::Output { data } => {
+                let Ok(bytes) = B64.decode(data) else { return };
+                let mut state = lock(&self.state);
+                state.0.extend_from_slice(&bytes);
+                if state.0.len() > SCROLLBACK {
+                    let cut = state.0.len() - SCROLLBACK;
+                    state.0.drain(..cut);
+                }
+                let _ = self.output.send(bytes);
+            }
+            PtyEvent::Exit => self.end(),
+            PtyEvent::Error { message } => match lock(&self.opened).take() {
+                Some(tx) => {
+                    let _ = tx.send(Err(message));
+                }
+                None => self.end(),
+            },
+        }
+    }
+
+    fn end(&self) {
+        self.running.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn running(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn send(&self, op: PtyOp) -> bool {
+        self.hub.upgrade().is_some_and(|hub| {
+            hub.try_send(
+                &self.machine,
+                &ToConnector::Pty {
+                    v: MACHINE_WIRE,
+                    pty: self.pty.clone(),
+                    op,
+                },
+            )
+        })
+    }
+
+    fn forget(&self) {
+        self.end();
+        if let Some(hub) = self.hub.upgrade()
+            && let Some(online) = lock(&hub.inner).online.get_mut(&self.machine)
+        {
+            online.ptys.remove(&self.pty);
+        }
+    }
+}
+
+impl azazel_remote::TermHandle for PcTerm {
+    fn attach(&self) -> (Vec<u8>, (u16, u16), tokio::sync::broadcast::Receiver<Vec<u8>>) {
+        let state = lock(&self.state);
+        (state.0.clone(), state.1, self.output.subscribe())
+    }
+    fn input(&self, bytes: &[u8]) -> bool {
+        self.running() && self.send(PtyOp::Input { data: B64.encode(bytes) })
+    }
+    fn resize(&self, rows: u16, columns: u16) {
+        lock(&self.state).1 = (rows, columns);
+        self.send(PtyOp::Resize { rows, cols: columns });
+    }
+    fn running(&self) -> bool {
+        PcTerm::running(self)
+    }
+    fn close(&self) {
+        self.send(PtyOp::Close);
+        self.forget();
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -223,6 +344,7 @@ impl Machines {
                     ready: false,
                     pending: HashMap::new(),
                     requests: HashMap::new(),
+                    ptys: HashMap::new(),
                 },
             );
             if let Some(old) = old {
@@ -283,7 +405,13 @@ impl Machines {
                         let _ = to.send(FromHub::Done { call, output });
                     }
                 }
-                ToServer::FoldersResult { request, result, .. } => {
+                ToServer::Pty { pty, event, .. } => {
+                    if let Some(term) = inner.online.get(id).and_then(|o| o.ptys.get(&pty)) {
+                        term.event(event);
+                    }
+                }
+                ToServer::FoldersResult { request, result, .. }
+                | ToServer::FsResult { request, result, .. } => {
                     if let Some(to) = inner.online.get_mut(id).and_then(|o| o.requests.remove(&request)) {
                         let _ = to.send(result);
                     }
@@ -347,17 +475,18 @@ impl Machines {
         tx.send(line).await.is_ok()
     }
 
-    pub async fn folders(&self, id: &str, _under: Option<&str>) -> Result<Folders, StartError> {
-        if !lock(&self.inner).records.iter().any(|r| r.id == id) {
-            return Err(StartError::Invalid("no such machine".to_string()));
-        }
-        // shortcut: lists the folders the PC shares, not what is inside them; upgrade when the page needs to browse a PC
+    pub async fn folders(&self, id: &str, under: Option<&str>) -> Result<Folders, StartError> {
         let roots = lock(&self.inner)
             .records
             .iter()
             .find(|r| r.id == id)
             .map(|r| r.folders.clone())
-            .unwrap_or_default();
+            .ok_or_else(|| StartError::Invalid("no such machine".to_string()))?;
+        if let Some(under) = under {
+            let listed = self.fs(id, "dirs", "", under).await.map_err(StartError::Invalid)?;
+            return serde_json::from_value(listed)
+                .map_err(|e| StartError::Failed(format!("unexpected answer from the machine: {e}")));
+        }
         Ok(Folders {
             at: None,
             parent: None,
@@ -373,6 +502,112 @@ impl Machines {
                 .collect(),
             anywhere: false,
         })
+    }
+
+    /// Asks the machine to look into its shared folders (`dirs`, `list`, `file`); the connector
+    /// confines every path and hides secrets. The error is the machine's own words.
+    pub async fn fs(&self, id: &str, op: &str, root: &str, path: &str) -> Result<Value, String> {
+        let name = self.name_of(id);
+        if !self.ready(id, self.wait).await {
+            return Err(format!("{name} is offline"));
+        }
+        let request = format!("f{:016x}", rand::random::<u64>());
+        let (tx, rx) = oneshot::channel();
+        match lock(&self.inner).online.get_mut(id) {
+            Some(online) => online.requests.insert(request.clone(), tx),
+            None => return Err(format!("{name} is offline")),
+        };
+        let asked = ToConnector::Fs {
+            v: MACHINE_WIRE,
+            request: request.clone(),
+            op: op.to_string(),
+            root: root.to_string(),
+            path: path.to_string(),
+        };
+        let answer = if self.send(id, &asked).await {
+            tokio::time::timeout(Duration::from_secs(20), rx).await.ok().and_then(Result::ok)
+        } else {
+            None
+        };
+        let Some(answer) = answer else {
+            if let Some(online) = lock(&self.inner).online.get_mut(id) {
+                online.requests.remove(&request);
+            }
+            return Err(format!("{name} did not answer"));
+        };
+        match answer["error"].as_str() {
+            Some(error) => Err(error.to_string()),
+            None => Ok(answer["ok"].clone()),
+        }
+    }
+
+    /// A terminal on the machine, in `cwd`, which the machine confines. Needs `allow = "full"`.
+    pub async fn open_pty(self: &Arc<Self>, id: &str, cwd: &str, size: (u16, u16)) -> Result<Arc<PcTerm>, String> {
+        let name = self.name_of(id);
+        let allowed = lock(&self.inner)
+            .records
+            .iter()
+            .find(|r| r.id == id)
+            .is_some_and(|r| r.allow == Some(Allow::Full));
+        if !allowed {
+            return Err(format!("{name} does not allow terminals (it needs allow = \"full\")"));
+        }
+        if !self.ready(id, self.wait).await {
+            return Err(format!("{name} is offline"));
+        }
+        let pty = format!("t{:016x}", rand::random::<u64>());
+        let (tx, rx) = oneshot::channel();
+        let term = Arc::new(PcTerm {
+            hub: Arc::downgrade(self),
+            machine: id.to_string(),
+            pty: pty.clone(),
+            state: Mutex::new((Vec::new(), size)),
+            output: tokio::sync::broadcast::channel(256).0,
+            running: std::sync::atomic::AtomicBool::new(true),
+            opened: Mutex::new(Some(tx)),
+        });
+        {
+            let mut inner = lock(&self.inner);
+            let Some(online) = inner.online.get_mut(id) else {
+                return Err(format!("{name} is offline"));
+            };
+            online.ptys.retain(|_, t| t.running());
+            if online.ptys.len() >= MAX_PTYS {
+                return Err(format!("{name} has {MAX_PTYS} terminals open already"));
+            }
+            online.ptys.insert(pty.clone(), term.clone());
+        }
+        let open = ToConnector::Pty {
+            v: MACHINE_WIRE,
+            pty,
+            op: PtyOp::Open {
+                cwd: cwd.to_string(),
+                rows: size.0,
+                cols: size.1,
+            },
+        };
+        let opened = if self.send(id, &open).await {
+            match tokio::time::timeout(Duration::from_secs(15), rx).await {
+                Ok(Ok(done)) => done,
+                _ => Err(format!("{name} did not open the terminal")),
+            }
+        } else {
+            Err(format!("{name} is offline"))
+        };
+        if let Err(why) = opened {
+            term.forget();
+            return Err(why);
+        }
+        Ok(term)
+    }
+
+    /// Sends without waiting; false when the machine is gone or its queue is full.
+    fn try_send(&self, id: &str, message: &ToConnector) -> bool {
+        let tx = lock(&self.inner).online.get(id).map(|o| o.tx.clone());
+        let (Some(tx), Ok(line)) = (tx, serde_json::to_string(message)) else {
+            return false;
+        };
+        tx.try_send(line).is_ok()
     }
 
     /// The machine a new session may start on, with the folders it shares.
@@ -652,6 +887,9 @@ impl Machines {
 }
 
 fn lose(online: Online, why: &str) {
+    for term in online.ptys.values() {
+        term.end();
+    }
     for (call, to) in online.pending {
         let _ = to.send(FromHub::Done {
             call,

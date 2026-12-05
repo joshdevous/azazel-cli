@@ -378,6 +378,13 @@ impl Sessions for BackgroundSessions {
         size: (u16, u16),
         who: &str,
     ) -> Result<Arc<dyn TermHandle>, String> {
+        #[cfg(feature = "serve")]
+        if let Some((machine, root)) = crate::serve::machines::parse_project(project) {
+            let hub = self.machine_registry().map_err(|_| "no connected machines here".to_string())?;
+            let term = hub.open_pty(&machine, &root, size).await?;
+            tracing::info!("{who} opened a terminal on machine {machine} in {root}");
+            return Ok(term);
+        }
         let dir = super::projects::folder_of(&self.rules, project)
             .await
             .map_err(|_| "there is no such project".to_string())?;
@@ -386,13 +393,34 @@ impl Sessions for BackgroundSessions {
     }
 
     async fn project_files(&self, project: &str, path: &str) -> Result<Value, StartError> {
+        #[cfg(feature = "serve")]
+        if let Some((machine, root)) = crate::serve::machines::parse_project(project) {
+            return self
+                .machine_registry()?
+                .fs(&machine, "list", &root, path)
+                .await
+                .map_err(StartError::Invalid);
+        }
         let secret = self.secret_check()?;
         super::projects::files(&self.rules, secret, project, path, false).await
     }
 
     async fn project_file(&self, project: &str, path: &str) -> Result<Value, StartError> {
-        let secret = self.secret_check()?;
-        let mut file = super::projects::files(&self.rules, secret, project, path, true).await?;
+        #[cfg(feature = "serve")]
+        let mut file = if let Some((machine, root)) = crate::serve::machines::parse_project(project) {
+            self.machine_registry()?
+                .fs(&machine, "file", &root, path)
+                .await
+                .map_err(StartError::Invalid)?
+        } else {
+            let secret = self.secret_check()?;
+            super::projects::files(&self.rules, secret, project, path, true).await?
+        };
+        #[cfg(not(feature = "serve"))]
+        let mut file = {
+            let secret = self.secret_check()?;
+            super::projects::files(&self.rules, secret, project, path, true).await?
+        };
         // The page shows what the redaction of its other frames hides.
         if self.redact
             && let Some(text) = file["text"].as_str()

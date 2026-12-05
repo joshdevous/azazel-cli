@@ -15,9 +15,12 @@ use azazel_core::ext::{ExtCtx, Registry};
 use azazel_core::paths::canonical;
 use azazel_core::process::Shell;
 use azazel_protocol::machine::{
-    Allow, MACHINE_WIRE, ROUTED_TOOLS, ToConnector, ToServer, WireBlock, WireOutput, WireTool,
+    Allow, MACHINE_WIRE, PtyEvent, PtyOp, ROUTED_TOOLS, ToConnector, ToServer, WireBlock, WireOutput,
+    WireTool,
 };
 use azazel_tools::CoreToolsExt;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
@@ -52,8 +55,14 @@ pub struct State {
     /// The PC's own rules for what is protected and what holds secrets, as for a local session.
     permissions: Arc<PermissionState>,
     sessions: Mutex<HashMap<String, Arc<Registry>>>,
+    /// The terminals the server opened here, by the id it gave them.
+    ptys: Mutex<HashMap<String, Arc<azazel_tools::Terminal>>>,
+    terminals: azazel_tools::Terminals,
     calls: Mutex<HashMap<String, CancellationToken>>,
 }
+
+/// Terminals the server may hold open on this PC at once.
+const MAX_PTYS: usize = 4;
 
 /// The throwaway registry `hello` builds to list the tools; no session id can look like it.
 const HELLO: &str = "(hello)";
@@ -106,6 +115,8 @@ impl State {
             folders,
             allow,
             sessions: Mutex::default(),
+            ptys: Mutex::default(),
+            terminals: azazel_tools::Terminals::new(paths.home.join("connect-terminals")).for_browser(),
             calls: Mutex::default(),
         }
     }
@@ -176,6 +187,9 @@ impl State {
     }
 
     pub fn stop_all(&self) {
+        for (_, terminal) in self.ptys.lock().unwrap_or_else(PoisonError::into_inner).drain() {
+            terminal.stop();
+        }
         for token in self.calls.lock().unwrap_or_else(PoisonError::into_inner).values() {
             token.cancel();
         }
@@ -250,8 +264,232 @@ impl State {
                     result,
                 });
             }
+            ToConnector::Fs {
+                request,
+                op,
+                root,
+                path,
+                ..
+            } => {
+                let (state, out) = (self.clone(), out.clone());
+                tokio::spawn(async move {
+                    let result = tokio::task::spawn_blocking(move || state.fs(&op, &root, &path))
+                        .await
+                        .unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }));
+                    let _ = out.send(ToServer::FsResult {
+                        v: MACHINE_WIRE,
+                        request,
+                        result,
+                    });
+                });
+            }
+            ToConnector::Pty { pty, op, .. } => self.pty(&pty, op, out),
             _ => {}
         }
+    }
+
+    fn fs(&self, op: &str, root: &str, path: &str) -> Value {
+        let done = match op {
+            "dirs" => self.dirs(path),
+            "list" | "file" => self.project_file(op == "file", root, path),
+            other => Err(format!("unknown file operation `{other}`")),
+        };
+        match done {
+            Ok(ok) => serde_json::json!({ "ok": ok }),
+            Err(error) => {
+                eprintln!("azazel: refused {op} {path}: {error}");
+                serde_json::json!({ "error": error })
+            }
+        }
+    }
+
+    /// The subfolders of `path` (the shared folders themselves when it is empty), as the page's
+    /// folder picker has them. Protected names and secrets are left out.
+    fn dirs(&self, path: &str) -> Result<Value, String> {
+        let row = |path: &Path, name: String, kind: &str| {
+            serde_json::json!({
+                "path": path.display().to_string(), "name": name, "kind": kind,
+                "trusted": true, "startable": true
+            })
+        };
+        if path.trim().is_empty() {
+            let folders: Vec<Value> = self
+                .folders
+                .iter()
+                .map(|f| row(f, f.display().to_string(), "root"))
+                .collect();
+            return Ok(
+                serde_json::json!({ "at": null, "parent": null, "folders": folders, "anywhere": false }),
+            );
+        }
+        let at = self
+            .inside(Path::new(path))
+            .ok_or_else(|| format!("{path} is outside the folders this PC shares"))?;
+        if !at.is_dir() || self.permissions.is_secret(&at) {
+            return Err(format!("{path} is not a folder this PC shares"));
+        }
+        let mut found: Vec<(String, PathBuf)> = Vec::new();
+        for entry in std::fs::read_dir(&at).map_err(|e| e.to_string())?.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if azazel_core::permissions::pc_protected(&name) {
+                continue;
+            }
+            // A link out of the shared folders is not shown.
+            let Some(real) = self.inside(&entry.path()) else {
+                continue;
+            };
+            if real.is_dir()
+                && !self.permissions.is_secret(&entry.path())
+                && !self.permissions.is_secret(&real)
+            {
+                found.push((name, real));
+            }
+        }
+        found.sort_by_key(|(name, _)| name.to_lowercase());
+        found.truncate(1000);
+        let parent = at
+            .parent()
+            .filter(|p| self.folders.iter().any(|f| p.starts_with(f)))
+            .map(|p| p.display().to_string());
+        Ok(serde_json::json!({
+            "at": at.display().to_string(),
+            "parent": parent,
+            "folders": found.iter().map(|(name, real)| row(real, name.clone(), "dir")).collect::<Vec<_>>(),
+            "anywhere": false,
+        }))
+    }
+
+    /// One directory (`file` false) or one text file of the project folder `root`, as the page's
+    /// file panel has it.
+    fn project_file(&self, file: bool, root: &str, path: &str) -> Result<Value, String> {
+        let root = self
+            .inside(Path::new(root))
+            .ok_or_else(|| format!("{root} is outside the folders this PC shares"))?;
+        let secret = |p: &Path| self.permissions.is_secret(p);
+        if file {
+            crate::rpc::files::project_read(&root, path, &secret)
+        } else {
+            crate::rpc::files::project_list(&root, path, &secret)
+        }
+    }
+
+    /// A terminal for the server; only at `allow = "full"`, like the shell tool.
+    fn pty(self: &Arc<Self>, pty: &str, op: PtyOp, out: &UnboundedSender<ToServer>) {
+        let held = self
+            .ptys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(pty)
+            .cloned();
+        match op {
+            PtyOp::Open { cwd, rows, cols } => {
+                if let Err(message) = self.open_pty(pty, &cwd, (rows, cols), out) {
+                    eprintln!("azazel: refused a terminal: {message}");
+                    let _ = out.send(ToServer::Pty {
+                        v: MACHINE_WIRE,
+                        pty: pty.to_string(),
+                        event: PtyEvent::Error { message },
+                    });
+                }
+            }
+            PtyOp::Input { data } => {
+                if let (Some(terminal), Ok(bytes)) = (held, B64.decode(data)) {
+                    terminal.input(&bytes);
+                }
+            }
+            PtyOp::Resize { rows, cols } => {
+                if let Some(terminal) = held {
+                    terminal.resize(rows.clamp(1, 500), cols.clamp(1, 500));
+                }
+            }
+            PtyOp::Close => {
+                if let Some(terminal) = held {
+                    terminal.stop();
+                }
+            }
+        }
+    }
+
+    fn open_pty(
+        self: &Arc<Self>,
+        pty: &str,
+        cwd: &str,
+        (rows, cols): (u16, u16),
+        out: &UnboundedSender<ToServer>,
+    ) -> Result<(), String> {
+        if self.allow != Allow::Full {
+            return Err(format!(
+                "this PC does not allow terminals (allow = \"{}\")",
+                allow_name(self.allow)
+            ));
+        }
+        let cwd = self
+            .inside(Path::new(cwd))
+            .filter(|c| c.is_dir())
+            .ok_or_else(|| format!("{cwd} is not a folder this PC shares"))?;
+        let mut ptys = self.ptys.lock().unwrap_or_else(PoisonError::into_inner);
+        ptys.retain(|_, t| t.running());
+        if ptys.len() >= MAX_PTYS {
+            return Err(format!("{MAX_PTYS} terminals are open on this PC already"));
+        }
+        if ptys.contains_key(pty) {
+            return Err("that terminal is open already".to_string());
+        }
+        let terminal = self.terminals.start(
+            &self.shell,
+            &self.shell.interactive_command(),
+            &cwd,
+            &[],
+            // Not the server's own sign-in; `start` drops the machine secret itself.
+            &crate::detach::SERVER_SECRETS,
+            "server",
+            azazel_core::config::ProcessPriority::default(),
+        )?;
+        terminal.resize(rows.clamp(1, 500), cols.clamp(1, 500));
+        ptys.insert(pty.to_string(), terminal.clone());
+        drop(ptys);
+        println!("terminal {pty} opened in {}", cwd.display());
+        let (out, id) = (out.clone(), pty.to_string());
+        let send = move |event| {
+            let _ = out.send(ToServer::Pty {
+                v: MACHINE_WIRE,
+                pty: id.clone(),
+                event,
+            });
+        };
+        send(PtyEvent::Opened);
+        let (replay, _, mut rx) = terminal.attach();
+        let (state, id) = (self.clone(), pty.to_string());
+        tokio::spawn(async move {
+            let output = |bytes: &[u8]| PtyEvent::Output {
+                data: B64.encode(bytes),
+            };
+            if !replay.is_empty() {
+                send(output(&replay));
+            }
+            loop {
+                tokio::select! {
+                    chunk = rx.recv() => match chunk {
+                        Ok(bytes) => send(output(&bytes)),
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    },
+                    () = terminal.wait_exit() => {
+                        while let Ok(bytes) = rx.try_recv() {
+                            send(output(&bytes));
+                        }
+                        break;
+                    }
+                }
+            }
+            state
+                .ptys
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
+            send(PtyEvent::Exit);
+        });
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

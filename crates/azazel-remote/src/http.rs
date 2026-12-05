@@ -863,7 +863,7 @@ const GIT_CHANGES: [&str; 9] = [
 /// Projects: the folders of the workspaces, cloning into them, new folders, and the git panel's
 /// operations in one of them. A control device of a server that allows what the terminal can.
 fn valid_project_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric())
+    !id.is_empty() && id.len() <= 600 && id.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 async fn projects(shared: &Arc<Shared>, req: Request<Incoming>, rest: &str) -> Res {
@@ -1326,7 +1326,10 @@ async fn machine_folders(shared: &Arc<Shared>, req: &Request<Incoming>) -> Res {
     else {
         return error(400, "give `?machine=<id>`");
     };
-    let under = query["under"].as_str().filter(|u| !u.trim().is_empty());
+    let under = query["path"]
+        .as_str()
+        .or_else(|| query["under"].as_str())
+        .filter(|u| !u.trim().is_empty() && u.len() <= 4096);
     match shared.sessions.machine_folders(machine, under).await {
         Ok(folders) => json_reply(200, serde_json::to_value(folders).unwrap_or_default()),
         Err(why) => start_error(why),
