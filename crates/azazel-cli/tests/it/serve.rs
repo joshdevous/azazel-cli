@@ -881,3 +881,72 @@ fn github_and_projects_sign_in_clone_edit_commit_send_and_open_a_pull_request() 
     assert!(!log.contains("setup-git"));
     assert!(!log.contains(token), "the token reached an argument");
 }
+
+/// A project's terminal runs in its folder, is replayed on reconnect, and the project's files
+/// refuse `..`, binary files and secrets.
+#[tokio::test]
+async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::protocol::Message;
+
+    let sandbox = Sandbox::new();
+    let project = sandbox.dir.path().join("workspaces/app");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("a.txt"), "hello\n").unwrap();
+    std::fs::write(project.join("b.bin"), [0u8, 1, 2]).unwrap();
+    std::fs::write(project.join(".env"), "KEY=secret\n").unwrap();
+    std::fs::write(sandbox.dir.path().join("workspaces/outside.txt"), "x").unwrap();
+    let server = sandbox.server(&[], USER, PASSWORD);
+    let token = server.login(USER, PASSWORD).1.unwrap();
+    let origin = format!("http://127.0.0.1:{}", server.port);
+    let auth = format!("Bearer {token}");
+    let headers = [("X-Azazel", "1"), ("Origin", origin.as_str()), ("Authorization", auth.as_str())];
+    let (status, body) = server.request("GET", "/api/projects", &headers, "");
+    assert_eq!(status, 200, "{body}");
+    let listed: serde_json::Value = serde_json::from_str(body.split_once("\r\n\r\n").map_or(&body, |b| b.1)).unwrap_or_else(|_| {
+        serde_json::from_str(body.trim_start_matches(|c: char| c != '{').trim_end_matches(|c: char| c != '}')).unwrap()
+    });
+    let id = listed["projects"][0]["id"].as_str().unwrap().to_string();
+
+    let get = |path: &str| server.request("GET", &format!("/api/projects/{id}/{path}"), &headers, "").0;
+    assert_eq!(get("files?path="), 200);
+    assert_eq!(get("file?path=a.txt"), 200);
+    assert_eq!(get("file?path=..%2Foutside.txt"), 400);
+    assert_eq!(get("file?path=b.bin"), 400);
+    assert_eq!(get("file?path=.env"), 400);
+
+    let connect = || async {
+        let mut upgrade = format!("ws://127.0.0.1:{}/api/projects/{id}/terminal", server.port)
+            .into_client_request()
+            .unwrap();
+        upgrade.headers_mut().insert("origin", origin.parse().unwrap());
+        upgrade.headers_mut().insert("authorization", auth.parse().unwrap());
+        tokio_tungstenite::connect_async(upgrade).await.unwrap().0
+    };
+    async fn until<S>(socket: &mut S, wanted: &str) -> String
+    where
+        S: futures::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    {
+        let mut seen = String::new();
+        tokio::time::timeout(LIMIT, async {
+            while !seen.contains(wanted) {
+                if let Some(Ok(Message::Binary(bytes))) = socket.next().await {
+                    seen.push_str(&String::from_utf8_lossy(&bytes));
+                } else if seen.is_empty() && false {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("never saw {wanted:?} in {seen:?}"));
+        seen
+    }
+    let mut socket = connect().await;
+    // Typed in pieces so that the echo of the command line is not the answer.
+    socket.send(Message::binary(b"echo h$((0+1))i\r".to_vec())).await.unwrap();
+    until(&mut socket, "h1i").await;
+    drop(socket);
+    let mut again = connect().await;
+    until(&mut again, "h1i").await;
+}
