@@ -58,11 +58,74 @@ pub struct State {
     /// The terminals the server opened here, by the id it gave them.
     ptys: Mutex<HashMap<String, Arc<azazel_tools::Terminal>>>,
     terminals: azazel_tools::Terminals,
+    /// Where terminal events go: a bounded queue of the connection, so a slow link cannot make a
+    /// flood of output pile up here. Set by each connection.
+    pty_sink: Mutex<Option<tokio::sync::mpsc::Sender<ToServer>>>,
     calls: Mutex<HashMap<String, CancellationToken>>,
 }
 
 /// Terminals the server may hold open on this PC at once.
 const MAX_PTYS: usize = 4;
+
+/// The most output a terminal holds back for a slow link; older output is dropped past it.
+const PTY_BACKLOG: usize = 256 * 1024;
+
+/// Carries a terminal's output to the connection's bounded queue. While the queue is full the
+/// output is coalesced into one buffer of at most [`PTY_BACKLOG`] bytes, the oldest dropped first.
+async fn pump(
+    pty: String,
+    replay: Vec<u8>,
+    mut rx: tokio::sync::broadcast::Receiver<Vec<u8>>,
+    sink: tokio::sync::mpsc::Sender<ToServer>,
+    exited: impl std::future::Future<Output = ()>,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+    let event = |event| ToServer::Pty {
+        v: MACHINE_WIRE,
+        pty: pty.clone(),
+        event,
+    };
+    if sink.send(event(PtyEvent::Opened)).await.is_err() {
+        return;
+    }
+    let mut pending = replay;
+    let mut done = false;
+    tokio::pin!(exited);
+    loop {
+        if pending.len() > PTY_BACKLOG {
+            pending.drain(..pending.len() - PTY_BACKLOG);
+        }
+        if !pending.is_empty() {
+            let output = event(PtyEvent::Output {
+                data: B64.encode(&pending),
+            });
+            match sink.try_send(output) {
+                Ok(()) => pending.clear(),
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
+            }
+        }
+        if done && pending.is_empty() {
+            break;
+        }
+        let wait = if pending.is_empty() { 3600 } else { 50 };
+        tokio::select! {
+            chunk = rx.recv(), if !done => match chunk {
+                Ok(bytes) => pending.extend_from_slice(&bytes),
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => done = true,
+            },
+            () = &mut exited, if !done => {
+                while let Ok(bytes) = rx.try_recv() {
+                    pending.extend_from_slice(&bytes);
+                }
+                done = true;
+            }
+            () = tokio::time::sleep(Duration::from_millis(wait)) => {}
+        }
+    }
+    let _ = sink.send(event(PtyEvent::Exit)).await;
+}
 
 /// The throwaway registry `hello` builds to list the tools; no session id can look like it.
 const HELLO: &str = "(hello)";
@@ -116,9 +179,15 @@ impl State {
             allow,
             sessions: Mutex::default(),
             ptys: Mutex::default(),
+            pty_sink: Mutex::default(),
             terminals: azazel_tools::Terminals::new(paths.home.join("connect-terminals")).for_browser(),
             calls: Mutex::default(),
         }
+    }
+
+    /// The queue this connection carries terminal events through.
+    pub fn set_pty_sink(&self, sink: tokio::sync::mpsc::Sender<ToServer>) {
+        *self.pty_sink.lock().unwrap_or_else(PoisonError::into_inner) = Some(sink);
     }
 
     fn registry(&self, session: &str, cwd: &Path) -> Result<Arc<Registry>, String> {
@@ -449,45 +518,33 @@ impl State {
         ptys.insert(pty.to_string(), terminal.clone());
         drop(ptys);
         println!("terminal {pty} opened in {}", cwd.display());
-        let (out, id) = (out.clone(), pty.to_string());
-        let send = move |event| {
-            let _ = out.send(ToServer::Pty {
-                v: MACHINE_WIRE,
-                pty: id.clone(),
-                event,
-            });
+        let sink = self
+            .pty_sink
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(sink) = sink else {
+            terminal.stop();
+            return Err("not connected".to_string());
         };
-        send(PtyEvent::Opened);
-        let (replay, _, mut rx) = terminal.attach();
+        let (replay, _, rx) = terminal.attach();
         let (state, id) = (self.clone(), pty.to_string());
         tokio::spawn(async move {
-            let output = |bytes: &[u8]| PtyEvent::Output {
-                data: B64.encode(bytes),
-            };
-            if !replay.is_empty() {
-                send(output(&replay));
-            }
-            loop {
-                tokio::select! {
-                    chunk = rx.recv() => match chunk {
-                        Ok(bytes) => send(output(&bytes)),
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                    },
-                    () = terminal.wait_exit() => {
-                        while let Ok(bytes) = rx.try_recv() {
-                            send(output(&bytes));
-                        }
-                        break;
-                    }
-                }
-            }
+            let exit = terminal.clone();
+            pump(
+                id.clone(),
+                replay,
+                rx,
+                sink,
+                async move { exit.wait_exit().await },
+            )
+            .await;
             state
                 .ptys
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&id);
-            send(PtyEvent::Exit);
+            terminal.stop();
         });
         Ok(())
     }
@@ -967,5 +1024,35 @@ mod pty_tests {
             panic!("no refusal")
         };
         assert!(message.contains("does not allow terminals"), "{message}");
+    }
+}
+
+#[cfg(test)]
+mod pump_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_flood_of_output_for_a_stalled_link_stays_bounded() {
+        let (tx, rx) = tokio::sync::broadcast::channel::<Vec<u8>>(16);
+        let (sink, mut queue) = tokio::sync::mpsc::channel::<ToServer>(2);
+        let task = tokio::spawn(pump("t".into(), Vec::new(), rx, sink, std::future::pending()));
+        // Nothing reads the queue while a lot more than it can hold is written.
+        for _ in 0..200 {
+            let _ = tx.send(vec![b'y'; 64 * 1024]);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        drop(tx);
+        let mut bytes = 0;
+        while let Some(ToServer::Pty { event, .. }) = queue.recv().await {
+            if let PtyEvent::Output { data } = event {
+                bytes += B64.decode(data).unwrap().len();
+            }
+            if task.is_finished() && queue.is_empty() {
+                break;
+            }
+        }
+        // The queue holds 2 messages, each at most the backlog, plus the backlog itself.
+        assert!(bytes <= 3 * PTY_BACKLOG, "{bytes} bytes were kept");
+        assert!(bytes < 200 * 64 * 1024 / 2, "{bytes} bytes were kept");
     }
 }

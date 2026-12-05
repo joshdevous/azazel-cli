@@ -273,6 +273,8 @@ async fn connection(base: &reqwest::Url, stored: &Stored, state: &Arc<tools::Sta
     };
     let (mut sink, mut stream) = socket.split();
     let (out, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<ToServer>();
+    let (pty_out, mut pty_queue) = tokio::sync::mpsc::channel::<ToServer>(32);
+    state.set_pty_sink(pty_out);
     let hello = state.hello(&stored.name).await;
     if out.send(hello).is_err() {
         return Ended::Dropped("closed".to_string());
@@ -281,6 +283,13 @@ async fn connection(base: &reqwest::Url, stored: &Stored, state: &Arc<tools::Sta
         tokio::select! {
             message = outgoing.recv() => {
                 let Some(message) = message else { return Ended::Dropped("closed".to_string()) };
+                let Ok(text) = serde_json::to_string(&message) else { continue };
+                if let Err(e) = sink.send(Message::text(text)).await {
+                    return Ended::Dropped(e.to_string());
+                }
+            }
+            message = pty_queue.recv() => {
+                let Some(message) = message else { continue };
                 let Ok(text) = serde_json::to_string(&message) else { continue };
                 if let Err(e) = sink.send(Message::text(text)).await {
                     return Ended::Dropped(e.to_string());
