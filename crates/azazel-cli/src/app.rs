@@ -917,10 +917,14 @@ impl App {
         })?;
         // What `azazel secrets` stored: the `http` tool and the browser use it, agents never see it.
         let stored = Arc::new(azazel_ai::ServiceStore::new(paths.secrets_file()));
-        registry.load(&azazel_tools::web::HttpExt {
-            stored: stored.clone(),
-            redact: azazel_tui::text::redact,
-        })?;
+        // Machine sessions run on the server: nothing that reaches the server's network, browser,
+        // media keys or MCP servers is offered there.
+        if cli.machine.is_none() {
+            registry.load(&azazel_tools::web::HttpExt {
+                stored: stored.clone(),
+                redact: azazel_tui::text::redact,
+            })?;
+        }
         registry.load(&crate::login::LoginExt {
             providers: crate::login::key_providers(&config).map_err(|e| anyhow!(e))?,
             credentials: credentials.clone(),
@@ -1136,29 +1140,35 @@ impl App {
             sources: hook_sources,
         })?;
         #[cfg(feature = "browser")]
-        registry.load(&azazel_browser::BrowserExt {
-            path: config.browser.path.clone(),
-            headless: config.browser.headless,
-            profile: paths.browser_profile_dir(),
-            screenshot_scale: config.browser.screenshot_scale,
-            snapshot_diff: config.browser.snapshot_diff,
-            live: azazel_browser::LiveSettings {
-                fps: config.browser.live_fps,
-                quality: config.browser.live_quality,
-                max_width: config.browser.live_max_width,
-            }
-            .clamped(),
-            logins: stored.clone(),
-        })?;
+        if cli.machine.is_none() {
+            registry.load(&azazel_browser::BrowserExt {
+                path: config.browser.path.clone(),
+                headless: config.browser.headless,
+                profile: paths.browser_profile_dir(),
+                screenshot_scale: config.browser.screenshot_scale,
+                snapshot_diff: config.browser.snapshot_diff,
+                live: azazel_browser::LiveSettings {
+                    fps: config.browser.live_fps,
+                    quality: config.browser.live_quality,
+                    max_width: config.browser.live_max_width,
+                }
+                .clamped(),
+                logins: stored.clone(),
+            })?;
+        }
         #[cfg(feature = "screen")]
-        registry.load(&azazel_browser::screen::ScreenExt {
-            home: paths.home.clone(),
-            allow_apps: config.screen.allow_apps.clone(),
-        })?;
+        if cli.machine.is_none() {
+            registry.load(&azazel_browser::screen::ScreenExt {
+                home: paths.home.clone(),
+                allow_apps: config.screen.allow_apps.clone(),
+            })?;
+        }
         #[cfg(feature = "media")]
-        registry.load(&azazel_media::MediaExt {
-            media: Arc::new(azazel_media::Media::from_config(&config, &paths, credentials.clone()).await),
-        })?;
+        if cli.machine.is_none() {
+            registry.load(&azazel_media::MediaExt {
+                media: Arc::new(azazel_media::Media::from_config(&config, &paths, credentials.clone()).await),
+            })?;
+        }
         #[cfg(feature = "memory")]
         let memory_on = config.memory.enabled && !cli.skips(Discovery::Memory) && cli.machine.is_none();
         #[cfg(not(feature = "memory"))]
@@ -1182,7 +1192,7 @@ impl App {
             config.context.repo_map_tokens as usize,
         ))?;
         #[cfg(feature = "mcp")]
-        if !cli.skips(Discovery::Mcp) || !run.mcp_files.is_empty() {
+        if cli.machine.is_none() && (!cli.skips(Discovery::Mcp) || !run.mcp_files.is_empty()) {
             let mut files = match cli.skips(Discovery::Mcp) {
                 true => Vec::new(),
                 false => mcp_files(&paths, trusted, &packages.mcp_files),

@@ -637,6 +637,9 @@ pub fn spawn(
 }
 
 /// [`spawn`] for a program started with `args` instead of a shell running a script.
+/// The variable that proves a machine session to the hub; no program an agent starts gets it.
+pub const MACHINE_SECRET_ENV: &str = "AZAZEL_MACHINE_SECRET";
+
 pub fn spawn_program(
     program: &Path,
     args: &[String],
@@ -650,6 +653,7 @@ pub fn spawn_program(
     let mut command = CommandWrap::with_new(&program, |c| {
         c.args(&args)
             .current_dir(cwd)
+            .env_remove(MACHINE_SECRET_ENV)
             .envs(env.iter().map(|(k, v)| (k, v)))
             .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
