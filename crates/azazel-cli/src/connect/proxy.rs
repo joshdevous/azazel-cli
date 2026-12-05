@@ -122,17 +122,25 @@ impl Tool for Proxy {
     fn subjects(&self, input: &Value) -> Vec<String> {
         // The PC's paths, by name: deny, ask and secret rules and protected names (.git, shell
         // profiles) match them as written; the connector confines them to the shared folders.
-        let mut out: Vec<String> = ["command", "path"]
-            .iter()
-            .filter_map(|k| input.get(k).and_then(Value::as_str))
+        let mut out: Vec<String> = input
+            .get("command")
+            .and_then(Value::as_str)
             .map(str::to_string)
+            .into_iter()
+            .collect();
+        let mut paths: Vec<String> = input
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .into_iter()
             .collect();
         if let Some(list) = input.get("paths").and_then(Value::as_array) {
-            out.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
+            paths.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
         }
         if let Some(text) = input.get("patch_text").and_then(Value::as_str) {
-            out.extend(azazel_tools::patch::named_paths(text));
+            paths.extend(azazel_tools::patch::named_paths(text));
         }
+        out.extend(paths.into_iter().map(|p| format!("{}{p}", azazel_core::permissions::PC_PATH)));
         out
     }
     async fn call(&self, input: Value, ctx: &ToolCtx) -> ToolOutput {

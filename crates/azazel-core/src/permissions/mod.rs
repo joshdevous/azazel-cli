@@ -153,6 +153,27 @@ pub(crate) fn holds_credentials(path: &Path, azazel_home: &Path, project_root: &
     secrets::is_secret(path, &[], azazel_home, &ctx)
 }
 
+/// Marks a path subject that names a file on a connected PC. Rules and secret lists match it by
+/// name; whether it is protected is judged by its name alone, since the server's own folders
+/// (its home, its project) say nothing about the PC.
+pub const PC_PATH: &str = "pc:";
+
+/// A protected name on a PC: anything below a `.git` or `.azazel` folder, and shell profiles.
+pub fn pc_protected(subject: &str) -> bool {
+    const PROFILES: [&str; 7] = [
+        ".bashrc",
+        ".bash_profile",
+        ".zshrc",
+        ".zprofile",
+        ".profile",
+        "profile.ps1",
+        "microsoft.powershell_profile.ps1",
+    ];
+    let text = subject.strip_prefix(PC_PATH).unwrap_or(subject).replace(std::path::MAIN_SEPARATOR, "/").to_ascii_lowercase();
+    let name = text.rsplit('/').next().unwrap_or_default();
+    text.split('/').any(|part| part == ".git" || part == ".azazel") || PROFILES.contains(&name)
+}
+
 pub struct MatchCtx<'a> {
     pub project_root: &'a Path,
     /// The calling agent's working directory.
@@ -164,6 +185,7 @@ impl MatchCtx<'_> {
     /// A path subject as written by the model, made absolute, with nothing on disk looked at.
     pub fn absolute(&self, subject: &str) -> PathBuf {
         let subject = subject.trim();
+        let subject = subject.strip_prefix(PC_PATH).unwrap_or(subject);
         if let Some(rest) = subject.strip_prefix("~/")
             && let Some(home) = self.home
         {
@@ -943,7 +965,13 @@ impl PermissionState {
             && call
                 .subjects
                 .iter()
-                .any(|s| ctx.forms(s).iter().any(|path| self.is_protected(call.tool, path)));
+                .any(|s| {
+                    if s.starts_with(PC_PATH) {
+                        pc_protected(s)
+                    } else {
+                        ctx.forms(s).iter().any(|path| self.is_protected(call.tool, path))
+                    }
+                });
         Ok(protected)
     }
 
@@ -1130,7 +1158,8 @@ impl PermissionState {
         }
 
         let paths_inside =
-            || kind != SubjectKind::Path || call.subjects.iter().all(|s| self.inside_roots(&ctx.resolve(s)));
+            || kind != SubjectKind::Path
+                || call.subjects.iter().all(|s| !s.starts_with(PC_PATH) && self.inside_roots(&ctx.resolve(s)));
         let by_mode = match (mode, call.access) {
             _ if local => true,
             (PermissionMode::Auto, _) => true,
