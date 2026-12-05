@@ -492,6 +492,22 @@ mod tests {
         );
     }
 
+    /// A symlink, or on Windows a junction (no privilege needed); a failure to make one fails the test.
+    fn link_dir(link: &Path, target: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            let out = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "mklink /J failed: {out:?}");
+        }
+    }
+
     #[test]
     fn a_cwd_or_link_inside_git_is_protected_too() {
         let dir = tempfile::tempdir().unwrap();
@@ -505,23 +521,18 @@ mod tests {
                 .is_err()
         );
         assert!(state.confine("write", &w("GIT~1/x"), &shared).is_err());
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(shared.join(".git"), shared.join("link")).unwrap();
-            assert!(state.confine("write", &w("link/hooks/x"), &shared).is_err());
-        }
-        #[cfg(windows)]
-        {
-            let made = std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J"])
-                .arg(shared.join("link"))
-                .arg(shared.join(".git"))
-                .output()
-                .is_ok_and(|o| o.status.success());
-            if made {
-                assert!(state.confine("write", &w("link/hooks/x"), &shared).is_err());
-            }
-        }
+        link_dir(&shared.join("link"), &shared.join(".git"));
+        assert!(state.confine("write", &w("link/hooks/x"), &shared).is_err());
+        let ast = serde_json::json!({ "paths": ["link/hooks/x"] });
+        assert!(state.confine("ast_grep", &ast, &shared).is_err());
+        let moved = "*** Begin Patch
+*** Update File: a.txt
+*** Move to: link/hooks/x
+*** End Patch";
+        let moved = serde_json::json!({ "patch_text": moved });
+        assert!(state.confine("patch", &moved, &shared).is_err());
+        let dotted = format!("{0}/../{1}/.git/x", shared.display(), shared.file_name().unwrap().to_string_lossy());
+        assert!(state.confine("write", &w(&dotted), &shared).is_err());
         assert!(state.confine("write", &w("src/a.rs"), &shared).is_ok());
     }
 
