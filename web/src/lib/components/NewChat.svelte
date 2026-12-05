@@ -4,6 +4,7 @@
 	// at the computer that runs `azazel remote` to allow it; on `azazel serve` the page asks instead.
 	// On `azazel serve` with connected PCs, Where picks this server or a PC that is online, and the
 	// folders are then the ones that PC shares.
+	import { untrack } from 'svelte';
 	import Segmented from '$lib/components/Segmented.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
@@ -121,7 +122,8 @@
 		error = null;
 		seen = [];
 		requestId = newId();
-		void load();
+		// `load` reads `where`: picking a place must not open the sheet afresh.
+		untrack(() => void load());
 	});
 
 	async function start() {

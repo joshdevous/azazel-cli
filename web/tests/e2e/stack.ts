@@ -383,6 +383,36 @@ export class ServeStack {
 	url = '';
 	private child: ChildProcess | null = null;
 	private extraEnv: Record<string, string> = {};
+	private pcs: ChildProcess[] = [];
+
+	/** The folder the PC of `connectPc` shares. */
+	get pcShared() {
+		return join(this.dir, 'pc', 'shared');
+	}
+
+	/**
+	 * Runs `azazel connect` with `code` as a second computer would: a home of its own named `testpc`
+	 * that shares one folder. It is stopped with the server.
+	 */
+	connectPc(code: string) {
+		const home = join(this.dir, 'pc', 'home');
+		mkdirSync(home, { recursive: true });
+		mkdirSync(this.pcShared, { recursive: true });
+		mkdirSync(join(this.dir, 'pc', 'cwd', '.azazel'), { recursive: true });
+		writeFileSync(
+			join(home, 'config.toml'),
+			`[connect]\nfolders = [${JSON.stringify(this.pcShared)}]\nallow = "edit"\nname = "testpc"\n`
+		);
+		const env: Record<string, string | undefined> = { ...process.env, AZAZEL_HOME: home };
+		delete env.AZAZEL_MOCK_SCRIPT;
+		const child = spawn(
+			binary,
+			['--cwd', join(this.dir, 'pc', 'cwd'), 'connect', this.url, '--code', code],
+			{ env, stdio: 'ignore' }
+		);
+		this.pcs.push(child);
+		return child;
+	}
 
 	/**
 	 * GitHub as `fake-gh` plays it, as `gh` first on PATH: the account `octo` with the repositories
@@ -532,6 +562,7 @@ export class ServeStack {
 	}
 
 	async stop() {
+		for (const pc of this.pcs) pc.kill();
 		this.child?.kill();
 		// The sessions a page started outlive the server; end them before their folder goes.
 		try {

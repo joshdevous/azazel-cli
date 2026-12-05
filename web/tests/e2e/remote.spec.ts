@@ -11,6 +11,7 @@ import {
 	resumeEarlier,
 	serve,
 	openPane,
+	ServeStack,
 	type Page
 } from './stack';
 
@@ -2474,6 +2475,72 @@ test('on azazel serve, Projects signs GitHub in with a token, lists the reposito
 	await expect(
 		page.getByRole('dialog', { name: 'New chat' }).getByRole('textbox', { name: 'Folder' })
 	).toHaveValue(/octo.hello$/);
+});
+
+test('on azazel serve, a PC is connected from Settings, a session starts on it and it is revoked', async ({
+	page
+}) => {
+	test.setTimeout(120_000);
+	const hosted = new ServeStack().script({ lead: [{ reply: { text: 'Done.' } }] });
+	try {
+		await hosted.start();
+		await page.setViewportSize({ width: 1440, height: 900 });
+		const errors = pageErrors(page);
+		await signInServe(page, hosted);
+
+		const win = await openSettings(page);
+		await win.getByRole('tab', { name: 'Machines', exact: true }).click();
+		await expect(win.locator('[data-machines-empty]')).toBeVisible();
+		await win.getByRole('button', { name: 'Connect a PC' }).click();
+		const sheet = page.getByRole('dialog', { name: 'Connect a PC' });
+		const command = sheet.locator('[data-connect-command]');
+		await expect(command).toContainText(`azazel connect ${hosted.url} --code `);
+		await expect(sheet.locator('[data-connect-state=waiting]')).toBeVisible();
+		const code = /--code (\S+)/.exec((await command.textContent()) ?? '')![1];
+
+		// A real `azazel connect` on a second home: the sheet notices it without a reload.
+		hosted.connectPc(code);
+		await expect(sheet.locator('[data-connect-state=online]')).toContainText('testpc', {
+			timeout: 30_000
+		});
+		await sheet.getByRole('button', { name: 'Done' }).click();
+		const row = win.locator('[data-machine]');
+		await expect(row).toHaveCount(1);
+		await expect(row).toContainText('testpc');
+		await expect(row).toContainText('Online');
+		await expect(row).toContainText('Reads and edits files');
+		await expect(row.getByRole('list', { name: 'Folders testpc shares' })).toContainText('shared');
+		await page.keyboard.press('Escape');
+		await expect(win).toHaveCount(0);
+
+		// New chat: Where offers the PC, and then only the folders it shares.
+		await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+		const chat = page.getByRole('dialog', { name: 'New chat' });
+		const where = chat.getByRole('radiogroup', { name: 'Where' });
+		await expect(where.getByRole('radio')).toHaveCount(2);
+		await where.getByRole('radio', { name: /testpc/ }).click();
+		const folders = chat.getByRole('list', { name: 'Folders' });
+		await expect(folders.getByRole('button')).toHaveCount(1);
+		await folders.getByRole('button').first().click();
+		await expect(chat.getByRole('textbox', { name: 'Folder on testpc' })).toHaveValue(/shared$/);
+		await chat.getByRole('button', { name: 'Start', exact: true }).click();
+		await page.waitForURL(/\/s\/[^/]+$/);
+		await expect(page.locator('[data-session-machine]')).toHaveText(/testpc/);
+		await expect(page.locator('[data-session-row] [data-row-machine]').first()).toHaveText(
+			/testpc/
+		);
+
+		// Revoke asks first; the list is then empty again.
+		const again = await openSettings(page);
+		await again.getByRole('tab', { name: 'Machines', exact: true }).click();
+		await again.getByRole('button', { name: 'Revoke testpc' }).click();
+		const confirm = page.getByRole('alertdialog', { name: 'Revoke testpc?' });
+		await confirm.getByRole('button', { name: 'Revoke', exact: true }).click();
+		await expect(again.locator('[data-machines-empty]')).toBeVisible();
+		expect(errors).toEqual([]);
+	} finally {
+		await hosted.stop();
+	}
 });
 
 /** Signs in to the page of `azazel serve` as its owner. */
