@@ -116,13 +116,8 @@ impl Machines {
         let Ok(text) = serde_json::to_vec_pretty(&inner.records) else {
             return;
         };
-        if let Err(e) = azazel_tools::util::write_atomic(&self.file, &text) {
+        if let Err(e) = azazel_tools::util::write_atomic_private(&self.file, &text) {
             tracing::warn!("cannot save the machines: {e}");
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&self.file, std::fs::Permissions::from_mode(0o600));
         }
     }
 

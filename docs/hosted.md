@@ -253,7 +253,7 @@ A PC can connect to the server so that sessions started on the page work on that
 
 1. In `config.toml` on the PC, share folders: `[connect] folders = ["~/projects"]`. Nothing is shared without it.
 2. On the page, open Machines and choose Add machine (or `POST /api/machines/code`): it shows a one-time code that works for a few minutes.
-3. On the PC run `azazel connect https://your-server --code <code>`. It keeps the pairing in `connect.json` in its home and reconnects by itself, so later `azazel connect` needs no code. Plain `http://` is accepted only for this machine.
+3. On the PC run `azazel connect https://your-server --code <code>`. It keeps the pairing in `connect.json` in its home and reconnects by itself, so later `azazel connect` needs no code. Plain `http://` is accepted only for this machine. `connect.json` (and the server's `serve/machines.json`) holds a secret: on Linux and macOS it is created readable by its owner only; on Windows it relies on the permissions of your home folder, which normally admit only you.
 4. Start a session on the page and pick the machine and one of its folders.
 
 What the server can do on the PC depends on `[connect] allow` (default `edit`) or `azazel connect --allow read|edit|full`:

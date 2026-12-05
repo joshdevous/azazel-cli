@@ -49,13 +49,7 @@ fn load(paths: &Paths) -> Option<Stored> {
 fn save(paths: &Paths, stored: &Stored) -> std::io::Result<()> {
     let file = stored_path(paths);
     let text = serde_json::to_vec_pretty(stored).map_err(std::io::Error::other)?;
-    azazel_tools::util::write_atomic(&file, &text)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
+    azazel_tools::util::write_atomic_private(&file, &text)
 }
 
 /// The server's address as an `http(s)` base URL. Plain `http`/`ws` is only for this machine.
