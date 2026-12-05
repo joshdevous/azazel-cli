@@ -1080,4 +1080,74 @@ mod pump_tests {
         assert!(state.fs("list", &git, "")["error"].is_string());
         assert!(state.fs("file", &git, "config")["error"].is_string());
     }
+
+    fn full_state(dir: &Path) -> (Arc<State>, PathBuf) {
+        let shared = dir.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let paths = Paths::discover(dir, Some(&dir.join("home").display().to_string()));
+        let state = Arc::new(State::new(
+            &paths,
+            &Config::default(),
+            folders_of(&[shared.display().to_string()]),
+            Allow::Full,
+        ));
+        (state, canonical(&shared))
+    }
+
+    async fn open_error(state: &Arc<State>, pty: &str, cwd: &Path) -> Option<String> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (sink, _queue) = tokio::sync::mpsc::channel(8);
+        state.set_pty_sink(sink);
+        let op = PtyOp::Open {
+            cwd: cwd.display().to_string(),
+            rows: 24,
+            cols: 80,
+        };
+        state.handle(
+            ToConnector::Pty {
+                v: MACHINE_WIRE,
+                pty: pty.into(),
+                op,
+            },
+            &tx,
+        );
+        match rx.try_recv() {
+            Ok(ToServer::Pty {
+                event: PtyEvent::Error { message },
+                ..
+            }) => Some(message),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn files_of_a_root_outside_the_shares_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, shared) = full_state(dir.path());
+        let outside = canonical(dir.path()).display().to_string();
+        std::fs::write(dir.path().join("x.txt"), "x").unwrap();
+        assert!(state.fs("list", &outside, "")["error"].is_string());
+        assert!(state.fs("file", &outside, "x.txt")["error"].is_string());
+        assert!(state.fs("list", &shared.display().to_string(), "..")["error"].is_string());
+    }
+
+    #[tokio::test]
+    async fn a_terminal_outside_the_shares_is_refused_even_under_full() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, _) = full_state(dir.path());
+        let message = open_error(&state, "t1", &canonical(dir.path())).await.unwrap();
+        assert!(message.contains("not a folder this PC shares"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_pc_holds_at_most_four_terminals() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, shared) = full_state(dir.path());
+        for n in 0..MAX_PTYS {
+            assert_eq!(open_error(&state, &format!("t{n}"), &shared).await, None);
+        }
+        let message = open_error(&state, "t9", &shared).await.unwrap();
+        assert!(message.contains("open on this PC already"), "{message}");
+        state.stop_all();
+    }
 }
