@@ -38,6 +38,24 @@ impl Sessions for Stub {
     async fn project_mkdir(&self, _n: &str) -> Result<Value, StartError> {
         self.hit()
     }
+    async fn project_files(&self, _p: &str, _path: &str) -> Result<Value, StartError> {
+        self.hit()
+    }
+    async fn project_file(&self, _p: &str, _path: &str) -> Result<Value, StartError> {
+        self.hit()
+    }
+    fn can_terminal(&self) -> bool {
+        true
+    }
+    async fn project_terminal(
+        &self,
+        _p: &str,
+        _size: (u16, u16),
+        _who: &str,
+    ) -> Result<Arc<dyn azazel_remote::TermHandle>, String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err("no shell in this test".into())
+    }
     async fn project_git(&self, _p: &str, _o: &str, _a: Value) -> Result<Value, StartError> {
         self.hit()
     }
@@ -64,7 +82,9 @@ async fn start(full_access: bool) -> (Server, Arc<Stub>) {
     (Server::start(options, stub.clone()).await.unwrap(), stub)
 }
 
-const ROUTES: [(&str, &str, &str); 9] = [
+const ROUTES: [(&str, &str, &str); 11] = [
+    ("GET", "/api/projects/abc123/files?path=", ""),
+    ("GET", "/api/projects/abc123/file?path=a.txt", ""),
     ("GET", "/api/projects", ""),
     ("POST", "/api/projects/clone", r#"{"repo":"a/b"}"#),
     ("POST", "/api/projects/mkdir", r#"{"name":"x"}"#),
@@ -157,4 +177,57 @@ async fn a_change_needs_the_header_and_a_cookie_one_needs_the_servers_origin() {
             .status,
         404
     );
+}
+
+async fn project_socket(port: u16, token: &str, origin: &str) -> Result<crate::common::Socket, u16> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = format!("ws://127.0.0.1:{port}/api/projects/abc123/terminal")
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert("origin", origin.parse().unwrap());
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    match tokio_tungstenite::connect_async(request).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(tokio_tungstenite::tungstenite::Error::Http(res)) => Err(res.status().as_u16()),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+#[tokio::test]
+async fn a_projects_terminal_is_refused_to_view_devices_and_servers_without_full_access() {
+    let (plain, stub) = start(false).await;
+    let token = pair(&plain, Access::Control).await;
+    let own = format!("http://127.0.0.1:{}", plain.port());
+    assert_eq!(project_socket(plain.port(), &token, &own).await.err(), Some(403));
+    let (full, full_stub) = start(true).await;
+    let view = pair(&full, Access::View).await;
+    let own = format!("http://127.0.0.1:{}", full.port());
+    assert_eq!(project_socket(full.port(), &view, &own).await.err(), Some(403));
+    assert_eq!(
+        stub.calls.load(Ordering::SeqCst) + full_stub.calls.load(Ordering::SeqCst),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_projects_terminal_needs_a_token_and_the_servers_own_origin() {
+    let (full, stub) = start(true).await;
+    let token = pair(&full, Access::Control).await;
+    // A foreign origin never reaches the shell: refused at the upgrade or closed at once.
+    if let Ok(mut socket) = project_socket(full.port(), &token, "http://evil.example").await {
+        use futures::StreamExt;
+        let first = tokio::time::timeout(WAIT, socket.next()).await.expect("a close");
+        assert!(matches!(first, Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None | Some(Err(_))));
+    }
+    assert_eq!(stub.calls.load(Ordering::SeqCst), 0);
+    let own = format!("http://127.0.0.1:{}", full.port());
+    let mut anonymous = project_socket(full.port(), "", &own).await;
+    if let Ok(socket) = anonymous.as_mut() {
+        use futures::StreamExt;
+        let first = tokio::time::timeout(WAIT, socket.next()).await.expect("a close");
+        assert!(matches!(first, Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None | Some(Err(_))));
+    }
+    assert_eq!(stub.calls.load(Ordering::SeqCst), 0);
 }
