@@ -153,6 +153,8 @@ export interface NewSession {
 	resume?: string;
 	/** Says yes to an untrusted folder, where the server asks the page (`azazel serve`). */
 	trust?: boolean;
+	/** The id of a connected PC (`GET /api/machines`) whose files and commands it uses. */
+	machine?: string;
 }
 
 /** One earlier session of `POST /api/history`. */
@@ -182,6 +184,8 @@ export interface SessionInfo {
 	error?: string | null;
 	/** Sub-agents at work. */
 	agents?: number;
+	/** The id of the connected PC it works on; absent on the server. */
+	machine?: string | null;
 }
 
 export const MODES = ['plan', 'manual', 'accept-edits', 'auto', 'bypass'] as const;

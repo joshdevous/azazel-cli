@@ -14,6 +14,8 @@
 	import { sessions } from '$lib/sessions.svelte';
 	import { basename } from '$lib/format';
 	import { homePath } from '$lib/sidebar';
+	import { machines } from '$lib/machines.svelte';
+	import Monitor from '@lucide/svelte/icons/monitor';
 	import { viewport } from '$lib/media.svelte';
 	import { keyHint } from '$lib/keys.svelte';
 	import { layerOpen } from '$lib/shortcuts';
@@ -97,6 +99,8 @@
 		).length
 	);
 	const where = $derived(session.state?.cwd ?? info?.cwd ?? '');
+	/** The connected PC the session works on, by name; null on the server. */
+	const pcName = $derived(info?.machine ? machines.name(info.machine) : null);
 	/** How full the context window is, in percent; null until the session has said. */
 	const context = $derived(
 		session.state?.context_window
@@ -390,7 +394,7 @@
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Content align="end" class="min-w-44">
 				{#if newChat.available && where}
-					<DropdownMenu.Item onSelect={() => newChat.show(where)}
+					<DropdownMenu.Item onSelect={() => newChat.show(where, info?.machine ?? null)}
 						><SquarePen /> New chat in this folder</DropdownMenu.Item
 					>
 					<DropdownMenu.Separator />
@@ -515,12 +519,21 @@
 			<h1
 				class="flex h-(--control-sm) max-w-full min-w-0 items-center gap-2 rounded-full border px-3 text-base font-medium"
 				title={where
-					? homePath(where) + (session.state?.branch ? ` · ${session.state.branch}` : '')
+					? (pcName ? `${pcName}: ` : '') +
+						homePath(where) +
+						(session.state?.branch ? ` · ${session.state.branch}` : '')
 					: undefined}
 				data-session-title
 			>
 				<StateDot state={stateName} />
 				<span class="truncate">{title}</span>
+				{#if pcName}<span
+						class="flex max-w-[40%] min-w-0 shrink items-center gap-1 text-sm font-normal text-muted-foreground"
+						data-session-machine
+						><Monitor class="size-3.5 shrink-0" aria-hidden="true" /><span class="truncate"
+							><span class="sr-only">on </span>{pcName}</span
+						></span
+					>{/if}
 				<!-- The agent's name takes what the title leaves and ends in an ellipsis. -->
 				{#if agentId}<span class="min-w-16 flex-1 truncate font-normal text-muted-foreground"
 						>/ {agentId}</span

@@ -17,6 +17,7 @@
 	import { arrange, homePath, since, titleOf } from '$lib/sidebar';
 	import { markOf, MARK_LABEL, type Mark } from '$lib/attention';
 	import { ago } from '$lib/format';
+	import { machines } from '$lib/machines.svelte';
 	import { treeOrder } from '$lib/session/reduce';
 	import type { SessionInfo } from '$lib/protocol';
 	import * as Sidebar from '$lib/components/ui/sidebar';
@@ -37,6 +38,7 @@
 	import GitFork from '@lucide/svelte/icons/git-fork';
 	import Download from '@lucide/svelte/icons/download';
 	import CircleStop from '@lucide/svelte/icons/circle-stop';
+	import Monitor from '@lucide/svelte/icons/monitor';
 
 	let {
 		current = null,
@@ -159,9 +161,9 @@
 	{@const here = current === s.id}
 	<Sidebar.MenuItem data-session-row>
 		<Tip
-			text="{homePath(s.cwd)} · {STATE_LABEL[s.state] ?? s.state}{s.mode
-				? ` · ${s.mode}`
-				: ''} · {ago(s.started)}"
+			text="{s.machine ? `${machines.name(s.machine)}: ` : ''}{homePath(s.cwd)} · {STATE_LABEL[
+				s.state
+			] ?? s.state}{s.mode ? ` · ${s.mode}` : ''} · {ago(s.started)}"
 			side={tipSide}
 		>
 			{#snippet child({ props: tip })}
@@ -174,6 +176,16 @@
 							onclick={onnavigate}
 						>
 							<span class="min-w-0 flex-1 truncate" data-row-text>{titleOf(s)}</span>
+							{#if s.machine}
+								<!-- The PC it works on: quieter than the title, and the first to give way. -->
+								<span
+									class="flex max-w-[45%] min-w-0 shrink items-center gap-1 text-xs text-label"
+									data-row-machine
+									><Monitor class="size-3 shrink-0" aria-hidden="true" /><span class="truncate"
+										><span class="sr-only">on </span>{machines.name(s.machine)}</span
+									></span
+								>
+							{/if}
 							<StateDot state={dotOf(s)} tag={tagOf(s)} class={tagClass} />
 							<span class="sr-only" data-row-status>{labelOf(s)}</span>
 						</a>

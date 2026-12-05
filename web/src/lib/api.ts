@@ -80,6 +80,28 @@ export interface Branches {
 	branches: string[];
 }
 
+/** A row of `GET /api/machines` (`azazel serve`): a connected PC, never its token. */
+export interface MachineRow {
+	id: string;
+	name: string;
+	/** As the PC's azazel names its system: `windows`, `macos`, `linux`. */
+	os: string;
+	online: boolean;
+	/** RFC 3339: when it was last connected or heard from. */
+	last_seen: string | null;
+	/** What the server may do there: `read`, `edit` or `full`. */
+	allow: string;
+	/** The folders the PC shares, as paths of the PC. */
+	folders: string[];
+}
+
+/** `POST /api/machines/code`: a one-time pairing code and when it stops working. */
+export interface MachineCode {
+	code: string;
+	/** RFC 3339. */
+	expires: string;
+}
+
 /** `POST /api/transcribe`: a WAV recording in, its text out. */
 export async function transcribe(wav: Blob): Promise<string> {
 	const res = await fetch('/api/transcribe', {
@@ -334,6 +356,15 @@ export const api = {
 				`/api/github/repos${query?.trim() ? `?query=${encodeURIComponent(query.trim())}` : ''}`
 			)
 		).repos,
+	/** The connected PCs (`azazel serve`, full access). */
+	machines: async () => (await call<{ machines: MachineRow[] }>('/api/machines')).machines,
+	/** A one-time code that pairs a PC with `azazel connect`. */
+	machineCode: () => call<MachineCode>('/api/machines/code', { method: 'POST', body: '{}' }),
+	/** Disconnects a PC; it deletes its pairing. */
+	revokeMachine: (id: string) =>
+		call<void>(`/api/machines/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+	/** The folders a PC shares, to start a session in. */
+	machineFolders: (id: string) => call<Folders>(`/api/folders?machine=${encodeURIComponent(id)}`),
 	start: async (body: NewSession) =>
 		(await call<{ id: string }>('/api/sessions', { method: 'POST', body: JSON.stringify(body) })).id
 };

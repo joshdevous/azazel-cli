@@ -7,7 +7,8 @@
 	import * as Tabs from '$lib/components/ui/tabs';
 	import * as InputGroup from '$lib/components/ui/input-group';
 	import { Button } from '$lib/components/ui/button';
-	import { SETTINGS_PANES, show, shown, type SettingsPane } from './panes';
+	import { app } from '$lib/app.svelte';
+	import { panesFor, show, shown, type SettingsPane } from './panes';
 	import { find } from './search.svelte';
 	import General from './General.svelte';
 	import Models from './Models.svelte';
@@ -18,6 +19,7 @@
 	import AllSettings from './AllSettings.svelte';
 	import Devices from './Devices.svelte';
 	import Shortcuts from './Shortcuts.svelte';
+	import Machines from './Machines.svelte';
 	import About from './About.svelte';
 	import X from '@lucide/svelte/icons/x';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
@@ -33,11 +35,14 @@
 		shortcuts: Shortcuts,
 		usage: UsagePane,
 		context: ContextPane,
+		machines: Machines,
 		about: About,
 		all: AllSettings
 	};
 
 	let body = $state<HTMLElement | null>(null);
+	// Machines is a pane of `azazel serve` only.
+	const paneList = $derived(panesFor(app.accounts));
 
 	const open = $derived(shown() !== null);
 	// Wide: a pane is always open. A phone: '' is the list.
@@ -45,7 +50,7 @@
 		const s = shown();
 		return s === null ? '' : s === '' && viewport.wide ? 'general' : s;
 	});
-	const title = $derived(SETTINGS_PANES.find(([id]) => id === pane)?.[1] ?? 'Settings');
+	const title = $derived(paneList.find(([id]) => id === pane)?.[1] ?? 'Settings');
 	const View = $derived(pane ? VIEW[pane] : null);
 	const showList = $derived(viewport.wide || pane === '');
 	// A phone's finger gets the 44px control in the window's heads.
@@ -136,7 +141,7 @@
 							aria-label="Settings"
 							class="w-full items-stretch justify-start gap-px rounded-none bg-transparent p-0"
 						>
-							{#each SETTINGS_PANES as [id, label] (id)}
+							{#each paneList as [id, label] (id)}
 								<Tabs.Trigger
 									value={id}
 									id="set-tab-{id}"
