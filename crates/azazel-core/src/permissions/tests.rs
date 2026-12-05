@@ -2362,3 +2362,38 @@ fn pc_protected_sees_invisible_characters_and_short_names() {
     }
     assert!(!pc_protected("gitx/a") && !pc_protected("git~/a") && !pc_protected("src/a.rs"));
 }
+
+#[test]
+fn every_shell_start_up_file_is_protected_on_a_pc_and_here() {
+    let rig = PermissionState::new(
+        &Paths::discover(Path::new("/p"), Some("/h")),
+        &LoadedConfig {
+            config: Config::default(),
+            layers: Vec::new(),
+            models_files: Vec::new(),
+            ignored: Vec::new(),
+            warnings: Vec::new(),
+        },
+    )
+    .unwrap();
+    for p in [
+        "a/.zshenv",
+        ".zlogin",
+        ".zlogout",
+        ".bash_login",
+        ".bash_logout",
+        ".cshrc",
+        ".tcshrc",
+        ".login",
+        ".kshrc",
+        "u/.config/fish/config.fish",
+        "u/.config/fish/conf.d/x.fish",
+        "Documents/PowerShell/Profile.ps1",
+        "x/Microsoft.VSCode_profile.ps1",
+        "x/.BASHRC",
+    ] {
+        assert!(pc_protected(p), "{p}");
+        assert!(rig.is_protected("write", Path::new(&format!("/p/{p}"))), "{p}");
+    }
+    assert!(!pc_protected("fish/config.fish") && !pc_protected("src/profile.rs"));
+}

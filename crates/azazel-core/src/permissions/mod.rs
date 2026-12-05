@@ -158,19 +158,46 @@ pub(crate) fn holds_credentials(path: &Path, azazel_home: &Path, project_root: &
 /// (its home, its project) say nothing about the PC.
 pub const PC_PATH: &str = "pc:";
 
+/// Whether a path, as lowercase components, is a file a shell or PowerShell runs at start-up.
+fn is_shell_profile(parts: &[impl AsRef<str>]) -> bool {
+    const NAMES: [&str; 16] = [
+        ".bashrc",
+        ".bash_profile",
+        ".bash_login",
+        ".bash_logout",
+        ".zshrc",
+        ".zshenv",
+        ".zprofile",
+        ".zlogin",
+        ".zlogout",
+        ".profile",
+        ".cshrc",
+        ".tcshrc",
+        ".login",
+        ".kshrc",
+        "microsoft.powershell_profile.ps1",
+        ".config/fish/config.fish",
+    ];
+    let Some(name) = parts.last().map(AsRef::as_ref) else {
+        return false;
+    };
+    let tail = |n: usize| {
+        parts[parts.len().saturating_sub(n)..]
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    name.ends_with("profile.ps1")
+        || NAMES.contains(&name)
+        || tail(3) == ".config/fish/config.fish"
+        || parts.windows(3).any(|w| w[0].as_ref() == ".config" && w[1].as_ref() == "fish" && w[2].as_ref() == "conf.d")
+}
+
 /// A protected name on a PC or for a PC: anything below a `.git` or `.azazel` folder, and shell
 /// profiles. Judged by the name alone, in the spellings Windows treats alike: either separator,
 /// any case, trailing dots and spaces, and an alternate data stream (`.git:x`).
 pub fn pc_protected(subject: &str) -> bool {
-    const PROFILES: [&str; 7] = [
-        ".bashrc",
-        ".bash_profile",
-        ".zshrc",
-        ".zprofile",
-        ".profile",
-        "profile.ps1",
-        "microsoft.powershell_profile.ps1",
-    ];
     let text = subject.strip_prefix(PC_PATH).unwrap_or(subject);
     let parts: Vec<String> = text
         .split(['/', '\\'])
@@ -198,7 +225,7 @@ pub fn pc_protected(subject: &str) -> bool {
     parts
         .iter()
         .any(|p| p == ".git" || p == ".azazel" || short(p, "git") || short(p, "azazel"))
-        || parts.last().is_some_and(|name| PROFILES.contains(&name.as_str()))
+        || is_shell_profile(&parts)
 }
 
 pub struct MatchCtx<'a> {
@@ -889,15 +916,7 @@ impl PermissionState {
     /// the project's `.azazel/skills`, which `skill_write` alone may write: its own rules keep user
     /// and pinned skills out of its reach and an agent's skill gains no permissions.
     pub fn is_protected(&self, tool: &str, path: &Path) -> bool {
-        const PROFILES: [&str; 7] = [
-            ".bashrc",
-            ".bash_profile",
-            ".zshrc",
-            ".zprofile",
-            ".profile",
-            "profile.ps1",
-            "microsoft.powershell_profile.ps1",
-        ];
+
         const COPIED_FOLDERS: [&str; 5] = [
             "/.azazel/skills/",
             "/.claude/skills/",
@@ -940,7 +959,7 @@ impl PermissionState {
             || skill_state
             || skills
             || Self::under(path, &self.home)
-            || PROFILES.contains(&name.as_str())
+            || is_shell_profile(&text.to_ascii_lowercase().split('/').collect::<Vec<_>>())
     }
 
     fn first_match(&self, kind: RuleKind, call: &Call<'_>, ctx: &MatchCtx<'_>) -> Option<SourcedRule> {
