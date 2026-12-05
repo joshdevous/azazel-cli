@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-05
+
 ### Added
 
 - On `azazel serve`, each card on the Projects page has **Files** (a read-only viewer with quick open) and **Terminal** (a shell in the project folder that keeps its last 256 KiB of output for a reconnect). The routes are `GET /api/projects/{id}/files?path=`, `…/file?path=` and `…/terminal`.
