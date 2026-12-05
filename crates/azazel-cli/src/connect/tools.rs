@@ -392,7 +392,7 @@ impl State {
             );
         }
         let at = self
-            .inside(Path::new(path))
+            .inside_open(Path::new(path))
             .ok_or_else(|| format!("{path} is outside the folders this PC shares"))?;
         if !at.is_dir() || self.permissions.is_secret(&at) {
             return Err(format!("{path} is not a folder this PC shares"));
@@ -432,7 +432,7 @@ impl State {
     /// file panel has it.
     fn project_file(&self, file: bool, root: &str, path: &str) -> Result<Value, String> {
         let root = self
-            .inside(Path::new(root))
+            .inside_open(Path::new(root))
             .ok_or_else(|| format!("{root} is outside the folders this PC shares"))?;
         let secret = |p: &Path| self.permissions.is_secret(p);
         if file {
@@ -602,6 +602,18 @@ impl State {
     }
 
     /// `path` resolved through links, when it is inside a shared folder.
+    /// Like [`inside`](Self::inside), but also refuses a folder that is protected (`.git`, …) below
+    /// its share, or that is in this PC's own home, where its pairing secret lives.
+    fn inside_open(&self, path: &Path) -> Option<PathBuf> {
+        let path = self.inside(path)?;
+        if path.starts_with(canonical(&self.home.home)) {
+            return None;
+        }
+        let share = self.folders.iter().find(|f| path.starts_with(f))?;
+        let below = path.strip_prefix(share).ok()?.display().to_string();
+        (!azazel_core::permissions::pc_protected(&below)).then_some(path)
+    }
+
     fn inside(&self, path: &Path) -> Option<PathBuf> {
         let path = canonical(path);
         self.folders.iter().any(|f| path.starts_with(f)).then_some(path)
@@ -1048,5 +1060,24 @@ mod pump_tests {
         // The queue holds 2 messages, each at most the backlog, plus the backlog itself.
         assert!(bytes <= 3 * PTY_BACKLOG, "{bytes} bytes were kept");
         assert!(bytes < 200 * 64 * 1024 / 2, "{bytes} bytes were kept");
+    }
+
+    #[tokio::test]
+    async fn a_protected_folder_is_neither_listed_nor_a_project_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        std::fs::create_dir_all(shared.join(".git")).unwrap();
+        std::fs::write(shared.join(".git/config"), "x").unwrap();
+        let paths = Paths::discover(dir.path(), Some(&dir.path().join("home").display().to_string()));
+        let state = State::new(
+            &paths,
+            &Config::default(),
+            folders_of(&[shared.display().to_string()]),
+            Allow::Edit,
+        );
+        let git = canonical(&shared).join(".git").display().to_string();
+        assert!(state.fs("dirs", "", &git)["error"].is_string());
+        assert!(state.fs("list", &git, "")["error"].is_string());
+        assert!(state.fs("file", &git, "config")["error"].is_string());
     }
 }
