@@ -4,6 +4,7 @@ Every release of azazel, newest first. `azazel changelog` shows this file, and e
 GitHub are its section here.
 
 ## [Unreleased]
+- The lead's `message_end` frame carries `context_tokens` and `context_window`, the figures `get_state` reports, so a client reading frames (or a replay of them) has the context size at the reply that made it.
 
 ## [0.27.0] - 2026-12-03
 
