@@ -910,11 +910,13 @@ impl App {
                 timeout: Duration::from_secs(config.debug.timeout_secs),
             })?;
         }
-        registry.load(&azazel_tools::web::WebExt {
-            search: config.web.search.clone(),
-            searxng_url: config.web.searxng_url.clone(),
-            provider_search: config.web.provider_search,
-        })?;
+        if cli.machine.is_none() {
+            registry.load(&azazel_tools::web::WebExt {
+                search: config.web.search.clone(),
+                searxng_url: config.web.searxng_url.clone(),
+                provider_search: config.web.provider_search,
+            })?;
+        }
         // What `azazel secrets` stored: the `http` tool and the browser use it, agents never see it.
         let stored = Arc::new(azazel_ai::ServiceStore::new(paths.secrets_file()));
         // Machine sessions run on the server: nothing that reaches the server's network, browser,
