@@ -249,7 +249,7 @@ Every folder under `[serve] workspaces` (and each `owner/repo` one level below) 
 
 ### Terminal and files
 
-Each project card has **Files** and **Terminal**. Files lists one folder at a time (at most 1,000 entries) and opens a text file read-only (at most 1 MiB; binary files, secret files such as `.env`, `..` and links out of the project are refused); quick open filters the project's file list by letters in order. Terminal is a shell in the project folder, started as for a session's terminal and kept per device: it outlives the page, and a reconnect replays the last 256 KiB of its output. It needs a control device on a server with `remote.full_access` (always so for `azazel serve`). Projects on a connected PC have neither yet: the PC's `azazel connect` wire has no terminal operation.
+Each project card has **Files** and **Terminal**. Files lists one folder at a time (at most 1,000 entries) and opens a text file read-only (at most 1 MiB; binary files, secret files such as `.env`, `..` and links out of the project are refused); quick open filters the project's file list by letters in order. Terminal is a shell in the project folder, started as for a session's terminal and kept per device: it outlives the page, and a reconnect replays the last 256 KiB of its output. It needs a control device on a server with `remote.full_access` (always so for `azazel serve`). File access here follows only the server's own secret rules, read relative to the server's working folder, not any rules in the project. Projects on a connected PC have neither yet: the PC's `azazel connect` wire has no terminal operation.
 
 ## Connecting your PCs
 
