@@ -434,7 +434,14 @@ fn a_machine_session_has_no_eval_debug_or_run_code_tools() {
         assert!(!names.contains(&gone.to_string()), "{names:?}");
     }
     assert!(!names.iter().any(|n| n.starts_with("debug")), "{names:?}");
-    for gone in ["http", "browser", "generate_image", "web_fetch", "web_grep", "web_search"] {
+    for gone in [
+        "http",
+        "browser",
+        "generate_image",
+        "web_fetch",
+        "web_grep",
+        "web_search",
+    ] {
         assert!(!names.contains(&gone.to_string()), "{names:?}");
     }
     assert!(!names.iter().any(|n| n.starts_with("mcp")), "{names:?}");

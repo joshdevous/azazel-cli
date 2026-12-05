@@ -363,6 +363,7 @@ impl GitHub {
                 return Ok(false);
             };
             let mut command = Command::new(gh);
+            command.env_remove(azazel_core::process::MACHINE_SECRET_ENV);
             // Whether there is a token is all that is asked: the token itself is not read.
             command
                 .args(["auth", "token", "--hostname", "github.com"])
@@ -380,6 +381,7 @@ impl GitHub {
 /// A program whose output is captured.
 fn program(path: &Path) -> Command {
     let mut command = Command::new(path);
+    command.env_remove(azazel_core::process::MACHINE_SECRET_ENV);
     command.stdout(Stdio::piped());
     command
 }

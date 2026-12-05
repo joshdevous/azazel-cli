@@ -86,6 +86,7 @@ async fn scan(program: &Path, root: &Path) -> Result<Vec<Leak>, String> {
         .map_or(0, |since| since.as_nanos());
     let report = std::env::temp_dir().join(format!("azazel-gitleaks-{}-{stamp:x}.json", std::process::id()));
     let mut command = tokio::process::Command::new(program);
+    command.env_remove(azazel_core::process::MACHINE_SECRET_ENV);
     command.args([
         "detect",
         "--no-banner",

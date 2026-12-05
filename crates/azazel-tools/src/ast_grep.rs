@@ -291,6 +291,7 @@ impl AstGrepTool {
     /// their places in them, each with the file it is in.
     async fn matches(&self, input: &Input, ctx: &ToolCtx) -> Result<Vec<(PathBuf, Match)>, String> {
         let mut command = tokio::process::Command::new(&self.program);
+        command.env_remove(azazel_core::process::MACHINE_SECRET_ENV);
         command.arg("run").arg(format!("--pattern={}", input.pattern));
         if let Some(rewrite) = &input.rewrite {
             command.arg(format!("--rewrite={rewrite}"));

@@ -916,6 +916,7 @@ impl Terminals {
         for (name, value) in std::env::vars_os() {
             builder.env(name, value);
         }
+        builder.env_remove(azazel_core::process::MACHINE_SECRET_ENV);
         builder.env("TERM", "xterm-256color");
         for (name, value) in env {
             builder.env(name, value);

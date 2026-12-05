@@ -529,6 +529,7 @@ impl Formatters {
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_else(|| program.display().to_string());
         let mut command = tokio::process::Command::new(program);
+        command.env_remove(azazel_core::process::MACHINE_SECRET_ENV);
         command
             .args(&formatter.arguments)
             .current_dir(&ctx.cwd)

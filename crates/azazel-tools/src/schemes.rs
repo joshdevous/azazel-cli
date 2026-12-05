@@ -265,6 +265,7 @@ impl Scheme for GhScheme {
     async fn read(&self, rest: &str, ctx: &ToolCtx) -> Result<Vec<Block>, String> {
         let arguments = self.arguments(rest)?;
         let mut command = tokio::process::Command::new(&self.program);
+        command.env_remove(azazel_core::process::MACHINE_SECRET_ENV);
         command
             .args(&arguments)
             .current_dir(&ctx.cwd)

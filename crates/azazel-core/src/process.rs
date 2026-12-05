@@ -636,10 +636,11 @@ pub fn spawn(
     spawn_program(&shell.program, &shell.args(script), cwd, env, stdin, priority)
 }
 
-/// [`spawn`] for a program started with `args` instead of a shell running a script.
-/// The variable that proves a machine session to the hub; no program an agent starts gets it.
+/// The variable that proves a machine session to the hub. Every program the tools start
+/// (`spawn_program`, the pty, the formatters, `gh`, `ast-grep`, scans, scheme handlers) has it removed.
 pub const MACHINE_SECRET_ENV: &str = "AZAZEL_MACHINE_SECRET";
 
+/// [`spawn`] for a program started with `args` instead of a shell running a script.
 pub fn spawn_program(
     program: &Path,
     args: &[String],

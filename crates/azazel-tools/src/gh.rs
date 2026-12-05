@@ -46,6 +46,7 @@ pub async fn run(
     timeout: Duration,
 ) -> Result<String, String> {
     let mut command = tokio::process::Command::new(program);
+    command.env_remove(azazel_core::process::MACHINE_SECRET_ENV);
     command
         .args(args)
         .current_dir(cwd)
