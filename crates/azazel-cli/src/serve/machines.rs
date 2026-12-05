@@ -174,6 +174,21 @@ impl PcTerm {
         })
     }
 
+    /// Tells the machine to close the terminal, waiting for room in its queue.
+    fn close_on_machine(&self) {
+        if let Some(hub) = self.hub.upgrade() {
+            let (machine, pty) = (self.machine.clone(), self.pty.clone());
+            tokio::spawn(async move {
+                let close = ToConnector::Pty {
+                    v: MACHINE_WIRE,
+                    pty,
+                    op: PtyOp::Close,
+                };
+                hub.send(&machine, &close).await;
+            });
+        }
+    }
+
     fn forget(&self) {
         self.end();
         if let Some(hub) = self.hub.upgrade()
@@ -190,10 +205,13 @@ impl azazel_remote::TermHandle for PcTerm {
         (state.0.clone(), state.1, self.output.subscribe())
     }
     fn input(&self, bytes: &[u8]) -> bool {
-        self.running()
-            && self.send(PtyOp::Input {
+        // A full queue drops this input; only a terminal that has ended makes this false.
+        if self.running() {
+            self.send(PtyOp::Input {
                 data: B64.encode(bytes),
-            })
+            });
+        }
+        self.running()
     }
     fn resize(&self, rows: u16, columns: u16) {
         lock(&self.state).1 = (rows, columns);
@@ -203,7 +221,7 @@ impl azazel_remote::TermHandle for PcTerm {
         PcTerm::running(self)
     }
     fn close(&self) {
-        self.send(PtyOp::Close);
+        self.close_on_machine();
         self.forget();
     }
 }
@@ -611,6 +629,8 @@ impl Machines {
             Err(format!("{name} is offline"))
         };
         if let Err(why) = opened {
+            // A late `Opened` must not leave a terminal running on the PC.
+            term.close_on_machine();
             term.forget();
             return Err(why);
         }
@@ -939,5 +959,67 @@ mod tests {
         assert!(hub.secret_ok("host1", &secret));
         assert!(hub.release("host1", &secret));
         assert!(!hub.secret_ok("host1", &secret));
+    }
+
+    #[tokio::test]
+    async fn a_burst_of_input_keeps_the_terminal_and_a_close_reaches_the_pc() {
+        use azazel_remote::TermHandle;
+        let dir = tempfile::tempdir().unwrap();
+        let hub = Machines::open(dir.path().to_path_buf(), Duration::from_secs(2));
+        let code = hub.code().code;
+        let paired = hub.pair(&code, "pc", "linux").unwrap();
+        let mut link = hub.attach(&paired.token).unwrap();
+        let hello = ToServer::Hello {
+            v: MACHINE_WIRE,
+            version: "x".into(),
+            os: "linux".into(),
+            name: "pc".into(),
+            folders: vec!["/shared".into()],
+            allow: Allow::Full,
+            tools: Vec::new(),
+        };
+        link.from_machine
+            .send(serde_json::to_string(&hello).unwrap())
+            .await
+            .unwrap();
+        let opening = {
+            let (hub, id) = (hub.clone(), paired.id.clone());
+            tokio::spawn(async move { hub.open_pty(&id, "/shared", (24, 80)).await })
+        };
+        let pty = loop {
+            let line = link.to_machine.recv().await.unwrap();
+            if let Ok(ToConnector::Pty {
+                pty,
+                op: PtyOp::Open { .. },
+                ..
+            }) = serde_json::from_str(&line)
+            {
+                break pty;
+            }
+        };
+        let opened = ToServer::Pty {
+            v: MACHINE_WIRE,
+            pty: pty.clone(),
+            event: PtyEvent::Opened,
+        };
+        link.from_machine
+            .send(serde_json::to_string(&opened).unwrap())
+            .await
+            .unwrap();
+        let term = opening.await.unwrap().unwrap();
+        // Nobody reads the machine's queue: far more input than it holds must not end the terminal.
+        for _ in 0..2000 {
+            assert!(term.input(b"x"));
+        }
+        assert!(term.running());
+        term.close();
+        let mut seen = false;
+        while let Some(line) = link.to_machine.recv().await {
+            if let Ok(ToConnector::Pty { op: PtyOp::Close, .. }) = serde_json::from_str(&line) {
+                seen = true;
+                break;
+            }
+        }
+        assert!(seen, "the PC never got the close");
     }
 }

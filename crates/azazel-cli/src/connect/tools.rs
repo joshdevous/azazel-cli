@@ -452,7 +452,7 @@ impl State {
             .cloned();
         match op {
             PtyOp::Open { cwd, rows, cols } => {
-                if let Err(message) = self.open_pty(pty, &cwd, (rows, cols), out) {
+                if let Err(message) = self.open_pty(pty, &cwd, (rows, cols)) {
                     eprintln!("azazel: refused a terminal: {message}");
                     let _ = out.send(ToServer::Pty {
                         v: MACHINE_WIRE,
@@ -479,13 +479,7 @@ impl State {
         }
     }
 
-    fn open_pty(
-        self: &Arc<Self>,
-        pty: &str,
-        cwd: &str,
-        (rows, cols): (u16, u16),
-        out: &UnboundedSender<ToServer>,
-    ) -> Result<(), String> {
+    fn open_pty(self: &Arc<Self>, pty: &str, cwd: &str, (rows, cols): (u16, u16)) -> Result<(), String> {
         if self.allow != Allow::Full {
             return Err(format!(
                 "this PC does not allow terminals (allow = \"{}\")",
