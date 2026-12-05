@@ -212,8 +212,9 @@ pub(crate) async fn run<S>(
             shared.terms.note_opened(&device.id, shared.auth.now());
             tracing::info!("terminal opened: device {} session {id} from {peer}", device.id);
             // The owner at the server's own terminal sees it, as with pairing.
+            let what = if project { "project" } else { "session" };
             eprintln!(
-                "A terminal was opened in session {id} by device {} from {peer}.",
+                "A terminal was opened in {what} {id} by device {} from {peer}.",
                 device.id
             );
             let entry = Arc::new(Entry {
