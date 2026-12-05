@@ -401,7 +401,14 @@ impl Sessions for BackgroundSessions {
 
     async fn project_file(&self, project: &str, path: &str) -> Result<Value, StartError> {
         let secret = self.secret_check()?;
-        super::projects::files(&self.rules, secret, project, path, true).await
+        let mut file = super::projects::files(&self.rules, secret, project, path, true).await?;
+        // The page shows what the redaction of its other frames hides.
+        if self.redact
+            && let Some(text) = file["text"].as_str()
+        {
+            file["text"] = Value::String(azazel_tui::text::redact(text).into_owned());
+        }
+        Ok(file)
     }
 
     async fn uploads_folder(&self, cwd: &str) -> Option<(std::path::PathBuf, String)> {

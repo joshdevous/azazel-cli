@@ -210,12 +210,12 @@ pub(crate) async fn files(
             let list = crate::rpc::files::list_tree(&root, &path, &is_secret)?;
             return serde_json::to_value(list).map_err(|e| e.to_string());
         }
+        if crate::rpc::files::file_size(&root, &path, &is_secret)? > crate::rpc::files::MAX_RANGE_BYTES {
+            return Err(format!("`{path}` is larger than 1 MiB"));
+        }
         let file = crate::rpc::files::read_file(&root, &path, None, None, true, &is_secret)?;
         if file.binary {
             return Err(format!("`{path}` is a binary file"));
-        }
-        if file.size > crate::rpc::files::MAX_RANGE_BYTES {
-            return Err(format!("`{path}` is larger than 1 MiB"));
         }
         serde_json::to_value(file).map_err(|e| e.to_string())
     })

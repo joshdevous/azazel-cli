@@ -896,6 +896,12 @@ async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
     std::fs::write(project.join("a.txt"), "hello\n").unwrap();
     std::fs::write(project.join("b.bin"), [0u8, 1, 2]).unwrap();
     std::fs::write(project.join(".env"), "KEY=secret\n").unwrap();
+    std::fs::write(
+        project.join("key.txt"),
+        "token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789\n",
+    )
+    .unwrap();
+    std::fs::write(project.join("big.txt"), vec![b'a'; 1024 * 1024 + 1]).unwrap();
     std::fs::write(sandbox.dir.path().join("workspaces/outside.txt"), "x").unwrap();
     let server = sandbox.server(&[], USER, PASSWORD);
     let token = server.login(USER, PASSWORD).1.unwrap();
@@ -921,6 +927,15 @@ async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
     assert_eq!(get("file?path=..%2Foutside.txt"), 400);
     assert_eq!(get("file?path=b.bin"), 400);
     assert_eq!(get("file?path=.env"), 400);
+    assert_eq!(get("file?path=big.txt"), 400);
+    let (status, body) = server.request(
+        "GET",
+        &format!("/api/projects/{id}/file?path=key.txt"),
+        &headers,
+        "",
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.contains("abcdefghijklmnopqrstuvwxyz"), "{body}");
 
     let connect = || async {
         let mut upgrade = format!("ws://127.0.0.1:{}/api/projects/{id}/terminal", server.port)

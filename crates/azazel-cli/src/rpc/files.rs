@@ -320,6 +320,15 @@ pub(crate) fn search_text(
     Ok(TextHits { hits, truncated })
 }
 
+/// The size of the file `relative`, resolved and confined as [`read_file`] does, before it is read.
+pub(crate) fn file_size(root: &Path, relative: &str, is_secret: IsSecret<'_>) -> Result<u64, String> {
+    let real = resolve(root, relative, is_secret)?;
+    match std::fs::metadata(&real) {
+        Ok(meta) if meta.is_file() => Ok(meta.len()),
+        _ => Err(format!("`{relative}` is not a regular file")),
+    }
+}
+
 /// A range of the file `relative`, at most [`MAX_RANGE_BYTES`], never the whole file in memory.
 pub(crate) fn read_file(
     root: &Path,
