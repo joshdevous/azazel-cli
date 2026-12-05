@@ -364,10 +364,7 @@ impl State {
                 return Err(format!("{p} holds secrets; it is not shared with the server"));
             }
             let writes = matches!(tool, "write" | "edit" | "patch" | "ast_grep");
-            if writes
-                && self.allow != Allow::Full
-                && azazel_core::permissions::pc_protected(&p)
-            {
+            if writes && self.allow != Allow::Full && azazel_core::permissions::pc_protected(&p) {
                 return Err(format!(
                     "{p} is protected (.git, .azazel, shell profiles): writing it needs allow = \"full\" on this PC"
                 ));
@@ -474,7 +471,12 @@ mod tests {
         let shared = dir.path().join("shared");
         std::fs::create_dir_all(&shared).unwrap();
         let paths = Paths::discover(dir.path(), Some(&dir.path().join("home").display().to_string()));
-        let state = Arc::new(State::new(&paths, &config, folders_of(&[shared.display().to_string()]), Allow::Read));
+        let state = Arc::new(State::new(
+            &paths,
+            &config,
+            folders_of(&[shared.display().to_string()]),
+            Allow::Read,
+        ));
         let cwd = canonical(&dir.path().join("shared"));
         std::fs::write(
             cwd.join(".env"),

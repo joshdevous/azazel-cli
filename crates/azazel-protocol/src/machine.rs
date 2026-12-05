@@ -181,11 +181,15 @@ pub enum ToHub {
         secret: String,
     },
     Cancel {
+        host: String,
         call: String,
+        secret: String,
     },
     End {
         machine: String,
+        host: String,
         session: String,
+        secret: String,
     },
     Info {
         machine: String,

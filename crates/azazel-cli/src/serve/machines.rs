@@ -476,8 +476,13 @@ impl Machines {
                         });
                     }
                 }
-                ToHub::Cancel { call } => {
-                    let call = lock(&calls).get(&call).cloned().unwrap_or(call);
+                ToHub::Cancel { host, call, secret } => {
+                    if !self.bound(&host, id, &secret) {
+                        continue;
+                    }
+                    let Some(call) = lock(&calls).get(&call).cloned() else {
+                        continue;
+                    };
                     self.send(
                         id,
                         &ToConnector::Cancel {
@@ -487,7 +492,16 @@ impl Machines {
                     )
                     .await;
                 }
-                ToHub::End { session, .. } => {
+                ToHub::End {
+                    host,
+                    session,
+                    secret,
+                    ..
+                } => {
+                    if !self.bound(&host, id, &secret) {
+                        continue;
+                    }
+                    self.release(&host, &secret);
                     self.send(
                         id,
                         &ToConnector::EndSession {
@@ -559,6 +573,15 @@ impl Machines {
     /// it was given: the socket is open to every process of this user, so a name is not proof.
     fn bound(&self, host: &str, id: &str, secret: &str) -> bool {
         self.secret_ok(host, secret) && self.started_on(host, id)
+    }
+
+    /// Forgets the secret of a session that ended; refused (false) when `secret` is not its own.
+    fn release(&self, host: &str, secret: &str) -> bool {
+        let ok = self.secret_ok(host, secret);
+        if ok {
+            lock(&self.secrets).remove(host);
+        }
+        ok
     }
 
     fn secret_ok(&self, host: &str, secret: &str) -> bool {
@@ -658,5 +681,9 @@ mod tests {
         assert!(!hub.secret_ok("host1", ""));
         assert!(!hub.secret_ok("host1", "guess"));
         assert!(!hub.secret_ok("host2", &secret));
+        assert!(!hub.release("host1", "wrong"));
+        assert!(hub.secret_ok("host1", &secret));
+        assert!(hub.release("host1", &secret));
+        assert!(!hub.secret_ok("host1", &secret));
     }
 }

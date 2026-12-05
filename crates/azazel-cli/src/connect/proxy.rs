@@ -75,6 +75,7 @@ impl Extension for ProxyExt {
             Arc::new(Ended {
                 home: self.home.clone(),
                 machine: self.machine.clone(),
+                host: self.host.clone(),
             }),
         );
         r.system_part(
@@ -95,6 +96,7 @@ impl Extension for ProxyExt {
 struct Ended {
     home: std::path::PathBuf,
     machine: String,
+    host: String,
 }
 
 #[async_trait]
@@ -104,7 +106,9 @@ impl EventHandler for Ended {
             && let Ok((_reader, mut writer)) = socket::connect(&name).await
             && let Ok(mut line) = serde_json::to_string(&ToHub::End {
                 machine: self.machine.clone(),
+                host: self.host.clone(),
                 session: ctx.session_id.clone(),
+                secret: std::env::var(super::SECRET_ENV).unwrap_or_default(),
             })
         {
             line.push('\n');
@@ -188,14 +192,24 @@ impl Proxy {
         let path = path.replace('\\', "/");
         let base = self.cwd.replace('\\', "/");
         let base = base.trim_end_matches('/');
-        let lower = |t: &str| if cfg!(windows) { t.to_ascii_lowercase() } else { t.to_string() };
+        let lower = |t: &str| {
+            if cfg!(windows) {
+                t.to_ascii_lowercase()
+            } else {
+                t.to_string()
+            }
+        };
         let relative = match path.get(..base.len()) {
             Some(head) if !base.is_empty() && lower(head) == lower(base) => {
                 path[base.len()..].strip_prefix('/').map(str::to_string)
             }
             _ => None,
         };
-        format!("{}{}", azazel_core::permissions::PC_PATH, relative.unwrap_or(path))
+        format!(
+            "{}{}",
+            azazel_core::permissions::PC_PATH,
+            relative.unwrap_or(path)
+        )
     }
 
     async fn send(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, String> {
@@ -231,7 +245,7 @@ impl Proxy {
             answer.clear();
             tokio::select! {
                 _ = ctx.cancel.cancelled() => {
-                    let mut cancel = serde_json::to_string(&ToHub::Cancel { call: call.clone() }).map_err(|e| e.to_string())?;
+                    let mut cancel = serde_json::to_string(&ToHub::Cancel { host: self.host.clone(), call: call.clone(), secret: std::env::var(super::SECRET_ENV).unwrap_or_default() }).map_err(|e| e.to_string())?;
                     cancel.push('\n');
                     let _ = writer.write_all(cancel.as_bytes()).await;
                     return Ok(ToolOutput::error("cancelled"));
@@ -323,7 +337,14 @@ mod tests {
         assert!(check("secrets/key.txt").is_err());
         assert!(check("/pc/shared/secrets/key.txt").is_err());
         assert!(check("\\pc\\shared\\secrets\\key.txt").is_err());
-        for p in [".GIT/config", ".git./HEAD", ".git\\hooks\\x", ".git:stream", "folderB/.azazel/config.toml", "sub/.azazel/x"] {
+        for p in [
+            ".GIT/config",
+            ".git./HEAD",
+            ".git\\hooks\\x",
+            ".git:stream",
+            "folderB/.azazel/config.toml",
+            "sub/.azazel/x",
+        ] {
             assert_eq!(check(p), Ok(true), "{p}");
         }
         assert_eq!(check(".git/hooks/x"), Ok(true));
