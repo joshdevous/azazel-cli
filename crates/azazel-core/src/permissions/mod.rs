@@ -191,7 +191,9 @@ fn is_shell_profile(parts: &[impl AsRef<str>]) -> bool {
     name.ends_with("profile.ps1")
         || NAMES.contains(&name)
         || tail(3) == ".config/fish/config.fish"
-        || parts.windows(3).any(|w| w[0].as_ref() == ".config" && w[1].as_ref() == "fish" && w[2].as_ref() == "conf.d")
+        || parts
+            .windows(3)
+            .any(|w| w[0].as_ref() == ".config" && w[1].as_ref() == "fish" && w[2].as_ref() == "conf.d")
 }
 
 /// A protected name on a PC or for a PC: anything below a `.git` or `.azazel` folder, and shell
@@ -916,7 +918,6 @@ impl PermissionState {
     /// the project's `.azazel/skills`, which `skill_write` alone may write: its own rules keep user
     /// and pinned skills out of its reach and an agent's skill gains no permissions.
     pub fn is_protected(&self, tool: &str, path: &Path) -> bool {
-
         const COPIED_FOLDERS: [&str; 5] = [
             "/.azazel/skills/",
             "/.claude/skills/",

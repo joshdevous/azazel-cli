@@ -531,7 +531,11 @@ mod tests {
 *** End Patch";
         let moved = serde_json::json!({ "patch_text": moved });
         assert!(state.confine("patch", &moved, &shared).is_err());
-        let dotted = format!("{0}/../{1}/.git/x", shared.display(), shared.file_name().unwrap().to_string_lossy());
+        let dotted = format!(
+            "{0}/../{1}/.git/x",
+            shared.display(),
+            shared.file_name().unwrap().to_string_lossy()
+        );
         assert!(state.confine("write", &w(&dotted), &shared).is_err());
         assert!(state.confine("write", &w("src/a.rs"), &shared).is_ok());
     }
@@ -563,14 +567,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = state(dir.path(), Allow::Edit);
         let shared = canonical(&dir.path().join("shared"));
-        let patch = |text: &str| serde_json::json!({ "patch_text": format!("*** Begin Patch
+        let patch = |text: &str| {
+            serde_json::json!({ "patch_text": format!("*** Begin Patch
 {text}
-*** End Patch") });
+*** End Patch") })
+        };
         // Both halves in one call.
-        let both = patch("*** Add File: evil/Config
+        let both = patch(
+            "*** Add File: evil/Config
 +x
 *** Add File: evil/objects/a
-+x");
++x",
+        );
         assert!(state.confine("patch", &both, &shared).is_err());
         // A lone `config` is fine until `objects` exists beside it.
         let lone = serde_json::json!({ "path": "evil/config" });
