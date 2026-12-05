@@ -8,6 +8,7 @@ GitHub are its section here.
 ### Added
 
 - `azazel connect <server>` connects a PC to a hosted azazel, so the page can start sessions whose files and commands are on that PC. `[connect] folders` and `allow` (`read`, `edit` by default, `full`; or `--allow`) limit what the server may do there; `[serve] machine_wait_secs` is how long a call waits for an offline PC.
+- The hosted page has **Settings > Machines**: the connected PCs with their online state, system, shared folders and access, **Connect a PC** (the `azazel connect` command with a one-time code and a Copy button, waiting until the PC connects) and **Revoke**. **New chat** has a **Where** picker for this server or an online PC and its shared folders, and sessions on a PC show its name on their row and beside their title.
 
 ## [0.40.1] - 2026-12-05
 

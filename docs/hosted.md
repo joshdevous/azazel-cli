@@ -252,9 +252,11 @@ Every folder under `[serve] workspaces` (and each `owner/repo` one level below) 
 A PC can connect to the server so that sessions started on the page work on that PC's files and run commands there. The model, its keys and the session stay on the server; only tool calls travel to the PC, over a WebSocket the PC opens, so the PC needs no open port.
 
 1. In `config.toml` on the PC, share folders: `[connect] folders = ["~/projects"]`. Nothing is shared without it.
-2. On the page, open Machines and choose Add machine (or `POST /api/machines/code`): it shows a one-time code that works for a few minutes.
+2. On the page, open **Settings > Machines** and choose **Connect a PC** (or `POST /api/machines/code`): it shows the `azazel connect` command with a one-time code that works for 10 minutes, with a **Copy** button, and waits until the PC connects.
 3. On the PC run `azazel connect https://your-server --code <code>`. It keeps the pairing in `connect.json` in its home and reconnects by itself, so later `azazel connect` needs no code. Plain `http://` is accepted only for this machine. `connect.json` (and the server's `serve/machines.json`) holds a secret: on Linux and macOS it is created readable by its owner only; on Windows it relies on the permissions of your home folder, which normally admit only you. The server's local socket for each machine is open to other processes of the same user, so a session must also present a secret the server gave it when it started it; on Windows the pipe has the default access list, not a current-user-only one. The pipe is also not created with the first-instance flag, so another local user could take its name before the server does.
-4. Start a session on the page and pick the machine and one of its folders.
+4. In **New chat**, pick the PC under **Where**, then one of the folders it shares. A PC that is offline or shares no folder is listed with the reason and cannot be picked.
+
+Settings > Machines lists each PC with whether it is online (or when it was last seen), its system, the folders it shares, what the server may do there and how many sessions work on it; the list refreshes while it is open. A session that works on a PC shows the PC's name on its row in the sidebar and beside its title.
 
 What the server can do on the PC depends on `[connect] allow` (default `edit`) or `azazel connect --allow read|edit|full`:
 
@@ -264,7 +266,7 @@ What the server can do on the PC depends on `[connect] allow` (default `edit`) o
 | `edit` | Also create and change files there (`write`, `edit`, `patch`, `ast_grep`). The session gets no shell. |
 | `full` | Also run any command (`shell`, `job`, `pty`). A command starts in a shared folder but can touch anything your user can; the folder limit applies to the file tools, not to commands. |
 
-File tools refuse any path outside the shared folders, after resolving links. The PC prints each call it runs and each it refuses. Memory, the code index, language-server checks and worktrees for sub-agents are off in these sessions; sub-agents share the lead's folder. If the PC is offline, a call waits `[serve] machine_wait_secs` for it to return and then fails; a call cut off mid-run is reported as possibly unfinished. Revoking the machine on the Machines page disconnects it, and the PC deletes its pairing. Wrong codes are limited like sign-in guesses. Needs `remote.full_access` and a control device.
+File tools refuse any path outside the shared folders, after resolving links. The PC prints each call it runs and each it refuses. Memory, the code index, language-server checks and worktrees for sub-agents are off in these sessions; sub-agents share the lead's folder. If the PC is offline, a call waits `[serve] machine_wait_secs` for it to return and then fails; a call cut off mid-run is reported as possibly unfinished. **Revoke** on Settings > Machines asks first, then disconnects the PC, and the PC deletes its pairing. Wrong codes are limited like sign-in guesses. Needs `remote.full_access` and a control device.
 
 On the PC, run `git config --global safe.bareRepository explicit`: a file tool with `allow = "edit"` refuses to plant a bare repository, but this also stops git from using one it finds by accident.
 
