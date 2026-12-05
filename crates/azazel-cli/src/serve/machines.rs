@@ -64,6 +64,8 @@ pub struct Machines {
     wait: Duration,
     inner: Mutex<Inner>,
     sockets: Mutex<HashMap<String, CancellationToken>>,
+    /// Per background session the server started on a machine: the secret it was given.
+    secrets: Mutex<HashMap<String, String>>,
 }
 
 fn hash(token: &str) -> String {
@@ -102,6 +104,7 @@ impl Machines {
                 ..Inner::default()
             }),
             sockets: Mutex::default(),
+            secrets: Mutex::default(),
         });
         for record in &records {
             machines.listen(&record.id);
@@ -508,8 +511,9 @@ impl Machines {
                     input,
                     cwd,
                     machine: _,
+                    secret,
                 } => {
-                    if !self.bound(&host, id) {
+                    if !self.bound(&host, id, &secret) {
                         let _ = reply.send(FromHub::Done {
                             call,
                             output: WireOutput::error("this session is not started on that machine"),
@@ -549,8 +553,24 @@ impl Machines {
         }
     }
 
-    /// Whether the background session `host` was started on machine `id`.
-    fn bound(&self, host: &str, id: &str) -> bool {
+    /// A new random secret for the session `host`, kept in memory only.
+    pub fn secret_for(&self, host: &str) -> String {
+        let secret = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+        lock(&self.secrets).insert(host.to_string(), secret.clone());
+        secret
+    }
+
+    /// Whether the background session `host` was started on machine `id` and `secret` is the one
+    /// it was given: the socket is open to every process of this user, so a name is not proof.
+    fn bound(&self, host: &str, id: &str, secret: &str) -> bool {
+        self.secret_ok(host, secret) && self.started_on(host, id)
+    }
+
+    fn secret_ok(&self, host: &str, secret: &str) -> bool {
+        !secret.is_empty() && lock(&self.secrets).get(host).is_some_and(|s| s == secret)
+    }
+
+    fn started_on(&self, host: &str, id: &str) -> bool {
         crate::running::read_entry(&self.home, host)
             .is_some_and(|e| e.args.windows(2).any(|w| w[0] == "--machine" && w[1] == id))
     }
@@ -627,5 +647,21 @@ fn allow_name(allow: Allow) -> &'static str {
         Allow::Read => "read",
         Allow::Edit => "edit",
         Allow::Full => "full",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_is_known_only_by_the_secret_it_was_started_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = Machines::open(dir.path().to_path_buf(), Duration::from_secs(1));
+        let secret = hub.secret_for("host1");
+        assert!(hub.secret_ok("host1", &secret));
+        assert!(!hub.secret_ok("host1", ""));
+        assert!(!hub.secret_ok("host1", "guess"));
+        assert!(!hub.secret_ok("host2", &secret));
     }
 }

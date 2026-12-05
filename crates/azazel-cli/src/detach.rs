@@ -194,7 +194,7 @@ fn clean_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Option<Vec<(Os
 /// Starts `azazel host` with `args`, detached from this terminal: closing the terminal, or
 /// ending this process, leaves it running. It gets none of this process's inputs and outputs,
 /// so whoever reads them does not wait for it.
-fn spawn_host(args: &[OsString]) -> Result<Started, String> {
+fn spawn_host(args: &[OsString], env: &[(String, String)]) -> Result<Started, String> {
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     // A session of its own: no controlling terminal, so no hang-up when this one closes.
     #[cfg(unix)]
@@ -208,6 +208,7 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
             if let Some(env) = clean_env(std::env::vars_os()) {
                 command.env_clear().envs(env);
             }
+            command.envs(env.iter().map(|(k, v)| (k, v)));
         });
         command.wrap(process_wrap::tokio::ProcessSession);
         let child = command.spawn().map_err(|e| e.to_string())?;
@@ -248,6 +249,7 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
                 for name in SERVER_SECRETS {
                     command.env_remove(name);
                 }
+                command.envs(env.iter().map(|(k, v)| (k, v)));
                 command.spawn()
             };
             let base = CREATE::NO_WINDOW | CREATE::NEW_PROCESS_GROUP;
@@ -299,9 +301,9 @@ fn spawn_host(args: &[OsString]) -> Result<Started, String> {
 }
 
 /// Starts a background session and waits until it is listed. `Err` says why it did not start.
-fn start_blocking(home: &Path, args: &[OsString], id: &str) -> Result<(), String> {
+fn start_blocking(home: &Path, args: &[OsString], id: &str, env: &[(String, String)]) -> Result<(), String> {
     running::create_run_dir(home).map_err(|e| format!("cannot create the run directory: {e}"))?;
-    let mut host = spawn_host(args).map_err(|e| format!("could not start the session: {e}"))?;
+    let mut host = spawn_host(args, env).map_err(|e| format!("could not start the session: {e}"))?;
     let started = Instant::now();
     loop {
         if running::entry_file(home, id).exists() {
@@ -324,8 +326,18 @@ fn start_blocking(home: &Path, args: &[OsString], id: &str) -> Result<(), String
 
 /// [`start_blocking`] beside the async work. The process handle never crosses an await.
 pub(crate) async fn start(home: &Path, args: Vec<OsString>, id: &str) -> Result<(), String> {
+    start_with_env(home, args, id, Vec::new()).await
+}
+
+/// [`start`] with environment variables only the new session gets.
+pub(crate) async fn start_with_env(
+    home: &Path,
+    args: Vec<OsString>,
+    id: &str,
+    env: Vec<(String, String)>,
+) -> Result<(), String> {
     let (home, id) = (home.to_path_buf(), id.to_string());
-    tokio::task::spawn_blocking(move || start_blocking(&home, &args, &id))
+    tokio::task::spawn_blocking(move || start_blocking(&home, &args, &id, &env))
         .await
         .map_err(|e| format!("could not start the session: {e}"))?
 }

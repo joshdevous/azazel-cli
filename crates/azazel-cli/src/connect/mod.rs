@@ -5,6 +5,9 @@
 pub mod proxy;
 mod tools;
 
+/// The variable through which the serve process gives a session it starts its secret for the hub.
+pub(crate) const SECRET_ENV: &str = "AZAZEL_MACHINE_SECRET";
+
 /// Where the sessions on machine `id` reach the serve process.
 pub(crate) fn hub_socket(home: &std::path::Path, id: &str) -> std::io::Result<String> {
     crate::detach::socket::name_for(home, &format!("m-{id}"))

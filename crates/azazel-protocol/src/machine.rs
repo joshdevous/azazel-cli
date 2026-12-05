@@ -175,6 +175,9 @@ pub enum ToHub {
         tool: String,
         input: Value,
         cwd: String,
+        /// The secret the serve process gave this session when it started it.
+        #[serde(default)]
+        secret: String,
     },
     Cancel {
         call: String,

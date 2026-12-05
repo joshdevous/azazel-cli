@@ -172,6 +172,7 @@ impl Proxy {
             tool: self.spec.name.clone(),
             input,
             cwd,
+            secret: std::env::var(super::SECRET_ENV).unwrap_or_default(),
         })
         .map_err(|e| e.to_string())?;
         line.push('\n');
