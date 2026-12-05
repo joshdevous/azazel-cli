@@ -215,15 +215,13 @@ async fn a_projects_terminal_is_refused_to_view_devices_and_servers_without_full
 async fn a_projects_terminal_needs_a_token_and_the_servers_own_origin() {
     let (full, stub) = start(true).await;
     let token = pair(&full, Access::Control).await;
-    // A foreign origin never reaches the shell: refused at the upgrade or closed at once.
-    if let Ok(mut socket) = project_socket(full.port(), &token, "http://evil.example").await {
-        use futures::StreamExt;
-        let first = tokio::time::timeout(WAIT, socket.next()).await.expect("a close");
-        assert!(matches!(
-            first,
-            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None | Some(Err(_))
-        ));
-    }
+    // A foreign origin is refused at the upgrade.
+    assert_eq!(
+        project_socket(full.port(), &token, "http://evil.example")
+            .await
+            .err(),
+        Some(403)
+    );
     assert_eq!(stub.calls.load(Ordering::SeqCst), 0);
     let own = format!("http://127.0.0.1:{}", full.port());
     let mut anonymous = project_socket(full.port(), "", &own).await;

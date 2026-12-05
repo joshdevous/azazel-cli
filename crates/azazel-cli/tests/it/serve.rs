@@ -928,6 +928,34 @@ async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
     assert_eq!(get("file?path=b.bin"), 400);
     assert_eq!(get("file?path=.env"), 400);
     assert_eq!(get("file?path=big.txt"), 400);
+    assert_eq!(get("file?path=%2Fetc%2Fpasswd"), 400);
+    assert_eq!(get("file?path=C%3A%5CWindows%5Cwin.ini"), 400);
+    assert_eq!(get("file?path=%5C%5Cserver%5Cshare%5Cx"), 400);
+    assert_eq!(get("files?path=..%2F"), 400);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            project.parent().unwrap().join("outside.txt"),
+            project.join("link.txt"),
+        )
+        .unwrap();
+        assert_eq!(get("file?path=link.txt"), 400);
+    }
+    let many = project.join("many");
+    std::fs::create_dir_all(&many).unwrap();
+    for n in 0..1100 {
+        std::fs::write(many.join(format!("f{n}")), "").unwrap();
+    }
+    let (status, body) = server.request(
+        "GET",
+        &format!("/api/projects/{id}/files?path=many"),
+        &headers,
+        "",
+    );
+    assert_eq!(status, 200);
+    let listing: serde_json::Value = serde_json::from_str(body.trim()).unwrap();
+    assert_eq!(listing["entries"].as_array().unwrap().len(), 1000);
+    assert_eq!(listing["truncated"], true);
     let (status, body) = server.request(
         "GET",
         &format!("/api/projects/{id}/file?path=key.txt"),
@@ -991,6 +1019,24 @@ async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
         .unwrap();
     until(&mut socket, "wappz").await;
     drop(socket);
+    // Another device gets a shell of its own, not this one.
+    let other = server.login(USER, PASSWORD).1.unwrap();
+    let mut theirs = {
+        let mut upgrade = format!("ws://127.0.0.1:{}/api/projects/{id}/terminal", server.port)
+            .into_client_request()
+            .unwrap();
+        upgrade.headers_mut().insert("origin", origin.parse().unwrap());
+        upgrade
+            .headers_mut()
+            .insert("authorization", format!("Bearer {other}").parse().unwrap());
+        tokio_tungstenite::connect_async(upgrade).await.unwrap().0
+    };
+    theirs
+        .send(Message::binary(b"echo q$((1+1))q\r".to_vec()))
+        .await
+        .unwrap();
+    let seen = until(&mut theirs, "q2q").await;
+    assert!(!seen.contains("h1i"), "{seen}");
     let mut again = connect().await;
     until(&mut again, "h1i").await;
 }
