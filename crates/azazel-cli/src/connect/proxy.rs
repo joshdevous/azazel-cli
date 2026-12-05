@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use azazel_agent::AgentInfo;
 use azazel_agent::tool::{Access, Tool, ToolCtx, ToolOutput};
 use azazel_ai::Block;
-use azazel_core::ext::{ExtError, Extension, Registrar};
+use azazel_core::ext::{Event, EventHandler, EventKind, ExtCtx, ExtError, Extension, Outcome, Registrar};
 use azazel_core::prompt::SystemPartProvider;
 use azazel_protocol::machine::{FromHub, ROUTED_TOOLS, ToHub, WireBlock, WireOutput, WireTool};
 use serde_json::Value;
@@ -70,6 +70,13 @@ impl Extension for ProxyExt {
                 }));
             }
         }
+        r.on(
+            EventKind::SessionEnd,
+            Arc::new(Ended {
+                home: self.home.clone(),
+                machine: self.machine.clone(),
+            }),
+        );
         r.system_part(
             "machine",
             Arc::new(Part(format!(
@@ -81,6 +88,29 @@ impl Extension for ProxyExt {
             ))),
         );
         Ok(())
+    }
+}
+
+/// Tells the hub the session is over, so the PC drops the tool set it built for it.
+struct Ended {
+    home: std::path::PathBuf,
+    machine: String,
+}
+
+#[async_trait]
+impl EventHandler for Ended {
+    async fn handle(&self, _: &mut Event, ctx: &ExtCtx) -> Outcome {
+        if let Ok(name) = super::hub_socket(&self.home, &self.machine)
+            && let Ok((_reader, mut writer)) = socket::connect(&name).await
+            && let Ok(mut line) = serde_json::to_string(&ToHub::End {
+                machine: self.machine.clone(),
+                session: ctx.session_id.clone(),
+            })
+        {
+            line.push('\n');
+            let _ = writer.write_all(line.as_bytes()).await;
+        }
+        Outcome::Continue
     }
 }
 

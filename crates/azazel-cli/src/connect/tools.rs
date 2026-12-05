@@ -55,6 +55,9 @@ pub struct State {
     calls: Mutex<HashMap<String, CancellationToken>>,
 }
 
+/// The throwaway registry `hello` builds to list the tools; no session id can look like it.
+const HELLO: &str = "(hello)";
+
 fn lead(session: &str, agent: &str) -> AgentInfo {
     AgentInfo {
         id: agent.to_string(),
@@ -132,10 +135,10 @@ impl State {
 
     /// What this PC offers, with the specs of the tools as they are here.
     pub async fn hello(&self, name: &str) -> ToServer {
-        let tools = match self.registry("hello", &self.folders[0]) {
+        let tools = match self.registry(HELLO, &self.folders[0]) {
             Ok(registry) => registry
                 .tools
-                .tools(&lead("hello", "lead"))
+                .tools(&lead(HELLO, "lead"))
                 .into_iter()
                 .filter(|t| ROUTED_TOOLS.contains(&t.name()) && self.allow.grants(t.name()))
                 .map(|t| WireTool {
@@ -149,7 +152,7 @@ impl State {
         self.sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove("hello");
+            .remove(HELLO);
         ToServer::Hello {
             v: MACHINE_WIRE,
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -456,5 +459,16 @@ mod tests {
             .await;
         let text = format!("{:?}", out.content.iter().map(|b| match b { WireBlock::Text { text } => text.clone(), _ => String::new() }).collect::<Vec<_>>());
         assert!(text.contains("public") && !text.contains("hunter2"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn listing_tools_does_not_touch_a_session_named_hello() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), Allow::Edit);
+        let cwd = canonical(&dir.path().join("shared"));
+        let kept = state.registry("hello", &cwd).unwrap();
+        let _ = state.hello("pc").await;
+        let after = state.registry("hello", &cwd).unwrap();
+        assert!(Arc::ptr_eq(&kept, &after));
     }
 }
