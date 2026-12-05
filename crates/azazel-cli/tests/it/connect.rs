@@ -503,6 +503,16 @@ fn a_pc_lists_subfolders_and_files_inside_what_it_shares() {
     assert_eq!(browse(&shared.parent().unwrap().display().to_string()).0, 400);
 
     let project = project_id(&id, &shared);
+    let (status, listed) = server.send("GET", "/api/projects", json!(null));
+    assert_eq!(status, 200, "{listed}");
+    assert!(
+        listed["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == project.as_str()),
+        "{listed}"
+    );
     let get = |path: &str| server.send("GET", &format!("/api/projects/{project}/{path}"), json!(null));
     let (status, listing) = get("files?path=");
     assert_eq!(status, 200, "{listing}");

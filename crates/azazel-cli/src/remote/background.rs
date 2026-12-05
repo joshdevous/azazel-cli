@@ -635,7 +635,24 @@ impl Sessions for BackgroundSessions {
     }
 
     async fn projects(&self) -> Result<Value, StartError> {
-        super::projects::projects(&self.rules).await
+        #[allow(unused_mut)]
+        let mut listed = super::projects::projects(&self.rules).await?;
+        // The folders of each PC that is online, as projects whose files and terminal go through it.
+        #[cfg(feature = "serve")]
+        if let (Some(hub), Some(rows)) = (self.machines.get(), listed["projects"].as_array_mut()) {
+            for machine in hub.list().into_iter().filter(|m| m.online) {
+                for folder in &machine.folders {
+                    rows.push(serde_json::json!({
+                        "id": crate::serve::machines::project_id(&machine.id, folder),
+                        "name": format!("{}: {folder}", machine.name),
+                        "git": false,
+                        "modified": null,
+                        "machine": machine.id,
+                    }));
+                }
+            }
+        }
+        Ok(listed)
     }
 
     async fn project_clone(&self, repo: &str) -> Result<Value, StartError> {
