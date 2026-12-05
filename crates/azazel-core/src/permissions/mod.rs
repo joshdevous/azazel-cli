@@ -195,7 +195,9 @@ pub fn pc_protected(subject: &str) -> bool {
             .and_then(|r| r.strip_prefix('~'))
             .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
     };
-    parts.iter().any(|p| p == ".git" || p == ".azazel" || short(p, "git") || short(p, "azazel"))
+    parts
+        .iter()
+        .any(|p| p == ".git" || p == ".azazel" || short(p, "git") || short(p, "azazel"))
         || parts.last().is_some_and(|name| PROFILES.contains(&name.as_str()))
 }
 

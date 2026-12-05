@@ -353,9 +353,9 @@ impl State {
                 return Err(format!("{p}: only files in the shared folders can be used here"));
             }
             let full = azazel_tools::util::resolve_path(cwd, &p);
-            if self.inside(&full).is_none() {
+            let Some(inside) = self.inside(&full) else {
                 return Err(format!("{p} is outside the folders this PC shares"));
-            }
+            };
             if tool == "shell" {
                 continue;
             }
@@ -364,7 +364,17 @@ impl State {
                 return Err(format!("{p} holds secrets; it is not shared with the server"));
             }
             let writes = matches!(tool, "write" | "edit" | "patch" | "ast_grep");
-            if writes && self.allow != Allow::Full && azazel_core::permissions::pc_protected(&p) {
+            // Also the real place: a cwd inside .git, or a link to it, is not named `.git` in `p`.
+            // `canonical` resolves the longest existing ancestor and appends the rest as written.
+            let real = inside.strip_prefix(
+                self.folders
+                    .iter()
+                    .find(|f| inside.starts_with(f))
+                    .unwrap_or(&inside),
+            );
+            let protected = azazel_core::permissions::pc_protected(&p)
+                || real.is_ok_and(|r| azazel_core::permissions::pc_protected(&r.to_string_lossy()));
+            if writes && self.allow != Allow::Full && protected {
                 return Err(format!(
                     "{p} is protected (.git, .azazel, shell profiles): writing it needs allow = \"full\" on this PC"
                 ));
@@ -435,6 +445,39 @@ mod tests {
                 .confine("patch", &serde_json::json!({ "patch_text": ok }), &cwd)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_cwd_or_link_inside_git_is_protected_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), Allow::Edit);
+        let shared = canonical(&dir.path().join("shared"));
+        std::fs::create_dir_all(shared.join(".git/hooks")).unwrap();
+        let w = |p: &str| serde_json::json!({ "path": p });
+        assert!(
+            state
+                .confine("write", &w("hooks/x"), &shared.join(".git"))
+                .is_err()
+        );
+        assert!(state.confine("write", &w("GIT~1/x"), &shared).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(shared.join(".git"), shared.join("link")).unwrap();
+            assert!(state.confine("write", &w("link/hooks/x"), &shared).is_err());
+        }
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(shared.join("link"))
+                .arg(shared.join(".git"))
+                .output()
+                .is_ok_and(|o| o.status.success());
+            if made {
+                assert!(state.confine("write", &w("link/hooks/x"), &shared).is_err());
+            }
+        }
+        assert!(state.confine("write", &w("src/a.rs"), &shared).is_ok());
     }
 
     #[test]

@@ -2351,7 +2351,13 @@ async fn a_deferral_that_does_not_pause_refuses_with_the_old_text_and_auto_never
 
 #[test]
 fn pc_protected_sees_invisible_characters_and_short_names() {
-    for p in [".g\u{200B}it/config", ".\u{FEFF}azazel/x", "GIT~1/hooks/x", "azazel~2/x", ".git\u{200D}/x"] {
+    for p in [
+        ".g\u{200B}it/config",
+        ".\u{FEFF}azazel/x",
+        "GIT~1/hooks/x",
+        "azazel~2/x",
+        ".git\u{200D}/x",
+    ] {
         assert!(pc_protected(p), "{p}");
     }
     assert!(!pc_protected("gitx/a") && !pc_protected("git~/a") && !pc_protected("src/a.rs"));
