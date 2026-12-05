@@ -301,7 +301,9 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
                 .and_then(|r| r.strip_suffix("/terminal"))
                 .is_some() =>
         {
-            let id = p["/api/projects/".len()..].strip_suffix("/terminal").unwrap_or_default();
+            let id = p["/api/projects/".len()..]
+                .strip_suffix("/terminal")
+                .unwrap_or_default();
             if !valid_project_id(id) {
                 return error(404, "no such route");
             }

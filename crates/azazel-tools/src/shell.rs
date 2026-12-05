@@ -586,6 +586,7 @@ impl ShellTool {
             &input.command,
             cwd,
             env,
+            &[],
             &ctx.agent.id,
             self.env.priority(),
         ) {

@@ -172,6 +172,7 @@ impl Setup {
                 &self.command(cwd, rest),
                 cwd,
                 &self.env(),
+                &[],
                 "test",
                 azazel_core::config::ProcessPriority::Normal,
             )

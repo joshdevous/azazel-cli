@@ -977,6 +977,19 @@ async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
         .await
         .unwrap();
     until(&mut socket, "h1i").await;
+    // The server's own sign-in is not in the shell, and the shell starts in the project.
+    socket
+        .send(Message::binary(
+            b"echo s${AZAZEL_ADMIN_PASSWORD:-none}${AZAZEL_ADMIN_USER:-none}e\r".to_vec(),
+        ))
+        .await
+        .unwrap();
+    until(&mut socket, "snonenonee").await;
+    socket
+        .send(Message::binary(b"echo w$(basename \"$PWD\")z\r".to_vec()))
+        .await
+        .unwrap();
+    until(&mut socket, "wappz").await;
     drop(socket);
     let mut again = connect().await;
     until(&mut again, "h1i").await;

@@ -100,6 +100,7 @@ fn restart_opens_the_session_again_in_the_same_terminal_and_hands_on_the_exit_co
             &command,
             &project,
             &env,
+            &[],
             "test",
             azazel_core::config::ProcessPriority::Normal,
         )

@@ -372,6 +372,8 @@ impl Sessions for BackgroundSessions {
             &command,
             &dir,
             &[],
+            // Whoever opens a shell here is not given the server's own sign-in.
+            &crate::detach::SERVER_SECRETS,
             "browser",
             azazel_core::config::ProcessPriority::default(),
         )?;

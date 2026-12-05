@@ -873,6 +873,7 @@ impl Terminals {
         command: &str,
         cwd: &Path,
         env: &[(String, String)],
+        remove: &[&str],
         agent: &str,
         priority: ProcessPriority,
     ) -> Result<Arc<Terminal>, String> {
@@ -918,6 +919,9 @@ impl Terminals {
         }
         builder.env_remove(azazel_core::process::MACHINE_SECRET_ENV);
         builder.env("TERM", "xterm-256color");
+        for name in remove {
+            builder.env_remove(name);
+        }
         for (name, value) in env {
             builder.env(name, value);
         }
@@ -1494,6 +1498,7 @@ mod tests {
                 &command,
                 dir.path(),
                 &env,
+                &[],
                 "lead",
                 ProcessPriority::Normal,
             )
@@ -1584,7 +1589,15 @@ mod tests {
             "Write-Output first; Start-Sleep 1; Write-Output second; Start-Sleep 600"
         };
         let terminal = terminals
-            .start(&shell, command, dir.path(), &[], "lead", ProcessPriority::Normal)
+            .start(
+                &shell,
+                command,
+                dir.path(),
+                &[],
+                &[],
+                "lead",
+                ProcessPriority::Normal,
+            )
             .unwrap();
 
         let read = tool
@@ -1666,7 +1679,15 @@ mod tests {
         let context = ctx(dir.path());
         let command = format!("{}; {}", ask(&shell, "one?"), ask(&shell, "two?"));
         let terminal = terminals
-            .start(&shell, &command, dir.path(), &[], "lead", ProcessPriority::Normal)
+            .start(
+                &shell,
+                &command,
+                dir.path(),
+                &[],
+                &[],
+                "lead",
+                ProcessPriority::Normal,
+            )
             .unwrap();
         wait_for(&terminal, "one?").await;
 
@@ -1829,6 +1850,7 @@ mod tests {
                 &shell,
                 command,
                 dir.path(),
+                &[],
                 &[],
                 "browser",
                 ProcessPriority::Normal,
