@@ -304,18 +304,8 @@ impl State {
                     .get("patch_text")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                for line in text.lines() {
-                    for prefix in [
-                        "*** Add File: ",
-                        "*** Delete File: ",
-                        "*** Update File: ",
-                        "*** Move to: ",
-                    ] {
-                        if let Some(p) = line.strip_prefix(prefix) {
-                            paths.push(p.trim().to_string());
-                        }
-                    }
-                }
+                // The patch tool's own reader of names, so no spelling it accepts slips by.
+                paths.extend(azazel_tools::patch::named_paths(text));
             }
             "shell" => {
                 if let Some(p) = input.get("cwd").and_then(Value::as_str) {
@@ -358,5 +348,36 @@ fn wire(output: ToolOutput) -> WireOutput {
             .collect(),
         is_error: output.is_error,
         details: output.details,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(root: &Path, allow: Allow) -> State {
+        let shared = root.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let paths = Paths::discover(root, Some(&root.join("home").display().to_string()));
+        State::new(&paths, &Config::default(), folders_of(&[shared.display().to_string()]), allow)
+    }
+
+    #[test]
+    fn patch_move_targets_are_confined_whatever_their_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path(), Allow::Edit);
+        let cwd = canonical(&dir.path().join("shared"));
+        for line in [
+            "*** Move to: ../x",
+            "*** Move to:../../x",
+            " *** Move to: /etc/x",
+            "\t*** Move to:   ../x  ",
+        ] {
+            let text = format!("*** Begin Patch\n*** Update File: a.txt\n{line}\n*** End Patch");
+            let input = serde_json::json!({ "patch_text": text });
+            assert!(state.confine("patch", &input, &cwd).is_err(), "{line}");
+        }
+        let ok = "*** Begin Patch\n*** Update File: a.txt\n*** Move to: b.txt\n*** End Patch";
+        assert!(state.confine("patch", &serde_json::json!({ "patch_text": ok }), &cwd).is_ok());
     }
 }

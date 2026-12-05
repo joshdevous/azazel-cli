@@ -210,7 +210,7 @@ fn parse(text: &str) -> Result<Vec<Op>, String> {
 
 /// The paths a patch names, its move targets included, without checking the rest of it: what
 /// permission is asked for.
-fn named_paths(text: &str) -> Vec<String> {
+pub fn named_paths(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|line| {
             let line = line.trim();
