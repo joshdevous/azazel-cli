@@ -178,6 +178,7 @@ impl Checkpoints {
             .env("GIT_COMMITTER_NAME", "azazel")
             .env("GIT_COMMITTER_EMAIL", "azazel@localhost")
             .env_remove("GIT_CONFIG_COUNT")
+            .env_remove(crate::process::MACHINE_SECRET_ENV)
             .stdin(if input.is_some() {
                 Stdio::piped()
             } else {
@@ -228,6 +229,7 @@ impl Checkpoints {
                 .env_remove("GIT_DIR")
                 .env_remove("GIT_WORK_TREE")
                 .env_remove("GIT_INDEX_FILE")
+                .env_remove(crate::process::MACHINE_SECRET_ENV)
                 .stdin(Stdio::null())
                 .kill_on_drop(true)
                 .output();

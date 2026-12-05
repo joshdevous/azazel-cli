@@ -63,6 +63,7 @@ const MAX_REFUSALS: usize = 10;
 fn is_ast_grep(program: &Path) -> bool {
     let version = std::process::Command::new(program)
         .arg("--version")
+        .env_remove(azazel_core::process::MACHINE_SECRET_ENV)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output();

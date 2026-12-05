@@ -246,6 +246,7 @@ impl Programs for System {
         *answered.entry(key).or_insert_with(|| {
             std::process::Command::new(program)
                 .args(args)
+                .env_remove(azazel_core::process::MACHINE_SECRET_ENV)
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
                 .output()

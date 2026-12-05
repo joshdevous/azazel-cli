@@ -447,6 +447,7 @@ fn git(dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
     let output = command
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove(crate::process::MACHINE_SECRET_ENV)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("could not run git: {e}"))?;

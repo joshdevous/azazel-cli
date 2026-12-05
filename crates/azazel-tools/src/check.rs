@@ -733,6 +733,7 @@ async fn execute(
         command
             .args(&runner.arguments)
             .current_dir(&runner.cwd)
+            .env_remove(azazel_core::process::MACHINE_SECRET_ENV)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

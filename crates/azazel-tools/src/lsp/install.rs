@@ -86,6 +86,7 @@ impl Places {
         }
         std::process::Command::new(rustup)
             .args(["which", "rust-analyzer"])
+            .env_remove(azazel_core::process::MACHINE_SECRET_ENV)
             .stdin(std::process::Stdio::null())
             .output()
             .is_ok_and(|output| output.status.success())

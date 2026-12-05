@@ -636,8 +636,10 @@ pub fn spawn(
     spawn_program(&shell.program, &shell.args(script), cwd, env, stdin, priority)
 }
 
-/// The variable that proves a machine session to the hub. Every program the tools start
-/// (`spawn_program`, the pty, the formatters, `gh`, `ast-grep`, scans, scheme handlers) has it removed.
+/// The variable that proves a machine session to the hub. Every program azazel starts on a
+/// session's behalf (`spawn_program`, the pty, formatters, checks, `gh`, `ast-grep`, language
+/// servers' installers, scans, scheme handlers, git for checkpoints and packages) has it removed.
+/// A program the user's own hook or extension spawns is not covered.
 pub const MACHINE_SECRET_ENV: &str = "AZAZEL_MACHINE_SECRET";
 
 /// [`spawn`] for a program started with `args` instead of a shell running a script.
