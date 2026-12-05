@@ -296,6 +296,13 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         (_, p) if p == "/api/providers" || p.starts_with("/api/providers/") => {
             providers(shared, req, &p["/api/providers".len()..]).await
         }
+        (Method::GET, p) if p.starts_with("/api/projects/") && p.ends_with("/terminal") => {
+            let id = &p["/api/projects/".len()..p.len() - "/terminal".len()];
+            if !valid_project_id(id) {
+                return error(404, "no such route");
+            }
+            socket(shared, place, peer, &mut req, id, true, true).await
+        }
         (_, p) if p == "/api/projects" || p.starts_with("/api/projects/") => {
             projects(shared, req, &p["/api/projects".len()..]).await
         }
@@ -330,13 +337,6 @@ async fn route(shared: &Arc<Shared>, peer: IpAddr, place: Arc<Place>, mut req: R
         },
         (Method::GET, p) if p.starts_with("/api/term/") => {
             socket(shared, place, peer, &mut req, &p["/api/term/".len()..], true, false).await
-        }
-        (Method::GET, p) if p.starts_with("/api/projects/") && p.ends_with("/terminal") => {
-            let id = &p["/api/projects/".len()..p.len() - "/terminal".len()];
-            if !valid_project_id(id) {
-                return error(404, "no such route");
-            }
-            socket(shared, place, peer, &mut req, id, true, true).await
         }
         (Method::GET, p) if p.starts_with("/api/ws/") => {
             socket(shared, place, peer, &mut req, &p["/api/ws/".len()..], false, false).await

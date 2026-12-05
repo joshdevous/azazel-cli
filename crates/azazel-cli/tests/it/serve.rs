@@ -904,9 +904,7 @@ async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
     let headers = [("X-Azazel", "1"), ("Origin", origin.as_str()), ("Authorization", auth.as_str())];
     let (status, body) = server.request("GET", "/api/projects", &headers, "");
     assert_eq!(status, 200, "{body}");
-    let listed: serde_json::Value = serde_json::from_str(body.split_once("\r\n\r\n").map_or(&body, |b| b.1)).unwrap_or_else(|_| {
-        serde_json::from_str(body.trim_start_matches(|c: char| c != '{').trim_end_matches(|c: char| c != '}')).unwrap()
-    });
+    let listed: serde_json::Value = serde_json::from_str(body.trim()).unwrap();
     let id = listed["projects"][0]["id"].as_str().unwrap().to_string();
 
     let get = |path: &str| server.request("GET", &format!("/api/projects/{id}/{path}"), &headers, "").0;
@@ -926,15 +924,20 @@ async fn a_project_has_a_terminal_that_replays_and_files_confined_to_it() {
     };
     async fn until<S>(socket: &mut S, wanted: &str) -> String
     where
-        S: futures::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+        S: futures::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+            + futures::Sink<Message>
+            + Unpin,
     {
         let mut seen = String::new();
         tokio::time::timeout(LIMIT, async {
             while !seen.contains(wanted) {
                 if let Some(Ok(Message::Binary(bytes))) = socket.next().await {
-                    seen.push_str(&String::from_utf8_lossy(&bytes));
-                } else if seen.is_empty() && false {
-                    break;
+                    let text = String::from_utf8_lossy(&bytes);
+                    // The shell asks where the cursor is and waits, as xterm.js answers it.
+                    if text.contains("[6n") {
+                        let _ = socket.send(Message::binary(b"[1;1R".to_vec())).await;
+                    }
+                    seen.push_str(&text);
                 }
             }
         })
