@@ -486,7 +486,7 @@ config_table!(ConnectConfig {
     folders: Vec<String> = Vec::new(),
     /// What the server may do here: `read` (read, glob, grep), `edit` (and write, edit, patch,
     /// ast_grep) or `full` (and shell, job, pty).
-    allow: ConnectAllow = ConnectAllow::Full,
+    allow: ConnectAllow = ConnectAllow::Edit,
     /// The name this PC shows on the server; the host name when empty.
     name: String = String::new(),
 });
@@ -892,7 +892,7 @@ config_enum!(
 );
 config_enum!(
     /// What `azazel connect` lets the server do on this PC.
-    ConnectAllow { Read = "read", Edit = "edit", Full = "full" } default Full
+    ConnectAllow { Read = "read", Edit = "edit", Full = "full" } default Edit
 );
 config_enum!(
     /// `range`: the lines an edit changes must have been read; `file`: any read of the file

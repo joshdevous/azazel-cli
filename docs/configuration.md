@@ -318,7 +318,7 @@ Hook events: `pre_tool_use`, `post_tool_use`, `post_tool_use_failure`, `user_pro
 | | `workspaces` | `"~/workspaces"` | The folder where a browser may start sessions, with the folders inside it and the projects sessions have worked in; any other folder is refused. A project there that is not trusted is started only when the request says `trust: true`. `~` is the home directory |
 | | `redact` | `true` | Replace API keys and tokens in the messages and tool results sent to a browser |
 | `[connect]` | `folders` | `[]` | Folders `azazel connect` shares with the server; file tools stay inside them. Nothing is shared when empty. `~` is the home directory. Trust-gated |
-| | `allow` | `"full"` | What the server may do on this PC: `read` (read, glob, grep), `edit` (and write, edit, patch, ast_grep) or `full` (and shell, job, pty). Trust-gated. See [hosted](hosted.md#connecting-your-pcs) |
+| | `allow` | `"edit"` | What the server may do on this PC: `read` (read, glob, grep), `edit` (and write, edit, patch, ast_grep) or `full` (and shell, job, pty). Trust-gated. See [hosted](hosted.md#connecting-your-pcs) |
 | | `name` | `""` | The name this PC shows on the server; the host name when empty |
 | `[telemetry]` | `exporter` | `"off"` | `off`, `otlp` or `langsmith`; see [trace export](#trace-export) |
 | | `endpoint` | `""` | Collector address; empty uses the exporter's default |
@@ -583,7 +583,7 @@ A bad flag value exits with status 2: an unknown tool, a model name that matches
 | `azazel doctor` | | Check the installation and the project's setup |
 | `azazel remote` | | Follow and steer the background sessions from a browser or a phone: `azazel remote [--port N] [--view] [--json] [--share] [--tunnel] [--tailscale] [--public-url URL]`; see [remote](remote.md) |
 | `azazel serve` | `password`, `sessions` | Serve the background sessions to a browser behind a user name and password: `azazel serve [--bind ADDRESS] [--port N] [--insecure-http]`. `password` reads a new password from standard input and signs everyone out; `sessions [--revoke-all]` lists or ends the signed-in sessions. See [hosted](hosted.md) |
-| `azazel connect` | | Connect this PC to a hosted azazel so its sessions can work on this PC's files: `azazel connect <url> [--code <code>] [--name <name>]`. The code comes from the server's Machines page and is needed once. See [hosted](hosted.md#connecting-your-pcs) |
+| `azazel connect` | | Connect this PC to a hosted azazel so its sessions can work on this PC's files: `azazel connect <url> [--code <code>] [--name <name>] [--allow read|edit|full]`. The code comes from the server's Machines page and is needed once. See [hosted](hosted.md#connecting-your-pcs) |
 | `azazel update` | | Install the newest release (refused inside a container image, where you pull the new image); see [updating](getting-started.md#updating) |
 | `azazel completions` | | Print a completion script for a shell |
 | `azazel changelog` | | What changed in each release |

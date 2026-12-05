@@ -140,6 +140,10 @@ impl World {
     }
 
     fn connector(&self, server: &Server, code: &str) -> Child {
+        self.connector_with(server, code, &[])
+    }
+
+    fn connector_with(&self, server: &Server, code: &str, extra: &[&str]) -> Child {
         Command::new(assert_cmd::cargo::cargo_bin("azazel"))
             .env("AZAZEL_HOME", self.dir.path().join("pc/home"))
             .env_remove("AZAZEL_MOCK_SCRIPT")
@@ -151,6 +155,7 @@ impl World {
                 "--code",
                 code,
             ])
+            .args(extra)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -160,8 +165,12 @@ impl World {
 
     /// Pairs and connects the PC; the machine's id once it is online.
     fn connected(&self, server: &Server) -> (Child, String) {
+        self.connected_with(server, &[])
+    }
+
+    fn connected_with(&self, server: &Server, extra: &[&str]) -> (Child, String) {
         let (_, code) = server.send("POST", "/api/machines/code", json!({}));
-        let child = self.connector(server, code["code"].as_str().unwrap());
+        let child = self.connector_with(server, code["code"].as_str().unwrap(), extra);
         let mut id = String::new();
         eventually("the machine coming online", || {
             let (_, list) = server.send("GET", "/api/machines", json!(null));
@@ -379,4 +388,18 @@ fn a_wrong_pair_code_is_refused_and_then_limited() {
     let (_, code) = server.send("POST", "/api/machines/code", json!({}));
     let right = json!({ "code": code["code"], "name": "x", "os": "test" }).to_string();
     assert_eq!(server.raw("POST", "/api/machines/pair", &headers, &right).0, 429);
+}
+
+#[test]
+fn the_allow_flag_overrides_the_configured_level() {
+    let world = World::new("read");
+    let server = world.server(script(&[crate::common::text("done")]));
+    let (mut pc, id) = world.connected_with(&server, &["--allow", "full"]);
+    let shared = shared_folder(&server);
+    server.start_session(&id, &shared);
+    wait_requests(&world, &server, 1);
+    let names = crate::common::tool_names(&world.requests()[0]);
+    assert!(names.contains(&"shell".to_string()), "{names:?}");
+    let _ = pc.kill();
+    let _ = pc.wait();
 }

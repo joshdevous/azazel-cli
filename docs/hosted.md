@@ -256,13 +256,13 @@ A PC can connect to the server so that sessions started on the page work on that
 3. On the PC run `azazel connect https://your-server --code <code>`. It keeps the pairing in `connect.json` in its home and reconnects by itself, so later `azazel connect` needs no code. Plain `http://` is accepted only for this machine.
 4. Start a session on the page and pick the machine and one of its folders.
 
-What the server can do on the PC depends on `[connect] allow`:
+What the server can do on the PC depends on `[connect] allow` (default `edit`) or `azazel connect --allow read|edit|full`:
 
 | `allow` | The server's sessions can |
 |---|---|
 | `read` | Read files and search them (`read`, `glob`, `grep`) inside the shared folders. |
 | `edit` | Also create and change files there (`write`, `edit`, `patch`, `ast_grep`). The session gets no shell. |
-| `full` (default) | Also run any command (`shell`, `job`, `pty`). A command starts in a shared folder but can touch anything your user can; the folder limit applies to the file tools, not to commands. |
+| `full` | Also run any command (`shell`, `job`, `pty`). A command starts in a shared folder but can touch anything your user can; the folder limit applies to the file tools, not to commands. |
 
 File tools refuse any path outside the shared folders, after resolving links. The PC prints each call it runs and each it refuses. Memory, the code index, language-server checks and worktrees for sub-agents are off in these sessions; sub-agents share the lead's folder. If the PC is offline, a call waits `[serve] machine_wait_secs` for it to return and then fails; a call cut off mid-run is reported as possibly unfinished. Revoking the machine on the Machines page disconnects it, and the PC deletes its pairing. Wrong codes are limited like sign-in guesses. Needs `remote.full_access` and a control device.
 

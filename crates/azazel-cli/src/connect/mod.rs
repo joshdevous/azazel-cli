@@ -192,7 +192,9 @@ pub async fn run(paths: &Paths, config: &Config, args: &ConnectArgs) -> u8 {
             }
         },
     };
-    let allow = tools::allow_of(config.connect.allow);
+    let allow = args.allow.unwrap_or(config.connect.allow);
+    let level = allow;
+    let allow = tools::allow_of(level);
     let state = Arc::new(tools::State::new(paths, config, folders.clone(), allow));
     println!(
         "{} shares {} with {base} (allow = {})",
@@ -202,7 +204,7 @@ pub async fn run(paths: &Paths, config: &Config, args: &ConnectArgs) -> u8 {
             .map(|f| f.display().to_string())
             .collect::<Vec<_>>()
             .join(", "),
-        config.connect.allow.as_str()
+        level.as_str()
     );
     let mut wait = Duration::from_secs(1);
     loop {

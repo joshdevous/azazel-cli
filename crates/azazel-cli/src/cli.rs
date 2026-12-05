@@ -907,6 +907,9 @@ pub struct ConnectArgs {
     /// The name this PC shows on the server (`[connect] name`, else the host name)
     #[arg(long, value_name = "NAME")]
     pub name: Option<String>,
+    /// What the server may do on this PC: read, edit or full (`[connect] allow`, default edit)
+    #[arg(long, value_name = "LEVEL")]
+    pub allow: Option<azazel_core::config::ConnectAllow>,
 }
 
 #[cfg(feature = "serve")]
