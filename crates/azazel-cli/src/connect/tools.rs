@@ -72,8 +72,11 @@ impl State {
     pub fn new(paths: &Paths, config: &Config, folders: Vec<PathBuf>, allow: Allow) -> State {
         let root = folders.first().cloned().unwrap_or_else(|| paths.cwd.clone());
         let scoped = Paths::discover(&root, Some(&paths.home.display().to_string()));
+        // The PC's own mode (bypass included) must not switch off what withholds secrets here.
+        let mut safe = config.clone();
+        safe.permissions.mode = Config::default().permissions.mode;
         let loaded = LoadedConfig {
-            config: config.clone(),
+            config: safe,
             layers: Vec::new(),
             models_files: Vec::new(),
             ignored: Vec::new(),
@@ -466,7 +469,12 @@ mod tests {
     #[tokio::test]
     async fn grep_over_a_folder_withholds_secret_files() {
         let dir = tempfile::tempdir().unwrap();
-        let state = Arc::new(state(dir.path(), Allow::Read));
+        let mut config = Config::default();
+        config.permissions.mode = azazel_core::PermissionMode::Bypass;
+        let shared = dir.path().join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let paths = Paths::discover(dir.path(), Some(&dir.path().join("home").display().to_string()));
+        let state = Arc::new(State::new(&paths, &config, folders_of(&[shared.display().to_string()]), Allow::Read));
         let cwd = canonical(&dir.path().join("shared"));
         std::fs::write(
             cwd.join(".env"),
