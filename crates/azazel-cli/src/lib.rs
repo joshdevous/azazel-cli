@@ -115,11 +115,16 @@ impl Builder {
         let extensions = self.extensions;
         restart::remember_binary();
         // `azazel models | head`: print! panics when the reader has gone. That is not a failure
-        // of ours, so end quietly, as `git` and `rg` do (exit 0), for every command at once.
+        // of ours, so end quietly (exit 0) for every command at once. Only a closed pipe: a
+        // full disk or another write error still reports as before. Broken pipe is os error 32
+        // on Unix; Windows says 109 (broken) or 232 (being closed).
         let report = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             let message = info.payload_as_str().unwrap_or_default();
-            if message.starts_with("failed printing to stdout") {
+            let closed = ["(os error 32)", "(os error 109)", "(os error 232)"]
+                .iter()
+                .any(|code| message.ends_with(code));
+            if message.starts_with("failed printing to stdout") && closed {
                 std::process::exit(0);
             }
             report(info);
