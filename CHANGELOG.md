@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.45.2] - 2026-12-15
+
 ### Fixed
 
 - A command whose output is cut off by the reader, such as `azazel models --json | head -n 1` or quitting `less`, now ends quietly with exit code 0 instead of panicking with `failed printing to stdout: Broken pipe`.
