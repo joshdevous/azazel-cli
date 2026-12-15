@@ -4436,3 +4436,92 @@ for (const view of [VIEWS[0], VIEWS[4]])
 				host.kill();
 			}
 		});
+
+// The bar of agents above the composer: eight sub-agents (four at work, four done) must leave it
+// one row, whatever the window, and leave the chat its room.
+const BAR_CAP = 56;
+for (const view of VIEWS.filter((v) => v.name === '390x844' || v.name === '1440x900'))
+	for (const theme of THEMES)
+		at(view, `the agent bar stays small at ${view.name}, ${theme}`, async ({ page }) => {
+			await page.addInitScript((t) => localStorage.setItem('azazel-theme', t), theme);
+			const stack = new Stack();
+			try {
+				await stack.start('auto', false);
+				stack.mockTools = true;
+				const names = Array.from({ length: 8 }, (_, n) => `helper-${n + 1}`);
+				const queues: Record<string, unknown[]> = {};
+				names.forEach((name, n) => {
+					queues[name] =
+						n % 2
+							? [{ reply: { text: `${name} is done.` } }]
+							: [
+									{
+										reply: { tool_calls: [{ id: 'w', name: 'test_wait', input: { ms: 600_000 } }] }
+									}
+								];
+				});
+				const id = stack.session('eight helpers', {
+					lead: [
+						{
+							reply: {
+								text: 'Eight hands.',
+								tool_calls: [
+									{
+										id: 't1',
+										name: 'task',
+										input: {
+											agents: names.map((name) => ({
+												agent: 'coder',
+												name,
+												model: `mock/${name}`,
+												prompt: 'Go.'
+											}))
+										}
+									}
+								]
+							}
+						}
+					],
+					...queues
+				});
+				await stack.until({ [id]: 'working' });
+				await page.goto(stack.pair);
+				await expect(page.locator('[data-session-list]:visible').first()).toBeVisible();
+				await page.goto(`${new URL(stack.pair).origin}/s/${id}`);
+				const bar = page.locator('[data-agent-bar]');
+				await expect(bar.locator('[data-agent-chip]')).not.toHaveCount(0);
+				// The odd ones finish; the bar folds them.
+				await expect(bar.getByRole('button', { name: /^\d+ done$/ })).toBeVisible();
+				await settle(page);
+				const m = await page.evaluate(() => {
+					const bar = document.querySelector('[data-agent-bar]')?.getBoundingClientRect();
+					const t = document.querySelector('[data-transcript]')?.getBoundingClientRect();
+					const hit = (sel: string) =>
+						[...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect().height);
+					return {
+						bar: bar?.height ?? 0,
+						transcript: t?.height ?? 0,
+						view: innerHeight,
+						sideways: document.documentElement.scrollWidth - innerWidth,
+						buttons: hit('[data-agent-bar] a, [data-agent-bar] button')
+					};
+				});
+				console.log(`${view.name} ${theme}: bar ${m.bar}px, transcript ${m.transcript}px`);
+				expect(m.bar, 'the bar stays within its cap').toBeLessThanOrEqual(BAR_CAP);
+				expect(m.sideways, 'nothing overflows sideways').toBeLessThanOrEqual(0);
+				if (view.width === 390) {
+					expect(m.transcript).toBeGreaterThanOrEqual(m.view * 0.6);
+					for (const h of m.buttons) expect(h).toBeGreaterThanOrEqual(44);
+				}
+				// Done agents stay reachable from the bar.
+				await bar.getByRole('button', { name: /done$/ }).click();
+				await expect(bar.locator('[data-agent-chip="helper-2"]')).toBeAttached();
+				await settle(page);
+				const open = await page.evaluate(
+					() => document.querySelector('[data-agent-bar]')?.getBoundingClientRect().height ?? 0
+				);
+				expect(open, 'opened, the bar is still one row').toBeLessThanOrEqual(BAR_CAP);
+			} finally {
+				await stack.stop();
+			}
+		});

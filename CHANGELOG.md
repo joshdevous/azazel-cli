@@ -8,6 +8,7 @@ GitHub are its section here.
 ### Fixed
 
 - A command whose output is cut off by the reader, such as `azazel models --json | head -n 1` or quitting `less`, now ends quietly with exit code 0 instead of panicking with `failed printing to stdout: Broken pipe`.
+- The agent bar no longer covers the chat on a phone when the lead has started many sub-agents: it is one row that scrolls sideways, and agents that have ended fold into a single "N done" chip that shows them again when tapped.
 
 ## [0.45.1] - 2026-12-10
 

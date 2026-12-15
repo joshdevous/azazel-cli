@@ -1766,6 +1766,8 @@ test.describe('stopping every sub-agent at once', () => {
 			await sure.getByRole('button', { name: 'Stop all' }).click();
 			await expect(sure).toHaveCount(0);
 			await expect(all).toBeDisabled();
+			// Stopped agents fold into one chip; opening it brings them back.
+			await bar.getByRole('button', { name: '2 done' }).click();
 			for (const n of ['one', 'two'])
 				await expect(
 					bar.locator(`[data-agent-chip="${n}"] [data-slot=state-dot]`)

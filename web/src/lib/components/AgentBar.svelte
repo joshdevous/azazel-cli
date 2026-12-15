@@ -16,6 +16,13 @@
 		$props();
 
 	const members = $derived(treeOrder(session.model.roster));
+	let showDone = $state(false);
+	const ended = (m: (typeof members)[number]) =>
+		m.id !== 'lead' &&
+		m.id !== current &&
+		(m.state === 'done' || m.state === 'failed' || m.state === 'stopped');
+	const shown = $derived(showDone ? members : members.filter((m) => !ended(m)));
+	const folded = $derived(members.length - members.filter((m) => !ended(m)).length);
 	const member = $derived(members.find((m) => m.id === current));
 	let confirming = $state<string | null>(null);
 	const live = $derived(liveAgents(members).length);
@@ -47,15 +54,19 @@
 </script>
 
 <div class="shrink-0 px-3 pb-2" data-agent-bar>
-	<div class="flex items-start gap-1.5">
-		<nav aria-label="Agents in this session" class="flex min-w-0 flex-1 flex-wrap gap-1.5">
-			{#each members as m (m.id)}
+	<div class="flex items-center gap-1.5">
+		<nav
+			aria-label="Agents in this session"
+			class="flex min-w-0 flex-1 flex-nowrap gap-1.5 overflow-x-auto"
+			data-agent-chips
+		>
+			{#each shown as m (m.id)}
 				<Button
 					variant="outline"
 					size={touch ? 'lg' : 'sm'}
 					href={href(m.id)}
 					aria-current={m.id === current ? 'page' : undefined}
-					class="max-w-full min-w-0 gap-2 px-3 font-medium text-muted-foreground aria-[current=page]:bg-selected aria-[current=page]:text-foreground"
+					class="min-w-0 shrink-0 gap-2 px-3 font-medium text-muted-foreground aria-[current=page]:bg-selected aria-[current=page]:text-foreground"
 					data-agent-chip={m.id}
 				>
 					<StateDot state={m.state} class="size-2" />
@@ -68,6 +79,15 @@
 					{/if}
 				</Button>
 			{/each}
+			{#if folded > 0}
+				<Button
+					variant="ghost"
+					size={touch ? 'lg' : 'sm'}
+					class="shrink-0 px-3 text-muted-foreground"
+					aria-expanded={showDone}
+					onclick={() => (showDone = !showDone)}>{showDone ? 'Hide' : `${folded}`} done</Button
+				>
+			{/if}
 		</nav>
 		{#if canControl}
 			<Button
