@@ -591,8 +591,9 @@ function audit(scope: string): Measured {
 	}
 
 	// clip, spill, cut, scroll, viewport, font.
+	// The agent chips are one row that scrolls sideways on purpose (issue #27).
 	const SCROLLERS =
-		'pre, table, [data-slot=code-block-content], [data-slot=code-block-code], [data-slot=table-container]';
+		'pre, table, [data-slot=code-block-content], [data-slot=code-block-code], [data-slot=table-container], [data-agent-chips]';
 	const hides = (o: string) => o === 'hidden' || o === 'clip';
 	const clipperOf = (el: Element, axis: 'x' | 'y', self = false) => {
 		for (let p = self ? el : el.parentElement; p; p = p.parentElement) {
