@@ -114,6 +114,16 @@ impl Builder {
     pub fn run(self) -> ExitCode {
         let extensions = self.extensions;
         restart::remember_binary();
+        // `azazel models | head`: print! panics when the reader has gone. That is not a failure
+        // of ours, so end quietly, as `git` and `rg` do (exit 0), for every command at once.
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let message = info.payload_as_str().unwrap_or_default();
+            if message.starts_with("failed printing to stdout") {
+                std::process::exit(0);
+            }
+            report(info);
+        }));
         // The run gets a thread of its own, with the stack a main thread has on Linux. The main
         // thread of a Windows process has one megabyte, which a debug build does not fit in:
         // not the run, and not reading a command line with this many subcommands.
