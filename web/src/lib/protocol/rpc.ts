@@ -898,6 +898,7 @@ export interface Rpc {
 	ProviderRow?: ProviderRow;
 	LoginRow?: LoginRow;
 	Refreshed?: Refreshed;
+	RefreshRefusal?: RefreshRefusal;
 	LoginBegun?: LoginBegun;
 	Roles?: Roles;
 	RoleRow?: RoleRow;
@@ -1528,6 +1529,29 @@ export interface Refreshed {
 	 * Whether the provider gave a new token.
 	 */
 	ok: boolean;
+	/**
+	 * What the provider said when it turned the refresh token down. Left out when the renewal
+	 * worked, and when it failed for another reason (no network, no answer).
+	 */
+	error?: RefreshRefusal | null;
+}
+/**
+ * A provider's refusal of a refresh token. Not secret: the status, the OAuth error code and the
+ * provider's own words.
+ */
+export interface RefreshRefusal {
+	/**
+	 * The HTTP status of the answer.
+	 */
+	status?: number | null;
+	/**
+	 * The `error` member of the answer, such as `invalid_grant`.
+	 */
+	code: string;
+	/**
+	 * The `error_description` member, cut to 300 characters. Left out when the provider sent none.
+	 */
+	description?: string;
 }
 /**
  * The data of `login_begin`.

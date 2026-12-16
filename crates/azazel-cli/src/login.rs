@@ -15,7 +15,7 @@ use azazel_core::{
     Command, CommandHandler, CommandOutcome, Config, ExtCtx, ExtError, Extension, Level, LoadOptions, Paths,
     Registrar, Ui,
 };
-use azazel_protocol::{LoginBegun, LoginRow, Refreshed};
+use azazel_protocol::{LoginBegun, LoginRow, RefreshRefusal, Refreshed};
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use tokio_util::sync::CancellationToken;
 
@@ -161,11 +161,27 @@ pub(crate) fn login_rows(credentials: &Credentials) -> Vec<LoginRow> {
             label: login.label,
             signed_in_at: login.signed_in_at.map(seconds),
             expires_at: login.expires.map(seconds),
-            last_refresh: login
-                .last_refresh
-                .map(|(at, ok)| Refreshed { at: seconds(at), ok }),
+            last_refresh: login.last_refresh.map(|(at, ok)| Refreshed {
+                at: seconds(at),
+                ok,
+                error: login.refusal.map(|refusal| RefreshRefusal {
+                    status: refusal.status,
+                    code: refusal.code,
+                    description: azazel_tui::text::redact(&refusal.description).into_owned(),
+                }),
+            }),
         })
         .collect()
+}
+
+/// A refusal in one place for every reader: the same words `Refusal` shows.
+fn refusal_text(refusal: &RefreshRefusal) -> String {
+    azazel_ai::oauth::Refusal {
+        status: refusal.status,
+        code: refusal.code.clone(),
+        description: refusal.description.clone(),
+    }
+    .to_string()
 }
 
 /// One line about a sign-in for a person, `now` in Unix seconds.
@@ -184,9 +200,18 @@ fn status_line(row: &LoginRow, now: u64) -> String {
         Some(_) => "access token has run out; renewed on next use".to_string(),
         None => "access token has no end".to_string(),
     };
-    let renewal = match row.last_refresh {
-        Some(Refreshed { at, ok: true }) => format!("last renewal worked {}", ago(at)),
-        Some(Refreshed { at, ok: false }) => format!("last renewal failed {}", ago(at)),
+    let renewal = match &row.last_refresh {
+        Some(Refreshed { at, ok: true, .. }) => format!("last renewal worked {}", ago(*at)),
+        Some(Refreshed {
+            at,
+            ok: false,
+            error: Some(refusal),
+        }) => format!("last renewal failed {}: {}", ago(*at), refusal_text(refusal)),
+        Some(Refreshed {
+            at,
+            ok: false,
+            error: None,
+        }) => format!("last renewal failed {}", ago(*at)),
         None => "not renewed yet".to_string(),
     };
     format!(

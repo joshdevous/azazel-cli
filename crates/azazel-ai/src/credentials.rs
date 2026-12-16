@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::AiError;
 use crate::limits::LimitStore;
 use crate::oauth::map::NEVER;
-use crate::oauth::{LAST_REFRESH, SIGNED_IN_AT};
+use crate::oauth::{LAST_REFRESH, Refusal, SIGNED_IN_AT};
 use crate::providers::azure::{self, AzureCli};
 use crate::providers::presets::{AuthStyle, ProviderConfig, ProviderSettings};
 
@@ -96,6 +96,8 @@ pub struct LoginState {
     pub expires: Option<u64>,
     /// When the access token was last renewed (Unix milliseconds) and whether that worked.
     pub last_refresh: Option<(u64, bool)>,
+    /// What the provider said when it turned the refresh token down at that renewal, if it did.
+    pub refusal: Option<Refusal>,
 }
 
 /// What a wire module puts on a request.
@@ -300,12 +302,17 @@ impl Credentials {
                 let last_refresh = extra
                     .get(LAST_REFRESH)
                     .and_then(|note| Some((note.get("at")?.as_u64()?, note.get("ok")?.as_bool()?)));
+                let refusal = extra
+                    .get(LAST_REFRESH)
+                    .and_then(|note| serde_json::from_value::<Refusal>(note.get("error")?.clone()).ok())
+                    .map(|r| Refusal::new(r.status, &r.code, &r.description, &[]));
                 Some(LoginState {
                     provider: provider.to_string(),
                     label: label.to_string(),
                     signed_in_at: extra.get(SIGNED_IN_AT).and_then(serde_json::Value::as_u64),
                     expires: Some(expires).filter(|expires| *expires < NEVER),
                     last_refresh,
+                    refusal,
                 })
             })
             .collect();
