@@ -265,7 +265,7 @@ impl Track {
         match event {
             AgentEvent::MessageStart => self.live.clear(),
             AgentEvent::Stream(StreamEvent::TextDelta { delta, .. }) => self.live.push_str(delta),
-            AgentEvent::MessageEnd { message } => {
+            AgentEvent::MessageEnd { message, .. } => {
                 let text = message.text();
                 if !text.trim().is_empty() {
                     self.said = text;
@@ -1070,7 +1070,7 @@ impl Inner {
                     });
                 }
                 AgentEvent::MessageStart | AgentEvent::ToolEnd { .. } => self.set_activity(&id, "thinking"),
-                AgentEvent::MessageEnd { message } => {
+                AgentEvent::MessageEnd { message, .. } => {
                     let text = message.text();
                     if !text.trim().is_empty() {
                         said = text;

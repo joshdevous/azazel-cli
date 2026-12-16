@@ -1415,7 +1415,7 @@ impl Tui {
                     self.say(lines);
                 }
             }
-            AgentEvent::MessageEnd { message } => {
+            AgentEvent::MessageEnd { message, .. } => {
                 let output = message.meta.as_ref().map_or(0, |meta| meta.usage.output);
                 self.rate.end(output, Instant::now());
                 self.voice_reply(&message);

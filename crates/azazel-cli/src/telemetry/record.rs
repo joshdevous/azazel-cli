@@ -340,7 +340,7 @@ impl Recorder {
                     request.fallback = Some(from.to_string());
                 }
             }
-            AgentEvent::MessageEnd { message } => {
+            AgentEvent::MessageEnd { message, .. } => {
                 let text = message.text();
                 if !text.trim().is_empty() {
                     prompt.reply = text;
@@ -619,6 +619,8 @@ mod tests {
         };
         AgentEvent::MessageEnd {
             message: Message::assistant(content, meta),
+            context_tokens: None,
+            context_window: None,
         }
     }
 

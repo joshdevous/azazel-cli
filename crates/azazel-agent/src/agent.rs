@@ -963,8 +963,12 @@ impl Actor {
                 .hooks
                 .response(&self.core.info, &request, &chain, &message);
             self.core.push(message.clone());
-            self.core.keep_context();
-            self.core.emit(AgentEvent::MessageEnd { message });
+            let (context_tokens, context_window) = self.core.keep_context();
+            self.core.emit(AgentEvent::MessageEnd {
+                message,
+                context_tokens,
+                context_window,
+            });
 
             if calls.is_empty() || final_report {
                 self.inbox.drive(self.core.hooks.turn_end(&self.core.info)).await;
@@ -1080,8 +1084,12 @@ impl Actor {
                             meta.stop = StopReason::Aborted;
                         }
                         self.core.push(message.clone());
-                        self.core.keep_context();
-                        self.core.emit(AgentEvent::MessageEnd { message });
+                        let (context_tokens, context_window) = self.core.keep_context();
+                        self.core.emit(AgentEvent::MessageEnd {
+                            message,
+                            context_tokens,
+                            context_window,
+                        });
                     }
                     return Err(AiError::Aborted);
                 }
@@ -1139,10 +1147,17 @@ impl Core {
         }
     }
 
-    /// Brings the status's context figure up to the context as it stands, so that a client
-    /// reading the reply's `message_end` is told what `get_state` says at that moment.
-    fn keep_context(&self) {
-        locked(&self.status).context_tokens = self.estimate();
+    /// Brings the status's context figure up to the context as it stands and returns the lead's
+    /// figures for the reply's `message_end`, so that it tells what `get_state` said at that
+    /// moment whatever the agent does next. A sub-agent's reply carries none.
+    fn keep_context(&self) -> (Option<u64>, Option<u64>) {
+        let mut status = locked(&self.status);
+        status.context_tokens = self.estimate();
+        if self.info.depth == 0 {
+            (Some(status.context_tokens), Some(status.context_window))
+        } else {
+            (None, None)
+        }
     }
 
     fn push(&mut self, message: Message) {

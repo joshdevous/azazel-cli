@@ -103,6 +103,12 @@ pub enum AgentEvent {
     Stream(StreamEvent),
     MessageEnd {
         message: Message,
+        /// The lead's context size once this message is in it, taken when the reply landed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        context_tokens: Option<u64>,
+        /// The model's context window at that moment (the lead's only).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        context_window: Option<u64>,
     },
     ToolStart {
         call_id: String,

@@ -2102,7 +2102,7 @@ async fn a_stream_that_fails_part_way_is_discarded_and_retried() {
     let finals: Vec<String> = events
         .iter()
         .filter_map(|e| match e {
-            AgentEvent::MessageEnd { message } => Some(message.text()),
+            AgentEvent::MessageEnd { message, .. } => Some(message.text()),
             _ => None,
         })
         .collect();
@@ -2649,4 +2649,38 @@ async fn a_prompt_after_calls_without_a_result_answers_them_first() {
     // A provider refuses a call that has no result; the model is told it may not have run.
     assert_eq!(result_texts(&requests[0]), [UNFINISHED_TEXT]);
     assert_eq!(last_user_text(&requests[0]), "never mind, do this instead");
+}
+
+#[tokio::test]
+async fn a_message_end_carries_the_context_as_it_was_when_the_reply_landed() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "x".repeat(4000)).unwrap();
+    let mut session = start(Setup {
+        tools: vec![Arc::new(ReadFile(dir.path().into()))],
+        ..Setup::default()
+    });
+    session.mock.push(
+        "a",
+        MockStep::tools("", &[("c1", "read", json!({"path": "a.txt"}))]),
+    );
+    session.mock.push("a", MockStep::text("done"));
+    let events = session.run("go").await;
+
+    let figures: Vec<(u64, u64)> = events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::MessageEnd {
+                context_tokens: Some(tokens),
+                context_window: Some(window),
+                ..
+            } => Some((*tokens, *window)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(figures.len(), 2, "{events:?}");
+    // The tool ran and its result grew the context before the second reply, yet the first
+    // reply's figure stayed the one from when it landed.
+    assert!(figures[0].0 > 0 && figures[1].0 > figures[0].0 + 500, "{figures:?}");
+    assert_eq!(figures[0].1, 128_000);
+    assert_eq!(figures[1].0, session.agent.status().context_tokens);
 }

@@ -627,13 +627,7 @@ impl Session {
     }
 
     fn on_event(&mut self, event: AgentEvent) {
-        let mut frame = event_json(&self.active.lead.id, &event);
-        if let (AgentEvent::MessageEnd { .. }, Value::Object(map)) = (&event, &mut frame) {
-            let status = self.active.lead.status();
-            map.insert("context_tokens".to_string(), status.context_tokens.into());
-            map.insert("context_window".to_string(), status.context_window.into());
-        }
-        self.out.line(&frame);
+        self.out.line(&event_json(&self.active.lead.id, &event));
         if event.is_terminal() {
             self.working = false;
             if let Some(chain) = self.restore_chain.take() {
@@ -1759,6 +1753,8 @@ mod tests {
             }),
             AgentEvent::MessageEnd {
                 message: Message::user("hi"),
+                context_tokens: None,
+                context_window: None,
             },
             AgentEvent::ToolStart {
                 call_id: "c1".into(),

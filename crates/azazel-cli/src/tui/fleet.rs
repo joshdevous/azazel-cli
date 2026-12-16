@@ -304,7 +304,7 @@ impl Log {
                     self.push(Item::Thinking(thinking.trim().to_string()));
                 }
             }
-            AgentEvent::MessageEnd { message } => {
+            AgentEvent::MessageEnd { message, .. } => {
                 self.stream.clear();
                 self.thinking.clear();
                 let said = message.text();
@@ -904,6 +904,8 @@ mod tests {
         // The message ends: it is said once, not twice.
         log.event(&AgentEvent::MessageEnd {
             message: said("Looking at the lexer."),
+            context_tokens: None,
+            context_window: None,
         });
         log.event(&AgentEvent::ToolStart {
             call_id: "c1".to_string(),
@@ -949,6 +951,8 @@ mod tests {
         assert!(matches!(&log.drawn, Some((40, 1, _))));
         log.event(&AgentEvent::MessageEnd {
             message: said("done"),
+            context_tokens: None,
+            context_window: None,
         });
         let second = log.rows(40, look(&theme));
         assert_eq!(second[..first.len()], first[..]);

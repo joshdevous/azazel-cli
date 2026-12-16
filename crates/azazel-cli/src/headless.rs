@@ -126,7 +126,7 @@ pub async fn run_work(
         }
         on_event(&lead, &event);
         match event {
-            AgentEvent::MessageEnd { message } => answer = message.text(),
+            AgentEvent::MessageEnd { message, .. } => answer = message.text(),
             AgentEvent::Idle { stop } => {
                 // Agents still at work will report to the lead, which then goes on.
                 let pending = stop != StopReason::Aborted

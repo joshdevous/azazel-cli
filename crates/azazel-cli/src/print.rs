@@ -244,7 +244,7 @@ pub async fn run(app: &App, active: &Active, what: What<'_>, format: OutputForma
             let _ = writeln!(stdout, "{}", event_json(&lead, &event));
         }
         match event {
-            AgentEvent::MessageEnd { message } => answer = message.text(),
+            AgentEvent::MessageEnd { message, .. } => answer = message.text(),
             AgentEvent::Idle {
                 stop: StopReason::Aborted,
             } => break EXIT_ABORTED,

@@ -427,7 +427,14 @@ mod tests {
             (1, AgentEvent::AgentStart),
             (2, AgentEvent::TurnStart { turn: 1 }),
             (3, AgentEvent::MessageStart),
-            (10, AgentEvent::MessageEnd { message }),
+            (
+                10,
+                AgentEvent::MessageEnd {
+                    message,
+                    context_tokens: None,
+                    context_window: None,
+                },
+            ),
             (
                 11,
                 AgentEvent::ToolStart {

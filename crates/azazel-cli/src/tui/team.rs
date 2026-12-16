@@ -146,7 +146,7 @@ impl Tui {
             self.tool_finished(super::calls::Finished::from_ended(Some(id.clone()), ended));
         }
         match *event {
-            AgentEvent::MessageEnd { message } => {
+            AgentEvent::MessageEnd { message, .. } => {
                 let said = message.text();
                 if !said.trim().is_empty() {
                     let mut lines = view::styled(&format!("[{id}]"), Role::Accent, width, &self.theme);
