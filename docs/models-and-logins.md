@@ -86,9 +86,13 @@ azazel login --status --output json   # the same, as a JSON array
 
 Each sign-in (a stored login; API keys are not listed) is shown with the provider and account, when it was made
 (`signed_in_at`), when its access token stops working (`expires_at`) and when it was last renewed and whether that
-worked (`last_refresh`). Azazel renews the access token itself, so `expires_at` is not when the sign-in ends:
+worked (`last_refresh`, with the provider's own error code and words when it refused the refresh token). Azazel renews the access token itself, so `expires_at` is not when the sign-in ends:
 Anthropic ends a Claude sign-in about four weeks after it was made, whatever happens in between, so count from
 `signed_in_at`. A sign-in made before azazel kept the time has none. Tokens are never printed.
+
+A refresh token the provider has refused (a 4xx answer other than a timeout or a rate limit) is not sent again: the
+refusal stays in `last_refresh` and each request answers it, naming the provider's reason, until `azazel login`
+replaces the login. The refusal is also logged as a warning when it happens.
 
 An RPC client reads the same rows with `get_logins`, and can sign in again without a terminal on the machine:
 `login_begin` answers with the page to open, `login_finish` takes the address the browser ends up at (or the code).

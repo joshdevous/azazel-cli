@@ -330,7 +330,10 @@ async fn the_status_of_a_sign_in_says_when_it_was_made_and_how_its_last_renewal_
     server.reset().await;
     Mock::given(method("POST"))
         .and(path("/token"))
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({ "error": "invalid_grant" })))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_grant",
+            "error_description": "Refresh token not found or invalid"
+        })))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -346,12 +349,24 @@ async fn the_status_of_a_sign_in_says_when_it_was_made_and_how_its_last_renewal_
     assert_eq!(failed["signed_in_at"].as_u64(), Some(signed_in));
     assert_eq!(failed["expires_at"].as_u64(), Some(soon / 1000));
     assert_eq!(failed["last_refresh"]["ok"], false);
+    // The status keeps what the provider said, in the words it used.
+    assert_eq!(
+        failed["last_refresh"]["error"],
+        json!({
+            "status": 400,
+            "code": "invalid_grant",
+            "description": "Refresh token not found or invalid"
+        })
+    );
 
     // For a person, one line each.
     let text = sandbox.azazel(&["login", "--status"]).await;
     let line = trimmed(&text.stdout);
     assert!(
-        line.starts_with("gateway") && line.contains("signed in 20") && line.contains("last renewal failed"),
+        line.starts_with("gateway")
+            && line.contains("signed in 20")
+            && line.contains("last renewal failed")
+            && line.contains("HTTP 400 invalid_grant (Refresh token not found or invalid)"),
         "{line}"
     );
 

@@ -4282,6 +4282,17 @@
         "ok": {
           "type": "boolean",
           "description": "Whether the provider gave a new token."
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RefreshRefusal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the provider said when it turned the refresh token down. Left out when the renewal\nworked, and when it failed for another reason (no network, no answer)."
         }
       },
       "required": [
@@ -4289,6 +4300,33 @@
         "ok"
       ],
       "description": "How the last renewal of an access token went."
+    },
+    "RefreshRefusal": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "The HTTP status of the answer."
+        },
+        "code": {
+          "type": "string",
+          "description": "The `error` member of the answer, such as `invalid_grant`."
+        },
+        "description": {
+          "type": "string",
+          "description": "The `error_description` member, cut to 300 characters. Left out when the provider sent none."
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "description": "A provider's refusal of a refresh token. Not secret: the status, the OAuth error code and the\nprovider's own words."
     },
     "LoginBegun": {
       "type": "object",

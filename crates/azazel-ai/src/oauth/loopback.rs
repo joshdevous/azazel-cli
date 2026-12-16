@@ -59,6 +59,7 @@ fn params_in(query: &str) -> Result<Params, OAuthError> {
 fn checked(params: Params, state: Option<&str>) -> Result<Params, OAuthError> {
     if let Some(code) = params.get("error") {
         return Err(OAuthError::Refused {
+            status: None,
             code: code.clone(),
             description: params.get("error_description").cloned().unwrap_or_default(),
         });
@@ -292,6 +293,7 @@ mod tests {
         assert_eq!(
             parse_redirect("error=access_denied&error_description=No+thanks&state=s1", state),
             Err(OAuthError::Refused {
+                status: None,
                 code: "access_denied".into(),
                 description: "No thanks".into()
             })

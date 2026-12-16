@@ -77,8 +77,57 @@ pub const BASE_URL_FIELD: &str = "base_url";
 pub const SIGNED_IN_AT: &str = "signed_in_at";
 
 /// The login field that holds how the last renewal of the access token went: `{"at": <Unix
-/// milliseconds>, "ok": <bool>}`.
+/// milliseconds>, "ok": <bool>}`, and, when the provider turned the refresh token down, its answer
+/// as `"error": {"status", "code", "description"}` (see [`Refusal`]).
 pub const LAST_REFRESH: &str = "last_refresh";
+
+/// The longest `error_description` kept with a login: it is the provider's text, and the note it
+/// goes into is read by every `login --status`.
+const REFUSAL_DESCRIPTION_MAX: usize = 300;
+
+/// What a provider said when it turned a refresh token down. None of it is secret: the status, the
+/// OAuth error code and the provider's own words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    /// The HTTP status of the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// The `error` member, such as `invalid_grant`.
+    pub code: String,
+    /// The `error_description` member; empty when the provider sent none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+impl Refusal {
+    pub(crate) fn new(status: Option<u16>, code: &str, description: &str) -> Refusal {
+        Refusal {
+            status,
+            code: code.to_string(),
+            description: description.chars().take(REFUSAL_DESCRIPTION_MAX).collect(),
+        }
+    }
+
+    /// Whether asking again with the same refresh token is pointless. A client error says the
+    /// token itself is not accepted (`invalid_grant` is a 400); a timeout, a rate limit or a
+    /// server fault says nothing about the token, so those are tried again.
+    pub fn is_final(&self) -> bool {
+        matches!(self.status, Some(400..=499)) && !matches!(self.status, Some(408 | 429))
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(status) = self.status {
+            write!(f, "HTTP {status} ")?;
+        }
+        write!(f, "{}", self.code)?;
+        if !self.description.is_empty() {
+            write!(f, " ({})", self.description)?;
+        }
+        Ok(())
+    }
+}
 
 /// How a token request carries its parameters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -387,7 +436,12 @@ pub enum OAuthError {
     Config(String),
     /// An OAuth error answer: its `error` code and `error_description`.
     #[error("the authorisation server refused: {code}{}", if .description.is_empty() { String::new() } else { format!(" ({})", .description) })]
-    Refused { code: String, description: String },
+    Refused {
+        /// The HTTP status of the answer; `None` for a refusal that came in a redirect.
+        status: Option<u16>,
+        code: String,
+        description: String,
+    },
     #[error("could not reach the authorisation server: {0}")]
     Network(String),
     #[error("the authorisation server answered something unexpected: {0}")]
@@ -510,6 +564,7 @@ async fn read_answer(response: reqwest::Response) -> Result<Value, OAuthError> {
             .and_then(Value::as_str)
             .unwrap_or_default();
         return Err(OAuthError::Refused {
+            status: Some(status.as_u16()),
             code: code.to_string(),
             description: description.to_string(),
         });
