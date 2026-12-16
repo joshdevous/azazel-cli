@@ -1567,3 +1567,56 @@ async fn the_session_goes_on_while_a_sign_in_waits_for_a_slow_token_server() {
     .await
     .unwrap();
 }
+
+/// A script whose first reply makes a task list, then answers with `texts`.
+fn with_a_list(texts: &[&str]) -> Value {
+    let mut steps = vec![
+        json!({ "reply": { "tool_calls": [ { "id": "t1", "name": "todo", "input": {
+        "items": [ { "text": "ship it", "status": "in_progress" } ] } } ] } }),
+    ];
+    steps.extend(texts.iter().map(|text| json!({ "reply": { "text": text } })));
+    json!({ "lead": steps })
+}
+
+fn todo_frames(lines: &[Value]) -> Vec<Value> {
+    lines
+        .iter()
+        .filter(|line| line["type"] == "todo")
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_handoff_from_a_session_with_a_list_tells_the_client_the_new_session_has_none() {
+    let mut client = Client::start(&with_a_list(&["done", "## Next steps\nship it"]), &[]);
+    let (lines, _) = client.ask(json!({ "type": "get_state" }));
+    assert!(
+        todo_frames(&lines).is_empty(),
+        "an empty start sends no frame: {lines:?}"
+    );
+    let run = client.prompt("plan it");
+    assert_eq!(todo_frames(&run).len(), 1, "{run:?}");
+
+    let (_, response) = client.ask(json!({ "type": "handoff" }));
+    assert_eq!(response["success"], true, "{response}");
+    // The list is cleared when the hand-off finishes; the frame follows its response.
+    assert_eq!(client.next(), json!({ "type": "todo", "items": [] }));
+    assert_eq!(client.state(json!({ "type": "get_state" })).todo, []);
+    assert_eq!(client.finish(), Some(0));
+}
+
+#[test]
+fn resuming_a_session_with_a_list_sends_it_once() {
+    let mut client = Client::start(&with_a_list(&["done"]), &[]);
+    let first = client.state(json!({ "type": "get_state" }));
+    client.prompt("plan it");
+    client.state(json!({ "type": "new_session" }));
+    let (lines, response) = client.ask(json!({ "type": "resume_session", "session_id": first.session_id }));
+    assert_eq!(response["success"], true, "{response}");
+    assert_eq!(
+        todo_frames(&lines),
+        [json!({ "type": "todo", "items": [ { "text": "ship it", "status": "in_progress" } ] })],
+        "{lines:?}"
+    );
+    assert_eq!(client.finish(), Some(0));
+}

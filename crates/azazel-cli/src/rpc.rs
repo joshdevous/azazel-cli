@@ -637,8 +637,22 @@ impl Session {
             }
             self.offer_handoff();
         }
-        if matches!(event, AgentEvent::ToolEnd { .. }) {
-            self.tell_todo();
+        if let AgentEvent::ToolEnd { output, .. } = &event {
+            // The `todo` tool's own output holds the list it made; the store may already hold
+            // the next call's.
+            let made = output
+                .details
+                .as_ref()
+                .and_then(|details| details.get("items"))
+                .and_then(|items| serde_json::from_value::<Vec<Todo>>(items.clone()).ok());
+            match made {
+                Some(items) if items != self.todo => {
+                    self.todo = items.clone();
+                    self.out.line(&Frame::Todo { items });
+                }
+                Some(_) => {}
+                None => self.tell_todo(),
+            }
         }
     }
 
@@ -1473,6 +1487,8 @@ impl Session {
                 self.out.respond(id, result.and_then(data));
             }
         }
+        // A hand-off, or a command that ended in a spawned task, may have changed the list.
+        self.tell_todo();
     }
 
     /// Says the queue as it really is (after a queue command, whether it worked or not, so that
