@@ -624,11 +624,16 @@ async fn an_invalid_grant_is_asked_again_for_another_client_another_token_and_af
     assert!(credentials.resolve(&gateway).await.is_err());
     assert_eq!(sent().await, 2);
 
+    // A note dated in the future (a clock that was set back) lapses as well.
+    noted_at(&credentials, now_ms() + 7 * hour);
+    assert!(credentials.resolve(&gateway).await.is_err());
+    assert_eq!(sent().await, 3);
+
     // Another client id is another question.
     let mut other = settings(&server, OAuthFlow::Pkce);
     other.client_id = "app-2".into();
     assert!(credentials.resolve(&provider(Some(other))).await.is_err());
-    assert_eq!(sent().await, 3);
+    assert_eq!(sent().await, 4);
 
     // A new sign-in (`store` is what `keep()` ends in) replaces the note: its token is asked.
     credentials
@@ -644,8 +649,8 @@ async fn an_invalid_grant_is_asked_again_for_another_client_another_token_and_af
         .unwrap();
     assert_eq!(credentials.logins().remove(0).refusal, None);
     assert!(credentials.resolve(&gateway).await.is_err());
-    assert_eq!(sent().await, 4);
-    assert_eq!(token_forms(&server).await[3]["refresh_token"], "rt-9");
+    assert_eq!(sent().await, 5);
+    assert_eq!(token_forms(&server).await[4]["refresh_token"], "rt-9");
 
     // Only the token changes under a standing note (another process wrote it): asked as well.
     credentials
@@ -656,7 +661,7 @@ async fn an_invalid_grant_is_asked_again_for_another_client_another_token_and_af
         })
         .unwrap();
     assert!(credentials.resolve(&gateway).await.is_err());
-    assert_eq!(token_forms(&server).await[4]["refresh_token"], "rt-5");
+    assert_eq!(token_forms(&server).await[5]["refresh_token"], "rt-5");
 }
 
 #[tokio::test]
