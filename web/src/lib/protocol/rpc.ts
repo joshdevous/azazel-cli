@@ -673,6 +673,10 @@ export type Frame =
 			members: Member[];
 	  }
 	| {
+			type: 'todo';
+			items: Todo[];
+	  }
+	| {
 			type: 'approval_request';
 			request_id: string;
 			agent: string;
@@ -874,6 +878,7 @@ export interface Rpc {
 	ToolOutput?: ToolOutput;
 	FailureKind?: FailureKind;
 	Member?: Member;
+	Todo?: Todo;
 	AskKind?: AskKind;
 	Question?: Question;
 	Queued?: Queued;
@@ -883,7 +888,6 @@ export interface Rpc {
 	State?: State;
 	Usage?: Usage1;
 	PrimaryAgent?: PrimaryAgent;
-	Todo?: Todo;
 	ProfileInfo?: ProfileInfo;
 	Models?: Models;
 	SessionRow?: SessionRow;
@@ -1016,6 +1020,16 @@ export interface Member {
 	 * What a running agent is doing, in a few words.
 	 */
 	activity?: string | null;
+}
+/**
+ * One item of the lead's task list.
+ */
+export interface Todo {
+	text: string;
+	/**
+	 * `pending`, `in_progress` or `done`.
+	 */
+	status: string;
 }
 /**
  * A question from an agent: an `ask` request, or one of the questions of a `form`.
@@ -1283,16 +1297,6 @@ export interface PrimaryAgent {
 	 * `#rrggbb`, when the definition gives the agent a colour.
 	 */
 	color?: string | null;
-}
-/**
- * One item of the lead's task list.
- */
-export interface Todo {
-	text: string;
-	/**
-	 * `pending`, `in_progress` or `done`.
-	 */
-	status: string;
 }
 /**
  * A profile: a named set of role chains.

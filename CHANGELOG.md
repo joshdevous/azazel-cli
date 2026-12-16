@@ -5,6 +5,11 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- The lead's `message_end` frame carries `context_tokens` and `context_window`, the figures `get_state` reports, so a client reading frames (or a replay of them) has the context size at the reply that made it.
+- A `todo` frame carries the lead's whole task list, in the shape `get_state` gives, whenever the list changes and once when a session opens with one. It is logged, so a replay holds the latest.
+
 ## [0.45.2] - 2026-12-15
 
 ### Fixed
@@ -56,7 +61,6 @@ GitHub are its section here.
 
 ### Added
 
-- The lead's `message_end` frame carries `context_tokens` and `context_window`, the figures `get_state` reports, so a client reading frames (or a replay of them) has the context size at the reply that made it.
 - Projects on a connected PC now have **Files** and **Terminal** on `azazel serve`, and the **Where** picker in New chat opens a PC's shared folders to pick a subfolder (`GET /api/folders?machine=<id>&path=<folder>`). Files are read through the PC with the usual limits (1 MiB, no binary or secret files); the terminal runs on the PC and needs that PC's `allow = "full"`.
 
 ### Fixed
