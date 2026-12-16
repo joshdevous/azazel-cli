@@ -167,7 +167,7 @@ pub(crate) fn login_rows(credentials: &Credentials) -> Vec<LoginRow> {
                 error: login.refusal.map(|refusal| RefreshRefusal {
                     status: refusal.status,
                     code: refusal.code,
-                    description: refusal.description,
+                    description: azazel_tui::text::redact(&refusal.description).into_owned(),
                 }),
             }),
         })
@@ -175,6 +175,16 @@ pub(crate) fn login_rows(credentials: &Credentials) -> Vec<LoginRow> {
 }
 
 /// One line about a sign-in for a person, `now` in Unix seconds.
+/// A refusal in one place for every reader: the same words `Refusal` shows.
+fn refusal_text(refusal: &RefreshRefusal) -> String {
+    azazel_ai::oauth::Refusal {
+        status: refusal.status,
+        code: refusal.code.clone(),
+        description: refusal.description.clone(),
+    }
+    .to_string()
+}
+
 fn status_line(row: &LoginRow, now: u64) -> String {
     let when = |at: u64| match jiff::Timestamp::from_second(i64::try_from(at).unwrap_or(i64::MAX)) {
         Ok(at) => at.to_string(),
@@ -196,20 +206,7 @@ fn status_line(row: &LoginRow, now: u64) -> String {
             at,
             ok: false,
             error: Some(refusal),
-        }) => {
-            let status = refusal
-                .status
-                .map_or_else(String::new, |status| format!("HTTP {status} "));
-            let words = match refusal.description.as_str() {
-                "" => String::new(),
-                description => format!(" ({description})"),
-            };
-            format!(
-                "last renewal failed {}: {status}{}{words}",
-                ago(*at),
-                refusal.code
-            )
-        }
+        }) => format!("last renewal failed {}: {}", ago(*at), refusal_text(refusal)),
         Some(Refreshed {
             at,
             ok: false,

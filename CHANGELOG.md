@@ -4,7 +4,12 @@ Every release of azazel, newest first. `azazel changelog` shows this file, and e
 GitHub are its section here.
 
 ## [Unreleased]
-- A refresh token the provider refuses now says why. `last_refresh` of `login --status --output json` and of `get_logins` carries `error` (`status`, `code`, `description`) beside `at` and `ok`, `login --status` prints it, the refusal is logged as a warning, and the error a request ends with names it, where all of that was thrown away before. A refresh token refused with a 4xx answer (not a timeout or a rate limit) is not sent again: the stored refusal is answered until a new sign-in replaces the login.
+### Added
+- `login --status` and `get_logins` say why the provider refused a refresh token: `last_refresh` carries `error` (`status`, `code`, `description`) beside `at` and `ok`. The refusal is logged as a warning and named in the error a request ends with. The provider's text is stripped of control characters and of any token or secret it echoes.
+
+### Changed
+- A refresh token the provider refused with `invalid_grant` is not sent again until you sign in again (`azazel login <provider>`), its token, client id or token URL changes, or 6 hours pass. Other refusals (a wrong client id, a proxy, a rate limit) are tried again; a 429 now ends as a rate limit and other non-final refusals as a network error instead of an expired login.
+- For users of the `azazel-protocol` crate: `Refreshed` has a new `error` field and is no longer `Copy`.
 
 ## [0.45.2] - 2026-12-15
 

@@ -100,19 +100,29 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    /// The answer as it is kept and shown: the code as a login prints it, the description without
+    /// control characters (a terminal would act on them) and cut.
     pub(crate) fn new(status: Option<u16>, code: &str, description: &str) -> Refusal {
         Refusal {
             status,
-            code: code.to_string(),
-            description: description.chars().take(REFUSAL_DESCRIPTION_MAX).collect(),
+            code: code
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .take(40)
+                .collect(),
+            description: description
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(REFUSAL_DESCRIPTION_MAX)
+                .collect(),
         }
     }
 
-    /// Whether asking again with the same refresh token is pointless. A client error says the
-    /// token itself is not accepted (`invalid_grant` is a 400); a timeout, a rate limit or a
-    /// server fault says nothing about the token, so those are tried again.
+    /// Whether asking again with the same refresh token is pointless: only `invalid_grant` says
+    /// the token itself is not accepted. Other answers (a wrong client id, a mistyped address, a
+    /// proxy, a rate limit) can change with the configuration or the time.
     pub fn is_final(&self) -> bool {
-        matches!(self.status, Some(400..=499)) && !matches!(self.status, Some(408 | 429))
+        self.code == "invalid_grant"
     }
 }
 
@@ -123,7 +133,7 @@ impl std::fmt::Display for Refusal {
         }
         write!(f, "{}", self.code)?;
         if !self.description.is_empty() {
-            write!(f, " ({})", self.description)?;
+            write!(f, ": {}", self.description)?;
         }
         Ok(())
     }

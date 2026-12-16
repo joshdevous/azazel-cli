@@ -445,12 +445,13 @@ async fn a_login_that_cannot_be_refreshed_lasts_until_it_expires() {
         .mount(&server)
         .await;
     let expired = |outcome: Result<Auth, AiError>, said: &str| {
-        assert_eq!(
-            outcome.unwrap_err(),
-            AiError::Auth(format!(
-                "login for gateway has expired: run `azazel login gateway`{said}"
-            ))
-        );
+        let text = match said {
+            "" => "login for gateway has expired: run `azazel login gateway`".to_string(),
+            said => {
+                format!("login for gateway was refused by the provider ({said}); run `azazel login gateway`")
+            }
+        };
+        assert_eq!(outcome.unwrap_err(), AiError::Auth(text));
     };
     let dir = tempfile::tempdir().unwrap();
 
@@ -462,7 +463,7 @@ async fn a_login_that_cannot_be_refreshed_lasts_until_it_expires() {
     );
     expired(
         store(dir.path(), Duration::ZERO).resolve(&revoked).await,
-        " (the provider refused it: HTTP 400 invalid_grant)",
+        "HTTP 400 invalid_grant",
     );
 
     // The server cannot be reached: the token in hand is used while it lasts.
@@ -513,8 +514,8 @@ async fn a_refused_refresh_token_is_kept_with_the_providers_words_and_is_not_sen
     let provider = provider(Some(settings(&server, OAuthFlow::Pkce)));
     let dir = tempfile::tempdir().unwrap();
     let credentials = store(dir.path(), Duration::ZERO);
-    let said = "login for gateway has expired: run `azazel login gateway` \
-        (the provider refused it: HTTP 400 invalid_grant (Refresh token not found or invalid))";
+    let said = "login for gateway was refused by the provider \
+        (HTTP 400 invalid_grant: Refresh token not found or invalid); run `azazel login gateway`";
 
     // The first call asks the provider; the next two answer the stored refusal and send nothing.
     for _ in 0..3 {
@@ -541,36 +542,192 @@ async fn a_refused_refresh_token_is_kept_with_the_providers_words_and_is_not_sen
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
 
+/// An answer of the token endpoint with an `error` member.
+fn answer(status: u16, code: &str) -> ResponseTemplate {
+    ResponseTemplate::new(status).set_body_json(json!({ "error": code }))
+}
+
+/// Sets when the stored `gateway` login's last renewal was noted.
+fn noted_at(credentials: &Credentials, at: u64) {
+    credentials
+        .modify(|entries| {
+            if let Some(Credential::OAuth { extra, .. }) = entries.get_mut("gateway") {
+                extra.get_mut("last_refresh").unwrap()["at"] = json!(at);
+            }
+        })
+        .unwrap();
+}
+
 #[tokio::test]
-async fn a_refusal_that_says_nothing_about_the_token_is_tried_again() {
-    let server = MockServer::start().await;
-    for status in [429, 503] {
+async fn a_refusal_that_says_nothing_about_the_token_is_tried_again_and_names_its_kind() {
+    for (status, code, rate) in [
+        (429, "temporarily_unavailable", true),
+        (503, "temporarily_unavailable", false),
+        (408, "timeout", false),
+        (401, "invalid_client", false),
+        (400, "invalid_request", false),
+        (404, "not_found", false),
+    ] {
+        let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/token"))
-            .respond_with(
-                ResponseTemplate::new(status).set_body_json(json!({ "error": "temporarily_unavailable" })),
-            )
+            .respond_with(answer(status, code))
             .up_to_n_times(1)
             .mount(&server)
             .await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(granted("at-2", "rt-2"))
+            .mount(&server)
+            .await;
+        let provider = provider(Some(settings(&server, OAuthFlow::Pkce)));
+        let dir = tempfile::tempdir().unwrap();
+        let credentials = store(dir.path(), Duration::ZERO);
+
+        let error = credentials.resolve(&provider).await.unwrap_err();
+        match rate {
+            true => assert_eq!(error, AiError::RateLimit { retry_after: None }, "{status}"),
+            false => assert!(matches!(error, AiError::Network(_)), "{status}: {error:?}"),
+        }
+        let refusal = credentials.logins().remove(0).refusal.unwrap();
+        assert_eq!((refusal.status, refusal.code.as_str()), (Some(status), code));
+        // Asked again, not answered from the note.
+        assert_eq!(access(credentials.resolve(&provider).await), "at-2", "{status}");
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+        assert_eq!(credentials.logins().remove(0).refusal, None);
     }
+}
+
+#[tokio::test]
+async fn an_invalid_grant_is_asked_again_for_another_client_another_token_and_after_six_hours() {
+    let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/token"))
-        .respond_with(granted("at-2", "rt-2"))
+        .respond_with(answer(400, "invalid_grant"))
+        .mount(&server)
+        .await;
+    let gateway = provider(Some(settings(&server, OAuthFlow::Pkce)));
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = store(dir.path(), Duration::ZERO);
+    let sent = || async { server.received_requests().await.unwrap().len() };
+
+    assert!(credentials.resolve(&gateway).await.is_err());
+    assert!(credentials.resolve(&gateway).await.is_err());
+    assert_eq!(sent().await, 1);
+
+    // After six hours the same token is tried once more; just under, it is not.
+    let hour = 60 * 60 * 1000;
+    noted_at(&credentials, now_ms() - 5 * hour);
+    assert!(credentials.resolve(&gateway).await.is_err());
+    assert_eq!(sent().await, 1);
+    noted_at(&credentials, now_ms() - 7 * hour);
+    assert!(credentials.resolve(&gateway).await.is_err());
+    assert_eq!(sent().await, 2);
+
+    // Another client id is another question.
+    let mut other = settings(&server, OAuthFlow::Pkce);
+    other.client_id = "app-2".into();
+    assert!(credentials.resolve(&provider(Some(other))).await.is_err());
+    assert_eq!(sent().await, 3);
+
+    // A new sign-in (`store` is what `keep()` ends in) replaces the note: its token is asked.
+    credentials
+        .store(
+            "gateway",
+            Credential::OAuth {
+                access: "at-9".into(),
+                refresh: "rt-9".into(),
+                expires: now_ms(),
+                extra: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+    assert_eq!(credentials.logins().remove(0).refusal, None);
+    assert!(credentials.resolve(&gateway).await.is_err());
+    assert_eq!(sent().await, 4);
+    assert_eq!(token_forms(&server).await[3]["refresh_token"], "rt-9");
+
+    // Only the token changes under a standing note (another process wrote it): asked as well.
+    credentials
+        .modify(|entries| {
+            if let Some(Credential::OAuth { refresh, .. }) = entries.get_mut("gateway") {
+                *refresh = "rt-5".into();
+            }
+        })
+        .unwrap();
+    assert!(credentials.resolve(&gateway).await.is_err());
+    assert_eq!(token_forms(&server).await[4]["refresh_token"], "rt-5");
+}
+
+#[tokio::test]
+async fn what_the_server_echoes_of_what_it_was_sent_is_never_kept_or_shown() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_grant\u{1b}[31m",
+            "error_description": "Invalid refresh token: rt-1 for at-1 secret s3cret\u{1b}[2J\nnext"
+        })))
+        .mount(&server)
+        .await;
+    let mut gateway = settings(&server, OAuthFlow::Pkce);
+    gateway.client_secret = "s3cret".into();
+    let provider = provider(Some(gateway));
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = store(dir.path(), Duration::ZERO);
+
+    let error = credentials.resolve(&provider).await.unwrap_err().to_string();
+    let file = std::fs::read_to_string(dir.path().join("auth.json")).unwrap();
+    let shown = format!("{error}{file}{:?}", credentials.logins());
+    // `rt-1` and `at-1` are still in the file as the stored login itself: look at the note.
+    let note = file.split("last_refresh").nth(1).unwrap();
+    for secret in ["rt-1", "at-1", "s3cret", "\u{1b}"] {
+        assert!(!note.contains(secret), "{secret} in {note}");
+        assert!(!error.contains(secret), "{secret} in {error}");
+    }
+    assert!(!shown.contains('\u{1b}'));
+    let refusal = credentials.logins().remove(0).refusal.unwrap();
+    assert_eq!(refusal.code, "invalid_grant31m");
+    assert_eq!(
+        refusal.description,
+        "Invalid refresh token: … for … secret …[2Jnext"
+    );
+}
+
+#[tokio::test]
+async fn a_long_description_is_cut_and_an_old_note_without_an_error_has_no_refusal() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_grant",
+            "error_description": "x".repeat(1000)
+        })))
         .mount(&server)
         .await;
     let provider = provider(Some(settings(&server, OAuthFlow::Pkce)));
     let dir = tempfile::tempdir().unwrap();
     let credentials = store(dir.path(), Duration::ZERO);
+    assert!(credentials.resolve(&provider).await.is_err());
+    assert_eq!(
+        credentials.logins().remove(0).refusal.unwrap().description.len(),
+        300
+    );
 
-    for status in [429, 503] {
-        assert!(credentials.resolve(&provider).await.is_err());
-        let refusal = credentials.logins().remove(0).refusal.unwrap();
-        assert_eq!(refusal.status, Some(status));
-    }
-    assert_eq!(access(credentials.resolve(&provider).await), "at-2");
-    assert_eq!(server.received_requests().await.unwrap().len(), 3);
-    assert_eq!(credentials.logins().remove(0).refusal, None);
+    // A note written before the reason was kept: failed, with no `error`.
+    credentials
+        .modify(|entries| {
+            if let Some(Credential::OAuth { extra, .. }) = entries.get_mut("gateway") {
+                extra.insert("last_refresh".into(), json!({ "at": now_ms(), "ok": false }));
+            }
+        })
+        .unwrap();
+    let login = credentials.logins().remove(0);
+    assert!(matches!(login.last_refresh, Some((_, false))));
+    assert_eq!(login.refusal, None);
+    // It latches nothing: the provider is asked.
+    assert!(credentials.resolve(&provider).await.is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
 
 /// What `begin` printed in its address: the query.

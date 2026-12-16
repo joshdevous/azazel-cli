@@ -366,7 +366,7 @@ async fn the_status_of_a_sign_in_says_when_it_was_made_and_how_its_last_renewal_
         line.starts_with("gateway")
             && line.contains("signed in 20")
             && line.contains("last renewal failed")
-            && line.contains("HTTP 400 invalid_grant (Refresh token not found or invalid)"),
+            && line.contains("HTTP 400 invalid_grant: Refresh token not found or invalid"),
         "{line}"
     );
 
