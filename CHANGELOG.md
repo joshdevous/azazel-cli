@@ -4,17 +4,17 @@ Every release of azazel, newest first. `azazel changelog` shows this file, and e
 GitHub are its section here.
 
 ## [Unreleased]
+
 ### Added
+
 - `login --status` and `get_logins` say why the provider refused a refresh token: `last_refresh` carries `error` (`status`, `code`, `description`) beside `at` and `ok`. The refusal is logged as a warning and named in the error a request ends with. The provider's text is stripped of control characters and of any token or secret it echoes.
-
-### Changed
-- A refresh token the provider refused with `invalid_grant` is not sent again until you sign in again (`azazel login <provider>`), its token, client id or token URL changes, or 6 hours pass. Other refusals (a wrong client id, a proxy, a rate limit) are tried again; a 429 now ends as a rate limit and other non-final refusals as a network error instead of an expired login.
-- For users of the `azazel-protocol` crate: `Refreshed` has a new `error` field and is no longer `Copy`.
-
-### Added
-
 - The lead's `message_end` frame carries `context_tokens` and `context_window`, the figures `get_state` reports, so a client reading frames (or a replay of them) has the context size at the reply that made it.
 - A `todo` frame carries the lead's whole task list, in the shape `get_state` gives, whenever the list changes (a hand-off that clears it sends an empty one) and once when a session opens with one. A replay may not reach back to the last one, so on attach take the list from `get_state` and follow `todo` frames from there.
+
+### Changed
+
+- A refresh token the provider refused with `invalid_grant` is not sent again until you sign in again (`azazel login <provider>`), its token, client id or token URL changes, or 6 hours pass. Other refusals are not remembered: a 429 ends as a rate limit, a 408 or 5xx as a network error that is tried again, and another 400, 401 or 403 (a wrong client id, a proxy) as a sign-in error that names the reason and says to sign in again or check `[providers.<id>.oauth]`.
+- For users of the `azazel-protocol` crate: `Refreshed` has a new `error` field and is no longer `Copy`.
 
 ## [0.45.2] - 2026-12-15
 
