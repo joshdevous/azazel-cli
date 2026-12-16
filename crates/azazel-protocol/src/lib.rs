@@ -1560,12 +1560,30 @@ pub struct LoginRow {
 }
 
 /// How the last renewal of an access token went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Refreshed {
     /// When it was tried, in Unix seconds.
     pub at: u64,
     /// Whether the provider gave a new token.
     pub ok: bool,
+    /// What the provider said when it turned the refresh token down. Left out when the renewal
+    /// worked, and when it failed for another reason (no network, no answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<RefreshRefusal>,
+}
+
+/// A provider's refusal of a refresh token. Not secret: the status, the OAuth error code and the
+/// provider's own words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RefreshRefusal {
+    /// The HTTP status of the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// The `error` member of the answer, such as `invalid_grant`.
+    pub code: String,
+    /// The `error_description` member, cut to 300 characters. Left out when the provider sent none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 /// The data of `login_begin`.
