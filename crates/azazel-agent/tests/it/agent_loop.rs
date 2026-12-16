@@ -2680,7 +2680,10 @@ async fn a_message_end_carries_the_context_as_it_was_when_the_reply_landed() {
     assert_eq!(figures.len(), 2, "{events:?}");
     // The tool ran and its result grew the context before the second reply, yet the first
     // reply's figure stayed the one from when it landed.
-    assert!(figures[0].0 > 0 && figures[1].0 > figures[0].0 + 500, "{figures:?}");
+    assert!(
+        figures[0].0 > 0 && figures[1].0 > figures[0].0 + 500,
+        "{figures:?}"
+    );
     assert_eq!(figures[0].1, 128_000);
     assert_eq!(figures[1].0, session.agent.status().context_tokens);
 }

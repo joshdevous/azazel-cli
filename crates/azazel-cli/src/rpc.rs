@@ -1878,6 +1878,31 @@ mod tests {
     }
 
     #[test]
+    fn a_message_end_frame_carries_the_figures_the_event_holds() {
+        // `event_json` is what the shared TUI session's feed publishes too, so the figures that
+        // travel on the event reach a browser watching it.
+        let event = AgentEvent::MessageEnd {
+            message: Message::user("hi"),
+            context_tokens: Some(1200),
+            context_window: Some(200_000),
+        };
+        let wire = event_json("lead", &event);
+        assert_eq!(
+            (wire["context_tokens"].as_u64(), wire["context_window"].as_u64()),
+            (Some(1200), Some(200_000))
+        );
+        let Frame::MessageEnd {
+            context_tokens,
+            context_window,
+            ..
+        } = serde_json::from_value(wire).unwrap()
+        else {
+            panic!("a message_end frame");
+        };
+        assert_eq!((context_tokens, context_window), (Some(1200), Some(200_000)));
+    }
+
+    #[test]
     fn a_frame_read_back_is_the_event_it_was_written_from() {
         // What a UI attached from another process draws is what a local one draws.
         for event in every_event() {
