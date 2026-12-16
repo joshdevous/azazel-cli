@@ -174,7 +174,6 @@ pub(crate) fn login_rows(credentials: &Credentials) -> Vec<LoginRow> {
         .collect()
 }
 
-/// One line about a sign-in for a person, `now` in Unix seconds.
 /// A refusal in one place for every reader: the same words `Refusal` shows.
 fn refusal_text(refusal: &RefreshRefusal) -> String {
     azazel_ai::oauth::Refusal {
@@ -185,6 +184,7 @@ fn refusal_text(refusal: &RefreshRefusal) -> String {
     .to_string()
 }
 
+/// One line about a sign-in for a person, `now` in Unix seconds.
 fn status_line(row: &LoginRow, now: u64) -> String {
     let when = |at: u64| match jiff::Timestamp::from_second(i64::try_from(at).unwrap_or(i64::MAX)) {
         Ok(at) => at.to_string(),

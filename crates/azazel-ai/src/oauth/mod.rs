@@ -99,22 +99,44 @@ pub struct Refusal {
     pub description: String,
 }
 
+/// Control characters, bidirectional overrides, zero-width characters and line separators: none
+/// of them belongs in a line shown to a person.
+fn is_invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
 impl Refusal {
-    /// The answer as it is kept and shown: the code as a login prints it, the description without
-    /// control characters (a terminal would act on them) and cut.
-    pub(crate) fn new(status: Option<u16>, code: &str, description: &str) -> Refusal {
+    /// The answer as it is kept and shown. The server's words are cleaned in this order: text a
+    /// terminal would act on goes first (so a secret broken up by a newline is whole again), then
+    /// every one of `secrets` it echoes (also percent-encoded) becomes `…`, then it is cut.
+    pub(crate) fn new(status: Option<u16>, code: &str, description: &str, secrets: &[&str]) -> Refusal {
+        let clean = |text: &str| {
+            let mut text: String = text.chars().filter(|c| !is_invisible(*c)).collect();
+            for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+                let encoded: String = secret
+                    .bytes()
+                    .map(|byte| match byte {
+                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                            (byte as char).to_string()
+                        }
+                        _ => format!("%{byte:02X}"),
+                    })
+                    .collect();
+                for form in [secret.to_string(), encoded.clone(), encoded.to_lowercase()] {
+                    text = text.replace(&form, "…");
+                }
+            }
+            text
+        };
         Refusal {
             status,
-            code: code
+            code: clean(code)
                 .chars()
                 .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
                 .take(40)
                 .collect(),
-            description: description
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(REFUSAL_DESCRIPTION_MAX)
-                .collect(),
+            description: clean(description).chars().take(REFUSAL_DESCRIPTION_MAX).collect(),
         }
     }
 

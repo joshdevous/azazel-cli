@@ -304,7 +304,8 @@ impl Credentials {
                     .and_then(|note| Some((note.get("at")?.as_u64()?, note.get("ok")?.as_bool()?)));
                 let refusal = extra
                     .get(LAST_REFRESH)
-                    .and_then(|note| serde_json::from_value(note.get("error")?.clone()).ok());
+                    .and_then(|note| serde_json::from_value::<Refusal>(note.get("error")?.clone()).ok())
+                    .map(|r| Refusal::new(r.status, &r.code, &r.description, &[]));
                 Some(LoginState {
                     provider: provider.to_string(),
                     label: label.to_string(),

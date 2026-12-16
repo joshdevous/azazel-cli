@@ -560,13 +560,14 @@ fn noted_at(credentials: &Credentials, at: u64) {
 
 #[tokio::test]
 async fn a_refusal_that_says_nothing_about_the_token_is_tried_again_and_names_its_kind() {
-    for (status, code, rate) in [
-        (429, "temporarily_unavailable", true),
-        (503, "temporarily_unavailable", false),
-        (408, "timeout", false),
-        (401, "invalid_client", false),
-        (400, "invalid_request", false),
-        (404, "not_found", false),
+    for (status, code, kind) in [
+        (429, "temporarily_unavailable", "rate"),
+        (503, "temporarily_unavailable", "network"),
+        (408, "timeout", "network"),
+        (404, "not_found", "network"),
+        (401, "invalid_client", "auth"),
+        (400, "invalid_request", "auth"),
+        (403, "access_denied", "auth"),
     ] {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -585,9 +586,14 @@ async fn a_refusal_that_says_nothing_about_the_token_is_tried_again_and_names_it
         let credentials = store(dir.path(), Duration::ZERO);
 
         let error = credentials.resolve(&provider).await.unwrap_err();
-        match rate {
-            true => assert_eq!(error, AiError::RateLimit { retry_after: None }, "{status}"),
-            false => assert!(matches!(error, AiError::Network(_)), "{status}: {error:?}"),
+        match kind {
+            "rate" => assert_eq!(error, AiError::RateLimit { retry_after: None }, "{status}"),
+            "auth" => assert!(
+                matches!(&error, AiError::Auth(text) if text.contains("azazel login gateway")
+                    && text.contains("[providers.gateway.oauth]") && text.contains(code)),
+                "{status}: {error:?}"
+            ),
+            _ => assert!(matches!(error, AiError::Network(_)), "{status}: {error:?}"),
         }
         let refusal = credentials.logins().remove(0).refusal.unwrap();
         assert_eq!((refusal.status, refusal.code.as_str()), (Some(status), code));
@@ -696,6 +702,48 @@ async fn what_the_server_echoes_of_what_it_was_sent_is_never_kept_or_shown() {
     assert_eq!(
         refusal.description,
         "Invalid refresh token: … for … secret …[2Jnext"
+    );
+}
+
+#[tokio::test]
+async fn a_token_echoed_broken_up_or_percent_encoded_is_scrubbed_and_a_proxy_page_is_not_shown() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_grant",
+            "error_description": "bad r\nt-1 and s3%2Fcret%2B and s3%2fcret%2b and \u{202e}x\u{200b}y"
+        })))
+        .mount(&server)
+        .await;
+    let mut gateway = settings(&server, OAuthFlow::Pkce);
+    gateway.client_secret = "s3/cret+".into();
+    let provider = provider(Some(gateway));
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = store(dir.path(), Duration::ZERO);
+    let _ = credentials.resolve(&provider).await;
+    let refusal = credentials.logins().remove(0).refusal.unwrap();
+    assert_eq!(refusal.description, "bad … and … and … and xy");
+
+    // A proxy's page, or a body with a token in it, never reaches the error text.
+    let proxy = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(502).set_body_string("<html>Bad gateway rt-1 SECRET-PAGE</html>"))
+        .mount(&proxy)
+        .await;
+    let provider = self::provider(Some(settings(&proxy, OAuthFlow::Pkce)));
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = store(dir.path(), Duration::ZERO);
+    let error = credentials.resolve(&provider).await.unwrap_err();
+    assert!(
+        matches!(&error, AiError::Network(text) if text.contains("HTTP 502")),
+        "{error:?}"
+    );
+    let text = error.to_string();
+    assert!(
+        !text.contains("SECRET-PAGE") && !text.contains("Bad gateway") && !text.contains("rt-1"),
+        "{text}"
     );
 }
 
