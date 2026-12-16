@@ -325,7 +325,7 @@ any `tool_start` / `tool_update` / `tool_end`, `turn_end`, and finally `idle` or
 rule withdrew has `rule` where `message_end` would be. Stream deltas are for display; `message_end` carries the
 authoritative message.
 
-Nine more frame types come from the session rather than an agent.
+More frame types come from the session rather than an agent.
 
 ### `roster`
 
@@ -345,7 +345,7 @@ also carries `activity`: what it is doing, in a few words. See [team](team.md).
 
 ### `todo`
 
-Sent when the lead's task list changes (the `todo` tool, `/todo`, a session opened or switched to), and once when a session opens with a list. It carries the whole list, in the shape of `todo` in `get_state`, and it is logged, so the latest one in a replay is the list. Sub-agents' lists are not sent.
+Sent when the lead's task list changes (the `todo` tool, `/todo`, a session opened or switched to), and once when a session opens with a list; a hand-off that clears the list sends an empty one. It carries the whole list, in the shape of `todo` in `get_state`. A replay may not reach back to the last one, so on attach take the list from `get_state` and follow `todo` frames from there. Sub-agents' lists are not sent.
 
 ```json
 {"type": "todo", "items": [

@@ -8,7 +8,7 @@ GitHub are its section here.
 ### Added
 
 - The lead's `message_end` frame carries `context_tokens` and `context_window`, the figures `get_state` reports, so a client reading frames (or a replay of them) has the context size at the reply that made it.
-- A `todo` frame carries the lead's whole task list, in the shape `get_state` gives, whenever the list changes and once when a session opens with one. It is logged, so a replay holds the latest.
+- A `todo` frame carries the lead's whole task list, in the shape `get_state` gives, whenever the list changes (a hand-off that clears it sends an empty one) and once when a session opens with one. A replay may not reach back to the last one, so on attach take the list from `get_state` and follow `todo` frames from there.
 
 ## [0.45.2] - 2026-12-15
 
