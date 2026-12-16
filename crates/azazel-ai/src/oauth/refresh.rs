@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{Call, LAST_REFRESH, OAuthError, ask_userinfo, discover, fill, token_request};
+use super::{Call, LAST_REFRESH, OAuthError, Refusal, ask_userinfo, discover, fill, token_request};
 use crate::credentials::{Credential, Credentials, now_ms};
 use crate::error::AiError;
 use crate::providers::presets::ProviderConfig;
@@ -14,16 +14,40 @@ use crate::providers::presets::ProviderConfig;
 /// A token with less than this left is refreshed before it is used.
 pub const REFRESH_MARGIN: Duration = Duration::from_secs(5 * 60);
 
-/// What a login keeps of its last renewal (`last_refresh`): when it was tried and whether it worked.
-fn refresh_note(ok: bool) -> Value {
-    serde_json::json!({ "at": now_ms(), "ok": ok })
+/// What a login keeps of its last renewal (`last_refresh`): when it was tried, whether it worked
+/// and, when the provider turned the refresh token down, what it said.
+fn refresh_note(ok: bool, refusal: Option<&Refusal>) -> Value {
+    let mut note = serde_json::json!({ "at": now_ms(), "ok": ok });
+    if let (Some(refusal), Some(fields)) = (refusal, note.as_object_mut())
+        && let Ok(error) = serde_json::to_value(refusal)
+    {
+        fields.insert("error".to_string(), error);
+    }
+    note
 }
 
-/// Notes on the stored login that its renewal failed, so that `azazel login --status` can say so.
-/// The token itself is left as it is. The caller holds the lock on `auth.json`.
-fn note_failed(credentials: &Credentials, entries: &mut BTreeMap<String, Credential>, key: &str) {
+/// The refusal that a failed renewal left in the login's note, when asking again is pointless.
+/// It stays until a new sign-in replaces the login, or a renewal that works replaces the note.
+fn standing_refusal(extra: &BTreeMap<String, Value>) -> Option<Refusal> {
+    let note = extra.get(LAST_REFRESH)?;
+    if note.get("ok")?.as_bool()? {
+        return None;
+    }
+    let refusal: Refusal = serde_json::from_value(note.get("error")?.clone()).ok()?;
+    refusal.is_final().then_some(refusal)
+}
+
+/// Notes on the stored login that its renewal failed, so that `azazel login --status` can say so,
+/// with the provider's refusal when there was one. The token itself is left as it is. The caller
+/// holds the lock on `auth.json`.
+fn note_failed(
+    credentials: &Credentials,
+    entries: &mut BTreeMap<String, Credential>,
+    key: &str,
+    refusal: Option<&Refusal>,
+) {
     if let Some(Credential::OAuth { extra, .. }) = entries.get_mut(key) {
-        extra.insert(LAST_REFRESH.to_string(), refresh_note(false));
+        extra.insert(LAST_REFRESH.to_string(), refresh_note(false, refusal));
         if let Err(e) = credentials.write_entries(entries) {
             tracing::warn!("could not note the failed refresh of {key}: {e}");
         }
@@ -67,7 +91,12 @@ pub(crate) async fn fresh_login(
     key: &str,
 ) -> Result<(String, BTreeMap<String, String>), AiError> {
     let id = &provider.id;
-    let expired = || {
+    // `cause` is what the provider said when it refused the refresh token, which the person is
+    // told so that a dead sign-in names its reason.
+    let expired = |cause: Option<&Refusal>| {
+        let said = cause.map_or_else(String::new, |refusal| {
+            format!(" (the provider refused it: {refusal})")
+        });
         AiError::Auth(
             match key
                 .strip_prefix(id.as_str())
@@ -75,10 +104,10 @@ pub(crate) async fn fresh_login(
             {
                 Some(label) => {
                     format!(
-                        "login for {id} (account {label}) has expired: run `azazel login {id} --as {label}`"
+                        "login for {id} (account {label}) has expired: run `azazel login {id} --as {label}`{said}"
                     )
                 }
-                None => format!("login for {id} has expired: run `azazel login {id}`"),
+                None => format!("login for {id} has expired: run `azazel login {id}`{said}"),
             },
         )
     };
@@ -113,10 +142,17 @@ pub(crate) async fn fresh_login(
     }
     let still_good = usable(stored, 0);
     let (Some(Credential::OAuth { refresh, .. }), Some(settings)) = (stored, &provider.oauth) else {
-        return still_good.ok_or_else(expired);
+        return still_good.ok_or_else(|| expired(None));
     };
     if refresh.is_empty() {
-        return still_good.ok_or_else(expired);
+        return still_good.ok_or_else(|| expired(None));
+    }
+    // A refresh token the provider has refused is not sent again: every try is another failed
+    // request against the provider's limits, and the answer cannot change. The note says why.
+    if let Some(Credential::OAuth { extra, .. }) = stored
+        && let Some(refusal) = standing_refusal(extra)
+    {
+        return still_good.ok_or_else(|| expired(Some(&refusal)));
     }
     let refresh = refresh.clone();
     let (client_id, client_secret) = settings
@@ -131,7 +167,7 @@ pub(crate) async fn fresh_login(
         true => match discover(credentials.http(), settings).await {
             Ok((token, _)) => token,
             Err(e) => {
-                note_failed(credentials, &mut entries, key);
+                note_failed(credentials, &mut entries, key, None);
                 return Err(AiError::Network(format!(
                     "could not reach the login server of {id}: {e}"
                 )));
@@ -177,14 +213,14 @@ pub(crate) async fn fresh_login(
             if let Some(userinfo) = settings.refresh.as_ref().and_then(|r| r.userinfo.as_ref())
                 && let Err(e) = ask_userinfo(credentials.http(), userinfo, &mut tokens).await
             {
-                note_failed(credentials, &mut entries, key);
+                note_failed(credentials, &mut entries, key, None);
                 return Err(AiError::Network(format!(
                     "could not read the account of {id}: {e}"
                 )));
             }
             let mut renewed = tokens.into_credential(stored);
             if let Credential::OAuth { extra, .. } = &mut renewed {
-                extra.insert(LAST_REFRESH.to_string(), refresh_note(true));
+                extra.insert(LAST_REFRESH.to_string(), refresh_note(true, None));
             }
             let login = match &renewed {
                 Credential::OAuth { access, extra, .. } => (access.clone(), fields(extra)),
@@ -203,10 +239,21 @@ pub(crate) async fn fresh_login(
         // Whatever went wrong, the token in hand still works for a while. After that, a refresh
         // token the server no longer accepts means signing in again; anything else may pass.
         Err(why) => {
-            note_failed(credentials, &mut entries, key);
-            still_good.ok_or_else(|| match why {
-                OAuthError::Refused { .. } => expired(),
-                other => AiError::Network(format!("could not refresh the login for {id}: {other}")),
+            let refusal = match &why {
+                OAuthError::Refused {
+                    status,
+                    code,
+                    description,
+                } => Some(Refusal::new(*status, code, description)),
+                _ => None,
+            };
+            if let Some(refusal) = &refusal {
+                tracing::warn!("the refresh token of {key} was refused: {refusal}");
+            }
+            note_failed(credentials, &mut entries, key, refusal.as_ref());
+            still_good.ok_or_else(|| match (&refusal, why) {
+                (Some(_), _) => expired(refusal.as_ref()),
+                (None, other) => AiError::Network(format!("could not refresh the login for {id}: {other}")),
             })
         }
     }
