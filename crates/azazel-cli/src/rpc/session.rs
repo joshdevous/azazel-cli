@@ -220,8 +220,6 @@ pub(crate) fn roster_of(team: Option<&Team>) -> Vec<Member> {
         .unwrap_or_default()
 }
 
-/// Where a session stands: what `get_state` answers. `busy` is the caller's: a prompt handed to
-/// the lead is work before the lead's own status says so.
 /// The lead's task list as clients see it: what `get_state` reports and the `todo` frame carries.
 pub(crate) fn todo_of(services: &azazel_agent::Services, lead: &str) -> Vec<Todo> {
     services
@@ -241,6 +239,8 @@ pub(crate) fn todo_of(services: &azazel_agent::Services, lead: &str) -> Vec<Todo
         .collect()
 }
 
+/// Where a session stands: what `get_state` answers. `busy` is the caller's: a prompt handed to
+/// the lead is work before the lead's own status says so.
 pub(crate) fn state_of(
     app: &App,
     lead: &AgentHandle,
