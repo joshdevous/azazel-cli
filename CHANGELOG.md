@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-17
+
 ### Added
 
 - `login --status` and `get_logins` say why the provider refused a refresh token: `last_refresh` carries `error` (`status`, `code`, `description`) beside `at` and `ok`. The refusal is logged as a warning and named in the error a request ends with. The provider's text is stripped of control characters and of any token or secret it echoes.
