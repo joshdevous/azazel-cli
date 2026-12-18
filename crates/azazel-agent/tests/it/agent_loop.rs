@@ -1612,6 +1612,44 @@ half a summary",
 }
 
 #[tokio::test]
+async fn auto_compaction_rejects_a_summary_cut_off_at_the_output_limit() {
+    let mut session = start(Setup {
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
+        context_window: 2000,
+        compaction: CompactionSettings {
+            enabled: true,
+            reserve_tokens: 500,
+            keep_recent_tokens: 500,
+            keep_tool_results: 100,
+            micro_threshold: 1.0,
+            micro_min_savings: 0.0,
+            login_max_tokens: 0,
+            auto_percent: 0,
+            keep_user_messages: 2,
+        },
+        ..Setup::default()
+    });
+    big_rounds(&session, 4);
+    session.mock.push(
+        "a",
+        cut_off(
+            "## Goal
+half a summary",
+        ),
+    );
+    session.mock.push("a", MockStep::text("done"));
+    let events = session.run("go").await;
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Compaction { .. })));
+    assert!(session.recorder.compactions.lock().unwrap().is_empty());
+    assert!(matches!(
+        events.last(),
+        Some(AgentEvent::Idle {
+            stop: StopReason::Stop
+        })
+    ));
+}
+
+#[tokio::test]
 async fn turn_limit_asks_for_a_final_report_without_tools() {
     let mut session = start(Setup {
         tools: vec![slow("shell", Access::Read, 0, 4)],

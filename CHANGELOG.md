@@ -8,6 +8,9 @@ GitHub are its section here.
 ### Changed
 
 - After a pause longer than the provider's prompt cache lives (5 minutes unless the provider reports otherwise), old re-readable tool results are elided at the next request even below `micro_threshold` and `micro_min_savings`, since the cache was lost anyway.
+### Fixed
+
+- Context compaction no longer stays off after three failed summaries once the context reaches the model's whole window, and the text sent to the summariser leaves room for its system prompt and previous summary (issue #29).
 
 ## [0.47.0] - 2026-12-18
 

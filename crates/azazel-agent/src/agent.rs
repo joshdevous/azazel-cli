@@ -1376,6 +1376,9 @@ impl Core {
         if !self.compaction.enabled {
             return Ok(());
         }
+        // At or past the model's real window the next request fails, so it is compacted even after
+        // repeated failures and even when a plain cut would leave nothing to summarise.
+        let overflowing = estimate >= window;
         let window = self.capped_window(window, login);
         let compact_at = self.compaction.compact_at(window);
         // After a pause longer than the prompt cache lives, rewriting history costs nothing.
@@ -1408,8 +1411,8 @@ impl Core {
             }
         }
         if estimate > compact_at
-            && self.compact_failures < MAX_COMPACT_FAILURES
-            && let Err(error) = self.compact(chain, cancel, false, false, None).await
+            && (self.compact_failures < MAX_COMPACT_FAILURES || overflowing)
+            && let Err(error) = self.compact(chain, cancel, overflowing, false, None).await
         {
             self.compact_failures += 1;
             return Err(error);
@@ -1488,8 +1491,17 @@ impl Core {
             _ => (None, span),
         };
         let previous = previous_message.map(compaction::summary_text);
-        // Roughly three characters per token, leaving room for the prompt and the summary itself.
-        let max_chars = (summariser_window.saturating_sub(max_output + 4096).max(4096) * 3) as usize;
+        // Roughly three characters per token, leaving room for the summary itself and a margin.
+        // What is sent besides the span (system prompt, previous summary, instructions) comes off
+        // the span's share.
+        let fixed_chars = compaction::SUMMARY_SYSTEM.len()
+            + compaction::SUMMARY_IDS.len()
+            + previous.as_ref().map_or(0, |p| p.len())
+            + instructions.map_or(0, str::len)
+            + 256;
+        let max_chars = ((summariser_window.saturating_sub(max_output + 4096).max(4096) * 3) as usize)
+            .saturating_sub(fixed_chars)
+            .max(1024);
         let mut prompt = String::new();
         if let Some(previous) = previous {
             prompt.push_str(&format!(
