@@ -29,6 +29,8 @@ fn same_normalized(a: &str, b: &str) -> bool {
 pub(crate) enum Located {
     /// One place: its bytes, how it matched, and `new` re-indented to fit it.
     One(Range<usize>, &'static str, String),
+    /// One place by indentation, but the lines of `new` cannot be placed in it.
+    Unplaceable,
     /// Several places, as line numbers, when ignoring what `how` says.
     Many(&'static str, Vec<usize>),
     None,
@@ -67,7 +69,8 @@ pub(crate) fn locate(text: &str, old: &str, new: &str) -> Located {
     ];
     for (how, same) in ways {
         let fits = |s: usize| {
-            how != "ignoring indentation" || reindent(&wanted, &lines[s..s + wanted.len()], new).is_some()
+            // Uniqueness is judged on the indentation alone; `new` is placed once there is one place.
+            how != "ignoring indentation" || reindent(&wanted, &lines[s..s + wanted.len()], "").is_some()
         };
         let starts: Vec<usize> = (0..=lines.len() - wanted.len())
             .filter(|&s| wanted.iter().zip(&lines[s..]).all(|(w, h)| same(h, w)) && fits(s))
@@ -83,7 +86,10 @@ pub(crate) fn locate(text: &str, old: &str, new: &str) -> Located {
                 let found = &lines[s..=last];
                 let mut how = how;
                 let new = match how {
-                    "ignoring indentation" => reindent(&wanted, found, new).unwrap_or_default(),
+                    "ignoring indentation" => match reindent(&wanted, found, new) {
+                        Some(placed) => placed,
+                        None => return Located::Unplaceable,
+                    },
                     "ignoring typographic characters" => {
                         let (kept, lost) = keep_originals(new, found);
                         if lost {
@@ -115,13 +121,7 @@ fn keep_originals(new: &str, found: &[&str]) -> (String, bool) {
         })
         .collect();
     let lost = found.iter().any(|o| normalize(o) != *o && !kept.contains(o));
-    (
-        kept.join(
-            "
-",
-        ),
-        lost,
-    )
+    (kept.join("\n"), lost)
 }
 
 /// `new` moved from the indentation `wanted` was written with to the one `found` has, line by
@@ -146,12 +146,7 @@ fn reindent(wanted: &[&str], found: &[&str], new: &str) -> Option<String> {
                 }
             })
             .collect::<Option<Vec<_>>>()
-            .map(|v| {
-                v.join(
-                    "
-",
-                )
-            })
+            .map(|v| v.join("\n"))
     };
     if let Some(extra) = more.filter(|e| pairs.iter().all(|(w, h)| h.strip_prefix(w) == Some(e))) {
         return place(&|l| Some(format!("{extra}{l}")));
@@ -160,12 +155,17 @@ fn reindent(wanted: &[&str], found: &[&str], new: &str) -> Option<String> {
         return place(&|l| l.strip_prefix(less).map(str::to_string));
     }
     // Tabs against spaces: each indentation the model wrote stands for one the file has.
+    // An unindented line on both sides says nothing about tabs and spaces.
     let tabs = |i: &str| i.contains('\t');
-    if pairs.iter().any(|(w, h)| tabs(w) == tabs(h)) {
+    let indented: Vec<&(&str, &str)> = pairs
+        .iter()
+        .filter(|(w, h)| !(w.is_empty() && h.is_empty()))
+        .collect();
+    if indented.iter().any(|(w, h)| tabs(w) == tabs(h)) {
         return None;
     }
     let mut map: Vec<(&str, &str)> = Vec::new();
-    for &(w, h) in &pairs {
+    for &&(w, h) in &indented {
         match map.iter().find(|(mw, mh)| *mw == w || *mh == h) {
             Some(&(mw, mh)) if mw != w || mh != h => return None,
             Some(_) => {}
@@ -396,5 +396,81 @@ next “q”
 "
         );
         assert_eq!(how, "ignoring typographic characters");
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    #[test]
+    fn unindented_lines_do_not_block_the_tabs_fallback() {
+        let file = "fn f() {
+	b();
+}
+";
+        let Located::One(r, how, new) = locate(
+            file,
+            "fn f() {
+    b();
+}",
+            "fn f() {
+    c();
+}",
+        ) else {
+            panic!("not found");
+        };
+        let mut out = file.to_string();
+        out.replace_range(r, &new);
+        assert_eq!(
+            (out.as_str(), how),
+            (
+                "fn f() {
+	c();
+}
+",
+                "ignoring indentation"
+            )
+        );
+    }
+
+    #[test]
+    fn two_places_are_two_even_when_new_fits_only_one() {
+        // Both places match `old` by indentation; `new` has a line neither can take, which must not make it one place.
+        let block = "	if a {
+		b();
+	}
+";
+        let file = format!(
+            "{block}x
+{block}"
+        );
+        let old = "    if a {
+        b();
+    }";
+        assert!(matches!(
+            locate(
+                &file,
+                old,
+                "    if a {
+            z();
+    }"
+            ),
+            Located::Many(..)
+        ));
+        let one = "	if a {
+		b();
+	}
+";
+        assert!(matches!(
+            locate(
+                one,
+                old,
+                "    if a {
+            z();
+    }"
+            ),
+            Located::Unplaceable
+        ));
     }
 }

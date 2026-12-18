@@ -603,6 +603,11 @@ fn apply_edits(original: &str, edits: &[Replacement]) -> Result<Applied, String>
                     new = fitted;
                     notes.push(how);
                 }
+                crate::fuzzy::Located::Unplaceable => {
+                    return Err(format!(
+                        "old text matches one place ignoring indentation, but the indentation of new text does not fit it; use the file's own indentation (edit #{n})"
+                    ));
+                }
                 crate::fuzzy::Located::Many(how, lines) => {
                     return Err(format!(
                         "old text not found exactly, and matches {} places {how} (lines {}); add surrounding lines (edit #{n})",

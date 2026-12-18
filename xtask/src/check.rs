@@ -129,14 +129,25 @@ fn skipped(name: &str) -> Step {
     }
 }
 
+/// Why a run that skipped clippy and the tests is not a pass.
+fn nothing_checked(base: &str) -> String {
+    format!(
+        "HEAD is the merge-base with {base} and no package has uncommitted changes, so clippy and the tests did not run; pass --base <ref> or --all"
+    )
+}
+
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let mut base = "main".to_string();
     let mut all = false;
+    let mut explicit = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--all" => all = true,
-            "--base" => base = args.next().context("--base needs a ref")?.clone(),
+            "--base" => {
+                base = args.next().context("--base needs a ref")?.clone();
+                explicit = true;
+            }
             other => bail!("unknown flag `{other}`; usage: cargo xtask check [--base <ref>] [--all]"),
         }
     }
@@ -151,12 +162,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         Some(names) => names.iter().flat_map(|n| ["-p", n.as_str()]).collect(),
         None => vec!["--workspace"],
     };
+    let mut unchecked = false;
     let mut steps = vec![step(root, "fmt", &["fmt", "--all", "--", "--check"])];
     if packages.as_ref().is_some_and(Vec::is_empty) {
         if !all && head_is_base(root, &base) {
-            println!(
-                "HEAD is the merge-base with {base} and no package has uncommitted changes; pass --base <ref> or --all to check more"
-            );
+            println!("{}", nothing_checked(&base));
+            unchecked = !explicit;
         } else {
             println!("no package changed since {base}; skipping clippy and tests");
         }
@@ -201,6 +212,9 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     if steps.iter().any(|s| !s.passed) {
         bail!("the check failed");
     }
+    if unchecked {
+        bail!("{}", nothing_checked(&base));
+    }
     Ok(())
 }
 
@@ -226,6 +240,15 @@ mod tests {
         assert_eq!(
             dirs,
             Some(files(&["crates/azazel-core", "xtask", "xtask/docs-check"]))
+        );
+    }
+
+    #[test]
+    fn the_unchecked_message_says_what_to_pass() {
+        let message = nothing_checked("main");
+        assert!(
+            message.contains("--base <ref>") && message.contains("--all"),
+            "{message}"
         );
     }
 

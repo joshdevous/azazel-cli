@@ -265,9 +265,16 @@ fn seek(lines: &[&str], wanted: &[String], from: usize, at_end: bool) -> Option<
     }
 }
 
+type Applied = (String, Vec<LineRange>, Vec<Splice>, Vec<String>);
+
+#[cfg(test)]
+fn apply(original: &str, hunks: &[Hunk]) -> Result<(String, Vec<LineRange>, Vec<Splice>), String> {
+    apply_noted(original, hunks).map(|(out, targets, splices, _)| (out, targets, splices))
+}
+
 /// What `hunks` make of a file's text, the lines of the text they target and the changes as runs
 /// of lines, lowest last. `Err` names the hunk that does not fit, counted from 1.
-fn apply(original: &str, hunks: &[Hunk]) -> Result<(String, Vec<LineRange>, Vec<Splice>), String> {
+fn apply_noted(original: &str, hunks: &[Hunk]) -> Result<Applied, String> {
     let (bom, body) = match original.strip_prefix('\u{feff}') {
         Some(rest) => ("\u{feff}", rest),
         None => ("", original),
@@ -299,6 +306,7 @@ fn apply(original: &str, hunks: &[Hunk]) -> Result<(String, Vec<LineRange>, Vec<
     let line_end = |n: usize| starts.get(n + 1).copied().unwrap_or(text.len());
 
     let mut found: Vec<(std::ops::Range<usize>, String)> = Vec::with_capacity(hunks.len());
+    let mut notes = Vec::new();
     let mut cursor = 0;
     for (index, hunk) in hunks.iter().enumerate() {
         let n = index + 1;
@@ -355,7 +363,15 @@ fn apply(original: &str, hunks: &[Hunk]) -> Result<(String, Vec<LineRange>, Vec<
         let last = at + old.len() - 1;
         let range = starts[at]..line_end(last);
         let ends_line = text[range.clone()].ends_with('\n');
-        let mut replacement = new.join("\n");
+        let have = &lines[at..=last];
+        let mut replacement = if old.iter().zip(have).all(|(o, h)| o == h) {
+            new.join("\n")
+        } else {
+            notes.push(format!(
+                "hunk {n} matched ignoring whitespace or typographic differences"
+            ));
+            keep_context(old, new, have).join("\n")
+        };
         if ends_line && !new.is_empty() {
             replacement.push('\n');
         }
@@ -383,7 +399,25 @@ fn apply(original: &str, hunks: &[Hunk]) -> Result<(String, Vec<LineRange>, Vec<
     }
     splices.reverse();
     let out = if crlf { out.replace('\n', "\r\n") } else { out };
-    Ok((format!("{bom}{out}"), kept, splices))
+    Ok((format!("{bom}{out}"), kept, splices, notes))
+}
+
+/// `new` for a hunk that matched loosely: a line of `old` that `new` keeps is context, and the
+/// file's own line (`have`, parallel to `old`) stands in for it, so its indentation and quotes survive.
+fn keep_context(old: &[String], new: &[String], have: &[&str]) -> Vec<String> {
+    let mut out = Vec::with_capacity(new.len());
+    let mut i = 0;
+    for line in new {
+        // Removed lines sit between the context lines; skip them to the next kept one.
+        match old[i..].iter().position(|o| o == line) {
+            Some(skip) => {
+                out.push(have[i + skip].to_string());
+                i += skip + 1;
+            }
+            None => out.push(line.clone()),
+        }
+    }
+    out
 }
 
 /// A file operation checked and ready to write.
@@ -405,6 +439,7 @@ enum Ready {
         targets: Vec<LineRange>,
         splices: Vec<Splice>,
         hunks: usize,
+        notes: Vec<String>,
     },
 }
 
@@ -490,8 +525,8 @@ impl PatchTool {
                         ));
                     }
                     let old = read_text(&path, &shown)?;
-                    let (new, targets, splices) =
-                        apply(&old, &hunks).map_err(|why| format!("{shown}, {why}; nothing was changed"))?;
+                    let (new, targets, splices, notes) = apply_noted(&old, &hunks)
+                        .map_err(|why| format!("{shown}, {why}; nothing was changed"))?;
                     let to = match move_to.map(|to| resolve_target(ctx, &to, "patch")).transpose()? {
                         Some(to) if to == path => None,
                         Some(to) => {
@@ -515,6 +550,7 @@ impl PatchTool {
                         targets,
                         splices,
                         hunks: hunks.len(),
+                        notes,
                     }
                 }
             });
@@ -618,6 +654,7 @@ impl PatchTool {
                     new,
                     splices,
                     hunks,
+                    notes,
                     ..
                 } => {
                     let target = to.as_ref().unwrap_or(path);
@@ -654,6 +691,11 @@ impl PatchTool {
                             files.push(json!({"path": shown, "status": "modified"}));
                             format!("M {shown}: {}", plural(*hunks, "hunk"))
                         }
+                    };
+                    let line = if notes.is_empty() {
+                        line
+                    } else {
+                        format!("{line}; {}", notes.join("; "))
                     };
                     diffs.push_str(&unified_diff(old, &written.content, &shown));
                     done.push((line, target.clone(), Some(written), shown));
@@ -865,6 +907,24 @@ mod tests {
     }
 
     #[test]
+    fn a_loose_hunk_keeps_the_files_context_lines_and_says_so() {
+        let text = "fn a() {\n\tx(); \n\tsay(“hi”);\n}\n";
+        let (out, _, _, notes) = apply_noted(
+            text,
+            &[hunk(
+                None,
+                &["    x();", "    say(\"hi\");"],
+                &["    x();", "    y();", "    say(\"hi\");"],
+            )],
+        )
+        .unwrap();
+        assert_eq!(out, "fn a() {\n\tx(); \n    y();\n\tsay(“hi”);\n}\n");
+        assert_eq!(notes.len(), 1);
+        let (_, _, _, notes) = apply_noted(text, &[hunk(None, &["}"], &["}", "z"])]).unwrap();
+        assert!(notes.is_empty());
+    }
+
+    #[test]
     fn hunks_find_their_lines_in_order_and_after_their_anchor() {
         let text = "fn a() {\n    x();\n}\nfn b() {\n    x();\n}\n";
         let (out, targets, splices) = apply(
@@ -912,7 +972,7 @@ mod tests {
 
         // Spaces at the ends of lines do not stop a match.
         let (out, ..) = apply("a  \nb\n", &[hunk(None, &["a", "b"], &["a", "c"])]).unwrap();
-        assert_eq!(out, "a\nc\n");
+        assert_eq!(out, "a  \nc\n");
 
         // Only added lines go after the anchor, or at the end.
         let (out, targets, splices) = apply("a\nb\n", &[hunk(Some("a"), &[], &["x"])]).unwrap();
