@@ -413,8 +413,12 @@ fn bench_startup() -> Result<()> {
                 version.as_millis(),
                 version_all.as_millis()
             ),
-            format!("{} ms", MAX_VERSION.as_millis()),
-            version <= MAX_VERSION,
+            format!(
+                "{} ms, all runs {} ms",
+                MAX_VERSION.as_millis(),
+                MAX_VERSION.mul_f64(1.5).as_millis()
+            ),
+            version <= MAX_VERSION && version_all <= MAX_VERSION.mul_f64(1.5),
         ),
         (
             "azazel -p hi (scripted provider)",
@@ -423,8 +427,12 @@ fn bench_startup() -> Result<()> {
                 prompt.as_millis(),
                 prompt_all.as_millis()
             ),
-            format!("{} ms", MAX_PROMPT.as_millis()),
-            prompt <= MAX_PROMPT,
+            format!(
+                "{} ms, all runs {} ms",
+                MAX_PROMPT.as_millis(),
+                MAX_PROMPT.mul_f64(1.5).as_millis()
+            ),
+            prompt <= MAX_PROMPT && prompt_all <= MAX_PROMPT.mul_f64(1.5),
         ),
         (
             "binary size",

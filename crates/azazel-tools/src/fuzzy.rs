@@ -66,8 +66,11 @@ pub(crate) fn locate(text: &str, old: &str, new: &str) -> Located {
         ("ignoring typographic characters", same_normalized),
     ];
     for (how, same) in ways {
+        let fits = |s: usize| {
+            how != "ignoring indentation" || reindent(&wanted, &lines[s..s + wanted.len()], new).is_some()
+        };
         let starts: Vec<usize> = (0..=lines.len() - wanted.len())
-            .filter(|&s| wanted.iter().zip(&lines[s..]).all(|(w, h)| same(h, w)))
+            .filter(|&s| wanted.iter().zip(&lines[s..]).all(|(w, h)| same(h, w)) && fits(s))
             .collect();
         match starts[..] {
             [] => continue,
@@ -77,12 +80,19 @@ pub(crate) fn locate(text: &str, old: &str, new: &str) -> Located {
                 if whole && end < text.len() {
                     end += 1;
                 }
-                let mut new = new.to_string();
-                if how == "ignoring indentation"
-                    && let Some(j) = wanted.iter().position(|l| !l.trim().is_empty())
-                {
-                    new = reindent(&new, indent(wanted[j]), indent(lines[s + j]));
-                }
+                let found = &lines[s..=last];
+                let mut how = how;
+                let new = match how {
+                    "ignoring indentation" => reindent(&wanted, found, new).unwrap_or_default(),
+                    "ignoring typographic characters" => {
+                        let (kept, lost) = keep_originals(new, found);
+                        if lost {
+                            how = "ignoring typographic characters, and normalised the typographic characters it replaced";
+                        }
+                        kept
+                    }
+                    _ => new.to_string(),
+                };
                 return Located::One(offsets[s]..end, how, new);
             }
             _ => return Located::Many(how, starts.iter().map(|s| s + 1).collect()),
@@ -91,28 +101,89 @@ pub(crate) fn locate(text: &str, old: &str, new: &str) -> Located {
     Located::None
 }
 
-/// `new` moved from the indentation `old` was written with to the one the file has.
-fn reindent(new: &str, wrote: &str, file: &str) -> String {
-    let lines = new.split('\n');
-    if let Some(extra) = file.strip_prefix(wrote) {
-        lines
+/// `new` with each line that is the same as a matched original line, but for typographic
+/// characters, replaced by that original line; and whether an original line with typographic
+/// characters is gone from the result.
+fn keep_originals(new: &str, found: &[&str]) -> (String, bool) {
+    let kept: Vec<&str> = new
+        .split('\n')
+        .map(|l| {
+            if l.trim().is_empty() {
+                return l;
+            }
+            found.iter().find(|o| same_normalized(l, o)).copied().unwrap_or(l)
+        })
+        .collect();
+    let lost = found.iter().any(|o| normalize(o) != *o && !kept.contains(o));
+    (
+        kept.join(
+            "
+",
+        ),
+        lost,
+    )
+}
+
+/// `new` moved from the indentation `wanted` was written with to the one `found` has, line by
+/// line. `None` when the indentation of `found` is not the one of `wanted` moved as a whole
+/// (or, between tabs and spaces, one to one), so the lines of `new` cannot be placed.
+fn reindent(wanted: &[&str], found: &[&str], new: &str) -> Option<String> {
+    let pairs: Vec<(&str, &str)> = wanted
+        .iter()
+        .zip(found)
+        .filter(|(w, _)| !w.trim().is_empty())
+        .map(|(w, h)| (indent(w), indent(h)))
+        .collect();
+    let more = pairs.first().and_then(|(w, h)| h.strip_prefix(w));
+    let less = pairs.first().and_then(|(w, h)| w.strip_prefix(h));
+    let place = |f: &dyn Fn(&str) -> Option<String>| {
+        new.split('\n')
             .map(|l| {
-                if l.is_empty() {
-                    l.to_string()
+                if l.trim().is_empty() {
+                    Some(l.to_string())
                 } else {
-                    format!("{extra}{l}")
+                    f(l)
                 }
             })
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else if let Some(less) = wrote.strip_prefix(file) {
-        lines
-            .map(|l| l.strip_prefix(less).unwrap_or(l))
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        new.to_string()
+            .collect::<Option<Vec<_>>>()
+            .map(|v| {
+                v.join(
+                    "
+",
+                )
+            })
+    };
+    if let Some(extra) = more.filter(|e| pairs.iter().all(|(w, h)| h.strip_prefix(w) == Some(e))) {
+        return place(&|l| Some(format!("{extra}{l}")));
     }
+    if let Some(less) = less.filter(|e| pairs.iter().all(|(w, h)| w.strip_prefix(h) == Some(e))) {
+        return place(&|l| l.strip_prefix(less).map(str::to_string));
+    }
+    // Tabs against spaces: each indentation the model wrote stands for one the file has.
+    let tabs = |i: &str| i.contains('\t');
+    if pairs.iter().any(|(w, h)| tabs(w) == tabs(h)) {
+        return None;
+    }
+    let mut map: Vec<(&str, &str)> = Vec::new();
+    for &(w, h) in &pairs {
+        match map.iter().find(|(mw, mh)| *mw == w || *mh == h) {
+            Some(&(mw, mh)) if mw != w || mh != h => return None,
+            Some(_) => {}
+            None => map.push((w, h)),
+        }
+    }
+    place(&|l| {
+        if !l.starts_with(blank) {
+            return Some(l.to_string());
+        }
+        let (w, h) = map
+            .iter()
+            .filter(|(w, _)| l.starts_with(w))
+            .max_by_key(|(w, _)| w.len())?;
+        let rest = &l[w.len()..];
+        // Indentation left over has no counterpart in the file.
+        (!rest.starts_with(blank)).then(|| format!("{h}{rest}"))
+    })
 }
 
 /// How alike two lines are, from 0 to 1: what they share at the start and the end.
@@ -193,5 +264,137 @@ mod tests {
         assert!(hint.contains("line 3"), "{hint}");
         assert!(hint.contains("x + 2") && hint.contains("x + 3"), "{hint}");
         assert_eq!(nearest(&["a"], &["zzz"]), "");
+    }
+
+    fn found(text: &str, old: &str, new: &str) -> Option<(String, &'static str)> {
+        match locate(text, old, new) {
+            Located::One(r, how, new) => {
+                let mut out = text.to_string();
+                out.replace_range(r, &new);
+                Some((out, how))
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn indentation_must_move_as_a_whole() {
+        let file = "if a:
+    b()
+        c()
+";
+        // The model flattened the relative indentation of `c()`.
+        assert!(
+            found(
+                file, "b()
+c()", "x"
+            )
+            .is_none()
+        );
+        assert!(
+            found(
+                file,
+                "if a:
+  b()
+  c()",
+                "x"
+            )
+            .is_none()
+        );
+        let (out, _) = found(
+            file,
+            "b()
+    c()",
+            "b()
+    d()",
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "if a:
+    b()
+        d()
+"
+        );
+    }
+
+    #[test]
+    fn tabs_in_the_file_spaces_in_the_edit() {
+        let file = "fn f() {
+	if a {
+		b();
+	}
+}
+";
+        let (out, how) = found(
+            file,
+            "    if a {
+        b();
+    }",
+            "    if a {
+        b();
+        c();
+    }",
+        )
+        .unwrap();
+        assert_eq!(how, "ignoring indentation");
+        assert_eq!(
+            out,
+            "fn f() {
+	if a {
+		b();
+		c();
+	}
+}
+"
+        );
+        // A line indented deeper than anything in `old` cannot be placed.
+        assert!(
+            found(
+                file,
+                "    if a {
+        b();",
+                "    if a {
+            z();"
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn untouched_typographic_lines_stay() {
+        let file = "say “hi” – ok
+next “q”
+";
+        let (out, how) = found(
+            file,
+            "say \"hi\" - ok
+next \"q\"",
+            "say \"hi\" - ok
+last",
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "say “hi” – ok
+last
+"
+        );
+        assert!(how.contains("normalised"), "{how}");
+        let (out, how) = found(
+            file,
+            "say \"hi\" - ok",
+            "say \"hi\" - ok
+more",
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "say “hi” – ok
+more
+next “q”
+"
+        );
+        assert_eq!(how, "ignoring typographic characters");
     }
 }

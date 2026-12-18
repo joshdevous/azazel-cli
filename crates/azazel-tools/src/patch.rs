@@ -242,15 +242,27 @@ fn seek(lines: &[&str], wanted: &[String], from: usize, at_end: bool) -> Option<
         |a, b| a.trim() == b.trim(),
         |a, b| crate::fuzzy::normalize(a).trim() == crate::fuzzy::normalize(b).trim(),
     ];
-    ways.iter().find_map(|same| {
-        starts.clone().find(|&at| {
-            at >= from
-                && wanted
-                    .iter()
-                    .zip(&lines[at..])
-                    .all(|(want, have)| same(have, want))
-        })
-    })
+    let hits = |same: &fn(&str, &str) -> bool| {
+        starts
+            .clone()
+            .filter(|&at| {
+                at >= from
+                    && wanted
+                        .iter()
+                        .zip(&lines[at..])
+                        .all(|(want, have)| same(have, want))
+            })
+            .collect::<Vec<_>>()
+    };
+    // The typographic way guesses most, so it must find one place, not the first.
+    let (last_way, exact) = ways.split_last()?;
+    if let Some(at) = exact.iter().find_map(|same| hits(same).first().copied()) {
+        return Some(at);
+    }
+    match hits(last_way)[..] {
+        [at] => Some(at),
+        _ => None,
+    }
 }
 
 /// What `hunks` make of a file's text, the lines of the text they target and the changes as runs

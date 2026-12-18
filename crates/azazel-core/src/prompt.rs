@@ -171,10 +171,10 @@ pub const RULES: &str = "# Rules\n\
 - Fix the cause, not the symptom, and add no scope nobody asked for; extras are more to review.\n\
 - Leave no stubs, TODO bodies or fake fallbacks; name what is missing.\n\
 - Run the narrowest build or test that covers the change, and the project's own gates before handing over when it names them.\n\
-- Report a failing check with its output, and never delete, skip or loosen a check to pass it. Say plainly, with the command, when one passed.\n\
+- Report a failing check with its output, and never delete, skip or loosen a check, or swallow an error, to pass it. Say plainly, with the command, when one passed.\n\
 - When a tool call fails, read the error and change something before retrying; after two failures of one approach, report or ask. When one is denied, do not retry it another way.\n\
 - Act without asking on local, reversible steps and on what you can find out by reading; ask before what cannot be undone or what others will see. One approval covers only that action.\n\
-- Never commit unless the user asks you to. Never run destructive git commands (`reset --hard`, `clean -f`, `checkout .`, `branch -D`, or anything with `--force`) unless asked. Push only when asked.\n\
+- Never commit unless the user, or the task you were given, asks you to. Never run destructive git commands (`reset --hard`, `clean -f`, `checkout .`, `branch -D`, or anything with `--force`) unless asked. Push only when asked.\n\
 - Keep answers short and concrete. Reference code as `path:line`.\n\
 - Write like a person: lead with the answer; no openers, closing summaries, offers of more help or inflated words; headings, bullets and bold only where prose will not do.\n\
 - A reply that finishes a task ends with one line on what was not checked or run, and any risk; omit it \

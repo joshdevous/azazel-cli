@@ -13,14 +13,26 @@ fn package_dir(file: &str) -> Option<String> {
         ("crates", name, Some(_)) => Some(format!("crates/{name}")),
         ("xtask", "docs-check", Some(_)) => Some("xtask/docs-check".into()),
         ("xtask", _, _) => Some("xtask".into()),
+        ("tests", "fixtures", Some(_)) => {
+            let name = file.split('/').nth(2)?;
+            Some(format!("tests/fixtures/{name}"))
+        }
         _ => None,
     }
 }
 
 /// The package directories to check for `files`, sorted; `None` when the whole workspace is meant
-/// because the root manifest or lockfile changed.
+/// because the root manifest or lockfile changed, or a file every crate's tests may read
+/// (built-in skills, scripts of the scripted provider, cargo config).
 fn changed_dirs(files: &[String]) -> Option<Vec<String>> {
-    if files.iter().any(|f| f == "Cargo.toml" || f == "Cargo.lock") {
+    let shared = |f: &String| {
+        f == "Cargo.toml"
+            || f == "Cargo.lock"
+            || f.starts_with("skills/")
+            || f.starts_with("tests/fixtures/scripts/")
+            || f.starts_with(".cargo/")
+    };
+    if files.iter().any(shared) {
         return None;
     }
     let mut dirs: Vec<String> = files.iter().filter_map(|f| package_dir(f)).collect();
@@ -46,6 +58,16 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Whether HEAD is the merge-base with `base`: nothing is committed on this branch, so only
+/// uncommitted files can show a change.
+fn head_is_base(root: &Path, base: &str) -> bool {
+    let (mb, head) = (
+        git(root, &["merge-base", base, "HEAD"]),
+        git(root, &["rev-parse", "HEAD"]),
+    );
+    mb.is_some() && mb == head
+}
+
 /// Files changed since the merge-base with `base`, uncommitted and new ones included; `None`
 /// without a merge-base.
 fn changed_files(root: &Path, base: &str) -> Option<Vec<String>> {
@@ -58,6 +80,7 @@ fn changed_files(root: &Path, base: &str) -> Option<Vec<String>> {
 struct Step {
     name: String,
     passed: bool,
+    skipped: bool,
     took: Duration,
     output: String,
 }
@@ -65,23 +88,44 @@ struct Step {
 fn step(root: &Path, name: &str, args: &[&str]) -> Step {
     eprintln!("==> {name}");
     let started = Instant::now();
-    let result = Command::new(env!("CARGO")).args(args).current_dir(root).output();
-    let (passed, output) = match result {
-        Ok(out) => (
-            out.status.success(),
-            format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            ),
-        ),
+    // One pipe for both streams, so the tail of a failure keeps a test's assertion and the
+    // summary line in the order they were printed.
+    let (passed, output) = match merged(root, args) {
+        Ok(result) => result,
         Err(e) => (false, format!("could not run cargo: {e}")),
     };
     Step {
         name: name.to_string(),
         passed,
+        skipped: false,
         took: started.elapsed(),
         output,
+    }
+}
+
+fn merged(root: &Path, args: &[&str]) -> std::io::Result<(bool, String)> {
+    let (mut reader, writer) = std::io::pipe()?;
+    let mut child = Command::new(env!("CARGO"))
+        .args(args)
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
+        .spawn()?;
+    // The temporary `Command` held the last write ends and is gone, so this ends when cargo does.
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut reader, &mut bytes)?;
+    let ok = child.wait()?.success();
+    Ok((ok, String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+fn skipped(name: &str) -> Step {
+    Step {
+        name: name.to_string(),
+        passed: true,
+        skipped: true,
+        took: Duration::ZERO,
+        output: String::new(),
     }
 }
 
@@ -109,12 +153,22 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     let mut steps = vec![step(root, "fmt", &["fmt", "--all", "--", "--check"])];
     if packages.as_ref().is_some_and(Vec::is_empty) {
-        println!("no package changed since {base}; skipping clippy and tests");
+        if !all && head_is_base(root, &base) {
+            println!(
+                "HEAD is the merge-base with {base} and no package has uncommitted changes; pass --base <ref> or --all to check more"
+            );
+        } else {
+            println!("no package changed since {base}; skipping clippy and tests");
+        }
+        steps.push(skipped("clippy"));
+        steps.push(skipped("test"));
     } else {
-        let mut clippy = vec!["clippy"];
-        clippy.extend(&scope);
-        clippy.extend(["--all-targets", "--", "-D", "warnings"]);
-        steps.push(step(root, "clippy", &clippy));
+        // The whole workspace: it is cheap once built, and compiles the tests of dependents.
+        steps.push(step(
+            root,
+            "clippy",
+            &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+        ));
         let mut test = vec!["test"];
         test.extend(&scope);
         steps.push(step(root, "test", &test));
@@ -132,7 +186,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
 
     println!();
     for s in &steps {
-        let verdict = if s.passed { "PASS" } else { "FAIL" };
+        let verdict = match (s.skipped, s.passed) {
+            (true, _) => "SKIP",
+            (_, true) => "PASS",
+            _ => "FAIL",
+        };
         println!("{verdict}  {}  ({:.1}s)", s.name, s.took.as_secs_f64());
     }
     for s in steps.iter().filter(|s| !s.passed) {
@@ -175,6 +233,17 @@ mod tests {
     fn a_root_manifest_change_means_the_whole_workspace() {
         assert_eq!(changed_dirs(&files(&["crates/a/src/lib.rs", "Cargo.lock"])), None);
         assert_eq!(changed_dirs(&files(&["Cargo.toml"])), None);
+    }
+
+    #[test]
+    fn fixtures_map_to_their_package_and_shared_files_to_the_workspace() {
+        assert_eq!(
+            changed_dirs(&files(&["tests/fixtures/fake-gh/src/main.rs"])),
+            Some(files(&["tests/fixtures/fake-gh"]))
+        );
+        assert_eq!(changed_dirs(&files(&["skills/lean/SKILL.md"])), None);
+        assert_eq!(changed_dirs(&files(&["tests/fixtures/scripts/a.json"])), None);
+        assert_eq!(changed_dirs(&files(&[".cargo/config.toml"])), None);
     }
 
     #[test]

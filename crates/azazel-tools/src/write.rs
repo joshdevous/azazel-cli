@@ -579,7 +579,7 @@ fn apply_edits(original: &str, edits: &[Replacement]) -> Result<Applied, String>
         let n = i + 1;
         let old = to_lf(&edit.old);
         let new = to_lf(&edit.new);
-        if old.trim().is_empty() {
+        if old.is_empty() {
             return Err(format!("old text is empty (edit #{n})"));
         }
         if old == new {
@@ -593,6 +593,10 @@ fn apply_edits(original: &str, edits: &[Replacement]) -> Result<Applied, String>
             .map(|(at, _)| (at..at + old.len(), 0))
             .collect();
         if found.is_empty() {
+            // Whitespace alone matches too loosely to be searched for by looser ways.
+            if old.trim().is_empty() {
+                return Err(format!("old text not found (edit #{n})"));
+            }
             match crate::fuzzy::locate(&work, &old, &new) {
                 crate::fuzzy::Located::One(range, how, fitted) => {
                     found.push((range, 0));
@@ -618,10 +622,11 @@ fn apply_edits(original: &str, edits: &[Replacement]) -> Result<Applied, String>
         }
         match found.len() {
             count if count > 1 && !edit.replace_all => {
-                let lines: Vec<usize> = found
+                let mut lines: Vec<usize> = found
                     .iter()
                     .map(|(r, _)| work[..r.start].matches('\n').count() + 1)
                     .collect();
+                lines.dedup();
                 return Err(format!(
                     "old text matches {count} times (edit #{n}), at lines {}; add surrounding lines or set replace_all",
                     line_list(&lines)
@@ -668,10 +673,11 @@ impl Tool for EditTool {
     }
 
     fn description(&self) -> &str {
-        "Change an existing file by exact text replacement. Each edit replaces `old` with `new`; `old` \
-         must match the file exactly (including indentation) and occur once, unless `replace_all` is \
-         true. Edits apply in order, and nothing is written if any of them fails. Read the lines you \
-         change first."
+        "Change an existing file by text replacement. Each edit replaces `old` with `new`; `old` \
+         should match the file exactly and occur once, unless `replace_all` is true. When it does \
+         not, a single place that differs only in trailing whitespace, indentation or typographic \
+         characters is still edited, and the result says so. Edits apply in order, and nothing is \
+         written if any of them fails. Read the lines you change first."
     }
 
     fn schema(&self) -> Value {
@@ -814,7 +820,7 @@ mod tests {
         );
         assert_eq!(
             apply_edits("x x x\n", &[edit("x", "y", false)]).unwrap_err(),
-            "old text matches 3 times (edit #1), at lines 1, 1, 1; add surrounding lines or set replace_all"
+            "old text matches 3 times (edit #1), at lines 1; add surrounding lines or set replace_all"
         );
         assert_eq!(
             apply_edits("x\n", &[edit("", "y", false)]).unwrap_err(),
@@ -981,90 +987,49 @@ mod tests {
 
     #[test]
     fn fallbacks_match_one_place_and_say_how() {
-        let a = apply_edits(
-            "a  
-b
-",
-            &[edit(
-                "a
-b", "x
-y", false,
-            )],
-        )
-        .unwrap();
+        let a = apply_edits("a  \nb\n", &[edit("a\nb", "x\ny", false)]).unwrap();
         assert_eq!(
             (a.text.as_str(), a.notes[0]),
-            (
-                "x
-y
-",
-                "ignoring trailing whitespace"
-            )
+            ("x\ny\n", "ignoring trailing whitespace")
         );
         let a = apply_edits(
-            "fn f() {
-    a();
-    b();
-}
-",
-            &[edit(
-                "a();
-b();",
-                "a();
-if c {
-    b();
-}",
-                false,
-            )],
+            "fn f() {\n    a();\n    b();\n}\n",
+            &[edit("a();\nb();", "a();\nif c {\n    b();\n}", false)],
         )
         .unwrap();
-        assert_eq!(
-            a.text,
-            "fn f() {
-    a();
-    if c {
-        b();
-    }
-}
-"
-        );
+        assert_eq!(a.text, "fn f() {\n    a();\n    if c {\n        b();\n    }\n}\n");
         assert_eq!(a.notes, ["ignoring indentation"]);
-        let a = apply_edits(
-            "say “hi” – ok
-",
-            &[edit("say \"hi\" - ok", "bye", false)],
-        )
-        .unwrap();
+        let a = apply_edits("say “hi” – ok\n", &[edit("say \"hi\" - ok", "bye", false)]).unwrap();
         assert_eq!(
             (a.text.as_str(), a.notes[0]),
             (
-                "bye
-",
-                "ignoring typographic characters"
+                "bye\n",
+                "ignoring typographic characters, and normalised the typographic characters it replaced"
             )
         );
     }
 
     #[test]
     fn fallbacks_refuse_ambiguity() {
-        let err = apply_edits(
-            "  a
-x
-    a
-",
-            &[edit("	a", "b", false)],
-        )
-        .unwrap_err();
+        let err = apply_edits("  a\nx\n    a\n", &[edit("\ta", "b", false)]).unwrap_err();
         assert!(err.contains("2 places") && err.contains("lines 1, 3"), "{err}");
     }
 
     #[test]
+    fn whitespace_only_old_matches_exactly_or_not_at_all() {
+        let a = apply_edits("a\tb\tc\n", &[edit("\t", " ", true)]).unwrap();
+        assert_eq!((a.text.as_str(), a.replaced), ("a b c\n", 2));
+        let a = apply_edits("a\n\n\nb\n", &[edit("\n\n\n", "\n\n", false)]).unwrap();
+        assert_eq!(a.text, "a\n\nb\n");
+        let err = apply_edits("a \n", &[edit("\t", "a", false)]).unwrap_err();
+        assert!(err.contains("not found"), "{err}");
+        let err = apply_edits("a\tb\tc\n", &[edit("\t", " ", false)]).unwrap_err();
+        assert!(err.contains("matches 2 times"), "{err}");
+    }
+
+    #[test]
     fn not_found_hints_and_no_op_edits() {
-        let file = "fn a() {
-    let x = 1;
-    x + 2
-}
-";
+        let file = "fn a() {\n    let x = 1;\n    x + 2\n}\n";
         let err = apply_edits(
             file,
             &[edit(
@@ -1086,12 +1051,9 @@ x
         )
         .unwrap_err();
         assert!(same.contains("nothing would change"), "{same}");
-        let blank = apply_edits(
-            "a 
-",
-            &[edit(" ", "a", false)],
-        )
-        .unwrap_err();
-        assert!(blank.contains("is empty"), "{blank}");
+        let blank = apply_edits("a\n", &[edit(" ", "b", false)]).unwrap_err();
+        assert!(blank.contains("not found"), "{blank}");
+        let empty = apply_edits("a\n", &[edit("", "b", false)]).unwrap_err();
+        assert!(empty.contains("is empty"), "{empty}");
     }
 }
