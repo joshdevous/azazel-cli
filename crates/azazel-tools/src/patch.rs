@@ -348,7 +348,7 @@ fn apply_noted(original: &str, hunks: &[Hunk]) -> Result<Applied, String> {
             cursor = at;
             continue;
         }
-        let (mut old, mut new) = (&hunk.old[..], &hunk.new[..]);
+        let (mut old, mut new, mut kinds) = (&hunk.old[..], &hunk.new[..], hunk.kinds.clone());
         let find = |old: &[String]| {
             seek(&lines, old, cursor, hunk.at_end)
                 .or_else(|| anchored.and_then(|from| seek(&lines, old, from, hunk.at_end)))
@@ -359,6 +359,15 @@ fn apply_noted(original: &str, hunks: &[Hunk]) -> Result<Applied, String> {
             old = &old[..old.len() - 1];
             if new.last().is_some_and(String::is_empty) {
                 new = &new[..new.len() - 1];
+            }
+            // Drop the kinds of the trimmed lines too, or keep_context would pair them with nothing.
+            if let Some(i) = kinds.iter().rposition(|k| *k != '+') {
+                let was_context = kinds.remove(i) == ' ';
+                if new.len() < hunk.new.len() && !was_context {
+                    if let Some(j) = kinds.iter().rposition(|k| *k == '+') {
+                        kinds.remove(j);
+                    }
+                }
             }
             at = find(old);
         }
@@ -380,7 +389,7 @@ fn apply_noted(original: &str, hunks: &[Hunk]) -> Result<Applied, String> {
             notes.push(format!(
                 "hunk {n} matched ignoring whitespace or typographic differences"
             ));
-            keep_context(&hunk.kinds, new, have).join("\n")
+            keep_context(&kinds, new, have).join("\n")
         };
         if ends_line && !new.is_empty() {
             replacement.push('\n');
@@ -422,12 +431,15 @@ fn keep_context(kinds: &[char], new: &[String], have: &[&str]) -> Vec<String> {
         match kind {
             '-' => file += 1,
             ' ' => {
-                out.push(have[file].to_string());
+                out.push(
+                    have.get(file)
+                        .map_or_else(String::new, |line| (*line).to_string()),
+                );
                 file += 1;
                 added += 1;
             }
             _ => {
-                out.push(new[added].clone());
+                out.push(new.get(added).cloned().unwrap_or_default());
                 added += 1;
             }
         }
@@ -938,6 +950,30 @@ mod tests {
             kinds: kinds_of(old, new),
             at_end: false,
         }
+    }
+
+    #[test]
+    fn a_loose_hunk_with_a_trailing_blank_line_does_not_panic() {
+        let h = Hunk {
+            anchor: None,
+            old: vec!["a".into(), "  b".into(), String::new()],
+            new: vec!["a".into(), "  c".into(), String::new()],
+            kinds: vec![' ', '-', '+', ' '],
+            at_end: false,
+        };
+        let (out, _, _, _) = apply_noted(
+            "a
+    b
+",
+            &[h],
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "a
+  c
+"
+        );
     }
 
     #[test]

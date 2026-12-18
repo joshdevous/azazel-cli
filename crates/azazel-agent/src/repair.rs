@@ -32,6 +32,8 @@ pub(crate) struct Prepared {
     pub name: String,
     pub input: Value,
     pub tool: Option<Arc<dyn Tool>>,
+    /// The tool's schema, built once for the repair and the checks after it.
+    pub schema: Value,
     /// What was mended, in the words of the note; empty for a call that was right.
     pub repairs: Vec<String>,
 }
@@ -72,9 +74,11 @@ pub(crate) fn prepare(call_id: String, name: String, mut input: Value, tools: &[
             name,
             input,
             tool: None,
+            schema: Value::Null,
             repairs: Vec::new(),
         };
     };
+    let schema = tool.schema();
     let mut repairs = Vec::new();
     if aliased {
         repairs.push(format!("called as `{name}`; the tool is `{}`", tool.name()));
@@ -90,13 +94,14 @@ pub(crate) fn prepare(call_id: String, name: String, mut input: Value, tools: &[
     }
     // Arguments that were not JSON at all are refused whole, not guessed at.
     if input.get(INVALID_JSON_KEY).is_none() {
-        repair(&tool.schema(), &mut input, &mut repairs);
+        repair(&schema, &mut input, &mut repairs);
     }
     Prepared {
         call_id,
         name: tool.name().to_string(),
         input,
         tool: Some(tool),
+        schema,
         repairs,
     }
 }
@@ -285,67 +290,39 @@ fn mend_object(
 /// type), worded for the model with the fields the tool takes, so that it can send a right call
 /// at once. `None` when the input fits. Call after `repair`, which mends what can be mended.
 pub(crate) fn mismatch(tool: &str, schema: &Value, input: &Value) -> Option<String> {
-    let problem = first_problem(schema, input, &mut String::new())?;
-    Some(format!("`{tool}`: {problem}. {}", expected(schema)))
+    let problem = first_problem(schema, input)?;
+    let fields = expected(schema);
+    let sep = if fields.is_empty() { "" } else { ". " };
+    Some(format!("`{tool}`: {problem}{sep}{fields}"))
 }
 
-fn first_problem(schema: &Value, value: &Value, path: &mut String) -> Option<String> {
-    if branches(schema).is_some() {
-        return (!fits(schema, value)).then(|| format!("{} has the wrong type", shown(path)));
-    }
-    if !fits(schema, value) {
+/// Only the top level is checked: a nested value is the tool's own to judge, and it can say more
+/// about it (`report` names the failing path of its schema, `task` the agent).
+fn first_problem(schema: &Value, input: &Value) -> Option<String> {
+    let wrong = |schema: &Value, value: &Value, at: &str| {
+        if branches(schema).is_some() {
+            return (!fits(schema, value)).then(|| format!("{at} has the wrong type"));
+        }
         let wanted = types(schema).map(|t| t.join(" or ")).unwrap_or_default();
-        return Some(format!("{} must be {wanted}, not {}", shown(path), kind(value)));
+        (!fits(schema, value)).then(|| format!("{at} must be {wanted}, not {}", kind(value)))
+    };
+    if let Some(found) = wrong(schema, input, "the input") {
+        return Some(found);
     }
-    match value {
-        Value::Object(object) => {
-            let required = schema.get("required").and_then(Value::as_array);
-            if let Some(name) = required
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .find(|name| !object.contains_key(*name))
-            {
-                let at = if path.is_empty() {
-                    String::new()
-                } else {
-                    format!(" in {}", shown(path))
-                };
-                return Some(format!("required field `{name}` is missing{at}"));
-            }
-            let properties = schema.get("properties").and_then(Value::as_object)?;
-            for (key, field) in object {
-                let Some(field_schema) = properties.get(key) else {
-                    continue;
-                };
-                let len = path.len();
-                if !path.is_empty() {
-                    path.push('.');
-                }
-                path.push_str(key);
-                let found = first_problem(field_schema, field, path);
-                path.truncate(len);
-                if found.is_some() {
-                    return found;
-                }
-            }
-            None
-        }
-        Value::Array(items) => {
-            let item_schema = schema.get("items").filter(|items| items.is_object())?;
-            for (index, item) in items.iter().enumerate() {
-                let len = path.len();
-                path.push_str(&format!("[{index}]"));
-                let found = first_problem(item_schema, item, path);
-                path.truncate(len);
-                if found.is_some() {
-                    return found;
-                }
-            }
-            None
-        }
-        _ => None,
+    let object = input.as_object()?;
+    let required = schema.get("required").and_then(Value::as_array);
+    if let Some(name) = required
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find(|name| !object.contains_key(*name))
+    {
+        return Some(format!("required field `{name}` is missing"));
     }
+    let properties = schema.get("properties").and_then(Value::as_object)?;
+    object
+        .iter()
+        .find_map(|(key, field)| wrong(properties.get(key)?, field, &format!("`{key}`")))
 }
 
 fn kind(value: &Value) -> &'static str {
@@ -378,6 +355,9 @@ pub(crate) fn expected(schema: &Value) -> String {
             format!("{name} ({kind}{req})")
         })
         .collect();
+    if fields.is_empty() {
+        return String::new();
+    }
     format!("Expected fields: {}", fields.join(", "))
 }
 
@@ -428,11 +408,8 @@ mod tests {
                 .unwrap()
                 .starts_with("`edit`: `path` must be string, not a number.")
         );
-        assert!(
-            say(json!({"path": "a", "edits": [{"old": "x"}]}))
-                .unwrap()
-                .contains("required field `new` is missing in `edits[0]`")
-        );
+        // Nested values are the tool's own to judge.
+        assert!(say(json!({"path": "a", "edits": [{"old": "x"}]})).is_none());
         assert!(say(json!({"path": "a", "edits": [], "extra": 1})).is_none());
     }
 

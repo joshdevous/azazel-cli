@@ -1830,6 +1830,7 @@ impl Core {
             name,
             input,
             tool,
+            schema,
             repairs,
         } = call;
         self.emit(AgentEvent::ToolStart {
@@ -1838,7 +1839,9 @@ impl Core {
             input: input.clone(),
         });
         let started = Instant::now();
-        let mut output = self.execute(&call_id, &name, input, tool, &repairs, cancel).await;
+        let mut output = self
+            .execute(&call_id, &name, input, tool, &schema, &repairs, cancel)
+            .await;
         // After the cut for size, so the model always sees what it called wrong.
         if let Some(note) = note {
             output.content.push(Block::text(note));
@@ -1862,6 +1865,7 @@ impl Core {
         name: &str,
         input: Value,
         tool: Option<Arc<dyn Tool>>,
+        schema: &Value,
         repairs: &[String],
         cancel: &CancellationToken,
     ) -> ToolOutput {
@@ -1871,10 +1875,10 @@ impl Core {
         if input.get(INVALID_JSON_KEY).is_some() {
             return ToolOutput::error(format!(
                 "`{name}`: the arguments were not valid JSON (often cut off because they were too long); send one complete JSON object, and split large content over several calls. {}",
-                repair::expected(&tool.schema())
+                repair::expected(schema)
             ));
         }
-        if let Some(message) = repair::mismatch(name, &tool.schema(), &input) {
+        if let Some(message) = repair::mismatch(name, schema, &input) {
             return ToolOutput::error(message);
         }
         if cancel.is_cancelled() {
