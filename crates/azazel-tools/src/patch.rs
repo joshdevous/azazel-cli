@@ -225,7 +225,7 @@ pub fn named_paths(text: &str) -> Vec<String> {
 
 /// Where the lines `wanted` are among `lines`, at `from` or after; with `at_end`, only as the
 /// last lines. Lines are compared as they are, then without trailing space, then without any
-/// space around them, the first way that finds them winning.
+/// space around them, then with typographic quotes, dashes and spaces made plain, the first way that finds them winning.
 fn seek(lines: &[&str], wanted: &[String], from: usize, at_end: bool) -> Option<usize> {
     if wanted.len() > lines.len() {
         return None;
@@ -236,10 +236,11 @@ fn seek(lines: &[&str], wanted: &[String], from: usize, at_end: bool) -> Option<
     } else {
         from.min(last + 1)..=last
     };
-    let ways: [fn(&str, &str) -> bool; 3] = [
+    let ways: [fn(&str, &str) -> bool; 4] = [
         |a, b| a == b,
         |a, b| a.trim_end() == b.trim_end(),
         |a, b| a.trim() == b.trim(),
+        |a, b| crate::fuzzy::normalize(a).trim() == crate::fuzzy::normalize(b).trim(),
     ];
     ways.iter().find_map(|same| {
         starts.clone().find(|&at| {
@@ -333,8 +334,10 @@ fn apply(original: &str, hunks: &[Hunk]) -> Result<(String, Vec<LineRange>, Vec<
         }
         let Some(at) = at else {
             let first = old.iter().find(|line| !line.trim().is_empty()).unwrap_or(&old[0]);
+            let wanted: Vec<&str> = old.iter().map(String::as_str).collect();
             return Err(format!(
-                "hunk {n}: its lines were not found, starting with `{first}`"
+                "hunk {n}: its lines were not found, starting with `{first}`{}",
+                crate::fuzzy::nearest(&lines, &wanted)
             ));
         };
         let last = at + old.len() - 1;
@@ -939,6 +942,20 @@ mod tests {
         assert_eq!(error, "hunk 2: its lines were not found, starting with `zzz`");
         let error = apply("a\n", &[hunk(Some("fn missing"), &["a"], &["b"])]).unwrap_err();
         assert!(error.contains("`fn missing`"), "{error}");
+        let error = apply("a\n    b\nc\n", &[hunk(None, &["    x"], &["y"])]).unwrap_err();
+        assert!(error.contains("starting with `    x`"), "{error}");
+        let (out, ..) = apply(
+            "say \u{201c}hi\u{201d}\n",
+            &[hunk(None, &["say \"hi\""], &["bye"])],
+        )
+        .unwrap();
+        assert_eq!(out, "bye\n");
+        let error = apply(
+            "fn a() {\n    let x = 1;\n    x + 2\n}\n",
+            &[hunk(None, &["    let x = 1;", "    x + 3"], &["y"])],
+        )
+        .unwrap_err();
+        assert!(error.contains("closest block starts at line 2"), "{error}");
         // `*** End of File`: only the last lines will do.
         let at_end = Hunk {
             at_end: true,

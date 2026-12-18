@@ -152,8 +152,12 @@ An edit that fails for another reason does not use the allowance up.
 #### How `edit` and `write` write
 
 `edit` applies its edits in order and writes nothing if any of them fails. Each `old` must occur exactly once
-unless `replace_all` is true; the errors are `old text not found (edit #N)` and `old text matches N times (edit
-#N); add surrounding lines or set replace_all`.
+unless `replace_all` is true. When the exact text is not there, `edit` tries, in order, ignoring trailing
+whitespace, ignoring indentation (`new` is re-indented to fit), and ignoring typographic quotes, dashes and
+spaces; it accepts a way only when it finds exactly one place, and the result says which one matched. The
+errors are `old text not found (edit #N)`, followed by the closest block of the file with its line number and
+the first line that differs; `old text matches N times (edit #N), at lines ...; add surrounding lines or set
+replace_all`; and refusals of an empty or whitespace-only `old` and of an `old` equal to `new`.
 
 CRLF line endings and a byte-order mark are preserved. Both tools write through a temporary file and a rename.
 
@@ -187,7 +191,8 @@ When a language server covers the file, its errors for the new content are appen
 - `*** Update File:` changes a file with `@@` hunks: lines starting with a space are context, `-` lines are removed
   and `+` lines added. The text after `@@` is a line looked for first, to tell apart places that look alike; a
   hunk's lines are looked for after it and after the previous hunk, exactly, then ignoring spaces at the ends of
-  lines.
+  lines, then around them, then also typographic quotes, dashes and spaces. A hunk that does not fit names the
+  closest region of the file with its line number.
 - `*** End of File` after a hunk ties it to the end of the file. A hunk of only `+` lines adds them after its `@@`
   line, or at the end of the file.
 - `*** Move to:` right after the header moves the file as well; the new path must not exist.

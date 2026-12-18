@@ -488,6 +488,8 @@ pub(crate) struct Applied {
     pub targets: Vec<LineRange>,
     /// The replacements as runs of lines, in an order in which they can be applied one by one.
     pub splices: Vec<Splice>,
+    /// How edits matched when not exactly, one entry per such edit.
+    pub notes: Vec<&'static str>,
 }
 
 fn line_ends(text: &str) -> u32 {
@@ -572,26 +574,63 @@ fn apply_edits(original: &str, edits: &[Replacement]) -> Result<Applied, String>
     let mut replaced = 0;
     let mut targets = Vec::new();
     let mut splices: Vec<Splice> = Vec::new();
+    let mut notes: Vec<&'static str> = Vec::new();
     for (i, edit) in edits.iter().enumerate() {
         let n = i + 1;
         let old = to_lf(&edit.old);
         let new = to_lf(&edit.new);
-        if old.is_empty() {
+        if old.trim().is_empty() {
             return Err(format!("old text is empty (edit #{n})"));
         }
-        let found: Vec<(std::ops::Range<usize>, &str)> = work
+        if old == new {
+            return Err(format!(
+                "old and new text are the same, so nothing would change (edit #{n})"
+            ));
+        }
+        let mut new = new;
+        let mut found: Vec<(std::ops::Range<usize>, usize)> = work
             .match_indices(&old)
-            .map(|(at, _)| (at..at + old.len(), new.as_str()))
+            .map(|(at, _)| (at..at + old.len(), 0))
             .collect();
+        if found.is_empty() {
+            match crate::fuzzy::locate(&work, &old, &new) {
+                crate::fuzzy::Located::One(range, how, fitted) => {
+                    found.push((range, 0));
+                    new = fitted;
+                    notes.push(how);
+                }
+                crate::fuzzy::Located::Many(how, lines) => {
+                    return Err(format!(
+                        "old text not found exactly, and matches {} places {how} (lines {}); add surrounding lines (edit #{n})",
+                        lines.len(),
+                        line_list(&lines)
+                    ));
+                }
+                crate::fuzzy::Located::None => {
+                    let lines: Vec<&str> = work.split('\n').collect();
+                    let wanted: Vec<&str> = old.split('\n').collect();
+                    return Err(format!(
+                        "old text not found (edit #{n}){}",
+                        crate::fuzzy::nearest(&lines, &wanted)
+                    ));
+                }
+            }
+        }
         match found.len() {
-            0 => return Err(format!("old text not found (edit #{n})")),
             count if count > 1 && !edit.replace_all => {
+                let lines: Vec<usize> = found
+                    .iter()
+                    .map(|(r, _)| work[..r.start].matches('\n').count() + 1)
+                    .collect();
                 return Err(format!(
-                    "old text matches {count} times (edit #{n}); add surrounding lines or set replace_all"
+                    "old text matches {count} times (edit #{n}), at lines {}; add surrounding lines or set replace_all",
+                    line_list(&lines)
                 ));
             }
             count => replaced += count,
         }
+        let found: Vec<(std::ops::Range<usize>, &str)> =
+            found.into_iter().map(|(r, _)| (r, new.as_str())).collect();
         let (text, lines, runs) = replace_ranges(&work, &found);
         targets.extend(lines.into_iter().map(|lines| before_splices(&splices, lines)));
         // Lowest last: each run is counted in the text the runs below it have already changed.
@@ -609,7 +648,17 @@ fn apply_edits(original: &str, edits: &[Replacement]) -> Result<Applied, String>
         replaced,
         targets,
         splices,
+        notes,
     })
+}
+
+/// Up to five line numbers, as `3, 9, 12`, with `…` when there are more.
+fn line_list(lines: &[usize]) -> String {
+    let mut out: Vec<String> = lines.iter().take(5).map(usize::to_string).collect();
+    if lines.len() > 5 {
+        out.push("…".into());
+    }
+    out.join(", ")
 }
 
 #[async_trait]
@@ -721,7 +770,10 @@ impl Tool for EditTool {
         } else {
             "replacements"
         };
-        let summary = format!("edited {shown} ({} {noun})", applied.replaced);
+        let mut summary = format!("edited {shown} ({} {noun})", applied.replaced);
+        if !applied.notes.is_empty() {
+            summary.push_str(&format!("; matched {}", applied.notes.join(", ")));
+        }
         let details = diff_details(ctx, &path, &original, &written.content);
         ToolOutput::text(written.report(ctx, &path, summary).await).with_details(details)
     }
@@ -762,7 +814,7 @@ mod tests {
         );
         assert_eq!(
             apply_edits("x x x\n", &[edit("x", "y", false)]).unwrap_err(),
-            "old text matches 3 times (edit #1); add surrounding lines or set replace_all"
+            "old text matches 3 times (edit #1), at lines 1, 1, 1; add surrounding lines or set replace_all"
         );
         assert_eq!(
             apply_edits("x\n", &[edit("", "y", false)]).unwrap_err(),
@@ -925,5 +977,121 @@ mod tests {
             .call(json!({"path": "agent://scout-1", "content": "x"}), &ctx)
             .await;
         assert!(other.is_error && other.text_content().contains("agent://"));
+    }
+
+    #[test]
+    fn fallbacks_match_one_place_and_say_how() {
+        let a = apply_edits(
+            "a  
+b
+",
+            &[edit(
+                "a
+b", "x
+y", false,
+            )],
+        )
+        .unwrap();
+        assert_eq!(
+            (a.text.as_str(), a.notes[0]),
+            (
+                "x
+y
+",
+                "ignoring trailing whitespace"
+            )
+        );
+        let a = apply_edits(
+            "fn f() {
+    a();
+    b();
+}
+",
+            &[edit(
+                "a();
+b();",
+                "a();
+if c {
+    b();
+}",
+                false,
+            )],
+        )
+        .unwrap();
+        assert_eq!(
+            a.text,
+            "fn f() {
+    a();
+    if c {
+        b();
+    }
+}
+"
+        );
+        assert_eq!(a.notes, ["ignoring indentation"]);
+        let a = apply_edits(
+            "say “hi” – ok
+",
+            &[edit("say \"hi\" - ok", "bye", false)],
+        )
+        .unwrap();
+        assert_eq!(
+            (a.text.as_str(), a.notes[0]),
+            (
+                "bye
+",
+                "ignoring typographic characters"
+            )
+        );
+    }
+
+    #[test]
+    fn fallbacks_refuse_ambiguity() {
+        let err = apply_edits(
+            "  a
+x
+    a
+",
+            &[edit("	a", "b", false)],
+        )
+        .unwrap_err();
+        assert!(err.contains("2 places") && err.contains("lines 1, 3"), "{err}");
+    }
+
+    #[test]
+    fn not_found_hints_and_no_op_edits() {
+        let file = "fn a() {
+    let x = 1;
+    x + 2
+}
+";
+        let err = apply_edits(
+            file,
+            &[edit(
+                "    let x = 1;
+    x + 3",
+                "y",
+                false,
+            )],
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("starts at line 2") && err.contains("line 3") && err.contains("x + 3"),
+            "{err}"
+        );
+        let same = apply_edits(
+            "a
+",
+            &[edit("a", "a", false)],
+        )
+        .unwrap_err();
+        assert!(same.contains("nothing would change"), "{same}");
+        let blank = apply_edits(
+            "a 
+",
+            &[edit(" ", "a", false)],
+        )
+        .unwrap_err();
+        assert!(blank.contains("is empty"), "{blank}");
     }
 }

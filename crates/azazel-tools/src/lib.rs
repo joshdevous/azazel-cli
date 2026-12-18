@@ -7,6 +7,7 @@ pub mod check;
 pub mod debug;
 pub mod eval;
 pub mod format;
+mod fuzzy;
 pub mod gh;
 pub mod guards;
 pub mod loop_guard;
