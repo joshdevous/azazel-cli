@@ -49,6 +49,9 @@ cargo build --no-default-features -p azazel-cli
 cargo xtask docs-check
 ```
 
+Or in one go: `cargo xtask check [--base main] [--all]` runs the same gates, limited to the packages changed
+since the merge-base with `main`, and prints a PASS/FAIL summary.
+
 The whole suite runs in CI (`.github/workflows/ci.yml`) on Linux, with `cargo nextest`, on every push,
 pull request and release tag; the docs check runs there as one of the tests. Windows and macOS run it
 when CI is started by hand (`gh workflow run ci`); do that before a release that touches
@@ -67,6 +70,7 @@ Other tasks:
 
 | Command | Does |
 |---|---|
+| `cargo xtask check [--base <ref>] [--all]` | Fast pre-handover check: fmt, clippy and tests of the packages changed since the merge-base with `--base` (default `main`; `--all` for the workspace), the no-default-features build and docs-check. Runs every step, prints PASS/FAIL with durations and the last 60 lines of failed steps; exit 1 on any failure |
 | `cargo xtask docs-check` | Compares the docs with the code; see [Docs](#docs) |
 | `cargo xtask bench-startup` | Builds the `dist` profile binary (the one that ships) and fails when it is larger than 64 MB, or `azazel --version` takes more than 30 ms, or a scripted `azazel -p hi` more than 150 ms. Prints the size and what it gained since the last run |
 | `cargo xtask rpc-schema` | Writes `docs/rpc.schema.json` from `azazel-protocol`; run it after changing the protocol |

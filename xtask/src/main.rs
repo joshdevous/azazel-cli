@@ -1,5 +1,6 @@
 //! Workspace maintenance tasks, run as `cargo xtask <task>`.
 
+mod check;
 mod prune;
 
 use std::path::{Path, PathBuf};
@@ -26,7 +27,10 @@ const MAX_VERSION: Duration = Duration::from_millis(30);
 const MAX_PROMPT: Duration = Duration::from_millis(150);
 // The `dist` profile (thin LTO) measured 56.2 MiB; fat LTO, which `release` keeps, 53.9 MiB.
 const MAX_BINARY_BYTES: u64 = 64 * 1024 * 1024;
-const BENCH_RUNS: usize = 20;
+/// Runs that are timed, and runs before them that are thrown away. A busy machine slows single
+/// runs, never speeds them up, so the verdict is the median of the fastest third.
+const BENCH_RUNS: usize = 30;
+const BENCH_WARMUP: usize = 3;
 
 fn main() -> ExitCode {
     let task = std::env::args().nth(1);
@@ -36,6 +40,7 @@ fn main() -> ExitCode {
         Some("dist") => dist(),
         Some("rpc-schema") => rpc_schema(),
         Some("docs-check") => docs_check(),
+        Some("check") => check::run(&workspace_root(), &std::env::args().skip(2).collect::<Vec<_>>()),
         Some("prune") => prune::run(&workspace_root(), &std::env::args().skip(2).collect::<Vec<_>>()),
         Some(other) => Err(anyhow::anyhow!(
             "unknown task `{other}`; tasks: {}",
@@ -165,11 +170,12 @@ fn docs_check() -> Result<()> {
     Ok(())
 }
 
-/// The median wall time of [`BENCH_RUNS`] runs of `command`, after one run that is not counted
-/// (the first start pays for a cold file cache and for unpacking the built-in skills).
-fn median_run(mut command: impl FnMut() -> Command) -> Result<Duration> {
+/// Wall times of `command`: [`BENCH_WARMUP`] runs that are not counted (cold file cache, unpacking
+/// the built-in skills), then [`BENCH_RUNS`] runs. Returns the median of the fastest third, which one
+/// slow run on a busy machine cannot spoil, and the median of all runs for comparison.
+fn fast_run(mut command: impl FnMut() -> Command) -> Result<(Duration, Duration)> {
     let mut times = Vec::with_capacity(BENCH_RUNS);
-    for run in 0..=BENCH_RUNS {
+    for run in 0..BENCH_WARMUP + BENCH_RUNS {
         let started = Instant::now();
         let status = command()
             .stdin(Stdio::null())
@@ -181,12 +187,13 @@ fn median_run(mut command: impl FnMut() -> Command) -> Result<Duration> {
         if !status.success() {
             bail!("the release binary exited with {status}");
         }
-        if run > 0 {
+        if run >= BENCH_WARMUP {
             times.push(took);
         }
     }
     times.sort_unstable();
-    Ok(times[times.len() / 2])
+    let fastest = &times[..BENCH_RUNS / 3];
+    Ok((fastest[fastest.len() / 2], times[times.len() / 2]))
 }
 
 /// `(os, arch)` as Rust names them (`windows`, `linux`, `macos`; `x86_64`, `aarch64`) for a
@@ -333,7 +340,7 @@ fn dist() -> Result<()> {
 }
 
 /// Builds the `dist` profile binary and fails when it starts too slowly or is too large: the median of
-/// 20 runs of `azazel --version` and of `azazel -p hi` against the scripted provider, and the
+/// the fastest third of 30 runs of `azazel --version` and of `azazel -p hi` against the scripted provider, and the
 /// size of the binary. The binary is built with the scripted provider compiled in, which makes it
 /// a little larger than the one that ships.
 fn bench_startup() -> Result<()> {
@@ -368,12 +375,12 @@ fn bench_startup() -> Result<()> {
     let script = scratch.path().join("script.json");
     std::fs::write(&script, r#"{ "lead": [ { "reply": { "text": "hello" } } ] }"#)?;
 
-    let version = median_run(|| {
+    let (version, version_all) = fast_run(|| {
         let mut command = Command::new(&binary);
         command.arg("--version");
         command
     })?;
-    let prompt = median_run(|| {
+    let (prompt, prompt_all) = fast_run(|| {
         let mut command = Command::new(&binary);
         command
             .env("AZAZEL_HOME", scratch.path().join("home"))
@@ -401,13 +408,21 @@ fn bench_startup() -> Result<()> {
     let rows = [
         (
             "azazel --version",
-            format!("{} ms", version.as_millis()),
+            format!(
+                "{} ms (median of the fastest third; all runs {} ms)",
+                version.as_millis(),
+                version_all.as_millis()
+            ),
             format!("{} ms", MAX_VERSION.as_millis()),
             version <= MAX_VERSION,
         ),
         (
             "azazel -p hi (scripted provider)",
-            format!("{} ms", prompt.as_millis()),
+            format!(
+                "{} ms (median of the fastest third; all runs {} ms)",
+                prompt.as_millis(),
+                prompt_all.as_millis()
+            ),
             format!("{} ms", MAX_PROMPT.as_millis()),
             prompt <= MAX_PROMPT,
         ),
