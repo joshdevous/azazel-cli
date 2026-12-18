@@ -1064,6 +1064,54 @@ async fn old_tool_results_are_elided_once_the_context_passes_the_micro_threshold
     );
 }
 
+/// Runs `rounds` tool calls and an answer, waits `pause`, sends a second prompt, and counts the
+/// results elided in the request that prompt caused. The thresholds never fire on their own.
+async fn elided_after_pause(rounds: usize, pause: Duration) -> usize {
+    let mut session = start(Setup {
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
+        context_window: 100_000,
+        compaction: CompactionSettings {
+            enabled: true,
+            reserve_tokens: 100,
+            keep_recent_tokens: 300,
+            keep_tool_results: 1,
+            micro_threshold: 1.0,
+            micro_min_savings: 0.9,
+            login_max_tokens: 0,
+            auto_percent: 0,
+            keep_user_messages: 2,
+        },
+        ..Setup::default()
+    });
+    big_rounds(&session, rounds);
+    session.mock.push("a", MockStep::text("done"));
+    session.run("go").await;
+    tokio::time::advance(pause).await;
+    session.mock.push("a", MockStep::text("again"));
+    session.run("more").await;
+    let requests = session.mock.requests_for("a");
+    result_texts(requests.last().unwrap())
+        .iter()
+        .filter(|text| text.starts_with("[result elided"))
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn old_results_are_elided_when_the_prompt_cache_has_expired() {
+    // Three results of 400 tokens in a 100k window: far below the savings gate and the threshold.
+    assert_eq!(elided_after_pause(3, Duration::from_secs(301)).await, 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn old_results_are_kept_while_the_prompt_cache_is_warm() {
+    assert_eq!(elided_after_pause(3, Duration::from_secs(299)).await, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_expired_cache_with_nothing_to_elide_changes_nothing() {
+    assert_eq!(elided_after_pause(1, Duration::from_secs(3600)).await, 0);
+}
+
 /// How often a request did not start with the messages of the one before it: each time, the
 /// provider's prompt cache misses and the whole conversation is written to it again.
 async fn history_rewrites(micro_min_savings: f64) -> usize {

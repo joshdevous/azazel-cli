@@ -469,7 +469,9 @@ two steps. Both are recorded as new entries; the original messages stay in the s
 
    Eliding changes messages the provider has cached, so the next request writes the whole conversation to the
    cache again. It is therefore done in batches, once the results to elide add up to `micro_min_savings` of the
-   window (or when a summary is due). Only results that can be got again are elided (`read`, `shell`, `grep`,
+   window (or when a summary is due). Once the prompt cache has expired anyway, because the last response came
+   longer ago than the cache lives (the provider's reported lifetime, else 5 minutes), the next request elides
+   whatever there is, whatever the threshold and the savings. Only results that can be got again are elided (`read`, `shell`, `grep`,
    `glob`, the web tools, `edit`, `write`, `patch`, `job`, `pty`, `eval`, `browser`, `screen`, `lsp`, `debug`,
    `memory_search`, `session_recall`); sub-agent reports, plans, answers and MCP results stay.
 2. **Summarising.** When the estimate comes within `reserve_tokens` of the window, everything except roughly the

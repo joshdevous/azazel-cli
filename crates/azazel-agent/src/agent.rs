@@ -57,6 +57,8 @@ const MAX_RULE_STOPS: u32 = 2;
 /// Automatic summaries that may fail in a row before none is tried any more; see
 /// `Core::compact_failures`.
 const MAX_COMPACT_FAILURES: u32 = 3;
+/// Prompt cache lifetime assumed when the provider does not say (Anthropic's default).
+const DEFAULT_CACHE_TTL_SECS: u64 = 300;
 
 /// What one request produced.
 enum Reply {
@@ -493,6 +495,7 @@ impl Agent {
                 entries: config.initial_messages,
                 notes: std::collections::HashSet::new(),
                 anchor: None,
+                last_response: None,
                 compact_failures: 0,
                 hub: hub.clone(),
                 status: status.clone(),
@@ -633,6 +636,9 @@ struct Core {
     notes: std::collections::HashSet<String>,
     /// `(entries.len(), context tokens)` as of the last response that reported usage.
     anchor: Option<(usize, u64)>,
+    /// When the last response arrived and how long the provider keeps its prompt cache (seconds).
+    /// Tokio's clock, so tests can move it.
+    last_response: Option<(tokio::time::Instant, u64)>,
     /// Automatic summaries that failed in a row. From [`MAX_COMPACT_FAILURES`] on none is tried
     /// again until one asked for by hand succeeds: a context that cannot be summarised would
     /// otherwise cost a doomed request every turn.
@@ -1236,6 +1242,10 @@ impl Core {
     fn record_response(&mut self, message: &Message) {
         let Some(meta) = &message.meta else { return };
         self.add_usage(&meta.usage);
+        self.last_response = Some((
+            tokio::time::Instant::now(),
+            meta.usage.cache_ttl_secs.unwrap_or(DEFAULT_CACHE_TTL_SECS),
+        ));
         let tokens = meta.usage.context_tokens();
         if tokens > 0 {
             self.anchor = Some((self.entries.len() + 1, tokens));
@@ -1368,7 +1378,11 @@ impl Core {
         }
         let window = self.capped_window(window, login);
         let compact_at = self.compaction.compact_at(window);
-        if estimate as f64 > self.compaction.micro_threshold * window as f64 {
+        // After a pause longer than the prompt cache lives, rewriting history costs nothing.
+        let cache_expired = self
+            .last_response
+            .is_some_and(|(at, ttl)| at.elapsed() > Duration::from_secs(ttl));
+        if cache_expired || estimate as f64 > self.compaction.micro_threshold * window as f64 {
             let targets = compaction::micro_targets(&self.entries, self.compaction.keep_tool_results);
             let freed: u64 = targets
                 .iter()
@@ -1376,8 +1390,9 @@ impl Core {
                 .sum();
             // An elision rewrites history the provider has cached, so it is done in batches worth
             // that cost, or when the alternative is a summary, which rewrites it anyway.
-            let worth_it =
-                freed as f64 >= self.compaction.micro_min_savings * window as f64 || estimate > compact_at;
+            let worth_it = cache_expired
+                || freed as f64 >= self.compaction.micro_min_savings * window as f64
+                || estimate > compact_at;
             let targets = if worth_it { targets } else { Vec::new() };
             let mut changed = false;
             let recall = self.recall_offered();
