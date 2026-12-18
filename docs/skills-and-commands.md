@@ -219,6 +219,7 @@ put a skill with the same `name` in `~/.azazel/skills` or the project.
 | `media-generation` | Prompts for images, video, 3D models, audio and sprite sheets |
 | `performance` | Measuring, profiling and proving a speed or memory improvement |
 | `playtest` | Running a game or application build and trying it as a user would |
+| `prompt-audit` | Reviewing instruction files (context files, rules, skills, agents, permissions, hooks, memories) for outdated, redundant, conflicting or over-forceful text, and proposing edits |
 | `refactoring` | Restructuring code without changing what it does |
 | `release-engineering` | Versioning, changelogs, CI matrices, cross-compiling, packaging |
 | `reverse-engineering` | Understanding software or data without its source: binaries, file formats, protocols |

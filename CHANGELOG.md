@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- Built-in skill `prompt-audit`: reviews your AGENTS.md, rules, skills, agent definitions, permissions, hooks and memories for outdated, redundant, conflicting or over-forceful instructions, and proposes edits without making them.
+
 ## [0.46.0] - 2026-12-17
 
 ### Added
