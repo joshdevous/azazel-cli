@@ -938,8 +938,14 @@ impl Router {
         }
     }
 
+    /// A policy of one attempt means no retries at all (side questions, cache warming, the
+    /// classifier), so transient errors get no extra tries there either.
     fn transient_attempts(&self) -> u32 {
-        self.policy.transient_attempts
+        if self.policy.max_attempts <= 1 {
+            self.policy.max_attempts
+        } else {
+            self.policy.transient_attempts
+        }
     }
 
     /// The failure count at which a model is out for the request, whatever the error.

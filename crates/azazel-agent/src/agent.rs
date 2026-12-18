@@ -1859,6 +1859,10 @@ impl Core {
         result
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one tool call's parts, prepared once by the caller"
+    )]
     async fn execute(
         &self,
         call_id: &str,
