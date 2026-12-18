@@ -46,11 +46,17 @@ pub trait AgentHooks: Send + Sync {
         None
     }
 
-    /// Returning a reason cancels a manual compaction.
+    /// Whether a reason that `stop` just returned counts against `[limits] stop_hook_retries`.
+    /// Blockers with a cap of their own (goal nudges, the advisor) answer false.
+    fn stop_counts(&self, _agent: &AgentInfo, _reason: &str) -> bool {
+        true
+    }
+
     /// A `stop` hook kept blocking and the agent stopped anyway after `blocks` extra turns; `reason`
     /// is the last one it gave.
     fn stop_gave_up(&self, _agent: &AgentInfo, _blocks: u32, _reason: &str) {}
 
+    /// Returning a reason cancels a manual compaction.
     async fn pre_compact(&self, _agent: &AgentInfo, _manual: bool) -> Option<String> {
         None
     }

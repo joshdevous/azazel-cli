@@ -1298,11 +1298,13 @@ once, during a retry wait too.
 
 ## Output truncation and artifacts
 
-A tool result whose text exceeds `max_result_bytes` (default 50000) is cut at that size. The full text is saved
-under `~/.azazel/projects/<slug>/artifacts/` and the result ends with:
+A tool result whose text exceeds `max_result_bytes` (default 50000) is cut to that size, keeping the first 40% and the
+last 60% (build and test output ends with the errors) with a note between them. Each cut moves to a line boundary
+unless that would cost more than half of the end part, as with one very long last line. The full text is saved
+under `~/.azazel/projects/<slug>/artifacts/` and the note reads:
 
 ```text
-[output truncated: 181234 bytes in total] full output: artifact://<call id>
+[output truncated: 181234 bytes (310 lines) left out of 231234] full output: artifact://<call id> (`read` it with offset and limit)
 ```
 
 The agent reads the rest with `read artifact://<call id>`. The same directory holds other files tools produce:

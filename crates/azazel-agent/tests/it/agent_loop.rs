@@ -2411,6 +2411,44 @@ async fn a_stop_hook_that_always_blocks_is_given_up_on_after_the_cap() {
     );
 }
 
+/// A built-in blocker with a cap of its own: five nudges, none counted against the stop-hook cap.
+#[derive(Default)]
+struct Nudges {
+    calls: Mutex<u32>,
+    gave_up: Mutex<u32>,
+}
+
+#[async_trait]
+impl AgentHooks for Nudges {
+    async fn stop(&self, _: &AgentInfo, _: bool) -> Option<String> {
+        let mut calls = self.calls.lock().unwrap();
+        *calls += 1;
+        (*calls <= 5).then(|| "keep working on the goal".to_string())
+    }
+    fn stop_counts(&self, _: &AgentInfo, _: &str) -> bool {
+        false
+    }
+    fn stop_gave_up(&self, _: &AgentInfo, _: u32, _: &str) {
+        *self.gave_up.lock().unwrap() += 1;
+    }
+}
+
+#[tokio::test]
+async fn blockers_with_their_own_cap_do_not_use_up_the_stop_hook_cap() {
+    let hooks = Arc::new(Nudges::default());
+    let mut session = start(Setup {
+        hooks: hooks.clone(),
+        ..Setup::default()
+    });
+    for _ in 0..6 {
+        session.mock.push("a", MockStep::text("done"));
+    }
+    session.run("go").await;
+
+    assert_eq!(session.mock.requests_for("a").len(), 6);
+    assert_eq!(*hooks.gave_up.lock().unwrap(), 0);
+}
+
 /// Withdraws a reply that says `forbidden`, and counts how often it did.
 #[derive(Default)]
 struct WordRule {

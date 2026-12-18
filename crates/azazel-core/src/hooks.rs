@@ -138,6 +138,15 @@ impl Hooks {
         !self.0.disabled
     }
 
+    /// True once when `reason` is what a configured stop hook just blocked `agent` with, as opposed
+    /// to a built-in blocker (goal, advisor, report, checks); only the former counts against
+    /// `[limits] stop_hook_retries`.
+    pub fn take_stop_block(&self, agent: &str, reason: &str) -> bool {
+        lock(&self.0.stop_blocks)
+            .remove(agent)
+            .is_some_and(|last| last == reason)
+    }
+
     /// Config hooks in event order, then the hooks of the skills used in this session.
     pub fn list(&self) -> Vec<HookInfo> {
         let skills = self.0.skills.read().unwrap_or_else(PoisonError::into_inner);
@@ -214,6 +223,7 @@ impl Extension for HooksExt {
             session_context: Mutex::default(),
             calls: Mutex::default(),
             agent_hooks: Mutex::default(),
+            stop_blocks: Mutex::default(),
             shell: self.shell.clone(),
             paths: self.paths.clone(),
             claude_compat: self.claude_compat,
@@ -918,6 +928,9 @@ struct Inner {
     calls: Mutex<VecDeque<(String, String, Value)>>,
     /// Ids of the agents an `agent` hook is currently running a verifier for.
     agent_hooks: Mutex<Vec<String>>,
+    /// Agent id to the reason a configured `stop` or `subagent_stop` hook last blocked it with,
+    /// until the agent loop has taken it with [`Hooks::take_stop_block`].
+    stop_blocks: Mutex<BTreeMap<String, String>>,
     shell: Shell,
     paths: Paths,
     claude_compat: bool,
@@ -1599,7 +1612,17 @@ impl EventHandler for Dispatcher {
                     .agent(agent)
                     .field("stop_hook_active", *stop_hook_active)
                     .blockable(true);
-                hooks.run(ctx, occasion).await.outcome()
+                let outcome = hooks.run(ctx, occasion).await.outcome();
+                let mut blocks = lock(&hooks.stop_blocks);
+                match &outcome {
+                    Outcome::Block { reason } => {
+                        blocks.insert(agent.id.clone(), reason.clone());
+                    }
+                    Outcome::Continue => {
+                        blocks.remove(&agent.id);
+                    }
+                }
+                outcome
             }
             Event::PermissionRequest {
                 agent,

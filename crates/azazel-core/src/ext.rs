@@ -1129,6 +1129,12 @@ impl AgentHooks for BusHooks {
         }
     }
 
+    fn stop_counts(&self, agent: &AgentInfo, reason: &str) -> bool {
+        self.services
+            .get::<crate::hooks::Hooks>()
+            .is_some_and(|hooks| hooks.take_stop_block(&agent.id, reason))
+    }
+
     fn stop_gave_up(&self, agent: &AgentInfo, blocks: u32, reason: &str) {
         if let Some(ui) = self.services.get::<crate::ui::Ui>() {
             ui.0.notify(

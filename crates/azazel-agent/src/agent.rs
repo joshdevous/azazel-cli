@@ -11,7 +11,6 @@ use azazel_ai::{
     StopReason, StreamEvent, SystemPart, ThinkingLevel, ToolSpec, Usage,
 };
 use futures::StreamExt;
-use futures::stream;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -989,19 +988,22 @@ impl Actor {
                     .drive(self.core.hooks.stop(&self.core.info, stop_hook_active))
                     .await;
                 if let Some(reason) = keep_going {
+                    let counted = self.core.hooks.stop_counts(&self.core.info, &reason);
                     let cap = self.core.limits.stop_hook_retries;
-                    if cap > 0 && stop_blocks >= cap {
+                    if counted && cap > 0 && stop_blocks >= cap {
                         // A check that can never pass would keep the run busy for ever.
                         self.core
                             .hooks
                             .stop_gave_up(&self.core.info, stop_blocks, &reason);
-                        return Ok(stop);
+                    } else {
+                        stop_blocks += u32::from(counted);
+                        self.core
+                            .push_note(format!("{STOP_HOOK_OPEN}{reason}\n</stop-hook>"));
+                        stop_hook_active = true;
+                        continue;
                     }
-                    stop_blocks += 1;
-                    self.core
-                        .push_note(format!("{STOP_HOOK_OPEN}{reason}\n</stop-hook>"));
-                    stop_hook_active = true;
-                    continue;
+                } else {
+                    stop_blocks = 0;
                 }
                 // A message that arrived while the stop hooks ran gets its turn now, instead of
                 // waiting in the queue until the next prompt.
@@ -2013,7 +2015,14 @@ async fn run_bounded<F: std::future::Future>(
     futures: impl IntoIterator<Item = F>,
     limit: usize,
 ) -> Vec<F::Output> {
-    stream::iter(futures).buffered(limit).collect().await
+    // A permit per running call: a slow early call holds one, but never keeps later ones from starting.
+    let permits = tokio::sync::Semaphore::new(limit.max(1));
+    let permits = &permits;
+    futures::future::join_all(futures.into_iter().map(|future| async move {
+        let _permit = permits.acquire().await;
+        future.await
+    }))
+    .await
 }
 
 /// Splits `text` into a head (40% of `budget`) and a tail (60%), each cut at a line boundary
@@ -2033,8 +2042,9 @@ fn split_head_tail(text: &str, budget: usize) -> (&str, &str) {
         start += 1;
     }
     if let Some(nl) = text[start..].find('\n') {
-        // Keep the whole line the cut falls in only when it starts exactly at `start`.
-        if !text[..start].ends_with('\n') {
+        // Snap to a line start only when that costs under half the tail; a long last line
+        // would otherwise take the whole tail with it.
+        if !text[..start].ends_with('\n') && (nl + 1) * 2 < tail_max {
             start += nl + 1;
         }
     }
@@ -2046,6 +2056,13 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn a_long_last_line_does_not_swallow_the_tail() {
+        let text = format!("{}{}", "line\n".repeat(500), "x".repeat(2000));
+        let (_, tail) = split_head_tail(&text, 1000);
+        assert!(tail.len() > 500, "{}", tail.len());
+    }
 
     #[test]
     fn long_text_keeps_head_and_tail_at_line_boundaries() {
