@@ -497,6 +497,9 @@ impl Agent {
                 anchor: None,
                 last_response: None,
                 compact_failures: 0,
+                forced_failed: false,
+                forced_failed_now: false,
+                cache_ttl: None,
                 hub: hub.clone(),
                 status: status.clone(),
                 requests: 0,
@@ -643,6 +646,14 @@ struct Core {
     /// again until one asked for by hand succeeds: a context that cannot be summarised would
     /// otherwise cost a doomed request every turn.
     compact_failures: u32,
+    /// A compaction forced by an estimate at the window failed in this streak: no other is
+    /// forced until one succeeds or the context shrinks under the window.
+    forced_failed: bool,
+    /// The forced compaction of this turn's `maintain_context` failed, so the overflow path
+    /// does not run the same failing summary again.
+    forced_failed_now: bool,
+    /// The last cache lifetime a response reported, kept for responses that report none.
+    cache_ttl: Option<u64>,
     hub: Arc<EventHub>,
     status: Arc<Mutex<AgentStatus>>,
     /// Requests of its own the agent has built.
@@ -938,10 +949,16 @@ impl Actor {
                 Err(AiError::ContextOverflow) if !overflowed => {
                     overflowed = true;
                     self.core.emit(AgentEvent::TurnEnd);
-                    let compacted = self
-                        .inbox
-                        .drive(self.core.compact(&chain, cancel, true, false, None))
-                        .await;
+                    // The forced summary of this turn just failed: the same one would again.
+                    let compacted = if self.core.forced_failed_now {
+                        Err(AiError::InvalidRequest(
+                            "the summary failed a moment ago".to_string(),
+                        ))
+                    } else {
+                        self.inbox
+                            .drive(self.core.compact(&chain, cancel, true, false, None))
+                            .await
+                    };
                     match compacted {
                         Ok(true) => continue,
                         Ok(false) => {
@@ -1242,9 +1259,12 @@ impl Core {
     fn record_response(&mut self, message: &Message) {
         let Some(meta) = &message.meta else { return };
         self.add_usage(&meta.usage);
+        if meta.usage.cache_ttl_secs.is_some() {
+            self.cache_ttl = meta.usage.cache_ttl_secs;
+        }
         self.last_response = Some((
             tokio::time::Instant::now(),
-            meta.usage.cache_ttl_secs.unwrap_or(DEFAULT_CACHE_TTL_SECS),
+            self.cache_ttl.unwrap_or(DEFAULT_CACHE_TTL_SECS),
         ));
         let tokens = meta.usage.context_tokens();
         if tokens > 0 {
@@ -1378,13 +1398,18 @@ impl Core {
         }
         // At or past the model's real window the next request fails, so it is compacted even after
         // repeated failures and even when a plain cut would leave nothing to summarise.
-        let overflowing = estimate >= window;
+        let real_window = window;
+        self.forced_failed_now = false;
         let window = self.capped_window(window, login);
         let compact_at = self.compaction.compact_at(window);
         // After a pause longer than the prompt cache lives, rewriting history costs nothing.
-        let cache_expired = self
-            .last_response
-            .is_some_and(|(at, ttl)| at.elapsed() > Duration::from_secs(ttl));
+        // shortcut: a warmer counts as keeping the cache alive for good, though it stops after
+        // `cache.warm_minutes`; upgrade when the agent can ask the ledger for the live expiry
+        let warmed = self.services.get::<crate::CacheKeptWarm>().is_some();
+        let cache_expired = !warmed
+            && self
+                .last_response
+                .is_some_and(|(at, ttl)| at.elapsed() > Duration::from_secs(ttl));
         if cache_expired || estimate as f64 > self.compaction.micro_threshold * window as f64 {
             let targets = compaction::micro_targets(&self.entries, self.compaction.keep_tool_results);
             let freed: u64 = targets
@@ -1410,11 +1435,19 @@ impl Core {
                 estimate = self.estimate();
             }
         }
+        let overflowing = estimate >= real_window;
+        if !overflowing {
+            self.forced_failed = false;
+        }
         if estimate > compact_at
-            && (self.compact_failures < MAX_COMPACT_FAILURES || overflowing)
+            && (self.compact_failures < MAX_COMPACT_FAILURES || (overflowing && !self.forced_failed))
             && let Err(error) = self.compact(chain, cancel, overflowing, false, None).await
         {
             self.compact_failures += 1;
+            if overflowing {
+                self.forced_failed = true;
+                self.forced_failed_now = true;
+            }
             return Err(error);
         }
         Ok(())
@@ -1490,8 +1523,17 @@ impl Core {
             Some((first, rest)) if first.summary => (Some(&first.message), rest),
             _ => (None, span),
         };
-        let previous = previous_message.map(compaction::summary_text);
         // Roughly three characters per token, leaving room for the summary itself and a margin.
+        let budget_chars = (summariser_window.saturating_sub(max_output + 4096).max(4096) * 3) as usize;
+        // A previous summary may not take more than half of what the summariser can read.
+        let previous = previous_message.map(compaction::summary_text).map(|mut p| {
+            let mut end = p.len().min(budget_chars / 2);
+            while !p.is_char_boundary(end) {
+                end -= 1;
+            }
+            p.truncate(end);
+            p
+        });
         // What is sent besides the span (system prompt, previous summary, instructions) comes off
         // the span's share.
         let fixed_chars = compaction::SUMMARY_SYSTEM.len()
@@ -1499,9 +1541,7 @@ impl Core {
             + previous.as_ref().map_or(0, |p| p.len())
             + instructions.map_or(0, str::len)
             + 256;
-        let max_chars = ((summariser_window.saturating_sub(max_output + 4096).max(4096) * 3) as usize)
-            .saturating_sub(fixed_chars)
-            .max(1024);
+        let max_chars = budget_chars.saturating_sub(fixed_chars).max(1024);
         let mut prompt = String::new();
         if let Some(previous) = previous {
             prompt.push_str(&format!(
@@ -1630,6 +1670,7 @@ impl Core {
         self.entries.extend(kept);
         self.anchor = None;
         self.compact_failures = 0;
+        self.forced_failed = false;
         let tokens_after = self.estimate();
         locked(&self.status).context_tokens = tokens_after;
         self.emit(AgentEvent::Compaction {

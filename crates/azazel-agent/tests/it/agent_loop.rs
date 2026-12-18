@@ -303,6 +303,8 @@ struct Setup {
     login: bool,
     /// `[tools] defer`, and whether the provider searches for tools itself.
     deferral: Option<(Deferral, bool)>,
+    /// `cache.warming` keeps the prompt cache alive while the session idles.
+    warmed: bool,
 }
 
 impl Default for Setup {
@@ -319,6 +321,7 @@ impl Default for Setup {
             settings: None,
             login: false,
             deferral: None,
+            warmed: false,
         }
     }
 }
@@ -357,6 +360,9 @@ fn start(setup: Setup) -> Session {
     let services = Arc::new(Services::new());
     if let Some(settings) = setup.settings {
         services.insert(Arc::new(settings));
+    }
+    if setup.warmed {
+        services.insert(Arc::new(azazel_agent::CacheKeptWarm));
     }
     if let Some((deferral, searching)) = setup.deferral {
         services.insert(Arc::new(deferral));
@@ -1115,7 +1121,19 @@ async fn old_tool_results_are_elided_once_the_context_passes_the_micro_threshold
 /// Runs `rounds` tool calls and an answer, waits `pause`, sends a second prompt, and counts the
 /// results elided in the request that prompt caused. The thresholds never fire on their own.
 async fn elided_after_pause(rounds: usize, pause: Duration) -> usize {
+    elided_after_cache_pause(rounds, pause, None, false).await
+}
+
+/// As `elided_after_pause`; the first response reports a cache lifetime of `first_ttl` seconds
+/// and the later ones none, and `warmed` says the cache is kept warm while the session idles.
+async fn elided_after_cache_pause(
+    rounds: usize,
+    pause: Duration,
+    first_ttl: Option<u64>,
+    warmed: bool,
+) -> usize {
     let mut session = start(Setup {
+        warmed,
         tools: vec![slow("shell", Access::Read, 0, 1600)],
         context_window: 100_000,
         compaction: CompactionSettings {
@@ -1131,7 +1149,17 @@ async fn elided_after_pause(rounds: usize, pause: Duration) -> usize {
         },
         ..Setup::default()
     });
-    big_rounds(&session, rounds);
+    for i in 0..rounds {
+        let id = format!("c{}", i + 1);
+        let mut step = MockStep::tools("", &[(id.as_str(), "shell", json!({}))]);
+        if let Some(ttl) = first_ttl.filter(|_| i == 0) {
+            step = step.with_usage(Usage {
+                cache_ttl_secs: Some(ttl),
+                ..Usage::default()
+            });
+        }
+        session.mock.push("a", step);
+    }
     session.mock.push("a", MockStep::text("done"));
     session.run("go").await;
     tokio::time::advance(pause).await;
@@ -1153,6 +1181,27 @@ async fn old_results_are_elided_when_the_prompt_cache_has_expired() {
 #[tokio::test(start_paused = true)]
 async fn old_results_are_kept_while_the_prompt_cache_is_warm() {
     assert_eq!(elided_after_pause(3, Duration::from_secs(299)).await, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cache_lifetime_once_reported_is_kept_when_later_responses_report_none() {
+    // The first response says 1 h; the answers after it say nothing, which is not 5 minutes.
+    assert_eq!(
+        elided_after_cache_pause(3, Duration::from_secs(600), Some(3600), false).await,
+        0
+    );
+    assert_eq!(
+        elided_after_cache_pause(3, Duration::from_secs(3601), Some(3600), false).await,
+        2
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cache_kept_warm_is_not_taken_for_expired_after_a_pause() {
+    assert_eq!(
+        elided_after_cache_pause(3, Duration::from_secs(1200), None, true).await,
+        0
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -2389,10 +2438,11 @@ async fn a_retry_says_how_many_attempts_there_are_how_long_it_waits_and_why() {
             _ => None,
         })
         .collect();
-    // The policy of `start` asks the model 3 times in all and waits 1 ms before the first retry.
+    // An overload is transient: the policy of `start` asks the model 5 times in all and waits 1 ms
+    // before the first retry.
     assert_eq!(
         retries,
-        [(1, Some(3), Some(1), Some("provider overloaded".to_string()))]
+        [(1, Some(5), Some(1), Some("provider overloaded".to_string()))]
     );
     assert_eq!(session.mock.requests_for("a").len(), 2);
 }
@@ -2952,4 +3002,106 @@ async fn a_message_end_carries_the_context_as_it_was_when_the_reply_landed() {
     );
     assert_eq!(figures[0].1, 128_000);
     assert_eq!(figures[1].0, session.agent.status().context_tokens);
+}
+
+/// Entries of 1600 bytes (~400 tokens) that alternate between user and assistant.
+fn bulk(n: usize) -> Vec<ContextEntry> {
+    (0..n)
+        .map(|i| {
+            let mut message = Message::user("y".repeat(1600));
+            if i % 2 == 1 {
+                message.role = Role::Assistant;
+            }
+            ContextEntry {
+                id: format!("b{i}"),
+                message,
+                summary: false,
+            }
+        })
+        .collect()
+}
+
+fn small_window(window: u64) -> Setup {
+    Setup {
+        context_window: window,
+        roles: BTreeMap::from([("smol".to_string(), vec!["mock/s".parse().unwrap()])]),
+        compaction: CompactionSettings {
+            enabled: true,
+            reserve_tokens: window / 2,
+            keep_recent_tokens: 100,
+            keep_tool_results: 1,
+            micro_threshold: 1.0,
+            micro_min_savings: 0.9,
+            login_max_tokens: 0,
+            auto_percent: 0,
+            keep_user_messages: 2,
+        },
+        ..Setup::default()
+    }
+}
+
+#[tokio::test]
+async fn after_repeated_failures_a_summary_is_still_tried_once_when_the_window_is_reached() {
+    // 4 x 400 tokens in a 2000-token window that is summarised from 1000.
+    let mut session = start(Setup {
+        initial: bulk(4),
+        ..small_window(2000)
+    });
+    for _ in 0..8 {
+        session
+            .mock
+            .push("s", MockStep::fail(AiError::InvalidRequest("no".to_string())));
+    }
+    for _ in 0..8 {
+        session.mock.push("a", MockStep::text("ok"));
+    }
+    for _ in 0..3 {
+        session.run("again").await;
+    }
+    assert_eq!(
+        session.mock.requests_for("s").len(),
+        3,
+        "the failures that stop automatic tries"
+    );
+    session.run("again").await;
+    assert_eq!(
+        session.mock.requests_for("s").len(),
+        3,
+        "below the window nothing more is tried"
+    );
+
+    // The prompt takes the context to the window: one more try, not one per turn.
+    session.run(&"z".repeat(3000)).await;
+    assert_eq!(session.mock.requests_for("s").len(), 4);
+    session.run("again").await;
+    session.run("again").await;
+    assert_eq!(session.mock.requests_for("s").len(), 4);
+}
+
+#[tokio::test]
+async fn the_summariser_prompt_with_a_large_previous_summary_fits_its_window() {
+    let mut initial = vec![ContextEntry {
+        id: "p0".to_string(),
+        message: azazel_agent::compaction::summary_message(&"S".repeat(60_000)),
+        summary: true,
+    }];
+    initial.extend(bulk(4));
+    let mut session = start(Setup {
+        initial,
+        ..small_window(2000)
+    });
+    session.mock.push(
+        "s",
+        MockStep::text(
+            "## Goal
+new summary",
+        ),
+    );
+    session.mock.push("a", MockStep::text("ok"));
+    session.run("go").await;
+    let requests = session.mock.requests_for("s");
+    assert_eq!(requests.len(), 1);
+    // The summariser reads about 3 characters per token of its 2000-token window.
+    let sent: usize = requests[0].messages.iter().map(|m| m.text().len()).sum();
+    assert!(sent <= 12_288, "{sent} characters sent");
 }

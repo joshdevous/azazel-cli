@@ -15,7 +15,8 @@ pub use compaction::{CompactionSettings, ContextEntry};
 pub use event::{AgentCmd, AgentEvent, AgentId, AgentInfo, Resume, UserInput};
 pub use gate::{AllowAll, Gate, GateDecision};
 pub use hooks::{
-    AgentHooks, AttachGuard, FileGuard, LimitHandler, NoHooks, NullSink, OnLimit, Recovery, TranscriptSink,
+    AgentHooks, AttachGuard, CacheKeptWarm, FileGuard, LimitHandler, NoHooks, NullSink, OnLimit, Recovery,
+    TranscriptSink,
 };
 pub use inspect::{Category, CategoryKind, ContextReport, RequestRecord};
 pub use tool::{

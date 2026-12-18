@@ -127,6 +127,10 @@ pub trait FileGuard: Send + Sync {
     fn may_attach(&self, agent: &AgentInfo, path: &std::path::Path) -> bool;
 }
 
+/// A service that says `cache.warming` keeps the prompt cache alive while the session idles, so
+/// the agent need not treat a pause as an expired cache.
+pub struct CacheKeptWarm;
+
 /// The service under which the [`FileGuard`] of a run is registered.
 pub struct AttachGuard(pub Arc<dyn FileGuard>);
 
