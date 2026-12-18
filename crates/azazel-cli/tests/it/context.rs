@@ -616,3 +616,51 @@ fn a_reopened_session_still_says_what_its_last_request_was_made_of() {
     );
     assert_eq!(rpc.finish(), Some(0));
 }
+
+#[test]
+fn only_files_the_session_could_read_unasked_are_attached_after_a_compaction() {
+    let sandbox = Sandbox::new();
+    let system = sandbox.system_tokens();
+    sandbox.configure(&format!(
+        "[models.\"mock/lead\"]\ncontext_window = {}\n\n[compaction]\nreserve_tokens = 1000\n\
+         keep_recent_tokens = 500\nkeep_tool_results = 100\nmicro_threshold = 1.0\n\n\
+         [permissions]\ndeny = [\"read(private/**)\"]\n",
+        system + 8500
+    ));
+    std::fs::create_dir_all(sandbox.project().join("private")).unwrap();
+    std::fs::write(sandbox.project().join("private/notes.txt"), "DENIEDMARK").unwrap();
+    std::fs::write(sandbox.project().join(".env"), "API_TOKEN=SECRETMARK").unwrap();
+    let names = ["a.txt", "b.txt", "c.txt", "d.txt"];
+    for name in names {
+        sandbox.big_file(name, "marker");
+    }
+    let mut steps = vec![
+        call("e1", "read", json!({ "path": ".env" })),
+        call("e2", "read", json!({ "path": "private/notes.txt" })),
+    ];
+    for (i, name) in names.iter().enumerate() {
+        steps.push(call(&format!("c{i}"), "read", json!({ "path": name })));
+    }
+    steps.push(text("## Goal\nRead files."));
+    steps.push(text("done"));
+    let output = sandbox.print(&json!({ "lead": steps }), "read the files");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let requests = sandbox.requests();
+    assert_eq!(requests.len(), 8, "six reads, the summary, the end");
+
+    // Only the allowed read succeeded.
+    let results = result_texts(&requests[7]);
+    assert!(
+        results
+            .iter()
+            .all(|r| !r.contains("DENIEDMARK") && !r.contains("SECRETMARK"))
+    );
+    let summary = requests[7]["messages"][0]["content"][0]["text"].as_str().unwrap();
+    let (_, block) = summary
+        .split_once("Current contents of the files")
+        .expect("files are attached");
+    assert!(names.iter().any(|n| block.contains(n)), "{block}");
+    for hidden in ["DENIEDMARK", "SECRETMARK", ".env", "notes.txt"] {
+        assert!(!block.contains(hidden), "{hidden} attached: {block}");
+    }
+}

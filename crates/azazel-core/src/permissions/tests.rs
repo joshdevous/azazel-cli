@@ -2397,3 +2397,21 @@ fn every_shell_start_up_file_is_protected_on_a_pc_and_here() {
     }
     assert!(!pc_protected("fish/config.fish") && !pc_protected("src/profile.rs"));
 }
+
+#[test]
+fn only_files_a_plain_read_would_allow_unasked_are_put_back_after_a_compaction() {
+    use azazel_agent::FileGuard;
+    let f = fixture("[permissions]\nask = [\"read(config/**)\"]\ndeny = [\"read(private/**)\"]\n");
+    let root = f.paths.project_root.clone();
+    for dir in ["config", "private", "src"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    for name in ["config/a.toml", "private/b.txt", ".env", "src/ok.rs"] {
+        std::fs::write(root.join(name), "x").unwrap();
+    }
+    let may = |name: &str| f.state.may_attach(&agent(), &root.join(name));
+    assert!(may("src/ok.rs"));
+    assert!(!may("config/a.toml"), "ask rule");
+    assert!(!may("private/b.txt"), "deny rule");
+    assert!(!may(".env"), "secret");
+}

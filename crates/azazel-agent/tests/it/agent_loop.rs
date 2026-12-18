@@ -1515,6 +1515,54 @@ async fn context_overflow_forces_one_compaction_then_fails_if_it_overflows_again
     }
 }
 
+fn cut_off(text: &str) -> MockStep {
+    let meta = azazel_ai::AssistantMeta {
+        provider: "mock".into(),
+        model: "a".into(),
+        api: azazel_ai::WireApi::OpenAiChat,
+        usage: Usage::default(),
+        stop: StopReason::Length,
+        response_id: None,
+        duration_ms: 0,
+        sources: Vec::new(),
+    };
+    MockStep {
+        events: vec![StreamEvent::Done {
+            message: Message::assistant(vec![Block::text(text)], meta),
+        }],
+        ..MockStep::default()
+    }
+}
+
+#[tokio::test]
+async fn a_cut_off_summary_is_taken_after_an_overflow_but_not_by_auto_compaction() {
+    let mut session = start(Setup {
+        initial: history(),
+        ..Setup::default()
+    });
+    session.mock.push("a", MockStep::fail(AiError::ContextOverflow));
+    session.mock.push(
+        "a",
+        cut_off(
+            "## Goal
+half a summary",
+        ),
+    );
+    session.mock.push("a", MockStep::text("third done"));
+    let events = session.run("third task").await;
+    assert!(matches!(
+        events.last(),
+        Some(AgentEvent::Idle {
+            stop: StopReason::Stop
+        })
+    ));
+    assert!(
+        session.mock.requests_for("a")[2].messages[0]
+            .text()
+            .contains("half a summary")
+    );
+}
+
 #[tokio::test]
 async fn turn_limit_asks_for_a_final_report_without_tools() {
     let mut session = start(Setup {

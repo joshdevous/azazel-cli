@@ -753,13 +753,17 @@ pub fn read_files(
             continue;
         }
         let clipped = bytes.len() > room;
-        bytes.truncate(room);
+        // Redact what was read, then clip: a key the clip would cut in two escapes the redactor.
         let text = String::from_utf8_lossy(&bytes);
-        let text = text.trim_end_matches('\u{fffd}');
         let text = match redact {
-            Some(redact) => (redact.0)(text).into_owned(),
-            None => text.to_string(),
+            Some(redact) => (redact.0)(&text).into_owned(),
+            None => text.into_owned(),
         };
+        let mut end = text.len().min(room);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let text = &text[..end];
         if out.is_empty() {
             out.push_str(FILES_PREFIX);
         }
@@ -1372,6 +1376,10 @@ stop
         let text = read_files(&[dir.path().join("a.rs")], dir.path(), 1000, Some(&redactor));
         assert!(text.contains("[redacted:key]123") && !text.contains("sk-"));
         let settings = CompactionSettings::default();
+        // A key the clip would cut in two is still redacted.
+        std::fs::write(dir.path().join("b.rs"), "xxxxxx sk-123").unwrap();
+        let text = read_files(&[dir.path().join("b.rs")], dir.path(), 9, Some(&redactor));
+        assert!(!text.contains("sk-") && !text.contains("123"), "{text}");
         assert_eq!(files_budget(&settings, 16_000), 0);
         assert_eq!(files_budget(&settings, 1_000_000), FILES_MAX_BYTES);
     }

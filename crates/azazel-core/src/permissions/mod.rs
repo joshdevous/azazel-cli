@@ -447,7 +447,10 @@ impl azazel_agent::FileGuard for PermissionState {
             shell: None,
             command: None,
         };
-        self.inside_roots(&path) && !self.is_secret(&path) && self.precheck(&call).is_ok()
+        self.inside_roots(&path)
+            && !self.is_secret(&path)
+            && self.precheck(&call).is_ok()
+            && matches!(self.decide(&call, false, false), Verdict::Allow)
     }
 }
 

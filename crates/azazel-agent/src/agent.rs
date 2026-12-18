@@ -1366,12 +1366,7 @@ impl Core {
         if !self.compaction.enabled {
             return Ok(());
         }
-        // A login pays for every request by its size out of a usage window, so its context is
-        // kept to a smaller budget than the model's window.
-        let window = match self.compaction.login_max_tokens {
-            cap if login && cap > 0 => window.min(cap),
-            _ => window,
-        };
+        let window = self.capped_window(window, login);
         let compact_at = self.compaction.compact_at(window);
         if estimate as f64 > self.compaction.micro_threshold * window as f64 {
             let targets = compaction::micro_targets(&self.entries, self.compaction.keep_tool_results);
@@ -1405,6 +1400,25 @@ impl Core {
             return Err(error);
         }
         Ok(())
+    }
+
+    /// A login pays for every request by its size out of a usage window, so its context is
+    /// kept to a smaller budget than the model's window.
+    fn capped_window(&self, window: u64, login: bool) -> u64 {
+        match self.compaction.login_max_tokens {
+            cap if login && cap > 0 => window.min(cap),
+            _ => window,
+        }
+    }
+
+    /// The window this agent's own context is kept to (not the summariser's).
+    fn own_window(&self, chain: &[ModelSpec]) -> Option<u64> {
+        let answered = locked(&self.status).model.clone();
+        let model = self.router.limits_model(chain, answered.as_ref())?;
+        Some(self.capped_window(
+            self.router.model_info(&model).context_window,
+            self.router.is_login(&model),
+        ))
     }
 
     /// Whether the agent is offered the tool that reads back what was taken out of its context.
@@ -1443,7 +1457,7 @@ impl Core {
         } else {
             &smol
         };
-        let (window, max_output) = match self.router.resolve(summariser).first() {
+        let (summariser_window, max_output) = match self.router.resolve(summariser).first() {
             Some(model) => {
                 let info = self.router.model_info(model);
                 let limit = u64::from(info.max_output)
@@ -1460,7 +1474,7 @@ impl Core {
         };
         let previous = previous_message.map(compaction::summary_text);
         // Roughly three characters per token, leaving room for the prompt and the summary itself.
-        let max_chars = (window.saturating_sub(max_output + 4096).max(4096) * 3) as usize;
+        let max_chars = (summariser_window.saturating_sub(max_output + 4096).max(4096) * 3) as usize;
         let mut prompt = String::new();
         if let Some(previous) = previous {
             prompt.push_str(&format!(
@@ -1511,11 +1525,14 @@ impl Core {
         if let Some(meta) = &reply.meta {
             self.add_usage(&meta.usage);
         }
-        // A summary cut off at the output cap is missing its end (the next steps): not accepted.
-        if reply
-            .meta
-            .as_ref()
-            .is_some_and(|m| m.stop == azazel_ai::StopReason::Length)
+        // A summary cut off at the output cap is missing its end (the next steps): not accepted
+        // unless the compaction is forced.
+        // After a context overflow a truncated summary still beats failing the run.
+        if !forced
+            && reply
+                .meta
+                .as_ref()
+                .is_some_and(|m| m.stop == azazel_ai::StopReason::Length)
         {
             return Err(AiError::InvalidRequest(
                 "the summary was cut off at the output limit".to_string(),
@@ -1540,7 +1557,10 @@ impl Core {
                 self.services.get::<crate::OutputRedactor>().as_deref(),
             )
         );
-        let budget = compaction::files_budget(&self.compaction, window);
+        let budget = compaction::files_budget(
+            &self.compaction,
+            self.own_window(chain).unwrap_or(summariser_window),
+        );
         let guard = self.services.get::<crate::AttachGuard>();
         let paths = if budget == 0 {
             Vec::new()
