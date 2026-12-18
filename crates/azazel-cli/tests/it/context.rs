@@ -369,7 +369,12 @@ fn a_summary_says_where_it_ends_and_session_recall_finds_what_it_replaced() {
     );
     let last = id_after(summary, "up to entry ");
     assert!(summary.contains("session_recall"));
-    assert!(!summary.contains("quokka") && result_texts(resumed).iter().all(|r| !r.contains("quokka")));
+    // The summary drops the replaced read; the files read last come back after it, from disk.
+    let (summary_text, attached) = summary
+        .split_once("Current contents of the files")
+        .expect("files read last are attached after the summary");
+    assert!(!summary_text.contains("quokka") && attached.contains("the quokka lives in a.txt"));
+    assert!(result_texts(resumed).iter().all(|r| !r.contains("quokka")));
     let entries = sandbox.entries();
     let position = |id: &str| {
         entries
@@ -388,7 +393,7 @@ fn a_summary_says_where_it_ends_and_session_recall_finds_what_it_replaced() {
     // Both reads the summary replaced are found, oldest first, by entries before its end.
     let found = result_texts(&requests[5]).pop().unwrap();
     let lines: Vec<&str> = found.lines().collect();
-    assert_eq!(lines[0], "2 matching entries, oldest first:");
+    assert_eq!(lines[0], "2 matching entries, oldest first:", "{found}");
     assert!(
         lines[1].ends_with("  result of read a.txt: 100\tthe quokka lives in a.txt"),
         "{found}"

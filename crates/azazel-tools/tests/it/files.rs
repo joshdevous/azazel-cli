@@ -257,7 +257,8 @@ async fn edit_needs_a_fresh_read_and_writes_nothing_when_an_edit_fails() {
             json!({"path": "code.rs", "edits": [{"old": "fn beta()", "new": "fn beta()"}]}),
         )
         .await;
-    assert_eq!(same.text_content(), "the edits leave the file unchanged");
+    assert!(same.is_error, "{}", same.text_content());
+    assert!(same.text_content().contains("nothing would change"));
 }
 
 #[tokio::test]

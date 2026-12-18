@@ -655,6 +655,12 @@ pub fn recent_files(span: &[ContextEntry], tail: &[ContextEntry], cwd: &std::pat
     out
 }
 
+/// A stored summary without the file contents re-attached after it: those are copies of files on
+/// disk, not part of what the summary says, so a search of the conversation must not match them.
+pub fn without_attached_files(summary: &str) -> &str {
+    summary.find(FILES_PREFIX).map_or(summary, |end| &summary[..end])
+}
+
 pub fn summary_message(summary: &str) -> Message {
     Message::user(format!("{SUMMARY_PREFIX}{summary}"))
 }

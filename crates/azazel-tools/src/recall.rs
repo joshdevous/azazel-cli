@@ -102,7 +102,11 @@ fn index(branch: &[Entry], cwd: &std::path::Path) -> (Vec<Item>, Vec<Touch>) {
     let mut calls: HashMap<&str, Call> = HashMap::new();
     for entry in branch {
         let (label, text, searched) = match &entry.kind {
-            EntryKind::Compaction { summary, .. } => ("summary".to_string(), summary.clone(), None),
+            EntryKind::Compaction { summary, .. } => (
+                "summary".to_string(),
+                azazel_agent::compaction::without_attached_files(summary).to_string(),
+                None,
+            ),
             EntryKind::Message { message } => {
                 let mut text = String::new();
                 let mut searched = String::new();
