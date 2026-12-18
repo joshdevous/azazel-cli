@@ -178,7 +178,7 @@ timeout = 600
 
 A `stop` hook that blocks makes the agent take another turn and then fires again, this time with `stop_hook_active:
 true`. Exit with code 2 (or answer `ok: false`) to keep the agent going; any other non-zero code only warns. Let
-the agent stop at some point: after a hook has blocked the same agent's stop `[limits] stop_hook_retries` times (3 by
+the agent stop at some point: after hooks and extension handlers have blocked the same agent's stop `[limits] stop_hook_retries` times (3 by
 default, `0` is no cap) in a row, the agent stops anyway and the user sees a warning with the last reason. The count
 starts again with the next prompt.
 

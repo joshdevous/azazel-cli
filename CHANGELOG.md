@@ -17,7 +17,7 @@ GitHub are its section here.
 - After a summary, the contents of the files you read or edited last (up to five, newest first, each clipped to about 5k tokens) are read from disk and attached to it, so the agent keeps working from the real files. Files still visible in the recent messages or no longer on disk are skipped, and so are files whose call failed or was denied, secret files and files outside the project; the text is redacted like any tool result, and small windows get no files.
 - Only results that can be got again (`read`, `shell`, `grep`, `glob`, web tools, `edit`, `write`, `patch`, `job`, `pty`, `eval`, `browser`, `screen`, `lsp`, `debug`, `memory_search`, `session_recall`) are elided from old context; sub-agent reports, plans, answers and MCP results are kept.
 - The summary request now sets an output limit of at most 16k tokens (and never more than `compaction.reserve_tokens` or the model's limit), so a summary always fits in the room left.
-- `[limits] stop_hook_retries` (default `3`, `0` is no cap): a `stop` or `subagent_stop` hook that keeps blocking sends the agent back for another turn only that many times; then the agent stops and a warning shows the last reason.
+- `[limits] stop_hook_retries` (default `3`, `0` is no cap): a `stop` or `subagent_stop` hook, or a Luau `stop` handler, that keeps blocking sends the agent back for another turn only that many times; then the agent stops and a warning shows the last reason.
 
 ## [0.46.0] - 2026-12-17
 

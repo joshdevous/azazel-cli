@@ -324,7 +324,7 @@ impl Extension for AdvisorExt {
         r.service(self.advisor.clone());
         let review = Arc::new(StopReview(self.advisor.clone()));
         r.on(EventKind::UserPrompt, review.clone());
-        r.on(EventKind::Stop, review);
+        r.on_stop_bounded(review);
         r.command(Command {
             name: "advise".to_string(),
             description: "Ask the advisor, a second model, about the work so far; only you see the answer"

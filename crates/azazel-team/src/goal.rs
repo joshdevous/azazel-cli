@@ -739,7 +739,7 @@ impl Extension for GoalExt {
             handler: Arc::new(VerifyCommand(goals.clone())),
         });
         let watch = Arc::new(StopWatch(goals));
-        r.on(EventKind::Stop, watch.clone());
+        r.on_stop_bounded(watch.clone());
         r.on(EventKind::ToolResult, watch.clone());
         r.on(EventKind::UserPrompt, watch);
         Ok(())

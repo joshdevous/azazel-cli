@@ -208,7 +208,7 @@ thinking = "low"
 | `[limits]` | `max_cost_usd` | `0` | Spend, in US dollars, at which every agent of the run stops making requests; `0` is no cap. `--max-cost` sets it for one run |
 | | `warn_cost_usd` | `0` | Spend at which a warning is shown once, and from which the cost in the [status line](tui.md#status-line) is in the warning colour; `0` is no warning |
 | | `max_turns` | `0` | Requests the lead may make per prompt; `0` is no limit. `--max-turns` sets it for one run |
-| | `stop_hook_retries` | `3` | Times a `stop` or `subagent_stop` hook may send an agent back for another turn in a row, per prompt, before it is let stop; `0` is no cap |
+| | `stop_hook_retries` | `3` | Times a `stop` or `subagent_stop` hook or an extension's `stop` handler may send an agent back for another turn in a row, per prompt, before it is let stop; `0` is no cap |
 | `[tools]` | `disabled` | `[]` | Tool names withheld from every agent; see [tools](tools.md) |
 | | `defer` | `["mcp__*", "browser", "screen", "debug", "sprite_sheet", "generate_*", "schedule", "pty", "http", "list_mcp_resources", "worktree_apply", "worktree_discard", "memory_forget", "skill_write"]` | Tools kept out of the prompt until the model searches for them, on Claude 4.5 and later through Anthropic's API; a trailing `*` covers every name it starts; see [deferred tools](tools.md#deferred-tools) |
 | | `code_first` | `false` | Give the model full schemas only for `read`, `edit`, `write`, `shell`, `eval`, `ask_user`, `todo` and `task` (and `patch`, `plan_submit`, `screen` and the goal and report tools where they apply); it calls every other tool from a Luau `eval` script. Needs `tools.eval.luau`; see [code-first mode](tools.md#code-first-mode) |

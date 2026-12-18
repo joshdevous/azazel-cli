@@ -727,10 +727,11 @@ impl Extension for GuardsExt {
             EventKind::ToolCall,
             EventKind::ToolResult,
             EventKind::FileChanged,
-            EventKind::Stop,
         ] {
             r.on(kind, guards.clone());
         }
+        // The done check asks once per prompt.
+        r.on_stop_bounded(guards.clone());
         Ok(())
     }
 }

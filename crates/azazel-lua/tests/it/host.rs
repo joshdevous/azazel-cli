@@ -1367,3 +1367,16 @@ async fn scripts_named_for_the_run_load_last_and_alone_when_discovery_is_off() {
     assert_eq!(alone.shown("who", "").await, "run");
     assert!(alone.registry.command("other").is_none());
 }
+
+#[tokio::test]
+async fn a_script_stop_handler_that_blocks_counts_against_the_stop_hook_cap() {
+    let bench = Bench::new();
+    bench.home_script(
+        "nag.luau",
+        r#"azazel.on("stop", function() return { block = true, reason = "not yet" } end)"#,
+    );
+    bench.load(false);
+    let hooks = bench.registry.agent_hooks();
+    assert_eq!(hooks.stop(&lead(), false).await.as_deref(), Some("not yet"));
+    assert!(hooks.stop_counts(&lead(), "not yet"));
+}

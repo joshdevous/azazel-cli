@@ -737,7 +737,7 @@ impl Extension for TeamExt {
             argument_hint: Some("<agent> [name=<id>] <prompt>".to_string()),
             handler: Arc::new(TaskCommand(self.defs.clone())),
         });
-        r.on(EventKind::Stop, Arc::new(Reminder));
+        r.on_stop_bounded(Arc::new(Reminder));
         r.on(EventKind::Context, Arc::new(StaleFiles));
         r.on(EventKind::PermissionRequest, Arc::new(ApprovalWatch));
         Ok(())

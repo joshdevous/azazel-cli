@@ -1406,7 +1406,7 @@ impl Extension for ChecksExt {
         r.service(checks.clone());
         let watch = Arc::new(TurnWatch(checks));
         r.on(EventKind::UserPrompt, watch.clone());
-        r.on(EventKind::Stop, watch.clone());
+        r.on_stop_bounded(watch.clone());
         r.on(EventKind::SessionEnd, watch);
         Ok(())
     }

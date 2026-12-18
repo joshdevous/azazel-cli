@@ -47,7 +47,7 @@ pub trait AgentHooks: Send + Sync {
     }
 
     /// Whether a reason that `stop` just returned counts against `[limits] stop_hook_retries`.
-    /// Blockers with a cap of their own (goal nudges, the advisor) answer false.
+    /// Blockers with a cap of their own (goal nudges, the advisor) answer false; every other one, a script's included, counts.
     fn stop_counts(&self, _agent: &AgentInfo, _reason: &str) -> bool {
         true
     }

@@ -227,6 +227,9 @@ pub trait EventHandler: Send + Sync {
 struct Registered {
     owner: String,
     handler: Arc<dyn EventHandler>,
+    /// A `Stop` handler whose blocks are limited by the handler itself, so they do not count
+    /// against `[limits] stop_hook_retries`.
+    bounded: bool,
 }
 
 /// Dispatches events to handlers in registration order, one at a time; the first `Block` stops
@@ -257,6 +260,10 @@ impl EventBus {
     }
 
     pub fn on(&self, kind: EventKind, owner: &str, handler: Arc<dyn EventHandler>) {
+        self.add(kind, owner, handler, false);
+    }
+
+    fn add(&self, kind: EventKind, owner: &str, handler: Arc<dyn EventHandler>, bounded: bool) {
         self.handlers
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -265,6 +272,7 @@ impl EventBus {
             .push(Registered {
                 owner: owner.to_string(),
                 handler,
+                bounded,
             });
     }
 
@@ -283,20 +291,25 @@ impl EventBus {
     }
 
     pub async fn emit(&self, ev: &mut Event) -> Outcome {
-        let handlers: Vec<Arc<dyn EventHandler>> = {
+        self.dispatch(ev).await.0
+    }
+
+    /// Like `emit`, and says whether the handler that blocked was registered as bounded.
+    async fn dispatch(&self, ev: &mut Event) -> (Outcome, bool) {
+        let handlers: Vec<(Arc<dyn EventHandler>, bool)> = {
             let map = self.handlers.read().unwrap_or_else(PoisonError::into_inner);
             match map.get(&ev.kind()) {
-                Some(list) => list.iter().map(|r| r.handler.clone()).collect(),
-                None => return Outcome::Continue,
+                Some(list) => list.iter().map(|r| (r.handler.clone(), r.bounded)).collect(),
+                None => return (Outcome::Continue, false),
             }
         };
         let ctx = self.ctx();
-        for handler in handlers {
+        for (handler, bounded) in handlers {
             if let Outcome::Block { reason } = handler.handle(ev, &ctx).await {
-                return Outcome::Block { reason };
+                return (Outcome::Block { reason }, bounded);
             }
         }
-        Outcome::Continue
+        (Outcome::Continue, false)
     }
 }
 
@@ -949,6 +962,7 @@ impl Registry {
             rules: self.services.get::<crate::rules::Rules>(),
             runaway: self.services.get::<crate::runaway::Runaway>(),
             services: self.services.clone(),
+            bounded_stops: Default::default(),
         })
     }
 }
@@ -1012,6 +1026,13 @@ impl Registrar<'_> {
         self.registry.bus.on(kind, &self.owner, h);
     }
 
+    /// Registers a `Stop` handler that limits its own blocks (a nudge it gives up on, a question
+    /// it asks once per prompt). Only these are left out of `[limits] stop_hook_retries`; every
+    /// other `Stop` handler, a script's included, counts toward it.
+    pub fn on_stop_bounded(&mut self, h: Arc<dyn EventHandler>) {
+        self.registry.bus.add(EventKind::Stop, &self.owner, h, true);
+    }
+
     pub fn provider(&mut self, p: Arc<dyn Provider>) {
         self.registry
             .providers
@@ -1057,6 +1078,8 @@ struct BusHooks {
     /// The runaway guard, when it was registered before these hooks were made.
     runaway: Option<Arc<crate::runaway::Runaway>>,
     services: Arc<Services>,
+    /// Agents whose last stop block came from a bounded handler, until `stop_counts` takes it.
+    bounded_stops: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 #[async_trait]
@@ -1116,23 +1139,36 @@ impl AgentHooks for BusHooks {
     }
 
     async fn stop(&self, agent: &AgentInfo, stop_hook_active: bool) -> Option<String> {
-        match self
+        let (outcome, bounded) = self
             .bus
-            .emit(&mut Event::Stop {
+            .dispatch(&mut Event::Stop {
                 agent: agent.clone(),
                 stop_hook_active,
             })
-            .await
-        {
-            Outcome::Block { reason } => Some(reason),
-            Outcome::Continue => None,
+            .await;
+        let mut stops = self.bounded_stops.lock().unwrap_or_else(PoisonError::into_inner);
+        match outcome {
+            Outcome::Block { reason } => {
+                if bounded {
+                    stops.insert(agent.id.clone());
+                } else {
+                    stops.remove(&agent.id);
+                }
+                Some(reason)
+            }
+            Outcome::Continue => {
+                stops.remove(&agent.id);
+                None
+            }
         }
     }
 
-    fn stop_counts(&self, agent: &AgentInfo, reason: &str) -> bool {
-        self.services
-            .get::<crate::hooks::Hooks>()
-            .is_some_and(|hooks| hooks.take_stop_block(&agent.id, reason))
+    fn stop_counts(&self, agent: &AgentInfo, _reason: &str) -> bool {
+        !self
+            .bounded_stops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&agent.id)
     }
 
     fn stop_gave_up(&self, agent: &AgentInfo, blocks: u32, reason: &str) {
@@ -1140,7 +1176,7 @@ impl AgentHooks for BusHooks {
             ui.0.notify(
                 Level::Warn,
                 &format!(
-                    "The stop hook blocked {} {blocks} times in a row, so it stopped anyway. Last reason: {reason}",
+                    "A stop handler blocked {} {blocks} times in a row, so it stopped anyway. Last reason: {reason}",
                     agent.def
                 ),
             );

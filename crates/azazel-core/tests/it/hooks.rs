@@ -971,3 +971,48 @@ async fn the_newer_events_reach_their_hooks_with_their_fields() {
         .await;
     assert_eq!(bench.json("setup.json")["trigger"], "init");
 }
+
+/// A `Stop` handler that always blocks, registered as bounded or not.
+struct Nudge;
+
+#[async_trait]
+impl azazel_core::EventHandler for Nudge {
+    async fn handle(&self, _: &mut Event, _: &ExtCtx) -> Outcome {
+        blocked("nudge")
+    }
+}
+
+struct NudgeExt {
+    bounded: bool,
+}
+
+impl azazel_core::Extension for NudgeExt {
+    fn id(&self) -> &str {
+        "nudge"
+    }
+    fn register(&self, r: &mut azazel_core::Registrar) -> Result<(), azazel_core::ExtError> {
+        if self.bounded {
+            r.on_stop_bounded(Arc::new(Nudge));
+        } else {
+            r.on(azazel_core::EventKind::Stop, Arc::new(Nudge));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn only_stop_blockers_without_a_cap_of_their_own_count_against_the_stop_hook_cap() {
+    let bench = Bench::new();
+    let registry = bench.load(vec![("stop", command("echo 'run the tests' >&2; exit 2"))]);
+    let hooks = registry.agent_hooks();
+    assert_eq!(hooks.stop(&lead(), false).await.as_deref(), Some("run the tests"));
+    assert!(hooks.stop_counts(&lead(), "run the tests"));
+
+    for (bounded, counts) in [(true, false), (false, true)] {
+        let registry = bench.registry(&bench.ext(vec![]));
+        registry.load(&NudgeExt { bounded }).unwrap();
+        let hooks = registry.agent_hooks();
+        assert_eq!(hooks.stop(&lead(), false).await.as_deref(), Some("nudge"));
+        assert_eq!(hooks.stop_counts(&lead(), "nudge"), counts, "bounded: {bounded}");
+    }
+}
