@@ -81,6 +81,36 @@ const RECALL_NOTE_PREFIX: &str = "\n\n[The messages summarised above are kept in
 /// session hold the original.
 pub const RECALL_TOOL: &str = "session_recall";
 
+/// The most tokens a summary may take; the request also asks for no more than the model's limit
+/// and the compaction reserve, so what it writes always fits in the room left.
+pub const SUMMARY_MAX_OUTPUT: u64 = 16_384;
+
+/// Tools whose result can be got again by calling them, so eliding it loses nothing for good.
+/// Sub-agent reports, plans, questions and MCP results are not here: they cannot be re-run.
+const REREADABLE: [&str; 13] = [
+    "read",
+    "shell",
+    "grep",
+    "glob",
+    "web_fetch",
+    "web_grep",
+    "web_search",
+    "edit",
+    "write",
+    "patch",
+    "job",
+    "pty",
+    "eval",
+];
+
+/// Starts the contents of files re-attached after a summary.
+const FILES_PREFIX: &str = "\n\nCurrent contents of the files you read or edited last, read from disk after the conversation was summarised (they may be clipped):";
+/// At most this many files are re-attached, each clipped, all within a total (about 5k and 25k
+/// tokens).
+const MAX_FILES: usize = 5;
+const FILE_CLIP_BYTES: usize = 5_000 * 4;
+const FILES_TOTAL_BYTES: usize = 25_000 * 4;
+
 pub fn estimate_text(text: &str) -> u64 {
     (text.len() as u64).div_ceil(4)
 }
@@ -129,22 +159,34 @@ pub(crate) fn is_elided(content: &[Block]) -> bool {
 /// Indices of `Tool` entries whose results are all older than the newest `keep` results and still
 /// carry their original content.
 pub fn micro_targets(entries: &[ContextEntry], keep: usize) -> Vec<usize> {
+    let names: std::collections::HashMap<&str, &str> = entries
+        .iter()
+        .flat_map(|e| e.message.content.iter())
+        .filter_map(|b| match b {
+            Block::ToolCall { id, name, .. } => Some((id.as_str(), name.as_str())),
+            _ => None,
+        })
+        .collect();
+    let rereadable = |call_id: &str| names.get(call_id).is_some_and(|name| REREADABLE.contains(name));
     let mut newer = 0usize;
     let mut targets = Vec::new();
     for (i, entry) in entries.iter().enumerate().rev() {
         if entry.message.role != Role::Tool {
             continue;
         }
-        let results: Vec<&Vec<Block>> = entry
+        let results: Vec<(&str, &Vec<Block>)> = entry
             .message
             .content
             .iter()
             .filter_map(|b| match b {
-                Block::ToolResult { content, .. } => Some(content),
+                Block::ToolResult { call_id, content, .. } => Some((call_id.as_str(), content)),
                 _ => None,
             })
             .collect();
-        if newer >= keep && results.iter().any(|content| !is_elided(content)) {
+        if newer >= keep
+            && results.iter().any(|(_, content)| !is_elided(content))
+            && results.iter().all(|(id, _)| rereadable(id))
+        {
             targets.push(i);
         }
         newer += results.len();
@@ -467,7 +509,12 @@ fn kept_messages(summary: &Message) -> Vec<String> {
         return Vec::new();
     };
     let rest = &text[start + KEPT_PREFIX.len()..];
-    let rest = &rest[..rest.find(RECALL_NOTE_PREFIX).unwrap_or(rest.len())];
+    let end = [rest.find(FILES_PREFIX), rest.find(RECALL_NOTE_PREFIX)]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(rest.len());
+    let rest = &rest[..end];
     rest.split(
         "
 <user-message>
@@ -548,6 +595,66 @@ pub fn kept_from_span(
     out
 }
 
+/// Paths of the files `entries` read or edited, newest first, each once.
+fn touched_files(entries: &[ContextEntry]) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for block in entries.iter().rev().flat_map(|e| e.message.content.iter().rev()) {
+        if let Block::ToolCall { name, input, .. } = block
+            && matches!(name.as_str(), "read" | "edit" | "write")
+            && let Some(path) = input.get("path").and_then(|p| p.as_str())
+            && !paths.iter().any(|p| p == path)
+        {
+            paths.push(path.to_string());
+        }
+    }
+    paths
+}
+
+/// The current contents of the files last read or edited in `span`, for after its summary: up to
+/// five, newest first, each clipped, skipping those the kept `tail` touches (the model still has
+/// them in view), those that are gone and those that are not text. Read fresh from disk; empty
+/// when there is nothing to attach. The file tracker is left alone: it still holds what the
+/// agent read, so an edit of a file that changed since is refused as stale and asks for a read.
+pub fn recent_files(span: &[ContextEntry], tail: &[ContextEntry], cwd: &std::path::Path) -> String {
+    use std::io::Read;
+    let visible = touched_files(tail);
+    let mut out = String::new();
+    let mut attached = 0;
+    for path in touched_files(span) {
+        if attached == MAX_FILES || out.len() >= FILES_TOTAL_BYTES {
+            break;
+        }
+        if visible.contains(&path) {
+            continue;
+        }
+        let Ok(file) = std::fs::File::open(cwd.join(&path)) else {
+            continue;
+        };
+        if !file.metadata().is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let room = FILE_CLIP_BYTES.min(FILES_TOTAL_BYTES - out.len());
+        let mut bytes = Vec::new();
+        if file.take(room as u64 + 1).read_to_end(&mut bytes).is_err() || bytes.contains(&0) {
+            continue;
+        }
+        let clipped = bytes.len() > room;
+        bytes.truncate(room);
+        let text = String::from_utf8_lossy(&bytes);
+        let text = text.trim_end_matches('\u{fffd}');
+        if out.is_empty() {
+            out.push_str(FILES_PREFIX);
+        }
+        let cut = if clipped { "\n[clipped]" } else { "" };
+        out.push_str(&format!(
+            "\n<file path=\"{path}\">\n{}{cut}\n</file>",
+            text.replace("</file>", "</file\u{200b}>")
+        ));
+        attached += 1;
+    }
+    out
+}
+
 pub fn summary_message(summary: &str) -> Message {
     Message::user(format!("{SUMMARY_PREFIX}{summary}"))
 }
@@ -561,6 +668,7 @@ pub fn summary_text(message: &Message) -> String {
         text.rfind(RECALL_NOTE_PREFIX),
         text.find(NAMES_PREFIX),
         text.find(KEPT_PREFIX),
+        text.find(FILES_PREFIX),
     ]
     .into_iter()
     .flatten()
@@ -1033,5 +1141,57 @@ stop
         // The extra parts are not read back as the summary's own text.
         let message = summary_message(&format!("the summary{kept}"));
         assert_eq!(summary_text(&message), "the summary");
+    }
+
+    #[test]
+    fn only_results_that_can_be_got_again_are_elided() {
+        let mut entries = transcript(3, 400);
+        // The first call is a sub-agent report, which cannot be re-run.
+        if let Block::ToolCall { name, .. } = &mut entries[1].message.content[0] {
+            *name = "agent".into();
+        }
+        assert_eq!(micro_targets(&entries, 0), vec![4, 6]);
+    }
+
+    #[test]
+    fn recent_files_are_attached_fresh_newest_first_and_skip_the_kept_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in [("a.rs", "alpha"), ("b.rs", "beta"), ("c.rs", "gamma")] {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        std::fs::write(dir.path().join("big.rs"), "y".repeat(FILE_CLIP_BYTES + 10)).unwrap();
+        let touch = |i: usize, name: &str, path: &str| {
+            entry(
+                i,
+                assistant(vec![Block::ToolCall {
+                    id: format!("c{i}"),
+                    name: name.into(),
+                    input: json!({"path": path}),
+                    signature: None,
+                }]),
+            )
+        };
+        let span = vec![
+            touch(0, "read", "a.rs"),
+            touch(1, "edit", "b.rs"),
+            touch(2, "read", "gone.rs"),
+            touch(3, "read", "c.rs"),
+            touch(4, "read", "big.rs"),
+        ];
+        let tail = vec![touch(5, "read", "c.rs")];
+        let text = recent_files(&span, &tail, dir.path());
+        assert!(text.starts_with(FILES_PREFIX));
+        let (big, b, a) = (
+            text.find("big.rs").unwrap(),
+            text.find("b.rs\">").unwrap(),
+            text.find("a.rs\">").unwrap(),
+        );
+        assert!(big < b && b < a);
+        assert!(text.contains("beta") && text.contains("[clipped]"));
+        assert!(!text.contains("gamma") && !text.contains("gone.rs"));
+        let message = summary_message(&format!("## Goal{text}"));
+        assert_eq!(summary_text(&message), "## Goal");
+        assert!(kept_messages(&message).is_empty());
+        assert_eq!(recent_files(&span[2..3], &[], dir.path()), "");
     }
 }

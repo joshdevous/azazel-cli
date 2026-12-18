@@ -1428,8 +1428,14 @@ impl Core {
         } else {
             &smol
         };
-        let window = match self.router.resolve(summariser).first() {
-            Some(model) => self.router.model_info(model).context_window,
+        let (window, max_output) = match self.router.resolve(summariser).first() {
+            Some(model) => {
+                let info = self.router.model_info(model);
+                let limit = u64::from(info.max_output)
+                    .min(compaction::SUMMARY_MAX_OUTPUT)
+                    .min(self.compaction.reserve_tokens.max(1));
+                (info.context_window, limit)
+            }
             None => return Err(AiError::InvalidRequest("no model configured".to_string())),
         };
         let span = &self.entries[..cut];
@@ -1439,7 +1445,7 @@ impl Core {
         };
         let previous = previous_message.map(compaction::summary_text);
         // Roughly three characters per token, leaving room for the prompt and the summary itself.
-        let max_chars = (window.saturating_sub(8192).max(4096) * 3) as usize;
+        let max_chars = (window.saturating_sub(max_output + 4096).max(4096) * 3) as usize;
         let mut prompt = String::new();
         if let Some(previous) = previous {
             prompt.push_str(&format!(
@@ -1471,6 +1477,7 @@ impl Core {
             messages: vec![Message::user(prompt)],
             origin: Some(RequestOrigin::purpose(&self.info.session_id, "compaction")),
             one_off: true,
+            max_output: u32::try_from(max_output).ok(),
             ..Request::default()
         };
         let (_, mut stream) = self.router.stream(summariser, &request, cancel.clone()).await?;
@@ -1508,6 +1515,7 @@ impl Core {
                 self.services.get::<crate::OutputRedactor>().as_deref(),
             )
         );
+        summary.push_str(&compaction::recent_files(span, &self.entries[cut..], &self.cwd));
         if let Some(last) = last_summarised.filter(|_| recall) {
             summary = format!("{}{}", summary.trim_end(), compaction::recall_note(&last));
         }

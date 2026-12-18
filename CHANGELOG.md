@@ -18,6 +18,11 @@ GitHub are its section here.
 ### Changed
 
 - A tool result that is too long keeps its end as well as its start, so the errors at the end of build and test output stay visible; the note says how much was left out and how to `read` the full output.
+### Changed
+
+- After a summary, the contents of the files you read or edited last (up to five, newest first, each clipped to about 5k tokens) are read from disk and attached to it, so the agent keeps working from the real files. Files still visible in the recent messages or no longer on disk are skipped.
+- Only results that can be got again (`read`, `shell`, `grep`, `glob`, web tools, `edit`, `write`, `patch`, `job`) are elided from old context; sub-agent reports, plans, answers and MCP results are kept.
+- The summary request now sets an output limit of at most 16k tokens (and never more than `compaction.reserve_tokens` or the model's limit), so a summary always fits in the room left.
 
 ## [0.46.0] - 2026-12-17
 

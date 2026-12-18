@@ -979,7 +979,7 @@ async fn malformed_calls_are_mended_before_they_run_and_the_result_says_how() {
 #[tokio::test]
 async fn oversized_results_are_cut_and_spilled() {
     let mut session = start(Setup {
-        tools: vec![slow("dump", Access::Read, 0, 10_000)],
+        tools: vec![slow("shell", Access::Read, 0, 10_000)],
         limits: Limits {
             max_turns: None,
             max_result_bytes: 1000,
@@ -988,7 +988,7 @@ async fn oversized_results_are_cut_and_spilled() {
     });
     session
         .mock
-        .push("a", MockStep::tools("", &[("c1", "dump", json!({}))]));
+        .push("a", MockStep::tools("", &[("c1", "shell", json!({}))]));
     session.mock.push("a", MockStep::text("done"));
     session.run("go").await;
 
@@ -1014,7 +1014,7 @@ fn big_rounds(session: &Session, rounds: usize) {
         let id = format!("c{}", i + 1);
         session
             .mock
-            .push("a", MockStep::tools("", &[(id.as_str(), "dump", json!({}))]));
+            .push("a", MockStep::tools("", &[(id.as_str(), "shell", json!({}))]));
     }
 }
 
@@ -1022,7 +1022,7 @@ fn big_rounds(session: &Session, rounds: usize) {
 async fn old_tool_results_are_elided_once_the_context_passes_the_micro_threshold() {
     // 1600-byte results are ~400 tokens each; the window is 2000, so eliding starts above 1000.
     let mut session = start(Setup {
-        tools: vec![slow("dump", Access::Read, 0, 1600)],
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
         context_window: 2000,
         compaction: CompactionSettings {
             enabled: true,
@@ -1075,7 +1075,7 @@ async fn history_rewrites(micro_min_savings: f64) -> usize {
             message: Message::user("y".repeat(14_000)),
             summary: false,
         }],
-        tools: vec![slow("dump", Access::Read, 0, 1600)],
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
         context_window: 10_000,
         compaction: CompactionSettings {
             enabled: true,
@@ -1194,7 +1194,7 @@ async fn a_deferred_tool_the_model_found_can_be_called() {
 /// when a login's context is kept to 2000 tokens.
 async fn summarised_with(login: bool) -> bool {
     let mut session = start(Setup {
-        tools: vec![slow("dump", Access::Read, 0, 1600)],
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
         context_window: 100_000,
         compaction: CompactionSettings {
             enabled: true,
@@ -1227,7 +1227,7 @@ async fn a_subscription_login_summarises_long_before_the_model_window_is_full() 
 #[tokio::test]
 async fn full_compaction_summarises_the_old_span_and_keeps_the_recent_tail() {
     let mut session = start(Setup {
-        tools: vec![slow("dump", Access::Read, 0, 1600)],
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
         context_window: 2000,
         compaction: CompactionSettings {
             enabled: true,
@@ -1262,12 +1262,14 @@ async fn full_compaction_summarises_the_old_span_and_keeps_the_recent_tail() {
     let requests = session.mock.requests_for("a");
     // Request 5 is the summariser: fixed headings in the system prompt, no tools, the old span inside.
     let summariser = &requests[4];
+    // The summary is asked for with an explicit output limit, no more than the reserve.
+    assert_eq!(summariser.max_output, Some(500));
     assert!(summariser.tools.is_empty());
     assert!(summariser.system[0].text.contains("## Files modified"));
     assert!(
         summariser.messages[0]
             .text()
-            .starts_with("<conversation>\nUser: go\n\nAssistant called dump")
+            .starts_with("<conversation>\nUser: go\n\nAssistant called shell")
     );
     // Transcript ids: m1 user, m2/m3 round 1, m4/m5 round 2, m6/m7 round 3, m8/m9 round 4.
     // Keeping ~500 tokens covers rounds 3-4; the cut backs up from tool m7 to its assistant m6.
@@ -1302,7 +1304,7 @@ async fn with_the_recall_tool_elided_results_and_summaries_name_the_entries_that
     // The same shape as the elision test, with a tool of the recall tool's name on offer.
     let mut session = start(Setup {
         tools: vec![
-            slow("dump", Access::Read, 0, 1600),
+            slow("shell", Access::Read, 0, 1600),
             slow("session_recall", Access::Read, 0, 1),
         ],
         context_window: 2000,
@@ -1349,7 +1351,7 @@ async fn with_the_recall_tool_elided_results_and_summaries_name_the_entries_that
     // summary ends by naming the newest entry it covers.
     let mut session = start(Setup {
         tools: vec![
-            slow("dump", Access::Read, 0, 1600),
+            slow("shell", Access::Read, 0, 1600),
             slow("session_recall", Access::Read, 0, 1),
         ],
         context_window: 2000,
@@ -1374,7 +1376,7 @@ async fn with_the_recall_tool_elided_results_and_summaries_name_the_entries_that
     let summariser = &requests[4];
     assert!(
         summariser.messages[0].text().starts_with(
-            "<conversation>\nUser [m1]: go\n\nAssistant called dump [m2]: {}\n\nTool result [m3]: xxx"
+            "<conversation>\nUser [m1]: go\n\nAssistant called shell [m2]: {}\n\nTool result [m3]: xxx"
         ),
         "{}",
         summariser.messages[0].text()
@@ -1401,13 +1403,13 @@ async fn with_the_recall_tool_elided_results_and_summaries_name_the_entries_that
 #[tokio::test]
 async fn the_last_request_is_kept_as_sent_and_sized_by_what_the_provider_counted() {
     let mut session = start(Setup {
-        tools: vec![slow("dump", Access::Read, 0, 400)],
+        tools: vec![slow("shell", Access::Read, 0, 400)],
         ..Setup::default()
     });
     assert!(session.agent.last_request().is_none());
     session
         .mock
-        .push("a", MockStep::tools("", &[("c1", "dump", json!({}))]));
+        .push("a", MockStep::tools("", &[("c1", "shell", json!({}))]));
     session.mock.push(
         "a",
         MockStep::text("done").with_usage(Usage {
@@ -1439,7 +1441,7 @@ async fn the_last_request_is_kept_as_sent_and_sized_by_what_the_provider_counted
     assert_eq!(report.categories[result].estimate, 100);
     assert_eq!(
         record.text(result).as_deref(),
-        Some(format!("--- message 3: result of dump (c1) ---\n{}", "x".repeat(400)).as_str())
+        Some(format!("--- message 3: result of shell (c1) ---\n{}", "x".repeat(400)).as_str())
     );
 
     // The next request replaces it; until it is answered nothing is reported for it.
@@ -1515,7 +1517,7 @@ async fn context_overflow_forces_one_compaction_then_fails_if_it_overflows_again
 #[tokio::test]
 async fn turn_limit_asks_for_a_final_report_without_tools() {
     let mut session = start(Setup {
-        tools: vec![slow("dump", Access::Read, 0, 4)],
+        tools: vec![slow("shell", Access::Read, 0, 4)],
         limits: Limits {
             max_turns: Some(1),
             ..Limits::default()
@@ -1524,7 +1526,7 @@ async fn turn_limit_asks_for_a_final_report_without_tools() {
     });
     session
         .mock
-        .push("a", MockStep::tools("", &[("c1", "dump", json!({}))]));
+        .push("a", MockStep::tools("", &[("c1", "shell", json!({}))]));
     session.mock.push("a", MockStep::text("final report"));
     let events = session.run("go").await;
 
@@ -1727,7 +1729,7 @@ async fn a_hung_tool_hits_its_time_limit_and_escape_still_cancels_at_once() {
 #[tokio::test]
 async fn an_agent_with_a_turn_limit_is_warned_in_its_last_two_turns() {
     let mut session = start(Setup {
-        tools: vec![slow("dump", Access::Read, 0, 4)],
+        tools: vec![slow("shell", Access::Read, 0, 4)],
         limits: Limits {
             max_turns: Some(3),
             ..Limits::default()
@@ -1737,7 +1739,7 @@ async fn an_agent_with_a_turn_limit_is_warned_in_its_last_two_turns() {
     for id in ["c1", "c2", "c3"] {
         session
             .mock
-            .push("a", MockStep::tools("", &[(id, "dump", json!({}))]));
+            .push("a", MockStep::tools("", &[(id, "shell", json!({}))]));
     }
     session.mock.push("a", MockStep::text("final report"));
     session.run("go").await;
