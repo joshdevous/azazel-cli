@@ -87,7 +87,7 @@ pub const SUMMARY_MAX_OUTPUT: u64 = 16_384;
 
 /// Tools whose result can be got again by calling them, so eliding it loses nothing for good.
 /// Sub-agent reports, plans, questions and MCP results are not here: they cannot be re-run.
-const REREADABLE: [&str; 13] = [
+const REREADABLE: [&str; 19] = [
     "read",
     "shell",
     "grep",
@@ -101,15 +101,37 @@ const REREADABLE: [&str; 13] = [
     "job",
     "pty",
     "eval",
+    "browser",
+    "screen",
+    "lsp",
+    "debug",
+    "memory_search",
+    "session_recall",
 ];
 
 /// Starts the contents of files re-attached after a summary.
 const FILES_PREFIX: &str = "\n\nCurrent contents of the files you read or edited last, read from disk after the conversation was summarised (they may be clipped):";
-/// At most this many files are re-attached, each clipped, all within a total (about 5k and 25k
-/// tokens).
+/// At most this many files are re-attached, each clipped (about 5k tokens), all within a total
+/// that is at most 25k tokens and shrinks with the window (see [`files_budget`]).
 const MAX_FILES: usize = 5;
 const FILE_CLIP_BYTES: usize = 5_000 * 4;
-const FILES_TOTAL_BYTES: usize = 25_000 * 4;
+const FILES_MAX_BYTES: usize = 25_000 * 4;
+/// Below this many tokens of room no file is attached.
+const FILES_MIN_TOKENS: u64 = 2_000;
+
+/// The bytes of file contents that may follow a summary in a window of `window` tokens: a
+/// quarter of the room between where compaction starts and what is kept after it, so the context
+/// stays under the threshold right after compacting; none when that is small.
+pub fn files_budget(settings: &CompactionSettings, window: u64) -> usize {
+    let tokens = settings
+        .compact_at(window)
+        .saturating_sub(settings.keep_recent_tokens)
+        / 4;
+    if tokens < FILES_MIN_TOKENS {
+        return 0;
+    }
+    (tokens as usize).saturating_mul(4).min(FILES_MAX_BYTES)
+}
 
 pub fn estimate_text(text: &str) -> u64 {
     (text.len() as u64).div_ceil(4)
@@ -595,45 +617,137 @@ pub fn kept_from_span(
     out
 }
 
-/// Paths of the files `entries` read or edited, newest first, each once.
-fn touched_files(entries: &[ContextEntry]) -> Vec<String> {
-    let mut paths: Vec<String> = Vec::new();
+/// The files a patch writes or moves to; a deleted file has nothing to attach.
+fn patch_paths(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            ["*** Update File: ", "*** Add File: ", "*** Move to: "]
+                .iter()
+                .find_map(|prefix| line.strip_prefix(prefix))
+                .map(str::trim)
+        })
+        .collect()
+}
+
+/// `path` as the file tools resolve it: `~/` expanded, made absolute against `cwd`, `.` and `..`
+/// folded. An address with a scheme (`local://`) is not a file here.
+fn resolve(cwd: &std::path::Path, path: &str) -> Option<std::path::PathBuf> {
+    use std::path::{Component, PathBuf};
+    let path = path.trim();
+    if path.is_empty() || path.contains("://") {
+        return None;
+    }
+    let expanded = match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+        Some(rest) => std::env::home_dir()?.join(rest),
+        None => PathBuf::from(path),
+    };
+    let joined = if expanded.is_absolute() {
+        expanded
+    } else {
+        cwd.join(expanded)
+    };
+    let mut out = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(component);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    Some(out)
+}
+
+/// Paths of the files `entries` read, edited, wrote or patched, newest first, each once. With
+/// `only_ok`, only calls whose result is not an error: a refused call touched nothing.
+fn touched_files(entries: &[ContextEntry], cwd: &std::path::Path, only_ok: bool) -> Vec<std::path::PathBuf> {
+    let ok: std::collections::HashSet<&str> = entries
+        .iter()
+        .flat_map(|e| &e.message.content)
+        .filter_map(|b| match b {
+            Block::ToolResult {
+                call_id,
+                is_error: false,
+                ..
+            } => Some(call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut paths = Vec::new();
     for block in entries.iter().rev().flat_map(|e| e.message.content.iter().rev()) {
-        if let Block::ToolCall { name, input, .. } = block
-            && matches!(name.as_str(), "read" | "edit" | "write")
-            && let Some(path) = input.get("path").and_then(|p| p.as_str())
-            && !paths.iter().any(|p| p == path)
-        {
-            paths.push(path.to_string());
+        let Block::ToolCall { id, name, input, .. } = block else {
+            continue;
+        };
+        if only_ok && !ok.contains(id.as_str()) {
+            continue;
+        }
+        let named: Vec<&str> = match name.as_str() {
+            "read" | "edit" | "write" => input.get("path").and_then(|p| p.as_str()).into_iter().collect(),
+            "patch" => input
+                .get("patch_text")
+                .and_then(|p| p.as_str())
+                .map(patch_paths)
+                .unwrap_or_default(),
+            _ => continue,
+        };
+        for path in named.into_iter().rev().filter_map(|p| resolve(cwd, p)) {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
         }
     }
     paths
 }
 
-/// The current contents of the files last read or edited in `span`, for after its summary: up to
-/// five, newest first, each clipped, skipping those the kept `tail` touches (the model still has
-/// them in view), those that are gone and those that are not text. Read fresh from disk; empty
-/// when there is nothing to attach. The file tracker is left alone: it still holds what the
-/// agent read, so an edit of a file that changed since is refused as stale and asks for a read.
-pub fn recent_files(span: &[ContextEntry], tail: &[ContextEntry], cwd: &std::path::Path) -> String {
+/// The files of `span` worth re-attaching, newest first: touched by a call that succeeded, not by
+/// the kept `tail` (the model still has those in view), and that `allowed` lets through. With no
+/// `allowed` nothing is attached: a file the permission rules would refuse must never come back
+/// through a summary.
+pub fn candidate_files(
+    span: &[ContextEntry],
+    tail: &[ContextEntry],
+    cwd: &std::path::Path,
+    allowed: Option<&dyn Fn(&std::path::Path) -> bool>,
+) -> Vec<std::path::PathBuf> {
+    let Some(allowed) = allowed else {
+        return Vec::new();
+    };
+    let visible = touched_files(tail, cwd, false);
+    touched_files(span, cwd, true)
+        .into_iter()
+        .filter(|p| !visible.contains(p) && allowed(p))
+        .collect()
+}
+
+/// The current contents of `paths`, for after a summary: up to five, each clipped, `budget` bytes
+/// in all, skipping those that are gone or not text, with secrets hidden by `redact`. Read fresh
+/// from disk; empty when there is nothing to attach. The file tracker is left alone: it still
+/// holds what the agent read, so an edit of a file that changed since is refused as stale and
+/// asks for a read. Blocks: run it where blocking is allowed.
+pub fn read_files(
+    paths: &[std::path::PathBuf],
+    cwd: &std::path::Path,
+    budget: usize,
+    redact: Option<&OutputRedactor>,
+) -> String {
     use std::io::Read;
-    let visible = touched_files(tail);
     let mut out = String::new();
     let mut attached = 0;
-    for path in touched_files(span) {
-        if attached == MAX_FILES || out.len() >= FILES_TOTAL_BYTES {
+    for path in paths {
+        if attached == MAX_FILES || out.len() >= budget {
             break;
         }
-        if visible.contains(&path) {
+        if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
             continue;
         }
-        let Ok(file) = std::fs::File::open(cwd.join(&path)) else {
+        let Ok(file) = std::fs::File::open(path) else {
             continue;
         };
-        if !file.metadata().is_ok_and(|m| m.is_file()) {
-            continue;
-        }
-        let room = FILE_CLIP_BYTES.min(FILES_TOTAL_BYTES - out.len());
+        let room = FILE_CLIP_BYTES.min(budget - out.len());
         let mut bytes = Vec::new();
         if file.take(room as u64 + 1).read_to_end(&mut bytes).is_err() || bytes.contains(&0) {
             continue;
@@ -642,12 +756,17 @@ pub fn recent_files(span: &[ContextEntry], tail: &[ContextEntry], cwd: &std::pat
         bytes.truncate(room);
         let text = String::from_utf8_lossy(&bytes);
         let text = text.trim_end_matches('\u{fffd}');
+        let text = match redact {
+            Some(redact) => (redact.0)(text).into_owned(),
+            None => text.to_string(),
+        };
         if out.is_empty() {
             out.push_str(FILES_PREFIX);
         }
         let cut = if clipped { "\n[clipped]" } else { "" };
+        let shown = path.strip_prefix(cwd).unwrap_or(path).display();
         out.push_str(&format!(
-            "\n<file path=\"{path}\">\n{}{cut}\n</file>",
+            "\n<file path=\"{shown}\">\n{}{cut}\n</file>",
             text.replace("</file>", "</file\u{200b}>")
         ));
         attached += 1;
@@ -1159,6 +1278,29 @@ stop
         assert_eq!(micro_targets(&entries, 0), vec![4, 6]);
     }
 
+    fn touch(i: usize, name: &str, input: serde_json::Value) -> ContextEntry {
+        entry(
+            i,
+            assistant(vec![Block::ToolCall {
+                id: format!("c{i}"),
+                name: name.into(),
+                input,
+                signature: None,
+            }]),
+        )
+    }
+
+    fn result(i: usize, is_error: bool) -> ContextEntry {
+        entry(
+            100 + i,
+            Message::tool(vec![Block::tool_result(format!("c{i}"), "x", is_error)]),
+        )
+    }
+
+    fn allow_all(_: &std::path::Path) -> bool {
+        true
+    }
+
     #[test]
     fn recent_files_are_attached_fresh_newest_first_and_skip_the_kept_tail() {
         let dir = tempfile::tempdir().unwrap();
@@ -1166,26 +1308,23 @@ stop
             std::fs::write(dir.path().join(name), text).unwrap();
         }
         std::fs::write(dir.path().join("big.rs"), "y".repeat(FILE_CLIP_BYTES + 10)).unwrap();
-        let touch = |i: usize, name: &str, path: &str| {
-            entry(
-                i,
-                assistant(vec![Block::ToolCall {
-                    id: format!("c{i}"),
-                    name: name.into(),
-                    input: json!({"path": path}),
-                    signature: None,
-                }]),
-            )
-        };
+        let t = |i, name: &str, path: &str| touch(i, name, json!({"path": path}));
         let span = vec![
-            touch(0, "read", "a.rs"),
-            touch(1, "edit", "b.rs"),
-            touch(2, "read", "gone.rs"),
-            touch(3, "read", "c.rs"),
-            touch(4, "read", "big.rs"),
+            t(0, "read", "a.rs"),
+            result(0, false),
+            t(1, "edit", "b.rs"),
+            result(1, false),
+            t(2, "read", "gone.rs"),
+            result(2, false),
+            t(3, "read", "./sub/../c.rs"),
+            result(3, false),
+            t(4, "read", "big.rs"),
+            result(4, false),
         ];
-        let tail = vec![touch(5, "read", "c.rs")];
-        let text = recent_files(&span, &tail, dir.path());
+        let tail = vec![t(5, "read", "c.rs")];
+        let allowed: &dyn Fn(&std::path::Path) -> bool = &allow_all;
+        let paths = candidate_files(&span, &tail, dir.path(), Some(allowed));
+        let text = read_files(&paths, dir.path(), FILES_MAX_BYTES, None);
         assert!(text.starts_with(FILES_PREFIX));
         let (big, b, a) = (
             text.find("big.rs").unwrap(),
@@ -1198,6 +1337,42 @@ stop
         let message = summary_message(&format!("## Goal{text}"));
         assert_eq!(summary_text(&message), "## Goal");
         assert!(kept_messages(&message).is_empty());
-        assert_eq!(recent_files(&span[2..3], &[], dir.path()), "");
+    }
+
+    #[test]
+    fn refused_unknown_unchecked_and_denied_files_are_not_candidates() {
+        let cwd = std::path::Path::new("/p");
+        let span = vec![
+            touch(0, "read", json!({"path": ".env"})),
+            result(0, true),
+            touch(1, "mystery", json!({"path": "m.txt"})),
+            result(1, false),
+            touch(2, "read", json!({"path": "keys.pem"})),
+            result(2, false),
+            touch(3, "read", json!({"path": "ok.rs"})),
+            result(3, false),
+            touch(
+                4,
+                "patch",
+                json!({"patch_text": "*** Begin Patch\n*** Update File: p.rs\n*** Delete File: d.rs\n*** End Patch"}),
+            ),
+            result(4, false),
+        ];
+        assert!(candidate_files(&span, &[], cwd, None).is_empty());
+        let not_pem = |p: &std::path::Path| p.extension().is_none_or(|e| e != "pem");
+        let got = candidate_files(&span, &[], cwd, Some(&not_pem));
+        assert_eq!(got, vec![cwd.join("p.rs"), cwd.join("ok.rs")]);
+    }
+
+    #[test]
+    fn attached_contents_are_redacted_and_small_windows_get_no_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "key = sk-123").unwrap();
+        let redactor = OutputRedactor(redact_tokens);
+        let text = read_files(&[dir.path().join("a.rs")], dir.path(), 1000, Some(&redactor));
+        assert!(text.contains("[redacted:key]123") && !text.contains("sk-"));
+        let settings = CompactionSettings::default();
+        assert_eq!(files_budget(&settings, 16_000), 0);
+        assert_eq!(files_budget(&settings, 1_000_000), FILES_MAX_BYTES);
     }
 }

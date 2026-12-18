@@ -369,11 +369,8 @@ fn a_summary_says_where_it_ends_and_session_recall_finds_what_it_replaced() {
     );
     let last = id_after(summary, "up to entry ");
     assert!(summary.contains("session_recall"));
-    // The summary drops the replaced read; the files read last come back after it, from disk.
-    let (summary_text, attached) = summary
-        .split_once("Current contents of the files")
-        .expect("files read last are attached after the summary");
-    assert!(!summary_text.contains("quokka") && attached.contains("the quokka lives in a.txt"));
+    // The summary drops the replaced read; this window is too small to attach files after it.
+    assert!(!summary.contains("Current contents of the files") && !summary.contains("quokka"));
     assert!(result_texts(resumed).iter().all(|r| !r.contains("quokka")));
     let entries = sandbox.entries();
     let position = |id: &str| {

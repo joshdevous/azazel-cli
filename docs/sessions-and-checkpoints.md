@@ -470,7 +470,8 @@ two steps. Both are recorded as new entries; the original messages stay in the s
    Eliding changes messages the provider has cached, so the next request writes the whole conversation to the
    cache again. It is therefore done in batches, once the results to elide add up to `micro_min_savings` of the
    window (or when a summary is due). Only results that can be got again are elided (`read`, `shell`, `grep`,
-   `glob`, the web tools, `edit`, `write`, `patch`, `job`); sub-agent reports, plans, answers and MCP results stay.
+   `glob`, the web tools, `edit`, `write`, `patch`, `job`, `pty`, `eval`, `browser`, `screen`, `lsp`, `debug`,
+   `memory_search`, `session_recall`); sub-agent reports, plans, answers and MCP results stay.
 2. **Summarising.** When the estimate comes within `reserve_tokens` of the window, everything except roughly the
    last `keep_recent_tokens` is replaced by a summary with the headings Goal, Constraints, Progress, Decisions,
    Files read, Files modified and Next steps. The cut never separates a tool call from its result, and an earlier

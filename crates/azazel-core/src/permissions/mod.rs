@@ -433,6 +433,24 @@ fn write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A file the permission rules would let `agent` read, and that is no secret, inside the
+/// directories agents work in: the only files a summary may put back in front of the model.
+impl azazel_agent::FileGuard for PermissionState {
+    fn may_attach(&self, agent: &AgentInfo, path: &Path) -> bool {
+        let path = canonical(path);
+        let subject = path.to_string_lossy().into_owned();
+        let call = Call {
+            agent,
+            tool: "read",
+            access: Access::Read,
+            subjects: std::slice::from_ref(&subject),
+            shell: None,
+            command: None,
+        };
+        self.inside_roots(&path) && !self.is_secret(&path) && self.precheck(&call).is_ok()
+    }
+}
+
 impl PermissionState {
     pub fn new(paths: &Paths, loaded: &LoadedConfig) -> Result<Self, String> {
         let permissions = &loaded.config.permissions;

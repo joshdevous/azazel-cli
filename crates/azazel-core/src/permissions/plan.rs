@@ -132,6 +132,7 @@ impl Extension for PermissionsExt {
 
     fn register(&self, r: &mut Registrar) -> Result<(), ExtError> {
         r.service(self.state.clone());
+        r.service(Arc::new(azazel_agent::AttachGuard(self.state.clone())));
         r.tool(Arc::new(PlanSubmitTool {
             state: self.state.clone(),
         }));

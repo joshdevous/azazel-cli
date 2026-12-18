@@ -1511,6 +1511,16 @@ impl Core {
         if let Some(meta) = &reply.meta {
             self.add_usage(&meta.usage);
         }
+        // A summary cut off at the output cap is missing its end (the next steps): not accepted.
+        if reply
+            .meta
+            .as_ref()
+            .is_some_and(|m| m.stop == azazel_ai::StopReason::Length)
+        {
+            return Err(AiError::InvalidRequest(
+                "the summary was cut off at the output limit".to_string(),
+            ));
+        }
         let mut summary = reply.text();
         if summary.trim().is_empty() {
             return Err(AiError::InvalidRequest(
@@ -1530,7 +1540,32 @@ impl Core {
                 self.services.get::<crate::OutputRedactor>().as_deref(),
             )
         );
-        summary.push_str(&compaction::recent_files(span, &self.entries[cut..], &self.cwd));
+        let budget = compaction::files_budget(&self.compaction, window);
+        let guard = self.services.get::<crate::AttachGuard>();
+        let paths = if budget == 0 {
+            Vec::new()
+        } else {
+            let info = &self.info;
+            let allowed = guard
+                .as_ref()
+                .map(|g| move |p: &std::path::Path| g.0.may_attach(info, p));
+            compaction::candidate_files(
+                span,
+                &self.entries[cut..],
+                &self.cwd,
+                allowed.as_ref().map(|f| f as &dyn Fn(&std::path::Path) -> bool),
+            )
+        };
+        if !paths.is_empty() {
+            let cwd = self.cwd.clone();
+            let redactor = self.services.get::<crate::OutputRedactor>();
+            let files = tokio::task::spawn_blocking(move || {
+                compaction::read_files(&paths, &cwd, budget, redactor.as_deref())
+            })
+            .await
+            .unwrap_or_default();
+            summary.push_str(&files);
+        }
         if let Some(last) = last_summarised.filter(|_| recall) {
             summary = format!("{}{}", summary.trim_end(), compaction::recall_note(&last));
         }

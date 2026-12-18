@@ -14,7 +14,9 @@ pub use agent::{Agent, AgentConfig, AgentHandle, AgentStatus, Limits, QueuedInpu
 pub use compaction::{CompactionSettings, ContextEntry};
 pub use event::{AgentCmd, AgentEvent, AgentId, AgentInfo, Resume, UserInput};
 pub use gate::{AllowAll, Gate, GateDecision};
-pub use hooks::{AgentHooks, LimitHandler, NoHooks, NullSink, OnLimit, Recovery, TranscriptSink};
+pub use hooks::{
+    AgentHooks, AttachGuard, FileGuard, LimitHandler, NoHooks, NullSink, OnLimit, Recovery, TranscriptSink,
+};
 pub use inspect::{Category, CategoryKind, ContextReport, RequestRecord};
 pub use tool::{
     Access, ArtifactSink, CodeFirst, CodeFirstVisible, Deferral, Offer, OutputRedactor, ResultShaper,

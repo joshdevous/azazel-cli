@@ -119,6 +119,17 @@ pub trait LimitHandler: Send + Sync {
 /// The service under which the [`LimitHandler`] of a run is registered.
 pub struct OnLimit(pub Arc<dyn LimitHandler>);
 
+/// Decides whether the contents of a file may be put in front of the model without the model
+/// asking for them: after a summary, files it read earlier are attached again. The application
+/// registers one as the service [`AttachGuard`]; without it no file is attached.
+pub trait FileGuard: Send + Sync {
+    /// `path` is absolute. False for a file the permission rules would not let `agent` read.
+    fn may_attach(&self, agent: &AgentInfo, path: &std::path::Path) -> bool;
+}
+
+/// The service under which the [`FileGuard`] of a run is registered.
+pub struct AttachGuard(pub Arc<dyn FileGuard>);
+
 pub struct NoHooks;
 
 impl AgentHooks for NoHooks {}
