@@ -15,6 +15,9 @@ GitHub are its section here.
 ### Changed
 
 - `edit` and `apply_patch` find text that differs only in trailing spaces, indentation or typographic quotes and dashes when exactly one place fits, and say so; when nothing fits, the error shows the closest block with its line number and first differing line, and a repeated match lists its lines. An `edit` whose `old` equals `new` is refused.
+### Changed
+
+- A tool result that is too long keeps its end as well as its start, so the errors at the end of build and test output stay visible; the note says how much was left out and how to `read` the full output.
 
 ## [0.46.0] - 2026-12-17
 

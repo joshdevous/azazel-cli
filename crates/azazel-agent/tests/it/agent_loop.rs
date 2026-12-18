@@ -1000,8 +1000,11 @@ async fn oversized_results_are_cut_and_spilled() {
     assert_eq!(
         results[0],
         format!(
-            "{}[output truncated: 10000 bytes in total] full output: artifact://c1",
-            "x".repeat(1000)
+            "{}
+[output truncated: 9000 bytes (0 lines) left out of 10000] full output: artifact://c1 (`read` it with offset and limit)
+{}",
+            "x".repeat(400),
+            "x".repeat(600)
         )
     );
 }

@@ -11,7 +11,7 @@ use azazel_ai::{
     StopReason, StreamEvent, SystemPart, ThinkingLevel, ToolSpec, Usage,
 };
 use futures::StreamExt;
-use futures::future::join_all;
+use futures::stream;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -1124,7 +1124,7 @@ impl Actor {
         let core = &self.core;
         if concurrent {
             let running = calls.into_iter().map(|call| core.run_tool(call, cancel));
-            return self.inbox.drive(join_all(running)).await;
+            return self.inbox.drive(run_bounded(running, MAX_PARALLEL_TOOLS)).await;
         }
         let mut results = Vec::with_capacity(calls.len());
         for call in calls {
@@ -1967,32 +1967,93 @@ impl Core {
         if total <= max {
             return;
         }
-        let uri = self
-            .artifacts
-            .as_ref()
-            .and_then(|a| a.spill(call_id, &output.text_content()));
-        let mut budget = max;
-        output.content.retain_mut(|block| match block {
-            Block::Text { text } => {
-                if budget == 0 {
-                    return false;
-                }
-                if text.len() > budget {
-                    let mut end = budget;
-                    while !text.is_char_boundary(end) {
-                        end -= 1;
-                    }
-                    text.truncate(end);
-                }
-                budget -= text.len().min(budget);
-                true
-            }
-            _ => true,
-        });
-        let mut note = format!("[output truncated: {total} bytes in total]");
+        let text = output.text_content();
+        let uri = self.artifacts.as_ref().and_then(|a| a.spill(call_id, &text));
+        // Build and test output ends with the errors, so keep the end as well as the start.
+        let (head, tail) = split_head_tail(&text, max);
+        let omitted = text.len() - head.len() - tail.len();
+        let lines = text[head.len()..text.len() - tail.len()].matches('\n').count();
+        let mut note = format!("[output truncated: {omitted} bytes ({lines} lines) left out of {total}]");
         if let Some(uri) = uri {
-            note.push_str(&format!(" full output: {uri}"));
+            note.push_str(&format!(" full output: {uri} (`read` it with offset and limit)"));
         }
-        output.content.push(Block::text(note));
+        output.content.retain(|b| !matches!(b, Block::Text { .. }));
+        output
+            .content
+            .insert(0, Block::text(format!("{head}\n{note}\n{tail}")));
+    }
+}
+
+/// How many concurrency-safe tool calls of one message run at a time.
+const MAX_PARALLEL_TOOLS: usize = 8;
+
+/// Runs `futures` at most `limit` at a time and returns their outputs in the order given.
+async fn run_bounded<F: std::future::Future>(
+    futures: impl IntoIterator<Item = F>,
+    limit: usize,
+) -> Vec<F::Output> {
+    stream::iter(futures).buffered(limit).collect().await
+}
+
+/// Splits `text` into a head (40% of `budget`) and a tail (60%), each cut at a line boundary
+/// where one exists. The two never overlap.
+fn split_head_tail(text: &str, budget: usize) -> (&str, &str) {
+    let head_max = budget * 2 / 5;
+    let mut end = head_max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if let Some(nl) = text[..end].rfind('\n') {
+        end = nl + 1;
+    }
+    let tail_max = (budget - head_max).min(text.len() - end);
+    let mut start = text.len() - tail_max;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    if let Some(nl) = text[start..].find('\n') {
+        // Keep the whole line the cut falls in only when it starts exactly at `start`.
+        if !text[..start].ends_with('\n') {
+            start += nl + 1;
+        }
+    }
+    (&text[..end], &text[start..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn long_text_keeps_head_and_tail_at_line_boundaries() {
+        let text: String = (0..1000).map(|i| format!("line {i}\n")).collect();
+        let (head, tail) = split_head_tail(&text, 1000);
+        assert!(head.starts_with("line 0\n") && head.ends_with('\n'));
+        assert!(tail.ends_with("line 999\n") && tail.starts_with("line "));
+        assert!(head.len() <= 400 && tail.len() <= 600);
+        assert!(head.len() + tail.len() < text.len());
+        assert!(tail.len() > head.len());
+    }
+
+    #[tokio::test]
+    async fn bounded_run_keeps_order_and_limit() {
+        let running = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let futs = (0..20u64).map(|i| {
+            let (running, peak) = (running.clone(), peak.clone());
+            async move {
+                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                // Earlier calls finish last, so order only holds if results are put back in place.
+                tokio::time::sleep(Duration::from_millis(40 - i)).await;
+                running.fetch_sub(1, Ordering::SeqCst);
+                i
+            }
+        });
+        let out = run_bounded(futs, MAX_PARALLEL_TOOLS).await;
+        assert_eq!(out, (0..20).collect::<Vec<_>>());
+        assert_eq!(peak.load(Ordering::SeqCst), MAX_PARALLEL_TOOLS);
     }
 }
