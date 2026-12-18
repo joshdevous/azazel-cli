@@ -1129,6 +1129,18 @@ impl AgentHooks for BusHooks {
         }
     }
 
+    fn stop_gave_up(&self, agent: &AgentInfo, blocks: u32, reason: &str) {
+        if let Some(ui) = self.services.get::<crate::ui::Ui>() {
+            ui.0.notify(
+                Level::Warn,
+                &format!(
+                    "The stop hook blocked {} {blocks} times in a row, so it stopped anyway. Last reason: {reason}",
+                    agent.def
+                ),
+            );
+        }
+    }
+
     async fn pre_compact(&self, agent: &AgentInfo, manual: bool) -> Option<String> {
         match self
             .bus

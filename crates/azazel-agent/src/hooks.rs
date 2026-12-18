@@ -47,6 +47,10 @@ pub trait AgentHooks: Send + Sync {
     }
 
     /// Returning a reason cancels a manual compaction.
+    /// A `stop` hook kept blocking and the agent stopped anyway after `blocks` extra turns; `reason`
+    /// is the last one it gave.
+    fn stop_gave_up(&self, _agent: &AgentInfo, _blocks: u32, _reason: &str) {}
+
     async fn pre_compact(&self, _agent: &AgentInfo, _manual: bool) -> Option<String> {
         None
     }

@@ -133,6 +133,7 @@ impl Bench {
             wait: Duration::ZERO,
             max_turns: 0,
             max_result_bytes: 50_000,
+            stop_hook_retries: 3,
             compaction: CompactionSettings::default(),
             posix_shell: shell.is_posix(),
             routing: Default::default(),

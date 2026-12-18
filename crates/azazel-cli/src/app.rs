@@ -1487,6 +1487,7 @@ impl App {
             wait: Duration::from_secs(config.team.wait_secs),
             max_turns: config.team.max_turns,
             max_result_bytes: config.tools.max_result_bytes,
+            stop_hook_retries: config.limits.stop_hook_retries,
             compaction: (&config.compaction).into(),
             posix_shell: shell.is_posix(),
             routing: (&config.team).into(),
@@ -2000,6 +2001,7 @@ impl App {
             limits: Limits {
                 max_turns: (self.config.limits.max_turns > 0).then_some(self.config.limits.max_turns),
                 max_result_bytes: self.config.tools.max_result_bytes,
+                stop_hook_retries: self.config.limits.stop_hook_retries,
             },
             compaction: (&self.config.compaction).into(),
         });

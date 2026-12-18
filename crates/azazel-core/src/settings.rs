@@ -560,6 +560,7 @@ settings! {
         "limits.max_cost_usd": Number, "Cost cap", "Spend in USD at which a run stops; 0 is no cap.";
         "limits.warn_cost_usd": Number, "Cost warning", "Spend in USD at which a warning is shown once; 0 is no warning.";
         "limits.max_turns": Number, "Turn cap", "Requests per prompt for the lead; 0 is no limit.";
+        "limits.stop_hook_retries": Number, "Stop hook retries", "Times a stop hook may send an agent back for another turn in a row; 0 is no cap.";
     }
     Advanced / "Team" {
         "team.coordinator": Switch, "Coordinator mode",

@@ -718,6 +718,9 @@ config_table!(LimitsConfig {
     warn_cost_usd: f64 = 0.0,
     /// Requests per prompt for the lead; 0 is no limit.
     max_turns: u32 = 0,
+    /// Times a `stop` or `subagent_stop` hook may send an agent back for another turn before it
+    /// is let stop; 0 is no cap.
+    stop_hook_retries: u32 = 3,
 });
 config_table!(NotifyConfig {
     bell: bool = true,

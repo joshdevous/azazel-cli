@@ -84,6 +84,8 @@ pub struct Limits {
     pub max_turns: Option<u32>,
     /// Tool results larger than this are cut and spilled to an artifact.
     pub max_result_bytes: usize,
+    /// Times a `stop` hook may send the agent back for another turn in one run; 0 is no cap.
+    pub stop_hook_retries: u32,
 }
 
 impl Default for Limits {
@@ -91,6 +93,7 @@ impl Default for Limits {
         Limits {
             max_turns: None,
             max_result_bytes: 50_000,
+            stop_hook_retries: 3,
         }
     }
 }
@@ -827,6 +830,7 @@ impl Actor {
     async fn turns(&mut self, cancel: &CancellationToken) -> Result<StopReason, String> {
         let mut turn = 0u32;
         let mut stop_hook_active = false;
+        let mut stop_blocks = 0u32;
         let mut overflowed = false;
         let mut final_report = false;
         let mut rule_stops = 0u32;
@@ -985,6 +989,15 @@ impl Actor {
                     .drive(self.core.hooks.stop(&self.core.info, stop_hook_active))
                     .await;
                 if let Some(reason) = keep_going {
+                    let cap = self.core.limits.stop_hook_retries;
+                    if cap > 0 && stop_blocks >= cap {
+                        // A check that can never pass would keep the run busy for ever.
+                        self.core
+                            .hooks
+                            .stop_gave_up(&self.core.info, stop_blocks, &reason);
+                        return Ok(stop);
+                    }
+                    stop_blocks += 1;
                     self.core
                         .push_note(format!("{STOP_HOOK_OPEN}{reason}\n</stop-hook>"));
                     stop_hook_active = true;

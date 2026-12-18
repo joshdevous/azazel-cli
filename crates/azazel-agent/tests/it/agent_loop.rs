@@ -983,6 +983,7 @@ async fn oversized_results_are_cut_and_spilled() {
         limits: Limits {
             max_turns: None,
             max_result_bytes: 1000,
+            stop_hook_retries: 3,
         },
         ..Setup::default()
     });
@@ -2368,6 +2369,46 @@ async fn follow_ups_run_after_idle_and_model_changes_apply_to_the_next_request()
 
     session.agent.shutdown().await;
     assert!(!session.agent.prompt(UserInput::text("anyone there?")));
+}
+
+/// A stop hook that never lets the agent stop.
+#[derive(Default)]
+struct AlwaysBlocks {
+    gave_up: Mutex<Vec<(u32, String)>>,
+}
+
+#[async_trait]
+impl AgentHooks for AlwaysBlocks {
+    async fn stop(&self, _: &AgentInfo, _: bool) -> Option<String> {
+        Some("tests still fail".to_string())
+    }
+    fn stop_gave_up(&self, _: &AgentInfo, blocks: u32, reason: &str) {
+        self.gave_up.lock().unwrap().push((blocks, reason.to_string()));
+    }
+}
+
+#[tokio::test]
+async fn a_stop_hook_that_always_blocks_is_given_up_on_after_the_cap() {
+    let hooks = Arc::new(AlwaysBlocks::default());
+    let mut session = start(Setup {
+        hooks: hooks.clone(),
+        ..Setup::default()
+    });
+    for _ in 0..4 {
+        session.mock.push("a", MockStep::text("done"));
+    }
+    let events = session.run("go").await;
+
+    assert!(
+        matches!(events.last(), Some(AgentEvent::Idle { .. })),
+        "{events:?}"
+    );
+    // The first request plus one more turn for each of the three blocks.
+    assert_eq!(session.mock.requests_for("a").len(), 4);
+    assert_eq!(
+        *hooks.gave_up.lock().unwrap(),
+        [(3, "tests still fail".to_string())]
+    );
 }
 
 /// Withdraws a reply that says `forbidden`, and counts how often it did.

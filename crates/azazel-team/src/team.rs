@@ -355,6 +355,7 @@ pub struct TeamDeps {
     /// Requests per task for an agent whose definition sets none; 0 is no limit.
     pub max_turns: u32,
     pub max_result_bytes: usize,
+    pub stop_hook_retries: u32,
     pub compaction: CompactionSettings,
     pub posix_shell: bool,
     /// `[team] model_routing` and the keys that go with it.
@@ -689,6 +690,7 @@ impl Inner {
             limits: Limits {
                 max_turns: def.max_turns.or((deps.max_turns > 0).then_some(deps.max_turns)),
                 max_result_bytes: deps.max_result_bytes,
+                stop_hook_retries: deps.stop_hook_retries,
             },
             compaction: deps.compaction,
         }))
