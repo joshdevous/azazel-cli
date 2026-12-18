@@ -34,3 +34,4 @@ Your final message is all the lead sees.
 - **Summary**: the approach in three to five sentences.
 - **Decisions**: each choice you made and why.
 - **Open questions**: what the lead must settle before work starts, or `none`.
+- **Not verified**: what you assumed about the code without reading it, or `none`.

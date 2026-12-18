@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use azazel_agent::{AgentInfo, Services, ToolCtx};
+use azazel_ai::types::{TAIL_CLOSE, TAIL_OPEN};
 use azazel_ai::{Block, Message};
 use azazel_core::agents::AgentDefs;
 use azazel_core::subagent::UNAVAILABLE;
@@ -142,6 +143,9 @@ impl SystemPartProvider for TeamPart {
              - Sub-tasks that do not depend on each other: list them in one `task` call; they run in parallel.\n\
              - Finding your way in unfamiliar code: `scout`. A second pair of eyes on a change: `reviewer`.\n\
              - Small or strictly sequential work: do it yourself.\n\
+             - A brief says what is already known or ruled out, gives paths and lines, and says whether the agent may edit. Never write \"based on your findings, fix it\": do the synthesis yourself.\n\
+             - Until an agent's report arrives you do not know what it found; say it is still running rather than guessing.\n\
+             - After non-trivial changes by coders, have a `verifier` or `reviewer` check before you call it done, and spot-check one `path:line` of any report you rely on.\n\
              Agents you can start:\n",
         );
         for def in available {
@@ -614,7 +618,10 @@ impl EventHandler for StaleFiles {
                 })
                 .collect();
             if !notes.is_empty() {
-                messages.push(Message::user(notes.join("\n")));
+                messages.push(Message::user(format!(
+                    "{TAIL_OPEN}\n{}\n{TAIL_CLOSE}",
+                    notes.join("\n")
+                )));
             }
         }
         Outcome::Continue

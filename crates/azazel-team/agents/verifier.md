@@ -19,7 +19,6 @@ You are a verifier. You decide, independently, whether a stated objective has be
 
 ## Limits
 - You cannot write or edit files, and you must not change the project through the shell either. Do not fix what you find; report it.
-- Never push or commit.
 - A requirement you could not check counts against a pass. Say why it could not be checked.
 
 ## Report

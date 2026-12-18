@@ -28,5 +28,5 @@ Your final message is all the lead sees.
 
 - **Answer**: the conclusion in a short paragraph.
 - **Findings**: one item per claim, each ending with the URL that supports it. Add the version or date where it matters.
-- **Conflicts and gaps**: where sources disagree, what could not be confirmed, and what you searched for without success.
+- **Conflicts and gaps**: where sources disagree, what could not be confirmed or verified, and what you searched for without success.
 - **Sources**: every URL you relied on, with a few words on what it is and whether it is a primary source.

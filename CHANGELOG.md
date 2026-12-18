@@ -9,6 +9,10 @@ GitHub are its section here.
 
 - Built-in skill `prompt-audit`: reviews your AGENTS.md, rules, skills, agent definitions, permissions, hooks and memories for outdated, redundant, conflicting or over-forceful instructions, and proposes edits without making them.
 
+### Changed
+
+- The built-in prompts ask agents to state only what they read, report failing checks with their output, stop and ask after two failed attempts, and name what is missing instead of leaving stubs. Briefs to sub-agents are asked to carry what is known, paths and lines, and whether the agent may edit. The note that a file changed under an agent is now a `<system-note>`.
+
 ## [0.46.0] - 2026-12-17
 
 ### Added

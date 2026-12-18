@@ -663,7 +663,7 @@ async fn the_second_of_two_agents_editing_a_file_must_read_it_again() {
     let told = bench.mock.requests_for("e2").iter().any(|request| {
         user_texts(&request.messages)
             .iter()
-            .any(|text| text.ends_with("f.txt was modified by first; read it again before editing"))
+            .any(|text| text.contains("f.txt was modified by first; read it again before editing"))
     });
     assert!(told);
 }
