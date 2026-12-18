@@ -12,6 +12,8 @@ GitHub are its section here.
 ### Fixed
 
 - Context compaction no longer stays off after three failed summaries once the context reaches the model's whole window, and the text sent to the summariser leaves room for its system prompt and previous summary (issue #29).
+- A tool call whose input does not fit the tool's schema (a missing required field, a wrong type, arguments that are not valid JSON because they were cut off) now fails with a result that names the tool, the field and the problem and lists the fields the tool takes, so the model can retry correctly at once.
+- `patch` keeps the file's own text for context lines of a loosely matched hunk by position, so a removed line that reappears later as context no longer shifts them.
 
 ## [0.47.0] - 2026-12-18
 

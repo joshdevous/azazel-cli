@@ -856,6 +856,54 @@ impl Tool for Echo {
 }
 
 #[tokio::test]
+async fn input_that_does_not_fit_the_schema_is_refused_with_the_expected_fields() {
+    let echo = Echo {
+        name: "echo",
+        schema: json!({
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}},
+            "required": ["path"]
+        }),
+    };
+    let mut session = start(Setup {
+        tools: vec![Arc::new(echo)],
+        ..Setup::default()
+    });
+    session.mock.push(
+        "a",
+        MockStep::tools(
+            "",
+            &[
+                ("c1", "echo", json!({"limit": 3})),
+                ("c2", "echo", json!({"path": ["a"]})),
+                ("c3", "echo", json!({"_invalid_json": "{\"path\": \"a"})),
+            ],
+        ),
+    );
+    session.mock.push("a", MockStep::text("done"));
+    let events = session.run("go").await;
+    let outputs = tool_outputs(&events);
+    assert_eq!(
+        outputs[0].2,
+        "`echo`: required field `path` is missing. Expected fields: path (string, required), limit (integer)"
+    );
+    assert!(
+        outputs[1]
+            .2
+            .starts_with("`echo`: `path` must be string, not an array."),
+        "{outputs:?}"
+    );
+    assert!(
+        outputs[2]
+            .2
+            .contains("`echo`: the arguments were not valid JSON (often cut off")
+            && outputs[2].2.contains("split large content"),
+        "{outputs:?}"
+    );
+    assert!(outputs.iter().all(|o| o.1));
+}
+
+#[tokio::test]
 async fn malformed_calls_are_mended_before_they_run_and_the_result_says_how() {
     let shell = Echo {
         name: "shell",

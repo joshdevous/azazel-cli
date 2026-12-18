@@ -1828,9 +1828,13 @@ impl Core {
             return ToolOutput::error(format!("unknown tool `{name}`"));
         };
         if input.get(INVALID_JSON_KEY).is_some() {
-            return ToolOutput::error(
-                "the tool arguments were not valid JSON; send one JSON object that matches the tool's schema",
-            );
+            return ToolOutput::error(format!(
+                "`{name}`: the arguments were not valid JSON (often cut off because they were too long); send one complete JSON object, and split large content over several calls. {}",
+                repair::expected(&tool.schema())
+            ));
+        }
+        if let Some(message) = repair::mismatch(name, &tool.schema(), &input) {
+            return ToolOutput::error(message);
         }
         if cancel.is_cancelled() {
             return ToolOutput::error(ABORTED_TEXT);

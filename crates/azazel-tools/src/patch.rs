@@ -72,6 +72,8 @@ struct Hunk {
     anchor: Option<String>,
     old: Vec<String>,
     new: Vec<String>,
+    /// The kind of each line as written, in order: ` ` context, `-` removed, `+` added.
+    kinds: Vec<char>,
     /// `*** End of File`: the old lines are the last of the file.
     at_end: bool,
 }
@@ -172,13 +174,21 @@ fn parse(text: &str) -> Result<Vec<Op>, String> {
                     None => {
                         hunk.old.push(String::new());
                         hunk.new.push(String::new());
+                        hunk.kinds.push(' ');
                     }
                     Some(' ') => {
                         hunk.old.push(line[1..].to_string());
                         hunk.new.push(line[1..].to_string());
+                        hunk.kinds.push(' ');
                     }
-                    Some('-') => hunk.old.push(line[1..].to_string()),
-                    Some('+') => hunk.new.push(line[1..].to_string()),
+                    Some('-') => {
+                        hunk.old.push(line[1..].to_string());
+                        hunk.kinds.push('-');
+                    }
+                    Some('+') => {
+                        hunk.new.push(line[1..].to_string());
+                        hunk.kinds.push('+');
+                    }
                     Some(_) => {
                         return Err(format!(
                             "`{UPDATE}{path}`, hunk {n}: a line starts with neither ` `, `-` nor `+`: `{line}`"
@@ -370,7 +380,7 @@ fn apply_noted(original: &str, hunks: &[Hunk]) -> Result<Applied, String> {
             notes.push(format!(
                 "hunk {n} matched ignoring whitespace or typographic differences"
             ));
-            keep_context(old, new, have).join("\n")
+            keep_context(&hunk.kinds, new, have).join("\n")
         };
         if ends_line && !new.is_empty() {
             replacement.push('\n');
@@ -402,19 +412,24 @@ fn apply_noted(original: &str, hunks: &[Hunk]) -> Result<Applied, String> {
     Ok((format!("{bom}{out}"), kept, splices, notes))
 }
 
-/// `new` for a hunk that matched loosely: a line of `old` that `new` keeps is context, and the
-/// file's own line (`have`, parallel to `old`) stands in for it, so its indentation and quotes survive.
-fn keep_context(old: &[String], new: &[String], have: &[&str]) -> Vec<String> {
+/// `new` for a hunk that matched loosely: each context line of the hunk is replaced by the file's
+/// own line at its position (`have`, one line per context or removed line), so its indentation
+/// and quotes survive. Pairing is by the kind of each hunk line, not by comparing text.
+fn keep_context(kinds: &[char], new: &[String], have: &[&str]) -> Vec<String> {
     let mut out = Vec::with_capacity(new.len());
-    let mut i = 0;
-    for line in new {
-        // Removed lines sit between the context lines; skip them to the next kept one.
-        match old[i..].iter().position(|o| o == line) {
-            Some(skip) => {
-                out.push(have[i + skip].to_string());
-                i += skip + 1;
+    let (mut file, mut added) = (0, 0);
+    for kind in kinds {
+        match kind {
+            '-' => file += 1,
+            ' ' => {
+                out.push(have[file].to_string());
+                file += 1;
+                added += 1;
             }
-            None => out.push(line.clone()),
+            _ => {
+                out.push(new[added].clone());
+                added += 1;
+            }
         }
     }
     out
@@ -847,6 +862,7 @@ mod tests {
                         anchor: Some("def greet():".into()),
                         old: vec!["    print(\"Hi\")".into()],
                         new: vec!["    print(\"Hello\")".into()],
+                        kinds: vec!['-', '+'],
                         at_end: false
                     }]
                 },
@@ -897,11 +913,29 @@ mod tests {
         assert!(parse(&patch("")).unwrap_err().contains("no file"));
     }
 
+    /// Kinds as a patch would write them: a new line equal to the next old line is context.
+    fn kinds_of(old: &[&str], new: &[&str]) -> Vec<char> {
+        let (mut kinds, mut o) = (Vec::new(), 0);
+        for line in new {
+            match old[o..].iter().position(|l| l == line) {
+                Some(skip) => {
+                    kinds.extend(std::iter::repeat_n('-', skip));
+                    kinds.push(' ');
+                    o += skip + 1;
+                }
+                None => kinds.push('+'),
+            }
+        }
+        kinds.extend(std::iter::repeat_n('-', old.len() - o));
+        kinds
+    }
+
     fn hunk(anchor: Option<&str>, old: &[&str], new: &[&str]) -> Hunk {
         Hunk {
             anchor: anchor.map(str::to_string),
             old: old.iter().map(|line| line.to_string()).collect(),
             new: new.iter().map(|line| line.to_string()).collect(),
+            kinds: kinds_of(old, new),
             at_end: false,
         }
     }
@@ -1034,5 +1068,38 @@ mod tests {
             ..hunk(None, &["x"], &["y"])
         };
         assert_eq!(apply("x\na\nx\n", &[at_end]).unwrap().0, "x\na\ny\n");
+    }
+
+    #[test]
+    fn a_removed_line_repeated_as_later_context_keeps_the_files_own_context() {
+        let text = "fn a() {
+    x();
+    y();
+    x();
+}
+";
+        let ops = parse(&patch(
+            "*** Update File: f.rs
+@@
+ fn a() {
+-  x();
++  z();
+   y();
+   x();
+ }",
+        ))
+        .unwrap();
+        let Op::Update { hunks, .. } = &ops[0] else {
+            panic!()
+        };
+        assert_eq!(
+            apply(text, hunks).unwrap().0,
+            "fn a() {
+  z();
+    y();
+    x();
+}
+"
+        );
     }
 }

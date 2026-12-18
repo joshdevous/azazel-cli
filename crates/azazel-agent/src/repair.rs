@@ -281,6 +281,106 @@ fn mend_object(
     }
 }
 
+/// The first way `input` does not fit `schema` (a required field missing, a value of the wrong
+/// type), worded for the model with the fields the tool takes, so that it can send a right call
+/// at once. `None` when the input fits. Call after `repair`, which mends what can be mended.
+pub(crate) fn mismatch(tool: &str, schema: &Value, input: &Value) -> Option<String> {
+    let problem = first_problem(schema, input, &mut String::new())?;
+    Some(format!("`{tool}`: {problem}. {}", expected(schema)))
+}
+
+fn first_problem(schema: &Value, value: &Value, path: &mut String) -> Option<String> {
+    if branches(schema).is_some() {
+        return (!fits(schema, value)).then(|| format!("{} has the wrong type", shown(path)));
+    }
+    if !fits(schema, value) {
+        let wanted = types(schema).map(|t| t.join(" or ")).unwrap_or_default();
+        return Some(format!("{} must be {wanted}, not {}", shown(path), kind(value)));
+    }
+    match value {
+        Value::Object(object) => {
+            let required = schema.get("required").and_then(Value::as_array);
+            if let Some(name) = required
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find(|name| !object.contains_key(*name))
+            {
+                let at = if path.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in {}", shown(path))
+                };
+                return Some(format!("required field `{name}` is missing{at}"));
+            }
+            let properties = schema.get("properties").and_then(Value::as_object)?;
+            for (key, field) in object {
+                let Some(field_schema) = properties.get(key) else {
+                    continue;
+                };
+                let len = path.len();
+                if !path.is_empty() {
+                    path.push('.');
+                }
+                path.push_str(key);
+                let found = first_problem(field_schema, field, path);
+                path.truncate(len);
+                if found.is_some() {
+                    return found;
+                }
+            }
+            None
+        }
+        Value::Array(items) => {
+            let item_schema = schema.get("items").filter(|items| items.is_object())?;
+            for (index, item) in items.iter().enumerate() {
+                let len = path.len();
+                path.push_str(&format!("[{index}]"));
+                let found = first_problem(item_schema, item, path);
+                path.truncate(len);
+                if found.is_some() {
+                    return found;
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    }
+}
+
+/// `Expected fields: path (string, required), limit (integer)`.
+pub(crate) fn expected(schema: &Value) -> String {
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return String::new();
+    };
+    let required = |name: &str| {
+        schema
+            .get("required")
+            .and_then(Value::as_array)
+            .is_some_and(|r| r.iter().any(|n| n == name))
+    };
+    let fields: Vec<String> = properties
+        .iter()
+        .map(|(name, field)| {
+            let kind = types(field).map(|t| t.join("|")).unwrap_or_else(|| "any".into());
+            let req = if required(name) { ", required" } else { "" };
+            format!("{name} ({kind}{req})")
+        })
+        .collect();
+    format!("Expected fields: {}", fields.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +413,27 @@ mod tests {
             },
             "required": ["path", "edits"]
         })
+    }
+
+    #[test]
+    fn a_mismatch_names_the_tool_the_field_and_the_expected_fields() {
+        let schema = edit_schema();
+        let say = |input| mismatch("edit", &schema, &input);
+        assert_eq!(
+            say(json!({"path": "a.rs"})).unwrap(),
+            "`edit`: required field `edits` is missing. Expected fields: path (string, required), edits (array, required)"
+        );
+        assert!(
+            say(json!({"path": 3, "edits": []}))
+                .unwrap()
+                .starts_with("`edit`: `path` must be string, not a number.")
+        );
+        assert!(
+            say(json!({"path": "a", "edits": [{"old": "x"}]}))
+                .unwrap()
+                .contains("required field `new` is missing in `edits[0]`")
+        );
+        assert!(say(json!({"path": "a", "edits": [], "extra": 1})).is_none());
     }
 
     #[test]
