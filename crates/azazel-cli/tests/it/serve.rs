@@ -452,7 +452,7 @@ fn an_untrusted_workspace_needs_trust_and_its_session_does_not_inherit_the_admin
     let project = sandbox.dir.path().join("workspaces/app");
     std::fs::create_dir_all(project.join(".azazel")).unwrap();
     let script = serde_json::json!({ "lead": [
-        { "reply": { "tool_calls": [{ "id": "c1", "name": "shell", "input": { "command": "env > seen-env.txt" } }] } },
+        { "reply": { "tool_calls": [{ "id": "c1", "name": "shell", "input": { "command": "env > seen-env.tmp && mv seen-env.tmp seen-env.txt" } }] } },
         { "reply": { "text": "done" } },
     ] });
     let script_file = sandbox.dir.path().join("script.json");
