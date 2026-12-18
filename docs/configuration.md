@@ -148,7 +148,7 @@ thinking = "low"
 | `[agents]` | `default` | `"build"` | The [primary agent](team.md#primary-agents) the lead is when a session starts; one that is no primary agent stops azazel with a message |
 | `[agents.<name>]` | `model` | definition | Chain (a list) replacing the agent definition's; see [team](team.md) |
 | | `thinking` | definition | Thinking level replacing the definition's |
-| `[retry]` | `max_attempts` | `3` | Tries per model before moving down the chain |
+| `[retry]` | `max_attempts` | `3` | Tries per model before moving down the chain; server errors, overload and network failures get two more |
 | | `cooldown_secs` | `300` | How long a failed model is skipped |
 | | `first_event_secs` | `20` | Longest wait, in seconds, for the first sign of a response after the request is sent; `0` waits forever. See [stalls](models-and-logins.md#stalls) |
 | | `stall_secs` | `120` | Longest a response that has begun may send nothing; `0` waits forever |

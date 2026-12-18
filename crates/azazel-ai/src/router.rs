@@ -48,6 +48,35 @@ impl Default for RetryPolicy {
 
 const MAX_DELAY: Duration = Duration::from_secs(60);
 
+/// Server errors, overload and network failures: the kinds that usually pass by themselves.
+fn is_transient(error: &AiError) -> bool {
+    matches!(error, AiError::Network(_) | AiError::Overloaded)
+        || matches!(error, AiError::Server { status, .. } if *status >= 500)
+}
+
+/// Some OpenAI-compatible resellers answer a request that is over the model's window with a
+/// billing error ("Insufficient Balance") although the account has funds. When the request is
+/// estimated to be larger than the window and the refusal talks of money, it is taken for a
+/// context overflow, so that the agent compacts and asks once more. Anything else is kept.
+fn overflow_behind_billing(error: AiError, req: &Request, window: u64) -> AiError {
+    let message = match &error {
+        AiError::Auth(m) | AiError::Quota { message: m, .. } => m.to_ascii_lowercase(),
+        _ => return error,
+    };
+    const BILLING: [&str; 6] = ["balance", "insufficient", "quota", "billing", "credit", "payment"];
+    if window == 0 || !BILLING.iter().any(|w| message.contains(w)) {
+        return error;
+    }
+    // About four bytes of JSON per token; the JSON framing makes this an over-estimate, so the
+    // margin keeps a request that fits from being taken for an overflow.
+    let bytes = serde_json::to_string(req).map_or(0, |s| s.len() as u64);
+    if bytes / 4 > window.saturating_mul(5) / 4 {
+        AiError::ContextOverflow
+    } else {
+        error
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RouteEvent {
     /// The same model will be tried again after `delay`.
@@ -499,7 +528,7 @@ impl Router {
         };
         let open: Vec<&ModelRef> = resolved
             .iter()
-            .filter(|m| state.failures(m) < self.policy.max_attempts)
+            .filter(|m| state.failures(m) < self.ceiling())
             .collect();
         let ready: Vec<&ModelRef> = open.iter().copied().filter(|m| !self.in_cooldown(m)).collect();
         let candidates = if ready.is_empty() { open } else { ready };
@@ -648,7 +677,7 @@ impl Router {
     ) -> Result<EventStream, AiError> {
         let Some(provider) = self.providers.get(&model.provider) else {
             let error = AiError::Auth(format!("unknown provider `{}`", model.provider));
-            state.record(model, &error, self.policy.max_attempts);
+            state.record(model, &error, self.ceiling());
             return Err(error);
         };
         let info = self.model_info_discovered(model).await;
@@ -682,7 +711,11 @@ impl Router {
                 .accounts
                 .as_ref()
                 .and_then(|accounts| accounts.selected(&model.provider));
-            let error = match provider.stream(&info, &req, cancel.clone()).await {
+            let error = match provider
+                .stream(&info, &req, cancel.clone())
+                .await
+                .map_err(|e| overflow_behind_billing(e, &req, info.context_window))
+            {
                 Ok(stream) => return Ok(stream),
                 Err(e) if req.tier.is_some() && refuses_tier(&e) => {
                     if let Some(tier) = req.to_mut().tier.take() {
@@ -798,7 +831,7 @@ impl Router {
             if self.policy.max_stalls == 0 || stalls < self.policy.max_stalls {
                 return Some(stalls);
             }
-            state.give_up(model, self.policy.max_attempts);
+            state.give_up(model, self.ceiling());
             return None;
         }
         // A wait of more than a minute is a used-up allowance, not throttling: asking again
@@ -810,11 +843,15 @@ impl Router {
             && blocked_until(error).is_some()
             && (state.later_model || state.hand_over)
         {
-            state.give_up(model, self.policy.max_attempts);
+            state.give_up(model, self.ceiling());
             return None;
         }
-        let attempt = state.record(model, error, self.policy.max_attempts);
-        (attempt < self.policy.max_attempts).then_some(attempt)
+        let attempt = state.record(model, error, self.ceiling());
+        if Some(attempt) < self.attempt_limit(error) {
+            return Some(attempt);
+        }
+        state.give_up(model, self.ceiling());
+        None
     }
 
     /// Records a failure that arrived after streaming had begun; call [`Router::stream_with`] again
@@ -853,8 +890,24 @@ impl Router {
     fn attempt_limit(&self, error: &AiError) -> Option<u32> {
         match error {
             AiError::Stalled { .. } => (self.policy.max_stalls > 0).then_some(self.policy.max_stalls),
+            e if is_transient(e) => Some(self.transient_attempts()),
             _ => Some(self.policy.max_attempts),
         }
+    }
+
+    /// Attempts for a failure that is the server's or the network's and usually passes: two more
+    /// than `max_attempts`, so that three attempts become five (1 + 2 + 4 + 8 s of waiting). A
+    /// policy of one attempt stays at one.
+    fn transient_attempts(&self) -> u32 {
+        match self.policy.max_attempts {
+            0 | 1 => self.policy.max_attempts,
+            n => n.saturating_add(2),
+        }
+    }
+
+    /// The failure count at which a model is out for the request, whatever the error.
+    fn ceiling(&self) -> u32 {
+        self.policy.max_attempts.max(self.transient_attempts())
     }
 
     fn delay(&self, attempt: u32, error: &AiError) -> Duration {
@@ -996,7 +1049,7 @@ mod tests {
     #[tokio::test]
     async fn falls_back_after_exhausting_attempts_and_skips_model_during_cooldown() {
         let mock = Arc::new(MockProvider::new());
-        for _ in 0..3 {
+        for _ in 0..5 {
             mock.push("a", MockStep::fail(AiError::Overloaded));
         }
         mock.push("b", MockStep::text("from b"));
@@ -1024,7 +1077,16 @@ mod tests {
                 other => format!("{other:?}"),
             });
         }
-        assert_eq!(events, ["retry 1", "retry 2", "fallback mock/a -> mock/b"]);
+        assert_eq!(
+            events,
+            [
+                "retry 1",
+                "retry 2",
+                "retry 3",
+                "retry 4",
+                "fallback mock/a -> mock/b"
+            ]
+        );
 
         // Within the cooldown `a` is not contacted at all: its queue is empty and would error.
         let (model, stream) = r
@@ -1033,7 +1095,7 @@ mod tests {
             .unwrap();
         assert_eq!(model.to_string(), "mock/b");
         assert_eq!(final_text(stream).await, "b again");
-        assert_eq!(mock.requests_for("a").len(), 3);
+        assert_eq!(mock.requests_for("a").len(), 5);
     }
 
     #[derive(Default)]
@@ -1115,9 +1177,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn billing_error_on_an_oversized_request_is_taken_for_context_overflow() {
+        let balance = || AiError::Auth("Insufficient Balance".to_string());
+        let big = Request {
+            messages: vec![crate::types::Message::user("x".repeat(1_000_000))],
+            ..Request::default()
+        };
+        let mock = Arc::new(MockProvider::new());
+        mock.push("a", MockStep::fail(balance()));
+        let r = router(mock.clone(), &[]);
+        let result = r
+            .stream(&chain(&["mock/a"]), &big, CancellationToken::new())
+            .await;
+        assert!(matches!(result, Err(AiError::ContextOverflow)));
+
+        let mock = Arc::new(MockProvider::new());
+        mock.push("a", MockStep::fail(balance()));
+        let r = router(mock.clone(), &[]);
+        let small = Request {
+            messages: vec![crate::types::Message::user("hi")],
+            ..Request::default()
+        };
+        let result = r
+            .stream(&chain(&["mock/a"]), &small, CancellationToken::new())
+            .await;
+        assert!(matches!(result, Err(AiError::Auth(m)) if m == "Insufficient Balance"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn server_errors_get_five_attempts_and_other_retryable_errors_three() {
+        let server = || AiError::Server {
+            status: 502,
+            body: "bad gateway".to_string(),
+        };
+        let mock = Arc::new(MockProvider::new());
+        for _ in 0..4 {
+            mock.push("a", MockStep::fail(server()));
+        }
+        mock.push("a", MockStep::text("up"));
+        let r = router(mock.clone(), &[]);
+        let (_, stream) = r
+            .stream(&chain(&["mock/a"]), &Request::default(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(final_text(stream).await, "up");
+        assert_eq!(mock.requests_for("a").len(), 5);
+
+        // The fallback still works once the five are used up.
+        let mock = Arc::new(MockProvider::new());
+        for _ in 0..5 {
+            mock.push("a", MockStep::fail(server()));
+        }
+        mock.push("b", MockStep::text("other"));
+        let r = router(mock.clone(), &[]);
+        let (model, _) = r
+            .stream(
+                &chain(&["mock/a", "mock/b"]),
+                &Request::default(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(model.to_string(), "mock/b");
+        assert_eq!(mock.requests_for("a").len(), 5);
+
+        let mock = Arc::new(MockProvider::new());
+        for _ in 0..5 {
+            mock.push("a", MockStep::fail(AiError::RateLimit { retry_after: None }));
+        }
+        let r = router(mock.clone(), &[]);
+        let result = r
+            .stream(&chain(&["mock/a"]), &Request::default(), CancellationToken::new())
+            .await;
+        assert!(matches!(result, Err(AiError::RateLimit { .. })));
+        assert_eq!(mock.requests_for("a").len(), 3);
+    }
+
+    #[tokio::test]
     async fn exhausted_chain_returns_last_error_and_all_cooling_models_are_still_tried() {
         let mock = Arc::new(MockProvider::new());
-        for _ in 0..3 {
+        for _ in 0..5 {
             mock.push("a", MockStep::fail(AiError::Network("reset".into())));
         }
         let r = router(mock.clone(), &[]);
@@ -1142,8 +1281,9 @@ mod tests {
         let model = ModelRef::new("mock", "a");
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut state = RouteState::with_events(tx);
-        assert!(r.report_stream_failure(&model, &AiError::Overloaded, &mut state));
-        assert!(r.report_stream_failure(&model, &AiError::Overloaded, &mut state));
+        for _ in 0..4 {
+            assert!(r.report_stream_failure(&model, &AiError::Overloaded, &mut state));
+        }
         assert!(!r.report_stream_failure(&model, &AiError::Overloaded, &mut state));
         assert!(r.in_cooldown(&model));
 
