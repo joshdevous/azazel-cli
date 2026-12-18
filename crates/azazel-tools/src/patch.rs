@@ -363,10 +363,11 @@ fn apply_noted(original: &str, hunks: &[Hunk]) -> Result<Applied, String> {
             // Drop the kinds of the trimmed lines too, or keep_context would pair them with nothing.
             if let Some(i) = kinds.iter().rposition(|k| *k != '+') {
                 let was_context = kinds.remove(i) == ' ';
-                if new.len() < hunk.new.len() && !was_context {
-                    if let Some(j) = kinds.iter().rposition(|k| *k == '+') {
-                        kinds.remove(j);
-                    }
+                if new.len() < hunk.new.len()
+                    && !was_context
+                    && let Some(j) = kinds.iter().rposition(|k| *k == '+')
+                {
+                    kinds.remove(j);
                 }
             }
             at = find(old);
