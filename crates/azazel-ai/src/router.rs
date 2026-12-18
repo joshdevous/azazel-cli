@@ -23,6 +23,8 @@ use crate::types::{ModelRef, ModelSpec, Request, RequestOrigin, Role, ThinkingLe
 pub struct RetryPolicy {
     /// Attempts per model before falling back.
     pub max_attempts: u32,
+    /// Attempts per model for server errors, overload and network failures, which usually pass.
+    pub transient_attempts: u32,
     /// How long a model that exhausted its attempts (or failed authentication) is skipped.
     pub cooldown: Duration,
     /// First retry delay; doubles per attempt, capped at 60 s.
@@ -38,6 +40,7 @@ impl Default for RetryPolicy {
     fn default() -> Self {
         RetryPolicy {
             max_attempts: 3,
+            transient_attempts: 5,
             cooldown: Duration::from_secs(300),
             base_delay: Duration::from_secs(1),
             max_jitter: Duration::from_millis(250),
@@ -54,27 +57,64 @@ fn is_transient(error: &AiError) -> bool {
         || matches!(error, AiError::Server { status, .. } if *status >= 500)
 }
 
+/// Flat token cost of an image, as the agent counts it when it compacts.
+const IMAGE_TOKENS: u64 = 1500;
+
+/// Tokens of a request: about four bytes per token of text, a flat cost per image. Base64 data
+/// would otherwise make a request with a screenshot look far larger than it is.
+fn estimate_tokens(req: &Request) -> u64 {
+    fn block(b: &crate::types::Block) -> u64 {
+        use crate::types::Block;
+        match b {
+            Block::Text { text } | Block::Thinking { text, .. } => (text.len() as u64).div_ceil(4),
+            Block::Image { .. } => IMAGE_TOKENS,
+            Block::ToolCall { name, input, .. } => {
+                (name.len() as u64).div_ceil(4) + (input.to_string().len() as u64).div_ceil(4)
+            }
+            Block::ToolResult { content, .. } => content.iter().map(block).sum(),
+            Block::Opaque { item, .. } => (item.to_string().len() as u64).div_ceil(4),
+        }
+    }
+    let system: u64 = req.system.iter().map(|p| (p.text.len() as u64).div_ceil(4)).sum();
+    let tools = serde_json::to_string(&req.tools).map_or(0, |s| (s.len() as u64).div_ceil(4));
+    let messages: u64 = req.messages.iter().flat_map(|m| &m.content).map(block).sum();
+    system + tools + messages
+}
+
 /// Some OpenAI-compatible resellers answer a request that is over the model's window with a
 /// billing error ("Insufficient Balance") although the account has funds. When the request is
-/// estimated to be larger than the window and the refusal talks of money, it is taken for a
-/// context overflow, so that the agent compacts and asks once more. Anything else is kept.
-fn overflow_behind_billing(error: AiError, req: &Request, window: u64) -> AiError {
+/// estimated to be well over the catalogue's window for the model and the refusal talks of
+/// money, it is taken for a context overflow, so that the agent compacts and asks once more.
+/// Only errors returned by `provider.stream()` (not
+/// refusals that arrive inside a stream) on an OpenAI-compatible wire are looked at: an
+/// Anthropic `billing_error` is a real empty balance. `window` is `None` when the catalogue does not know the model. The provider's
+/// message is logged, since `ContextOverflow` carries none.
+fn overflow_behind_billing(error: AiError, req: &Request, window: Option<u64>, compatible: bool) -> AiError {
     let message = match &error {
-        AiError::Auth(m) | AiError::Quota { message: m, .. } => m.to_ascii_lowercase(),
+        AiError::Auth(m)
+        | AiError::Quota {
+            message: m,
+            resets_at: None,
+        } => m.clone(),
         _ => return error,
     };
+    let lower = message.to_ascii_lowercase();
     const BILLING: [&str; 6] = ["balance", "insufficient", "quota", "billing", "credit", "payment"];
-    if window == 0 || !BILLING.iter().any(|w| message.contains(w)) {
+    let Some(window) = window.filter(|w| *w > 0 && compatible) else {
+        return error;
+    };
+    if !BILLING.iter().any(|w| lower.contains(w)) {
         return error;
     }
-    // About four bytes of JSON per token; the JSON framing makes this an over-estimate, so the
-    // margin keeps a request that fits from being taken for an overflow.
-    let bytes = serde_json::to_string(req).map_or(0, |s| s.len() as u64);
-    if bytes / 4 > window.saturating_mul(5) / 4 {
-        AiError::ContextOverflow
-    } else {
-        error
+    let tokens = estimate_tokens(req);
+    // A clear margin: the estimate is rough, and a request that fits must keep its real error.
+    if tokens <= window.saturating_mul(5) / 4 {
+        return error;
     }
+    tracing::warn!(
+        "billing error on a request of about {tokens} tokens (window {window}), taken for overflow: {message}"
+    );
+    AiError::ContextOverflow
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -711,11 +751,13 @@ impl Router {
                 .accounts
                 .as_ref()
                 .and_then(|accounts| accounts.selected(&model.provider));
-            let error = match provider
-                .stream(&info, &req, cancel.clone())
-                .await
-                .map_err(|e| overflow_behind_billing(e, &req, info.context_window))
-            {
+            let error = match provider.stream(&info, &req, cancel.clone()).await.map_err(|e| {
+                let window = self
+                    .catalog
+                    .contains(&model.provider, &model.model)
+                    .then_some(info.context_window);
+                overflow_behind_billing(e, &req, window, provider.openai_compatible(&info))
+            }) {
                 Ok(stream) => return Ok(stream),
                 Err(e) if req.tier.is_some() && refuses_tier(&e) => {
                     if let Some(tier) = req.to_mut().tier.take() {
@@ -869,6 +911,7 @@ impl Router {
         if let Some(attempt) = self.next_attempt(model, error, state) {
             let delay = match error {
                 AiError::Stalled { .. } => self.delay(attempt, error),
+                e if is_transient(e) => self.delay(attempt, error),
                 _ => Duration::ZERO,
             };
             state.wait = (!delay.is_zero()).then_some(delay);
@@ -895,14 +938,8 @@ impl Router {
         }
     }
 
-    /// Attempts for a failure that is the server's or the network's and usually passes: two more
-    /// than `max_attempts`, so that three attempts become five (1 + 2 + 4 + 8 s of waiting). A
-    /// policy of one attempt stays at one.
     fn transient_attempts(&self) -> u32 {
-        match self.policy.max_attempts {
-            0 | 1 => self.policy.max_attempts,
-            n => n.saturating_add(2),
-        }
+        self.policy.transient_attempts
     }
 
     /// The failure count at which a model is out for the request, whatever the error.
@@ -1001,6 +1038,7 @@ mod tests {
     fn policy() -> RetryPolicy {
         RetryPolicy {
             max_attempts: 3,
+            transient_attempts: 5,
             cooldown: Duration::from_secs(300),
             base_delay: Duration::from_millis(1),
             max_jitter: Duration::ZERO,
@@ -1176,32 +1214,116 @@ mod tests {
         assert!(mock.requests_for("b").is_empty());
     }
 
+    /// A router over `mock/a` with a 1000-token window in the catalogue (`known`) or none.
+    fn billing_router(mock: &Arc<MockProvider>, known: bool) -> Router {
+        mock.set_openai_compatible(true);
+        let mut catalog = Catalog::default();
+        if known {
+            catalog.apply_overrides(&BTreeMap::from([(
+                "mock/a".to_string(),
+                crate::catalog::ModelOverride {
+                    context_window: Some(1000),
+                    ..Default::default()
+                },
+            )]));
+        }
+        Router::new(
+            vec![mock.clone()],
+            catalog,
+            Vec::new().into_iter().collect(),
+            policy(),
+        )
+    }
+
+    async fn billing_result(known: bool, req: Request, compatible: bool, error: AiError) -> Option<AiError> {
+        let mock = Arc::new(MockProvider::new());
+        mock.push("a", MockStep::fail(error));
+        let r = billing_router(&mock, known);
+        mock.set_openai_compatible(compatible);
+        r.stream(&chain(&["mock/a"]), &req, CancellationToken::new())
+            .await
+            .err()
+    }
+
+    fn text_request(bytes: usize) -> Request {
+        Request {
+            messages: vec![crate::types::Message::user("x".repeat(bytes))],
+            ..Request::default()
+        }
+    }
+
     #[tokio::test]
     async fn billing_error_on_an_oversized_request_is_taken_for_context_overflow() {
         let balance = || AiError::Auth("Insufficient Balance".to_string());
-        let big = Request {
-            messages: vec![crate::types::Message::user("x".repeat(1_000_000))],
-            ..Request::default()
-        };
-        let mock = Arc::new(MockProvider::new());
-        mock.push("a", MockStep::fail(balance()));
-        let r = router(mock.clone(), &[]);
-        let result = r
-            .stream(&chain(&["mock/a"]), &big, CancellationToken::new())
-            .await;
-        assert!(matches!(result, Err(AiError::ContextOverflow)));
+        // 8000 bytes is about 2000 tokens: twice the 1000-token window.
+        let got = billing_result(true, text_request(8000), true, balance()).await;
+        assert!(matches!(got, Some(AiError::ContextOverflow)));
+        // Boundary: 1250 tokens (4996 bytes plus the 2-byte empty tool list) is the margin itself.
+        let got = billing_result(true, text_request(4996), true, balance()).await;
+        assert!(matches!(got, Some(AiError::Auth(m)) if m == "Insufficient Balance"));
+        let got = billing_result(true, text_request(5100), true, balance()).await;
+        assert!(matches!(got, Some(AiError::ContextOverflow)));
+        // A request that fits keeps the provider's message.
+        let got = billing_result(true, text_request(40), true, balance()).await;
+        assert!(matches!(got, Some(AiError::Auth(m)) if m == "Insufficient Balance"));
+    }
 
-        let mock = Arc::new(MockProvider::new());
-        mock.push("a", MockStep::fail(balance()));
-        let r = router(mock.clone(), &[]);
-        let small = Request {
-            messages: vec![crate::types::Message::user("hi")],
+    #[tokio::test]
+    async fn billing_error_stays_when_the_window_is_unknown_or_the_wire_is_not_openai() {
+        let balance = || AiError::Auth("Insufficient Balance".to_string());
+        let got = billing_result(false, text_request(2_000_000), true, balance()).await;
+        assert!(matches!(got, Some(AiError::Auth(_))));
+        let got = billing_result(true, text_request(8000), false, balance()).await;
+        assert!(matches!(got, Some(AiError::Auth(_))));
+        let quota = AiError::Quota {
+            resets_at: Some(5),
+            message: "quota used up".to_string(),
+        };
+        let got = billing_result(true, text_request(8000), true, quota).await;
+        assert!(matches!(got, Some(AiError::Quota { .. })));
+    }
+
+    #[tokio::test]
+    async fn images_count_flat_when_judging_a_billing_error() {
+        // Two images are 3000 tokens, but one is 1500: over 1250. Base64 bytes must not matter.
+        let image = |n: usize| crate::types::Block::Image {
+            mime: "image/png".to_string(),
+            data: "A".repeat(n),
+        };
+        let with = |blocks| Request {
+            messages: vec![crate::types::Message {
+                role: Role::User,
+                content: blocks,
+                ..crate::types::Message::user("")
+            }],
             ..Request::default()
         };
-        let result = r
-            .stream(&chain(&["mock/a"]), &small, CancellationToken::new())
-            .await;
-        assert!(matches!(result, Err(AiError::Auth(m)) if m == "Insufficient Balance"));
+        let balance = || AiError::Auth("Insufficient Balance".to_string());
+        // 1000 tokens of window, one image of 1 MB: 1500 tokens, over 1250 by count alone.
+        let got = billing_result(true, with(vec![image(1_000_000)]), true, balance()).await;
+        assert!(matches!(got, Some(AiError::ContextOverflow)));
+        // A big window: the same image fits, and its base64 size does not make it overflow.
+        let mock = Arc::new(MockProvider::new());
+        mock.push("a", MockStep::fail(balance()));
+        mock.set_openai_compatible(true);
+        let mut catalog = Catalog::default();
+        catalog.apply_overrides(&BTreeMap::from([(
+            "mock/a".to_string(),
+            crate::catalog::ModelOverride {
+                context_window: Some(200_000),
+                ..Default::default()
+            },
+        )]));
+        let r = Router::new(vec![mock.clone()], catalog, Default::default(), policy());
+        let got = r
+            .stream(
+                &chain(&["mock/a"]),
+                &with(vec![image(2_000_000)]),
+                CancellationToken::new(),
+            )
+            .await
+            .err();
+        assert!(matches!(got, Some(AiError::Auth(_))));
     }
 
     #[tokio::test(start_paused = true)]

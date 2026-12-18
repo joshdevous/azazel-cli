@@ -249,6 +249,7 @@ settings! {
     }
     Models / "Requests" {
         "retry.max_attempts": Number, "Tries per model", "Tries per model before the router moves down the chain.";
+        "retry.transient_attempts": Number, "Tries on server errors", "Tries per model for server errors, overload and network failures.";
         "retry.cooldown_secs": Number, "Cooldown after a failure", "Seconds a model that failed is skipped.";
         "retry.first_event_secs": Number, "Wait for the first sign",
             "Seconds to wait for the first sign of a response; 0 waits forever.";

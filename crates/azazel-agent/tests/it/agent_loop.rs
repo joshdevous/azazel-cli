@@ -350,6 +350,7 @@ fn start(setup: Setup) -> Session {
         cooldown: Duration::from_secs(300),
         base_delay: Duration::from_millis(1),
         max_jitter: Duration::ZERO,
+        transient_attempts: 5,
         max_stalls: 3,
     };
     let login = setup.login;

@@ -590,6 +590,13 @@ impl Provider for HttpProvider {
         wire::hosted_api(&self.config).is_some()
     }
 
+    fn openai_compatible(&self, model: &ModelInfo) -> bool {
+        matches!(
+            self.config.api_for(&model.id),
+            WireApi::OpenAiChat | WireApi::OpenAiResponses | WireApi::OpenRouter
+        )
+    }
+
     fn searches_tools(&self, model: &ModelInfo) -> bool {
         // Only Anthropic's own API: gateways that speak its format may refuse the beta.
         self.config.api_for(&model.id) == WireApi::AnthropicMessages

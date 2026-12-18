@@ -191,6 +191,8 @@ macro_rules! config_table {
 
 config_table!(RetryConfig {
     max_attempts: u32 = 3,
+    /// Tries per model for server errors, overload and network failures.
+    transient_attempts: u32 = 5,
     cooldown_secs: u64 = 300,
     /// Seconds to wait for the first sign of a response; 0 waits forever.
     first_event_secs: u64 = 20,

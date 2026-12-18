@@ -274,6 +274,8 @@ pub struct MockProvider {
     record: Option<std::path::PathBuf>,
     /// Acts as a provider that searches tools itself ([`Provider::searches_tools`]).
     searches_tools: std::sync::atomic::AtomicBool,
+    /// Acts as a provider on an OpenAI-compatible wire ([`Provider::openai_compatible`]).
+    openai_compatible: std::sync::atomic::AtomicBool,
 }
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -333,6 +335,11 @@ impl MockProvider {
             .store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
+    pub fn set_openai_compatible(&self, on: bool) {
+        self.openai_compatible
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Steps not yet consumed for `model`.
     pub fn remaining(&self, model: &str) -> usize {
         locked(&self.queues).get(model).map_or(0, VecDeque::len)
@@ -347,6 +354,10 @@ impl Provider for MockProvider {
 
     fn hosts_web_search(&self) -> bool {
         locked(&self.queues).contains_key(MOCK_SEARCH_QUEUE)
+    }
+
+    fn openai_compatible(&self, _model: &ModelInfo) -> bool {
+        self.openai_compatible.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn searches_tools(&self, _model: &ModelInfo) -> bool {

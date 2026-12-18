@@ -1358,6 +1358,7 @@ impl App {
         }
         let policy = RetryPolicy {
             max_attempts: config.retry.max_attempts.max(1),
+            transient_attempts: config.retry.transient_attempts.max(1),
             cooldown: Duration::from_secs(config.retry.cooldown_secs),
             max_stalls: config.retry.max_stalls,
             ..RetryPolicy::default()

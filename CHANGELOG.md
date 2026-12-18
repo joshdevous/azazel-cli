@@ -9,13 +9,13 @@ GitHub are its section here.
 
 - After a pause longer than the provider's prompt cache lives (5 minutes unless the provider reports otherwise), old re-readable tool results are elided at the next request even below `micro_threshold` and `micro_min_savings`, since the cache was lost anyway.
 - A tool call whose input does not fit the tool's schema (a missing required field, a wrong type, arguments that are not valid JSON because they were cut off) now fails with a result that names the tool, the field and the problem and lists the fields the tool takes, so the model can retry correctly at once.
-- Server errors (5xx), overload and network failures are retried up to `retry.max_attempts + 2` times (5 by default) before the request moves down the model chain; other retryable errors, such as rate limits, keep `max_attempts`.
+- Server errors (5xx), overload and network failures are retried up to `retry.transient_attempts` times (5 by default) before the request moves down the model chain, with the usual backoff also when a stream breaks mid-way; other retryable errors, such as rate limits, keep `retry.max_attempts`.
 
 ### Fixed
 
 - Context compaction no longer stays off after three failed summaries once the context reaches the model's whole window, and the text sent to the summariser leaves room for its system prompt and previous summary (issue #29).
 - `patch` keeps the file's own text for context lines of a loosely matched hunk by position, so a removed line that reappears later as context no longer shifts them.
-- A provider that answers a request larger than the model's context window with a billing error ("Insufficient Balance") no longer ends the turn with that message alone: when the request is estimated to be over the window, it is treated as a context overflow, so the agent compacts once and retries. Other billing errors, and requests that fit, keep the provider's own message.
+- A provider that answers a request larger than the model's context window with a billing error ("Insufficient Balance") no longer ends the turn with that message alone: when the model's window is known and the request (images counted at about 1500 tokens each) is estimated well over it, it is treated as a context overflow, so the agent compacts once and retries. Billing errors from Anthropic, for unlisted models and for requests that fit keep the provider's own message.
 
 ## [0.47.0] - 2026-12-18
 

@@ -428,22 +428,25 @@ A failed request is retried on the same model, then the chain moves on. Two sett
 ```toml
 [retry]
 max_attempts = 3      # attempts per model before moving on
+transient_attempts = 5  # the same for server errors, overload and network failures
 cooldown_secs = 300   # how long a failed model is skipped
 ```
 
 What happens depends on the failure:
 
-- Network errors, overload, rate limits and HTTP 5xx are retried on the same model. The delay is the provider's
+- Network errors, overload, rate limits and HTTP 5xx are retried on the same model: up to `transient_attempts` times
+  for network errors, overload and 5xx, up to `max_attempts` times for rate limits and the rest. The delay is the provider's
   `retry-after` when it sends one, otherwise 1 s doubling per attempt, capped at 60 s, plus up to 250 ms of jitter.
 - A rate limit that asks for more than 60 s is treated as a used-up allowance. The model is given up at once only
   when something else can take the request: another [account](#several-accounts) of the provider, a later model in
   the chain, or, for the lead only, a profile named by `[profiles] on_limit`.
 - Sub-agents, and a single model with nowhere to go (for example an API key from the environment), keep retrying
-  on the same model at the capped 60 s delay until the attempts are used up.
-- When the attempts are used up, or at once on an authentication failure, the model goes into cooldown and the next
+  on the same model at the capped 60 s delay until `max_attempts` is used up.
+- When the attempts of the error are used up, or at once on an authentication failure, the model goes into cooldown and the next
   one in the chain is tried. The TUI prints `<from> is unavailable; falling back to <to>`.
 - Models in cooldown are skipped unless every model in the chain is.
-- A response that breaks off mid-stream is discarded and counts as one attempt.
+- A response that breaks off mid-stream is discarded and counts as one attempt; a network or server failure waits the same backoff as before a retry.
+- A billing refusal ("Insufficient Balance") from an OpenAI-compatible provider is treated as a context overflow when the model's window is known and the request is estimated well over it (images count about 1500 tokens each). The provider's message is written to the log.
 - Context overflow, an invalid request and a user abort are not retried and do not fall back.
 - A used-up usage allowance (a subscription's 5-hour or weekly window, for example) is not retried on the same
   account. With [several accounts](#several-accounts) the same model is asked again on the next one; otherwise the

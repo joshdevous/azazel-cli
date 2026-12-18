@@ -26,6 +26,11 @@ pub trait Provider: Send + Sync {
         false
     }
 
+    /// Whether `model` is served in an OpenAI-compatible format (Chat Completions or Responses).
+    fn openai_compatible(&self, _model: &ModelInfo) -> bool {
+        false
+    }
+
     /// Whether the user has set the provider up, judged without asking anyone: a provider that
     /// finds its own credentials (a cloud SDK) says no when there is nothing for it to find, and
     /// is then left out of the model lists. It can still be named in full.
