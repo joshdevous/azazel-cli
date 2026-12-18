@@ -12,14 +12,8 @@ GitHub are its section here.
 ### Changed
 
 - The built-in prompts ask agents to state only what they read, report failing checks with their output, stop and ask after two failed attempts, and name what is missing instead of leaving stubs. Briefs to sub-agents are asked to carry what is known, paths and lines, and whether the agent may edit. The note that a file changed under an agent is now a `<system-note>`.
-### Changed
-
 - `edit` and `apply_patch` find text that differs only in trailing spaces, indentation or typographic quotes and dashes when exactly one place fits, and say so; when nothing fits, the error shows the closest block with its line number and first differing line, and a repeated match lists its lines. An `edit` whose `old` equals `new` is refused.
-### Changed
-
 - A tool result that is too long keeps its end as well as its start, so the errors at the end of build and test output stay visible; the note says how much was left out and how to `read` the full output.
-### Changed
-
 - After a summary, the contents of the files you read or edited last (up to five, newest first, each clipped to about 5k tokens) are read from disk and attached to it, so the agent keeps working from the real files. Files still visible in the recent messages or no longer on disk are skipped.
 - Only results that can be got again (`read`, `shell`, `grep`, `glob`, web tools, `edit`, `write`, `patch`, `job`) are elided from old context; sub-agent reports, plans, answers and MCP results are kept.
 - The summary request now sets an output limit of at most 16k tokens (and never more than `compaction.reserve_tokens` or the model's limit), so a summary always fits in the room left.
