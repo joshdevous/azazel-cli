@@ -114,6 +114,9 @@ export class Stack {
 		return [
 			'--set',
 			'session.auto_name=false',
+			// A stop with open todo items would take one more reply of the script.
+			'--set',
+			'guards.todo_reminder=false',
 			'--no-memory',
 			'--set',
 			'notify.desktop="off"',
