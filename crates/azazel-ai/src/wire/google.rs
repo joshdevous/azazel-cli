@@ -205,7 +205,6 @@ pub fn parse_models(provider: &ProviderConfig, body: &Value) -> Vec<ModelInfo> {
             let output_limit = entry.get("outputTokenLimit").and_then(Value::as_u64);
             if let Some(limit) = output_limit.and_then(|limit| u32::try_from(limit).ok()) {
                 info.max_output = limit;
-                info.limits_unknown = false;
             }
             if let Some(thinking) = entry.get("thinking").and_then(Value::as_bool) {
                 info.reasoning = thinking;

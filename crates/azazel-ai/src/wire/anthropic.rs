@@ -493,7 +493,6 @@ fn model_info(provider: &ProviderConfig, entry: &Value) -> Option<ModelInfo> {
     }
     if let Some(tokens) = limit("max_tokens") {
         info.max_output = u32::try_from(tokens).unwrap_or(u32::MAX);
-        info.limits_unknown = false;
     }
     let supported = |capability: &str| {
         entry

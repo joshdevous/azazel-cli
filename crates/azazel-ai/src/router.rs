@@ -495,7 +495,10 @@ impl Router {
             && let Some(guess) = self.catalog.guess(&model.provider, &model.model)
         {
             info.context_window = guess.context_window;
-            info.max_output = guess.max_output;
+            // A listing may name only the output limit; that one is real, the window is not.
+            if info.max_output == ModelInfo::unknown("", "").max_output {
+                info.max_output = guess.max_output;
+            }
             info.limits_unknown = false;
             if !info.vision && !info.reasoning && info.thinking_levels.is_empty() {
                 info.vision = guess.vision;
@@ -1743,6 +1746,7 @@ mod tests {
         known.context_window = 200_000;
         known.max_output = 20_000;
         known.vision = true;
+        known.limits_unknown = false;
         catalog.merge([known]);
         let router = Router::new(vec![Arc::new(Lister)], catalog, BTreeMap::new(), policy());
         let model = ModelRef::new("reseller", "reseller-model-1214");
@@ -1751,6 +1755,41 @@ mod tests {
             (info.context_window, info.max_output, info.vision),
             (200_000, 20_000, true)
         );
+    }
+
+    #[tokio::test]
+    async fn an_output_only_listing_still_takes_the_guessed_window() {
+        struct OutOnly;
+        #[async_trait::async_trait]
+        impl Provider for OutOnly {
+            fn id(&self) -> &str {
+                "reseller"
+            }
+            async fn stream(
+                &self,
+                _: &ModelInfo,
+                _: &Request,
+                _: CancellationToken,
+            ) -> Result<EventStream, AiError> {
+                Err(AiError::ContextOverflow)
+            }
+            async fn list_models(&self) -> Result<Vec<ModelInfo>, AiError> {
+                let mut info = ModelInfo::unknown("reseller", "reseller-model-1214");
+                info.max_output = 4096;
+                Ok(vec![info])
+            }
+        }
+        let mut catalog = Catalog::default();
+        let mut known = ModelInfo::unknown("other", "reseller-model");
+        known.context_window = 200_000;
+        known.max_output = 20_000;
+        known.limits_unknown = false;
+        catalog.merge([known]);
+        let router = Router::new(vec![Arc::new(OutOnly)], catalog, BTreeMap::new(), policy());
+        let info = router
+            .model_info_discovered(&ModelRef::new("reseller", "reseller-model-1214"))
+            .await;
+        assert_eq!((info.context_window, info.max_output), (200_000, 4096));
     }
 
     #[tokio::test]

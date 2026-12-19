@@ -42,9 +42,14 @@ pub struct ModelInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<Cost>,
     /// True while `context_window` and `max_output` are the placeholders of [`ModelInfo::unknown`]:
-    /// a listing that names no limits keeps it, and the router then takes a guess instead.
-    #[serde(skip)]
+    /// a listing that names no window keeps it, and the router then takes a guess instead. It is
+    /// written to the model cache so that the next session still knows the numbers are not real.
+    #[serde(default, skip_serializing_if = "is_false")]
     pub limits_unknown: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl ModelInfo {
@@ -290,7 +295,7 @@ impl Catalog {
             .iter()
             .filter(|key| **key != own && !skip.contains(*key))
             .filter_map(|key| self.models.get(key))
-            .filter(|m| m.context_window > 0 && m.max_output > 0);
+            .filter(|m| !m.limits_unknown && m.context_window > 0 && m.max_output > 0);
         let first = found.next()?;
         let mut info = ModelInfo::unknown(provider, id);
         info.context_window = first.context_window;
@@ -440,6 +445,7 @@ mod tests {
             m.context_window = window;
             m.max_output = (window / 10) as u32;
             m.vision = vision;
+            m.limits_unknown = false;
             m.cost = Some(Cost {
                 input: 1.0,
                 output: 2.0,
@@ -613,10 +619,13 @@ mod tests {
         use ThinkingLevel::{High, Low, Medium};
         let mut restricted = ModelInfo::unknown("a", "think-model");
         restricted.thinking_levels = vec![Low, High];
-        let any = ModelInfo::unknown("b", "think-model");
+        let mut any = ModelInfo::unknown("b", "think-model");
         let mut other = ModelInfo::unknown("c", "think-model");
         other.thinking_levels = vec![Low, Medium];
         let mut catalog = Catalog::default();
+        restricted.limits_unknown = false;
+        any.limits_unknown = false;
+        other.limits_unknown = false;
         catalog.merge([restricted, any]);
         assert_eq!(
             catalog.guess("d", "think-model").unwrap().thinking_levels,
@@ -665,5 +674,28 @@ mod tests {
             .map(|model| model.key())
             .collect();
         assert_eq!(declared, ["mock/thinker"]);
+    }
+
+    #[test]
+    fn placeholder_limits_survive_the_cache_and_are_not_guess_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("models.json");
+        let mut real = ModelInfo::unknown("a", "base-model");
+        real.context_window = 200_000;
+        real.max_output = 20_000;
+        real.limits_unknown = false;
+        Catalog::refresh_cache(&cache, "a", &[real]).unwrap();
+        Catalog::refresh_cache(&cache, "b", &[ModelInfo::unknown("b", "base-model-1214")]).unwrap();
+
+        let catalog = Catalog::load(Some(&cache), &BTreeMap::new());
+        assert!(catalog.get("b", "base-model-1214").limits_unknown);
+        assert!(!catalog.get("a", "base-model").limits_unknown);
+        // Only the placeholder entry carries the base name besides `a`'s real one.
+        let guess = catalog.guess("c", "base-model-0101").unwrap();
+        assert_eq!((guess.context_window, guess.max_output), (200_000, 20_000));
+
+        let mut only = Catalog::default();
+        only.merge([ModelInfo::unknown("b", "other-model-1214")]);
+        assert!(only.guess("c", "other-model-0101").is_none());
     }
 }
