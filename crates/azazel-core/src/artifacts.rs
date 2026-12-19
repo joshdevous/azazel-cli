@@ -66,6 +66,18 @@ pub fn is_plain_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
+/// Whether `id` can name a session file's folder: `[A-Za-z0-9._-]`, no leading or trailing dot.
+/// Migrated sub-agent transcripts carry dots (`Scout.Helper`); a dot is safe in one path
+/// component as long as the id is not `.` or `..`, which the dot rule already excludes.
+pub fn is_loadable_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('.')
+        && !id.ends_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
 /// Deletes the spilled output of session `session` from `dir` (files named `<session>-<call>.txt`).
 /// Does nothing for an id that is not a plain session id.
 pub fn remove_session(dir: &Path, session: &str) {

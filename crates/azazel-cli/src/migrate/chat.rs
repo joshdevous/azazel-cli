@@ -709,6 +709,22 @@ mod tests {
         assert_eq!(SessionStore::list(dir.path()).len(), 1);
     }
 
+    #[test]
+    fn a_nested_sub_agent_with_a_dot_in_its_name_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut main = chat(vec![TurnKind::User(vec![Block::text("delegate")])]);
+        let sub = chat(vec![
+            TurnKind::User(vec![Block::text("look around")]),
+            assistant(vec![Block::text("Looked.")]),
+        ]);
+        main.agents = vec![("Scout.Helper".to_string(), sub)];
+        let written = write_chat(dir.path(), Source::Omp, &main, Path::new("a.jsonl")).unwrap();
+        let store = SessionStore::open(&written.path).unwrap();
+        let agents = store.facts().agents;
+        assert_eq!(agents[0].id, "Scout.Helper");
+        assert_eq!(SessionStore::branch_of(&agents[0].transcript).unwrap().len(), 2);
+    }
+
     fn named(id: &str, name: &str) -> Block {
         Block::ToolCall {
             id: id.to_string(),

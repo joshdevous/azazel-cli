@@ -1341,7 +1341,7 @@ impl SessionStore {
 
     /// Deletes a session: its file and the folder of its sub-agents' transcripts.
     pub fn delete(summary: &SessionSummary) -> io::Result<()> {
-        if !crate::artifacts::is_plain_id(&summary.id) {
+        if !crate::artifacts::is_loadable_id(&summary.id) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("refusing to delete a session with the id {:?}", summary.id),
@@ -1350,8 +1350,21 @@ impl SessionStore {
         std::fs::remove_file(&summary.path)?;
         if let Some(dir) = summary.path.parent() {
             let folder = dir.join(&summary.id);
+            // The id comes from a file header and `sessions delete <path>` takes any file, so
+            // the folder may be someone else's (`src/`): remove only what azazel writes in it,
+            // then the folder itself if that left it empty.
             if folder.is_dir() {
-                std::fs::remove_dir_all(folder)?;
+                for child in [crate::paths::AGENT_TRANSCRIPTS, LOCAL_FILES] {
+                    let child = folder.join(child);
+                    if child.is_dir() {
+                        std::fs::remove_dir_all(child)?;
+                    }
+                }
+                match std::fs::remove_file(folder.join(CONTEXT_FILE)) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+                let _ = std::fs::remove_dir(&folder);
             }
         }
         Ok(())
@@ -1721,7 +1734,7 @@ fn read_file(path: &Path) -> io::Result<(Header, Vec<Entry>)> {
                 format!("{}: not a session file", path.display()),
             )
         })?;
-    if !crate::artifacts::is_plain_id(&header.id) {
+    if !crate::artifacts::is_loadable_id(&header.id) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{}: not a valid session id", path.display()),
@@ -1857,6 +1870,60 @@ mod tests {
             assert!(SessionStore::delete(&summary).is_err());
             assert!(file.exists() && victim.join("sub").exists());
         }
+    }
+
+    #[test]
+    fn a_dotted_id_loads_and_delete_leaves_a_foreign_folder_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let header = |id: &str| {
+            format!(
+                "{}\n",
+                json!({"type":"session","version":1,"id":id,"timestamp":"2026-01-01T00:00:00Z","cwd":"."})
+            )
+        };
+        let dotted = dir.path().join("dotted.jsonl");
+        std::fs::write(&dotted, header("Scout.Helper")).unwrap();
+        assert!(read_file(&dotted).is_ok());
+        for id in [".", "a.", ".a"] {
+            std::fs::write(&dotted, header(id)).unwrap();
+            assert!(read_file(&dotted).is_err());
+        }
+
+        // A file whose id names someone else's folder: only azazel's own children go.
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("main.rs"), "fn main() {}").unwrap();
+        let file = dir.path().join("s.jsonl");
+        std::fs::write(&file, header("src")).unwrap();
+        std::fs::create_dir_all(src.join(crate::paths::AGENT_TRANSCRIPTS)).unwrap();
+        std::fs::write(src.join(CONTEXT_FILE), "{}").unwrap();
+        let summary = SessionSummary {
+            id: "src".into(),
+            path: file.clone(),
+            ..Default::default()
+        };
+        SessionStore::delete(&summary).unwrap();
+        assert!(!file.exists());
+        assert!(src.join("main.rs").exists());
+        assert!(!src.join(CONTEXT_FILE).exists());
+        assert!(!src.join(crate::paths::AGENT_TRANSCRIPTS).exists());
+
+        // A real session's folder disappears with it.
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let store = SessionStore::create(dir.path(), &work, None).unwrap();
+        let sub = store.agent_transcript("helper");
+        std::fs::create_dir_all(sub.parent().unwrap()).unwrap();
+        std::fs::write(&sub, "x").unwrap();
+        std::fs::create_dir_all(store.local_dir()).unwrap();
+        let folder = store.local_dir().parent().unwrap().to_path_buf();
+        let summary = SessionSummary {
+            id: store.header().id,
+            path: store.path(),
+            ..Default::default()
+        };
+        SessionStore::delete(&summary).unwrap();
+        assert!(!folder.exists());
     }
 
     fn assistant(text: &str) -> Message {
