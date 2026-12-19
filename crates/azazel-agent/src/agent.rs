@@ -1628,6 +1628,10 @@ impl Core {
                 span,
                 previous_message,
                 self.compaction.keep_user_messages,
+                compaction::kept_budget(
+                    &self.compaction,
+                    self.own_window(chain).unwrap_or(summariser_window),
+                ),
                 compaction::MAX_NAMES,
                 &self.notes,
                 self.services.get::<crate::OutputRedactor>().as_deref(),

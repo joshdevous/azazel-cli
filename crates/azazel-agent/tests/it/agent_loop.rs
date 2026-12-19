@@ -1448,17 +1448,13 @@ async fn full_compaction_summarises_the_old_span_and_keeps_the_recent_tail() {
     // Keeping ~500 tokens covers rounds 3-4; the cut backs up from tool m7 to its assistant m6.
     assert_eq!(
         *session.recorder.compactions.lock().unwrap(),
-        [(
-            "## Goal\nship it\n\nYour last messages from the summarised part, word for word:\n<user-message>\ngo\n</user-message>".to_string(),
-            "m6".to_string(),
-            before
-        )]
+        [("## Goal\nship it".to_string(), "m6".to_string(), before)]
     );
     let resumed = &requests[5];
     assert!(
-        resumed.messages[0].text().starts_with(
-            "Summary of the conversation so far:\n\n## Goal\nship it\n\nYour last messages from the summarised part, word for word:\n<user-message>\ngo\n</user-message>"
-        ),
+        resumed.messages[0]
+            .text()
+            .starts_with("Summary of the conversation so far:\n\n## Goal\nship it"),
         "{}",
         resumed.messages[0].text()
     );
@@ -1561,10 +1557,7 @@ async fn with_the_recall_tool_elided_results_and_summaries_name_the_entries_that
     let (summary, first_kept, _) = &compactions[0];
     assert_eq!(first_kept, "m6");
     let (text, note) = summary.split_once("\n\n[").expect("a note after the summary");
-    assert_eq!(
-        text,
-        "## Goal\nship it [m3]\n\nYour last messages from the summarised part, word for word:\n<user-message>\ngo\n</user-message>"
-    );
+    assert_eq!(text, "## Goal\nship it [m3]");
     // m5 is the last entry before the cut.
     assert!(
         note.contains("up to entry m5") && note.contains("session_recall"),

@@ -272,8 +272,8 @@ config_table!(CompactionConfig {
     /// Summarise once the context reaches this percentage of the window; 0 leaves it to
     /// `reserve_tokens`.
     auto_percent: u8 = 0,
-    /// The last this-many user messages of a summarised span are kept word for word after the
-    /// summary (each cut at 2000 characters); 0 keeps none.
+    /// At most this many user messages of a summarised span are kept word for word after the
+    /// summary, newest first and within a token budget taken from the window; 0 keeps none.
     keep_user_messages: usize = 2,
 });
 config_table!(SkillsConfig {

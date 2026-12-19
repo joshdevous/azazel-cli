@@ -664,3 +664,84 @@ fn only_files_the_session_could_read_unasked_are_attached_after_a_compaction() {
         assert!(!block.contains(hidden), "{hidden} attached: {block}");
     }
 }
+
+/// The summary the lead's next request starts from, after `/compact`-ing `rpc` and one more prompt.
+fn compact_then_ask(rpc: &mut Rpc, sandbox: &Sandbox) -> String {
+    let response = rpc.ask(json!({ "type": "compact" }));
+    assert_eq!(response["success"], true, "{response}");
+    rpc.prompt("after");
+    let requests = sandbox.requests();
+    requests.last().unwrap()["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn kept_messages_sandbox(window_extra: &str) -> Sandbox {
+    let sandbox = Sandbox::new();
+    sandbox.configure(&format!(
+        "[compaction]\nkeep_user_messages = 50\nkeep_recent_tokens = 1500\nreserve_tokens = 1000\n{window_extra}"
+    ));
+    sandbox
+}
+
+fn replies(n: usize, summaries: usize) -> Value {
+    let mut lead: Vec<Value> = (0..n).map(|i| text(&format!("answer {i}"))).collect();
+    lead.extend((0..summaries).map(|i| text(&format!("## Goal\nsummary {i}"))));
+    lead.push(text("ok"));
+    json!({ "lead": lead })
+}
+
+#[test]
+fn a_summary_keeps_every_user_prompt_that_fits_the_budget_and_not_harness_notes() {
+    let sandbox = kept_messages_sandbox("");
+    let mut rpc = Rpc::start(&sandbox, &replies(6, 1), &[]);
+    for i in 0..5 {
+        rpc.prompt(&format!("prompt number {i}"));
+    }
+    rpc.prompt("<system-note>\nthe date\n</system-note>");
+    let summary = compact_then_ask(&mut rpc, &sandbox);
+    for i in 0..5 {
+        assert_eq!(
+            summary.matches(&format!("prompt number {i}")).count(),
+            1,
+            "{summary}"
+        );
+    }
+    assert!(!summary.contains("the date"), "{summary}");
+    let first = summary.find("prompt number 0").unwrap();
+    assert!(first < summary.find("prompt number 4").unwrap());
+    rpc.finish();
+}
+
+#[test]
+fn a_summary_over_budget_keeps_the_newest_prompts_and_a_second_one_does_not_repeat_them() {
+    // compact_at - keep_recent = 8000 tokens: a budget of 2000 tokens.
+    let sandbox = kept_messages_sandbox("");
+    sandbox.configure(
+        "[models.\"mock/lead\"]\ncontext_window = 20000\n\n[compaction]\nkeep_user_messages = 50\n\
+         keep_recent_tokens = 1500\nreserve_tokens = 10500\n",
+    );
+    let mut rpc = Rpc::start(
+        &sandbox,
+        &json!({ "lead": [
+            text("a0"), text("a1"), text("a2"),
+            text("## Goal
+summary 0"), text("ok"),
+            text("## Goal
+summary 1"), text("ok"),
+        ] }),
+        &[],
+    );
+    for marker in ["OLD", "MID", "NEW"] {
+        rpc.prompt(&format!("{marker} {}", "w".repeat(6000)));
+    }
+    // NEW stays in the verbatim tail; of the summarised OLD and MID only the newer fits 2000 tokens.
+    let summary = compact_then_ask(&mut rpc, &sandbox);
+    assert!(summary.contains("MID w"), "{}", &summary[..200]);
+    assert!(!summary.contains("OLD w"), "kept the oldest over the budget");
+    let second = compact_then_ask(&mut rpc, &sandbox);
+    assert!(second.matches("MID w").count() <= 1, "kept twice");
+    assert!(second.matches("NEW w").count() <= 1 && second.matches("OLD w").count() == 0);
+    rpc.finish();
+}
