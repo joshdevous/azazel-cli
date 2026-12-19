@@ -8,6 +8,7 @@ GitHub are its section here.
 ### Fixed
 
 - A sub-agent with a result schema whose report never matched it now returns that report and the validation errors to its caller instead of only "ended without a report"; terminals a sub-agent left running are named in its result.
+
 ### Changed
 
 - A compaction summary now keeps your own messages from the summarised part word for word, newest first, as many as fit a budget taken from the context window (up to 20k tokens, none on small windows) instead of only the last two; `compaction.keep_user_messages` caps the count. One long message (pasted logs) is cut at 8000 characters and marked `[clipped]`, and harness reminders are never kept.
