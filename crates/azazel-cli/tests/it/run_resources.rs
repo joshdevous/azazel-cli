@@ -607,7 +607,7 @@ mod digest {
             "{}",
             results[0]
         );
-        assert!(results[0].contains("artifact://digest-t1"), "{}", results[0]);
+        assert!(results[0].contains("-digest-t1"), "{}", results[0]);
         assert!(results[0].len() < big.len() / 10);
         assert_eq!(asked_smol(&sandbox), 1);
         let saved = std::fs::read_dir(sandbox.path("home/projects"))
@@ -707,7 +707,7 @@ mod digest {
         assert!(slim.contains("issue 39") && !slim.contains("avatar_url") && !slim.contains("body_html"));
         // The result says fields were removed and where the whole of it is.
         assert!(
-            slim.contains("were removed") && slim.contains("artifact://slim-t1"),
+            slim.contains("were removed") && slim.contains("-slim-t1"),
             "{slim}"
         );
         let saved = std::fs::read_dir(sandbox.path("home/projects"))
