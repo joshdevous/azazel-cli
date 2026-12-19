@@ -399,12 +399,12 @@ async fn a_long_result_is_cut_and_kept_whole_as_an_artifact() {
     let output = bench.run("return string.rep('x', 5000)").await;
     let text = output.text_content();
     assert!(
-        text.ends_with("\n[result cut: 5000 bytes in total] full result: artifact://c1-code"),
+        text.ends_with("\n[result cut: 5000 bytes in total] full result: artifact://s1-c1-code"),
         "{}",
         &text[text.len() - 120..]
     );
     assert_eq!(text.chars().filter(|c| *c == 'x').count(), 1000);
-    let whole = bench.call("read", json!({ "path": "artifact://c1-code" })).await;
+    let whole = bench.call("read", json!({ "path": "artifact://s1-c1-code" })).await;
     assert_eq!(whole.text_content().len(), 5000);
 }
 
