@@ -655,6 +655,11 @@ export type Frame =
 			tokens_after: number;
 	  }
 	| {
+			type: 'notice';
+			agent: string;
+			text: string;
+	  }
+	| {
 			type: 'idle';
 			agent: string;
 			stop: string;

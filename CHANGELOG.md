@@ -5,16 +5,14 @@ GitHub are its section here.
 
 ## [Unreleased]
 
-### Fixed
-
-- A sub-agent with a result schema whose report never matched it now returns that report and the validation errors to its caller instead of only "ended without a report"; terminals a sub-agent left running are named in its result.
-
 ### Changed
 
 - A compaction summary now keeps your own messages from the summarised part word for word, newest first, as many as fit a budget taken from the context window (up to 20k tokens, none on small windows) instead of only the last two; `compaction.keep_user_messages` caps the count. One long message (pasted logs) is cut at 8000 characters and marked `[clipped]`, and harness reminders are never kept.
-### Changed
-
 - When a summary fails (an error, a reply cut off at the output limit, or summaries suspended after repeated failures) and the context is still over the compaction threshold, azazel now clears every old re-readable tool result outside the newest `keep_tool_results` without asking a model, and, if the context still fills the window, drops the oldest whole turns (the first message stays). It says so once in a notice and the session keeps everything for `session_recall`. The RPC has a new `notice` event with `text`.
+
+### Fixed
+
+- A sub-agent with a result schema whose report never matched it now returns that report and the validation errors to its caller instead of only "ended without a report"; terminals a sub-agent left running are named in its result.
 
 ## [0.48.1] - 2026-12-19
 
