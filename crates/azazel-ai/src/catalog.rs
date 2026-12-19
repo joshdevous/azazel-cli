@@ -129,6 +129,8 @@ fn snapshot() -> std::io::Result<Vec<u8>> {
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     models: HashMap<String, ModelInfo>,
+    /// `provider/id` keys by [`base_id`], for [`Catalog::guess`]; rebuilt whenever `models` changes.
+    by_base: HashMap<String, Vec<String>>,
 }
 
 impl Catalog {
@@ -170,6 +172,14 @@ impl Catalog {
             }
             self.models.insert(model.key(), model);
         }
+        self.reindex();
+    }
+
+    fn reindex(&mut self) {
+        self.by_base.clear();
+        for (key, m) in &self.models {
+            self.by_base.entry(base_id(&m.id)).or_default().push(key.clone());
+        }
     }
 
     /// Keys are `provider/id`; an override for an unknown model starts from [`ModelInfo::unknown`].
@@ -179,10 +189,11 @@ impl Catalog {
                 tracing::warn!("ignoring model override `{key}`: expected `provider/id`");
                 continue;
             };
+            let start = self.guess(provider, id);
             let model = self
                 .models
                 .entry(key.clone())
-                .or_insert_with(|| ModelInfo::unknown(provider, id));
+                .or_insert_with(|| start.unwrap_or_else(|| ModelInfo::unknown(provider, id)));
             if let Some(v) = &o.name {
                 model.name = Some(v.clone());
             }
@@ -206,6 +217,7 @@ impl Catalog {
                 model.cost = Some(v);
             }
         }
+        self.reindex();
     }
 
     /// The models the configuration names for `provider`, as the catalogue now describes them:
@@ -240,7 +252,12 @@ impl Catalog {
         if base.is_empty() {
             return None;
         }
-        let mut found = self.models.values().filter(|m| base_id(&m.id) == base);
+        let mut found = self
+            .by_base
+            .get(&base)?
+            .iter()
+            .filter_map(|key| self.models.get(key))
+            .filter(|m| m.context_window > 0 && m.max_output > 0);
         let first = found.next()?;
         let mut info = ModelInfo::unknown(provider, id);
         info.context_window = first.context_window;
@@ -412,10 +429,16 @@ mod tests {
             },
         )]);
         catalog.apply_overrides(&overrides);
+        let overridden = catalog.get("reseller", "deepseek-v4.1-flash-1214");
         assert_eq!(
-            catalog.get("reseller", "deepseek-v4.1-flash-1214").context_window,
-            64_000
+            (overridden.context_window, overridden.max_output),
+            (64_000, 20_000)
         );
+        // An entry with no limits does not drag the guess to zero.
+        let mut empty = ModelInfo::unknown("d", "gpt-5");
+        empty.context_window = 0;
+        catalog.merge([empty]);
+        assert_eq!(catalog.get("reseller", "gpt-5-0806").context_window, 400_000);
     }
 
     #[test]
