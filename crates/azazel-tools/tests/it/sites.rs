@@ -386,7 +386,7 @@ async fn an_actions_run_address_returns_the_jobs_and_the_log_of_each_failed_step
     let bench = bench();
     let fetcher = plain(&server);
 
-    let saved = bench.artifacts().join("c1-job-12.log");
+    let saved = bench.artifacts().join("s-c1-job-12.log");
     let whole = bench
         .get(&fetcher, "https://github.com/acme/widgets/actions/runs/900")
         .await;
@@ -520,7 +520,7 @@ async fn a_file_address_returns_the_file_and_the_lines_it_names_and_a_directory_
     let binary = bench
         .get(&fetcher, "https://github.com/acme/widgets/blob/main/logo.bin")
         .await;
-    let saved = bench.artifacts().join("c1-logo.bin");
+    let saved = bench.artifacts().join("s-c1-logo.bin");
     assert_eq!(
         binary,
         format!(
@@ -856,7 +856,7 @@ async fn a_log_with_colours_is_asked_of_gh_a_second_time_and_shown_without_them(
     let run = bench
         .get(&fetcher, "https://github.com/acme/secret/actions/runs/7")
         .await;
-    let saved = bench.artifacts().join("c1-job-70.log");
+    let saved = bench.artifacts().join("s-c1-job-70.log");
     assert_eq!(
         run,
         format!(

@@ -409,7 +409,7 @@ async fn a_long_body_is_cut_and_saved_whole_and_other_content_is_saved_to_a_file
     let (_, body) = text.split_once("\n\n").unwrap();
     let (shown, trailer) = body.rsplit_once('\n').unwrap();
     assert_eq!(shown, whole.chars().take(100).collect::<String>());
-    let saved = bench.dir.path().join("artifacts").join("c1-response.txt");
+    let saved = bench.dir.path().join("artifacts").join("s-c1-response.txt");
     assert_eq!(
         trailer,
         format!(
@@ -424,7 +424,7 @@ async fn a_long_body_is_cut_and_saved_whole_and_other_content_is_saved_to_a_file
     let image = bench
         .ok(json!({"url": format!("{}/logo.png", server.uri())}))
         .await;
-    let logo = bench.dir.path().join("artifacts").join("c1-logo.png");
+    let logo = bench.dir.path().join("artifacts").join("s-c1-logo.png");
     assert!(
         image.ends_with(&format!(
             "{}/logo.png is image/png, not text (7 bytes). Saved to {}",
