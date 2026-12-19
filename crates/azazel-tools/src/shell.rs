@@ -392,7 +392,7 @@ impl ShellTool {
     ) -> Self {
         let description = format!(
             "Run a command in {} on {}. stdout and stderr are returned together, followed by the exit \
-             code; long output keeps its first 100 and last 300 lines. The default timeout is {} seconds \
+             code; long output is cut in the middle, with a note that names the lines left out and the artifact that holds all of it. The default timeout is {} seconds \
              (`timeout_secs` overrides it). Set `background` to true for servers and other long-running \
              processes, then use the `job` tool to read their output or stop them. Set `interactive` to \
              true for a program that asks questions, waits for keys or draws a screen (an editor, a \
@@ -512,6 +512,11 @@ impl Tool for ShellTool {
         options.env = env;
         options.priority = self.env.priority();
         options.timeout = Some(timeout);
+        // The agent cuts the result once, to its size limit, and saves the whole text; cutting
+        // here too would lose lines that the saved copy is meant to hold.
+        // shortcut: past 100000 lines the middle is dropped here, unsaved; upgrade when that is seen
+        options.keep = (50_000, 50_000);
+        options.line_chars = 8 * 1024 * 1024;
         options.cancel = ctx.cancel.clone();
         options.on_live = Some(Arc::new(move |tail| update.replace(tail)));
         options.detach = Some(self.foreground.begin(&ctx.call_id, &input.command));

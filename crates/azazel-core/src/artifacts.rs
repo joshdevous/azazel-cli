@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use azazel_agent::{ArtifactSink, ToolCtx};
 use azazel_ai::Block;
 
-use crate::scheme::Scheme;
+use crate::scheme::{Lines, Scheme};
 
 pub struct ArtifactStore {
     dir: PathBuf,
@@ -71,6 +71,22 @@ impl ArtifactSink for ArtifactStore {
     }
 }
 
+/// The lines of `text` that `lines` asks for (1-based offset), joined by newlines; all of it when
+/// it asks for none in particular.
+fn pick_lines(text: &str, lines: Lines) -> String {
+    if lines == Lines::default() {
+        return text.to_string();
+    }
+    let first = lines.offset.unwrap_or(1).max(1);
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let picked: Vec<&str> = body
+        .split('\n')
+        .skip(first - 1)
+        .take(lines.limit.unwrap_or(usize::MAX))
+        .collect();
+    picked.join("\n")
+}
+
 /// `artifact://<id>` for the `read` tool.
 pub struct ArtifactScheme(pub std::sync::Arc<ArtifactStore>);
 
@@ -80,7 +96,12 @@ impl Scheme for ArtifactScheme {
         "artifact"
     }
 
-    async fn read(&self, rest: &str, _: &ToolCtx) -> Result<Vec<Block>, String> {
+    async fn read(&self, rest: &str, ctx: &ToolCtx) -> Result<Vec<Block>, String> {
+        self.read_lines(rest, Lines::default(), ctx).await
+    }
+
+    /// With `offset` or `limit`, only those lines (1-based), as the truncation note names them.
+    async fn read_lines(&self, rest: &str, lines: Lines, _: &ToolCtx) -> Result<Vec<Block>, String> {
         let path = self
             .0
             .resolve(rest)
@@ -88,7 +109,7 @@ impl Scheme for ArtifactScheme {
         let text = tokio::fs::read_to_string(&path)
             .await
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(vec![Block::text(text)])
+        Ok(vec![Block::text(pick_lines(&text, lines))])
     }
 }
 
@@ -116,5 +137,16 @@ mod tests {
         );
         assert!(store.dir().join("evil_id.txt").is_file());
         assert_eq!(file_name(".."), "artifact");
+    }
+
+    #[test]
+    fn offset_and_limit_pick_exactly_those_lines() {
+        let text: String = (1..=5000).map(|i| format!("line {i}\n")).collect();
+        let lines = Lines {
+            offset: Some(101),
+            limit: Some(3),
+        };
+        assert_eq!(pick_lines(&text, lines), "line 101\nline 102\nline 103");
+        assert_eq!(pick_lines(&text, Lines::default()), text);
     }
 }

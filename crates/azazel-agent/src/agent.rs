@@ -2138,16 +2138,35 @@ impl Core {
         let uri = self.artifacts.as_ref().and_then(|a| a.spill(call_id, &text));
         // Build and test output ends with the errors, so keep the end as well as the start.
         let (head, tail) = split_head_tail(&text, max);
-        let omitted = text.len() - head.len() - tail.len();
-        let lines = text[head.len()..text.len() - tail.len()].matches('\n').count();
-        let mut note = format!("[output truncated: {omitted} bytes ({lines} lines) left out of {total}]");
-        if let Some(uri) = uri {
-            note.push_str(&format!(" full output: {uri} (`read` it with offset and limit)"));
-        }
+        let start = text.len() - tail.len();
+        let at_line_start = |at: usize| at == 0 || at == text.len() || text.as_bytes()[at - 1] == b'\n';
+        let saved = |hint: &str| match &uri {
+            Some(uri) => format!("; full output saved to {uri}{hint}"),
+            None => String::new(),
+        };
+        // One note names what was cut: lines when the cut falls between lines, bytes when it
+        // does not (one very long line), so the model can fetch just that part.
+        let note = if at_line_start(head.len()) && at_line_start(start) {
+            let first = head.matches('\n').count() + 1;
+            let last = text[..start].matches('\n').count();
+            let total = text.matches('\n').count() + usize::from(!text.ends_with('\n'));
+            let hint = saved(&format!(
+                " (`read` it with offset={first} and limit={})",
+                last + 1 - first
+            ));
+            format!(
+                "[lines {first}-{last} of {total} cut ({} bytes){hint}]",
+                start - head.len()
+            )
+        } else {
+            let hint = saved(" (one long line; `read` returns it whole)");
+            format!("[bytes {}-{start} of {total} cut{hint}]", head.len() + 1)
+        };
         output.content.retain(|b| !matches!(b, Block::Text { .. }));
+        let gap = if head.ends_with('\n') { "" } else { "\n" };
         output
             .content
-            .insert(0, Block::text(format!("{head}\n{note}\n{tail}")));
+            .insert(0, Block::text(format!("{head}{gap}{note}\n{tail}")));
     }
 }
 

@@ -674,8 +674,8 @@ replacements and carries the same `diagnostics:` and `checks:` blocks an edit wo
 | `job` | `action` (`output`, `kill`, `list`), `id?`, `tail?` | Manages background jobs started by `shell` and background Luau scripts started by `eval` (`lua-1`, ...) |
 | `pty` | `action` (`send`, `read`, `stop`, `list`), `id?`, `text?`, `keys?`, `submit?`, `wait?`, `wait_for?`, `timeout_secs?` | Works with a program `shell` started in a terminal; see [programs in a terminal](#programs-in-a-terminal) |
 
-`shell` returns stdout and stderr together, then `exit code: N`. Long output keeps its first 100 and last 300
-lines; lines over 4000 characters are cut. On timeout (default `shell_timeout_secs`) or abort the whole process
+`shell` returns stdout and stderr together, then `exit code: N`. Long output is cut once, to `max_result_bytes`
+(see [output truncation](#output-truncation-and-artifacts)), and the whole of it is saved as an artifact. On timeout (default `shell_timeout_secs`) or abort the whole process
 tree is killed.
 
 With `background: true` the call returns a job id (`job-1`, ...) at once. `job output` returns the last `tail`
@@ -865,8 +865,8 @@ reshaping data, trying out a snippet.
   later call reads what an earlier one left in a file.
 - `AZAZEL_LOCAL` names the session's scratch directory, the files `local://<name>` addresses (see [URL
   schemes](#url-schemes-read-accepts)).
-- stdout and stderr come back together, the first 100 and last 300 lines of them, with the exit code; a code other
-  than 0 makes the result an error. Lines over 4000 characters are cut.
+- stdout and stderr come back together, with the exit code, cut in the middle past `max_result_bytes` as described under [output truncation](#output-truncation-and-artifacts); a code other
+  than 0 makes the result an error.
 - The output streams into the running card as it is printed: its last 12 lines, a line that is not finished yet
   included, and a `\r` takes a line back to its start, so a progress bar shows its latest state. The card is
   redrawn about twelve times a second at most; the result the model gets is the same as without the live view.
@@ -1305,10 +1305,12 @@ unless that would cost more than half of the end part, as with one very long las
 under `~/.azazel/projects/<slug>/artifacts/` and the note reads:
 
 ```text
-[output truncated: 181234 bytes (310 lines) left out of 231234] full output: artifact://<call id> (`read` it with offset and limit)
+[lines 101-4880 of 5000 cut (46901 bytes); full output saved to artifact://<call id> (`read` it with offset=101 and limit=4780)]
 ```
 
-The agent reads the rest with `read artifact://<call id>`. The same directory holds other files tools produce:
+Text without line breaks to cut at (one very long line) gets `[bytes 801-48800 of 50000 cut; full output saved to artifact://<call id> ...]`
+instead. The note is the only one: `shell` does not cut its output first. An error result is cut the same way.
+`read artifact://<call id>` with `offset` and `limit` returns exactly the lines the note names. The same directory holds other files tools produce:
 screenshots, recordings, downloads that are not text, worktree patches.
 
 ## Slimmer and digested results

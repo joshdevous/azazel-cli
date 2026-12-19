@@ -191,7 +191,7 @@ const PROGRAMS: &str = "Python runs with the `python` on PATH; JavaScript with `
      directory: nothing is kept between calls, so keep what a later call needs in a file. The \
      environment variable `AZAZEL_LOCAL` names the session's scratch directory, the files \
      `local://<name>` addresses in read and write. stdout and stderr come back together with the \
-     exit code; long output keeps its first 100 and last 300 lines. A Python or JavaScript program \
+     exit code; long output is cut in the middle, with a note that names the lines left out and the artifact that holds all of it. A Python or JavaScript program \
      can do anything a program can, so it is approved like a shell command.";
 
 impl EvalTool {
@@ -418,6 +418,9 @@ impl Tool for EvalTool {
         options.env = env;
         options.priority = self.env.priority();
         options.timeout = Some(timeout);
+        // The agent cuts the result once and saves the whole text; see `shell`.
+        options.keep = (50_000, 50_000);
+        options.line_chars = 8 * 1024 * 1024;
         options.cancel = ctx.cancel.clone();
         options.stdin = Some(input.code.into_bytes());
         options.on_live = Some(Arc::new(move |tail| update.replace(tail)));

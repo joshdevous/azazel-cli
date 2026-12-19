@@ -1057,7 +1057,7 @@ async fn oversized_results_are_cut_and_spilled() {
         results[0],
         format!(
             "{}
-[output truncated: 9000 bytes (0 lines) left out of 10000] full output: artifact://c1 (`read` it with offset and limit)
+[bytes 401-9400 of 10000 cut; full output saved to artifact://c1 (one long line; `read` returns it whole)]
 {}",
             "x".repeat(400),
             "x".repeat(600)
@@ -3162,4 +3162,96 @@ new",
     if let Some(request) = fresh.mock.requests_for("s").first() {
         assert!(!request.system[0].text.contains("<previous-summary>"));
     }
+}
+
+/// Answers with a fixed text, as a result or as an error.
+struct Fixed(String, bool);
+
+#[async_trait]
+impl Tool for Fixed {
+    fn name(&self) -> &str {
+        "shell"
+    }
+    fn description(&self) -> &str {
+        "fixed"
+    }
+    fn schema(&self) -> Value {
+        json!({"type": "object"})
+    }
+    fn access(&self, _: &Value) -> Access {
+        Access::Read
+    }
+    fn subjects(&self, _: &Value) -> Vec<String> {
+        Vec::new()
+    }
+    async fn call(&self, _: Value, _: &ToolCtx) -> ToolOutput {
+        if self.1 {
+            ToolOutput::error(self.0.clone())
+        } else {
+            ToolOutput::text(self.0.clone())
+        }
+    }
+}
+
+async fn cut_result(text: String, is_error: bool) -> String {
+    let mut session = start(Setup {
+        tools: vec![Arc::new(Fixed(text, is_error))],
+        limits: Limits {
+            max_turns: None,
+            max_result_bytes: 2000,
+            stop_hook_retries: 3,
+        },
+        ..Setup::default()
+    });
+    session
+        .mock
+        .push("a", MockStep::tools("", &[("c1", "shell", json!({}))]));
+    session.mock.push("a", MockStep::text("done"));
+    session.run("go").await;
+    result_texts(&session.mock.requests_for("a")[1]).remove(0)
+}
+
+#[tokio::test]
+async fn a_cut_names_its_line_range_once() {
+    let text: String = (1..=5000).map(|i| format!("line {i}\n")).collect();
+    let shown = cut_result(text.clone(), false).await;
+    let first_note = shown.find("[lines ").expect(&shown);
+    assert_eq!(shown.matches("cut (").count(), 1, "{shown}");
+    let note = &shown[first_note..shown[first_note..].find(']').unwrap() + first_note + 1];
+    // The note's range is exactly what is missing between the kept head and tail.
+    let range = note.strip_prefix("[lines ").unwrap().split(' ').next().unwrap();
+    let (a, b) = range.split_once('-').unwrap();
+    let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+    assert!(shown.contains(&format!("line {}\n", a - 1)) && !shown.contains(&format!("\nline {a}\n")));
+    assert!(shown.contains(&format!("\nline {}\n", b + 1)) && !shown.contains(&format!("\nline {b}\n")));
+    assert!(
+        note.contains(&format!("offset={a} and limit={}", b - a + 1)),
+        "{note}"
+    );
+    assert!(
+        note.contains("of 5000 cut") && note.contains("artifact://c1"),
+        "{note}"
+    );
+    assert!(shown.trim_end().ends_with("line 5000"));
+}
+
+#[tokio::test]
+async fn a_cut_of_one_long_line_names_its_bytes() {
+    let shown = cut_result("y".repeat(50_000), false).await;
+    assert!(
+        shown.contains("[bytes 801-48800 of 50000 cut; full output saved to artifact://c1"),
+        "{}",
+        &shown[790..900]
+    );
+    assert_eq!(shown.matches("cut").count(), 1);
+}
+
+#[tokio::test]
+async fn a_huge_error_is_cut_like_any_result() {
+    let shown = cut_result("e".repeat(50_000), true).await;
+    assert!(
+        shown.len() < 3000 && shown.contains("cut; full output saved"),
+        "{}",
+        shown.len()
+    );
 }

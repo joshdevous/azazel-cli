@@ -176,6 +176,7 @@ pub struct OutputBuffer {
     head: Vec<String>,
     tail: VecDeque<String>,
     lines: usize,
+    line_chars: usize,
 }
 
 const MAX_LINE_CHARS: usize = 4000;
@@ -188,11 +189,18 @@ impl OutputBuffer {
             head: Vec::new(),
             tail: VecDeque::new(),
             lines: 0,
+            line_chars: MAX_LINE_CHARS,
         }
     }
 
+    /// Keeps up to `chars` characters of a line instead of 4000.
+    pub fn with_line_chars(mut self, chars: usize) -> Self {
+        self.line_chars = chars;
+        self
+    }
+
     pub fn push(&mut self, line: &str) {
-        let line = match line.char_indices().nth(MAX_LINE_CHARS) {
+        let line = match line.char_indices().nth(self.line_chars) {
             Some((end, _)) => format!("{}… [line truncated]", &line[..end]),
             None => line.to_string(),
         };
@@ -577,6 +585,8 @@ pub struct RunOptions {
     pub on_live: Option<LiveSink>,
     /// Lines to keep from the start and the end of the output.
     pub keep: (usize, usize),
+    /// The most characters kept of one line; the rest is cut.
+    pub line_chars: usize,
     /// Cancelling this lets go of the command instead of ending it: [`run`] returns at once and
     /// hands the running process over in [`RunOutput::detached`].
     pub detach: Option<CancellationToken>,
@@ -595,6 +605,7 @@ impl RunOptions {
             on_line: None,
             on_live: None,
             keep: (100, 300),
+            line_chars: MAX_LINE_CHARS,
             detach: None,
             priority: ProcessPriority::Normal,
         }
@@ -864,7 +875,7 @@ pub async fn run_program(program: &Path, args: &[String], options: RunOptions) -
     let mut clock = tokio::time::interval(LIVE_INTERVAL);
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    let mut output = OutputBuffer::new(options.keep.0, options.keep.1);
+    let mut output = OutputBuffer::new(options.keep.0, options.keep.1).with_line_chars(options.line_chars);
     let take = |line: String, output: &mut OutputBuffer| {
         if let Some(on_line) = &options.on_line {
             on_line(&line);
