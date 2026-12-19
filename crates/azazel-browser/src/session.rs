@@ -439,6 +439,8 @@ impl Running {
         let _ = tokio::time::timeout(limit, close).await;
         let _ = tokio::time::timeout(limit, self.child.wait()).await;
         let _ = self.child.start_kill();
+        // The next browser on this profile aborts while this process tree still holds its lock.
+        let _ = tokio::time::timeout(limit, self.child.wait()).await;
         self.child
     }
 
@@ -1495,7 +1497,7 @@ impl BrowserSession {
         }
         if state.is_none() {
             match input.action.as_str() {
-                "open" => *state = Some(Running::start(&self.settings, self.settings.headless).await?),
+                "open" => *state = Some(self.start_again(self.settings.headless).await?),
                 "tabs" => return Ok(vec![Block::text("no tabs are open\n")]),
                 _ => return Err(NO_TAB.to_string()),
             }

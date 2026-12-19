@@ -969,3 +969,20 @@ async fn a_watched_page_is_laid_out_for_the_room_of_the_device_and_has_its_own_s
     session.watch(false).await;
     session.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_browsers_start_at_once_in_one_process() {
+    if find_binary("", &|name| std::env::var(name).ok()).is_none() {
+        eprintln!("skipped: no Chromium-based browser on this machine");
+        return;
+    }
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let site = serve(PAGE).await;
+    let (a, b) = (Bench::new(one.path()), Bench::new(two.path()));
+    let open = json!({ "action": "open", "url": site });
+    let (x, y) = tokio::join!(a.call(open.clone()), b.call(open));
+    assert!(!x.is_error, "{}", x.text_content());
+    assert!(!y.is_error, "{}", y.text_content());
+    a.session.shutdown().await;
+    b.session.shutdown().await;
+}
