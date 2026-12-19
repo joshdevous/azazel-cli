@@ -1403,13 +1403,15 @@ impl Core {
         let window = self.capped_window(window, login);
         let compact_at = self.compaction.compact_at(window);
         // After a pause longer than the prompt cache lives, rewriting history costs nothing.
-        // shortcut: a warmer counts as keeping the cache alive for good, though it stops after
-        // `cache.warm_minutes`; upgrade when the agent can ask the ledger for the live expiry
-        let warmed = self.services.get::<crate::CacheKeptWarm>().is_some();
-        let cache_expired = !warmed
-            && self
-                .last_response
-                .is_some_and(|(at, ttl)| at.elapsed() > Duration::from_secs(ttl));
+        // A warmer renews the cache until `cache.warm_minutes` after the last response; its last
+        // ping then keeps the cache one lifetime longer.
+        let warm_for = self
+            .services
+            .get::<crate::CacheKeptWarm>()
+            .map_or(Duration::ZERO, |w| w.0);
+        let cache_expired = self
+            .last_response
+            .is_some_and(|(at, ttl)| at.elapsed() > warm_for + Duration::from_secs(ttl));
         if cache_expired || estimate as f64 > self.compaction.micro_threshold * window as f64 {
             let targets = compaction::micro_targets(&self.entries, self.compaction.keep_tool_results);
             let freed: u64 = targets

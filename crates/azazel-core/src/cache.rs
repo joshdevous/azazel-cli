@@ -513,6 +513,11 @@ impl CacheLedger {
         self.warm
     }
 
+    /// How long after the lead's last request the cache is kept warm.
+    pub fn warm_for(&self) -> Duration {
+        self.warm_for
+    }
+
     /// A request of `agent` is on its way: whatever was being kept warm for it is about to be
     /// read by the request itself.
     pub fn sent(&self, agent: &AgentInfo) {

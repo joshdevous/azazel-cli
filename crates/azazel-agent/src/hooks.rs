@@ -128,8 +128,9 @@ pub trait FileGuard: Send + Sync {
 }
 
 /// A service that says `cache.warming` keeps the prompt cache alive while the session idles, so
-/// the agent need not treat a pause as an expired cache.
-pub struct CacheKeptWarm;
+/// the agent need not treat a pause as an expired cache. It holds how long the warmer keeps
+/// going after the last response (`cache.warm_minutes`); after that the cache runs out as usual.
+pub struct CacheKeptWarm(pub std::time::Duration);
 
 /// The service under which the [`FileGuard`] of a run is registered.
 pub struct AttachGuard(pub Arc<dyn FileGuard>);

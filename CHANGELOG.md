@@ -7,7 +7,7 @@ GitHub are its section here.
 
 ### Changed
 
-- After a pause longer than the provider's prompt cache lives (5 minutes unless the provider reports otherwise), old re-readable tool results are elided at the next request even below `micro_threshold` and `micro_min_savings`, since the cache was lost anyway.
+- After a pause longer than the provider's prompt cache lives (5 minutes unless the provider reports otherwise), old re-readable tool results are elided at the next request even below `micro_threshold` and `micro_min_savings`, since the cache was lost anyway (with `cache.warming`, after `warm_minutes` plus that lifetime).
 - A tool call whose input does not fit the tool's schema (a missing required field, a wrong type, arguments that are not valid JSON because they were cut off) now fails with a result that names the tool, the field and the problem and lists the fields the tool takes, so the model can retry correctly at once.
 - Server errors (5xx), overload and network failures are retried up to `retry.transient_attempts` times (5 by default) before the request moves down the model chain, with the usual backoff also when a stream breaks mid-way; other retryable errors, such as rate limits, keep `retry.max_attempts`.
 

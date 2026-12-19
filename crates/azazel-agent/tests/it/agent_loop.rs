@@ -363,7 +363,7 @@ fn start(setup: Setup) -> Session {
         services.insert(Arc::new(settings));
     }
     if setup.warmed {
-        services.insert(Arc::new(azazel_agent::CacheKeptWarm));
+        services.insert(Arc::new(azazel_agent::CacheKeptWarm(Duration::from_secs(1800))));
     }
     if let Some((deferral, searching)) = setup.deferral {
         services.insert(Arc::new(deferral));
@@ -1202,6 +1202,19 @@ async fn a_cache_kept_warm_is_not_taken_for_expired_after_a_pause() {
     assert_eq!(
         elided_after_cache_pause(3, Duration::from_secs(1200), None, true).await,
         0
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_warmer_that_has_stopped_leaves_the_cache_to_expire() {
+    // Warm for 30 minutes, then one more lifetime (5 minutes) from the last ping.
+    assert_eq!(
+        elided_after_cache_pause(3, Duration::from_secs(1800 + 299), None, true).await,
+        0
+    );
+    assert_eq!(
+        elided_after_cache_pause(3, Duration::from_secs(1800 + 301), None, true).await,
+        2
     );
 }
 

@@ -1542,7 +1542,7 @@ impl App {
         };
         services.insert(cache.clone());
         if cache.warms() {
-            services.insert(Arc::new(azazel_agent::CacheKeptWarm));
+            services.insert(Arc::new(azazel_agent::CacheKeptWarm(cache.warm_for())));
             tokio::spawn(
                 Warmer {
                     ledger: cache,
