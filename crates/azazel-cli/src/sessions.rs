@@ -241,6 +241,7 @@ pub async fn run(action: &SessionsAction, paths: &Paths) -> u8 {
             }
             match SessionStore::delete(&summary) {
                 Ok(()) => {
+                    azazel_core::artifacts::remove_session(&paths.artifacts_dir(), &summary.id);
                     println!("deleted {}", summary.path.display());
                     EXIT_OK
                 }
@@ -265,7 +266,12 @@ pub async fn run(action: &SessionsAction, paths: &Paths) -> u8 {
             let cutoff = jiff::Timestamp::now() - age;
             let mut count = 0;
             for dir in session_dirs(paths, *all_projects) {
-                let artifacts = dir.parent().map(|project| project.join("artifacts"));
+                // The sessions of another project keep their artifacts beside them.
+                let artifacts = if *all_projects {
+                    dir.parent().map(|project| project.join("artifacts"))
+                } else {
+                    Some(paths.artifacts_dir())
+                };
                 for s in SessionStore::prune(&dir, cutoff, None, *dry_run) {
                     count += 1;
                     if let (false, Some(artifacts)) = (*dry_run, &artifacts) {
@@ -480,16 +486,16 @@ pub fn prune_in_background(paths: &Paths, retention_days: u32, keep: String) {
         return;
     }
     let dir = paths.sessions_dir();
+    let artifacts = paths.artifacts_dir();
     std::thread::spawn(move || {
         let cutoff =
             jiff::Timestamp::now() - jiff::SignedDuration::from_hours(i64::from(retention_days) * 24);
         let gone = SessionStore::prune(&dir, cutoff, Some(&keep), false);
-        if let Some(artifacts) = dir.parent().map(|project| project.join("artifacts")) {
-            for s in &gone {
-                azazel_core::artifacts::remove_session(&artifacts, &s.id);
-            }
-            azazel_core::artifacts::sweep(&artifacts, Duration::from_secs(14 * 24 * 3600));
+        for s in &gone {
+            azazel_core::artifacts::remove_session(&artifacts, &s.id);
         }
+        let live: Vec<String> = SessionStore::list_all(&dir).into_iter().map(|s| s.id).collect();
+        azazel_core::artifacts::sweep(&artifacts, Duration::from_secs(14 * 24 * 3600), &live);
         if !gone.is_empty() {
             tracing::info!(
                 "retention: deleted {} session(s) older than {retention_days} days",

@@ -390,6 +390,38 @@ fn sessions_are_listed_searched_exported_pruned_and_deleted_from_the_shell() {
     assert!(stdout(&list).trim().is_empty());
 }
 
+/// With `--session-dir`, the folder beside the sessions is the user's: pruning never touches it.
+#[test]
+fn pruning_sessions_in_a_named_directory_leaves_the_folder_beside_them_alone() {
+    let sandbox = Sandbox::new();
+    let script = json!({ "lead": [{ "reply": { "text": "ok" } }] });
+    let args = ["--session-dir", "sessions"];
+    let run = sandbox.azazel(&script, &["-p", "hi", "--no-memory", "--session-dir", "sessions"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    let artifacts = sandbox.project().join("artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let old = artifacts.join("old.bin");
+    std::fs::write(&old, "mine").unwrap();
+    let id = std::fs::read_dir(sandbox.project().join("sessions"))
+        .unwrap()
+        .flatten()
+        .find_map(|f| {
+            f.file_name()
+                .to_string_lossy()
+                .strip_suffix(".jsonl")
+                .map(str::to_string)
+        })
+        .expect("a session file");
+    let spill = artifacts.join(format!("{id}-c1.txt"));
+    std::fs::write(&spill, "mine too").unwrap();
+
+    let mut prune = vec!["sessions", "prune", "--older-than", "0d"];
+    prune.extend(args);
+    let out = sandbox.azazel(&script, &prune);
+    assert!(stdout(&out).contains("1 session(s) deleted"), "{}", stdout(&out));
+    assert!(old.is_file() && spill.is_file());
+}
+
 /// The first line of the reply the scripted provider gave in the last run, as `-p` prints it.
 fn printed(output: &Output) -> String {
     assert!(output.status.success(), "{}", stderr(output));

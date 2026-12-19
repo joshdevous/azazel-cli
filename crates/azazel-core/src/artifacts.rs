@@ -37,11 +37,10 @@ impl ArtifactStore {
     }
 }
 
-/// The last path component with anything outside `[A-Za-z0-9._-]` replaced, so an id can never
-/// address a file outside the artifact directory.
+/// `id` with anything outside `[A-Za-z0-9._-]` (separators included) replaced, so an id can never
+/// address a file outside the artifact directory and keeps its `<session>-` prefix.
 fn file_name(id: &str) -> String {
-    let last = id.rsplit(['/', '\\']).next().unwrap_or(id);
-    let clean: String = last
+    let clean: String = id
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
@@ -68,10 +67,19 @@ pub fn remove_session(dir: &Path, session: &str) {
     }
 }
 
-/// Deletes the files of `dir` not written for `age`; returns how many.
-pub fn sweep(dir: &Path, age: std::time::Duration) -> usize {
+/// Deletes the `.txt` files of `dir` not written for `age` that belong to none of the `live`
+/// sessions (`<session>-<call>.txt`); returns how many. Patches, screenshots and downloads stay.
+pub fn sweep(dir: &Path, age: std::time::Duration, live: &[String]) -> usize {
     let mut gone = 0;
     for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".txt")
+            || live
+                .iter()
+                .any(|id| name.starts_with(&format!("{}-", file_name(id))))
+        {
+            continue;
+        }
         let old = file
             .metadata()
             .ok()
@@ -189,9 +197,10 @@ mod tests {
         assert_eq!(store.resolve("../secret"), None);
         assert_eq!(
             store.spill("../../evil id", "x").as_deref(),
-            Some("artifact://evil_id")
+            Some("artifact://.._.._evil_id")
         );
-        assert!(store.dir().join("evil_id.txt").is_file());
+        assert!(store.dir().join(".._.._evil_id.txt").is_file());
+        assert_eq!(store.spill("s1-a/b", "x").as_deref(), Some("artifact://s1-a_b"));
         assert_eq!(file_name(".."), "artifact");
     }
 
@@ -201,10 +210,24 @@ mod tests {
         let store = ArtifactStore::new(dir.path().to_path_buf());
         store.spill("s1-c1", "a");
         store.spill("s2-c1", "b");
+        store.spill("s10-c1", "c");
         remove_session(dir.path(), "s1");
-        assert!(store.resolve("s1-c1").is_none() && store.resolve("s2-c1").is_some());
-        assert_eq!(sweep(dir.path(), std::time::Duration::from_secs(3600)), 0);
-        assert_eq!(sweep(dir.path(), std::time::Duration::ZERO), 1);
+        assert!(store.resolve("s1-c1").is_none());
+        assert!(store.resolve("s2-c1").is_some() && store.resolve("s10-c1").is_some());
+    }
+
+    #[test]
+    fn the_sweep_removes_only_old_spills_of_sessions_that_are_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ArtifactStore::new(dir.path().to_path_buf());
+        store.spill("s1-c1", "a");
+        store.spill("s2-c1", "b");
+        store.save("agent.patch", b"p").unwrap();
+        let live = vec!["s1".to_string()];
+        assert_eq!(sweep(dir.path(), std::time::Duration::from_secs(3600), &live), 0);
+        assert_eq!(sweep(dir.path(), std::time::Duration::ZERO, &live), 1);
+        assert!(store.resolve("s1-c1").is_some() && store.resolve("s2-c1").is_none());
+        assert!(dir.path().join("agent.patch").is_file());
     }
 
     #[test]
