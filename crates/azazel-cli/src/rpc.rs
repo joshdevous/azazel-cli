@@ -1842,6 +1842,7 @@ mod tests {
                 tokens_before: 9,
                 tokens_after: 3,
             },
+            AgentEvent::Notice { text: "n".into() },
             AgentEvent::Idle {
                 stop: StopReason::Stop,
             },
@@ -1865,6 +1866,7 @@ mod tests {
                 | AgentEvent::TierDropped { .. }
                 | AgentEvent::Rule { .. }
                 | AgentEvent::Compaction { .. }
+                | AgentEvent::Notice { .. }
                 | AgentEvent::Idle { .. }
                 | AgentEvent::Failed { .. } => {}
             }

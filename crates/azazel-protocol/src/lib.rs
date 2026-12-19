@@ -1068,6 +1068,11 @@ pub enum Frame {
         tokens_before: u64,
         tokens_after: u64,
     },
+    /// Something the user should know that is not a failure.
+    Notice {
+        agent: String,
+        text: String,
+    },
     /// The work a prompt started is over. `stop` is `stop`, `length`, `tool_use`, `error` or
     /// `aborted`.
     Idle {
@@ -1200,6 +1205,7 @@ impl Frame {
             | Frame::TierDropped { agent, .. }
             | Frame::Rule { agent, .. }
             | Frame::Compaction { agent, .. }
+            | Frame::Notice { agent, .. }
             | Frame::Idle { agent, .. }
             | Frame::Failed { agent, .. }
             | Frame::ApprovalRequest { agent, .. } => Some(agent),

@@ -175,6 +175,10 @@ pub enum AgentEvent {
         tokens_before: u64,
         tokens_after: u64,
     },
+    /// Something the user should know that is not a failure.
+    Notice {
+        text: String,
+    },
     Idle {
         stop: StopReason,
     },

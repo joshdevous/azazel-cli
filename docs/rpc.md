@@ -317,6 +317,7 @@ agent, `<definition>-<n>` for sub-agents).
 | `tier_dropped` | `model`, `tier`: the model refused the service tier and is asked without one from now on |
 | `rule` | `name`: a [stream rule](rules.md#stream-rules) matched, or the reply looped (`runaway`, see [guards](tools.md#guards)); the message in progress was discarded and the request is sent again |
 | `compaction` | `tokens_before`, `tokens_after` |
+| `notice` | `text`: something to tell the user that is not a failure, such as a failed summary replaced by clearing old tool results |
 | `idle` | `stop`: `stop`, `length`, `tool_use`, `error` or `aborted` |
 | `failed` | `error`, `kind?` (`auth`, `rate_limit`, `network`, `context_too_long`, `provider`, `compaction` or `other`, always set by the host; the remote page offers retry, switch model or compact by it) |
 

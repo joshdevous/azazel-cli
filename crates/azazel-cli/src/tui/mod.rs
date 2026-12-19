@@ -1483,6 +1483,7 @@ impl Tui {
                 self.rate.abandon();
                 self.info(&format!("rule {name} stopped the reply; retrying"));
             }
+            AgentEvent::Notice { text } => self.info(&text),
             AgentEvent::Compaction {
                 tokens_before,
                 tokens_after,

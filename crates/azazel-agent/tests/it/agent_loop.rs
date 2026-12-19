@@ -3437,3 +3437,100 @@ fn a_hinted_page_of_the_cut_part_comes_back_uncut() {
     let again = azazel_agent::cut_text(&text, max, Some("artifact://a"), 99);
     assert!(again.contains(&format!("offset={}", 99 + offset)), "{again}");
 }
+
+fn fallback_settings(keep_tool_results: usize) -> CompactionSettings {
+    CompactionSettings {
+        enabled: true,
+        reserve_tokens: 500,
+        keep_recent_tokens: 500,
+        keep_tool_results,
+        micro_threshold: 1.0,
+        micro_min_savings: 0.0,
+        login_max_tokens: 0,
+        auto_percent: 0,
+        keep_user_messages: 2,
+    }
+}
+
+fn notices(events: &[AgentEvent]) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, AgentEvent::Notice { .. }))
+        .count()
+}
+
+/// Every call in the request has its result and the other way round.
+fn pairs_intact(request: &Request) -> bool {
+    let mut calls = Vec::new();
+    let mut results = Vec::new();
+    for block in request.messages.iter().flat_map(|m| &m.content) {
+        match block {
+            Block::ToolCall { id, .. } => calls.push(id.clone()),
+            Block::ToolResult { call_id, .. } => results.push(call_id.clone()),
+            _ => {}
+        }
+    }
+    calls.sort();
+    results.sort();
+    calls == results
+}
+
+#[tokio::test]
+async fn a_failed_summary_clears_old_results_instead_and_says_so_once() {
+    let mut session = start(Setup {
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
+        context_window: 2000,
+        compaction: fallback_settings(1),
+        ..Setup::default()
+    });
+    big_rounds(&session, 4);
+    session
+        .mock
+        .push("a", MockStep::fail(AiError::InvalidRequest("no summary".into())));
+    session.mock.push("a", MockStep::text("done"));
+    let events = session.run("go").await;
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Compaction { .. })));
+    assert_eq!(notices(&events), 1);
+    let requests = session.mock.requests_for("a");
+    // Four rounds, the one failed summary, the answer: no second summary.
+    assert_eq!(requests.len(), 6);
+    let last = &requests[5];
+    let texts = result_texts(last);
+    assert_eq!(
+        texts.iter().filter(|t| t.starts_with("[result elided")).count(),
+        3
+    );
+    assert_eq!(texts.last(), Some(&"x".repeat(1600)));
+    assert!(pairs_intact(last));
+}
+
+#[tokio::test]
+async fn a_failed_summary_drops_the_oldest_turns_when_clearing_is_not_enough() {
+    let mut session = start(Setup {
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
+        context_window: 2000,
+        // Nothing may be elided, so only dropping turns can bring the context under the window.
+        compaction: fallback_settings(100),
+        ..Setup::default()
+    });
+    big_rounds(&session, 2);
+    session.mock.push("a", MockStep::text("first done"));
+    session.run("one").await;
+    let fail = || MockStep::fail(AiError::InvalidRequest("no summary".into()));
+    let call = |id: &str| MockStep::tools("", &[(id, "shell", json!({}))]);
+    // The first failure comes while the context is still under the window: nothing to drop yet.
+    for step in [call("d1"), call("d2"), fail(), call("d3"), fail()] {
+        session.mock.push("a", step);
+    }
+    session.mock.push("a", MockStep::text("second done"));
+    let events = session.run("two").await;
+    assert_eq!(notices(&events), 1);
+    let requests = session.mock.requests_for("a");
+    let last = requests.last().unwrap();
+    assert!(pairs_intact(last));
+    assert_eq!(last.messages[0].text(), "one");
+    assert!(last.messages.iter().any(|m| m.text() == "two"));
+    assert!(!last.messages.iter().any(|m| m.text() == "first done"));
+    // The first turn's results are gone; the second turn's three stay.
+    assert_eq!(result_texts(last).len(), 3);
+}

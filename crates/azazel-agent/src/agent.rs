@@ -499,6 +499,7 @@ impl Agent {
                 compact_failures: 0,
                 forced_failed: false,
                 forced_failed_now: false,
+                fallback_told: false,
                 cache_ttl: None,
                 hub: hub.clone(),
                 status: status.clone(),
@@ -652,6 +653,9 @@ struct Core {
     /// The forced compaction of this turn's `maintain_context` failed, so the overflow path
     /// does not run the same failing summary again.
     forced_failed_now: bool,
+    /// The user was told that a failed summary was replaced by clearing old results; set again
+    /// only after a summary succeeds.
+    fallback_told: bool,
     /// The last cache lifetime a response reported, kept for responses that report none.
     cache_ttl: Option<u64>,
     hub: Arc<EventHub>,
@@ -1441,18 +1445,90 @@ impl Core {
         if !overflowing {
             self.forced_failed = false;
         }
-        if estimate > compact_at
-            && (self.compact_failures < MAX_COMPACT_FAILURES || (overflowing && !self.forced_failed))
-            && let Err(error) = self.compact(chain, cancel, overflowing, false, None).await
-        {
-            self.compact_failures += 1;
-            if overflowing {
-                self.forced_failed = true;
-                self.forced_failed_now = true;
+        if estimate > compact_at {
+            if self.compact_failures < MAX_COMPACT_FAILURES || (overflowing && !self.forced_failed) {
+                if let Err(error) = self.compact(chain, cancel, overflowing, false, None).await {
+                    self.compact_failures += 1;
+                    if overflowing {
+                        self.forced_failed = true;
+                        self.forced_failed_now = true;
+                    }
+                    self.trim_without_summary(window, compact_at);
+                    return Err(error);
+                }
+            } else {
+                // Summaries are suspended after repeated failures; the context still has to shrink.
+                self.trim_without_summary(window, compact_at);
             }
-            return Err(error);
         }
         Ok(())
+    }
+
+    /// What replaces a summary that cannot be had, with no request to a model: every old tool
+    /// result that may be elided goes (the newest `keep_tool_results` stay), and when the context
+    /// is still at the window, whole old turns go after the first message. A turn starts at a user
+    /// message, so a tool call is never parted from its result. What is taken out stays in the
+    /// session for `session_recall`.
+    fn trim_without_summary(&mut self, window: u64, compact_at: u64) {
+        if self.estimate() <= compact_at {
+            return;
+        }
+        let recall = self.recall_offered();
+        let mut changed = false;
+        for i in compaction::micro_targets(&self.entries, self.compaction.keep_tool_results) {
+            if let Some(note) = compaction::elide(&mut self.entries[i], recall) {
+                self.sink.context_edit(&self.entries[i].id, &note);
+                changed = true;
+            }
+        }
+        let mut dropped = false;
+        let mut estimate = if changed {
+            self.anchor = None;
+            self.estimate()
+        } else {
+            self.estimate()
+        };
+        if estimate >= window {
+            // The newest turn stays whatever it costs.
+            let starts: Vec<usize> = (1..self.entries.len())
+                .filter(|&i| self.entries[i].message.role == Role::User)
+                .collect();
+            if let Some((&last, earlier)) = starts.split_last() {
+                let mut cut = last;
+                let mut removed = 0;
+                let mut from = 1;
+                for &start in earlier {
+                    removed += self.entries[from..start]
+                        .iter()
+                        .map(|e| compaction::estimate_message(&e.message))
+                        .sum::<u64>();
+                    from = start;
+                    if estimate - removed < window {
+                        cut = start;
+                        break;
+                    }
+                }
+                self.entries.drain(1..cut);
+                self.anchor = None;
+                estimate = self.estimate();
+                dropped = true;
+            }
+        }
+        if !(changed || dropped) {
+            return;
+        }
+        locked(&self.status).context_tokens = estimate;
+        if !self.fallback_told {
+            self.fallback_told = true;
+            let what = if dropped {
+                "older results were cleared and the oldest turns dropped from the context"
+            } else {
+                "older results were cleared"
+            };
+            self.emit(AgentEvent::Notice {
+                text: format!("The summary failed, so {what} instead; the session still holds them."),
+            });
+        }
     }
 
     /// A login pays for every request by its size out of a usage window, so its context is
@@ -1684,6 +1760,7 @@ impl Core {
         self.anchor = None;
         self.compact_failures = 0;
         self.forced_failed = false;
+        self.fallback_told = false;
         let tokens_after = self.estimate();
         locked(&self.status).context_tokens = tokens_after;
         self.emit(AgentEvent::Compaction {

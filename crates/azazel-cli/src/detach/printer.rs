@@ -181,6 +181,7 @@ impl<W: Write> Printer<W> {
                      of this session"
                 ),
             ),
+            Frame::Notice { agent, text } => self.of(agent, text),
             Frame::Rule { agent, name } => {
                 self.of(agent, &format!("rule {name} stopped the reply; retrying"));
             }

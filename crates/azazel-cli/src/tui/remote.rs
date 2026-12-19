@@ -272,6 +272,7 @@ pub(crate) fn agent_event(frame: Frame) -> Option<(String, AgentEvent)> {
             },
         ),
         Frame::Rule { agent, name } => (agent, AgentEvent::Rule { name }),
+        Frame::Notice { agent, text } => (agent, AgentEvent::Notice { text }),
         Frame::Compaction {
             agent,
             tokens_before,

@@ -2633,6 +2633,27 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "notice"
+            },
+            "agent": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "agent",
+            "text"
+          ],
+          "description": "Something the user should know that is not a failure."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "idle"
             },
             "agent": {
