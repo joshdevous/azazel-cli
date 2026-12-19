@@ -475,9 +475,9 @@ two steps. Both are recorded as new entries; the original messages stay in the s
    `glob`, the web tools, `edit`, `write`, `patch`, `job`, `pty`, `eval`, `browser`, `screen`, `lsp`, `debug`,
    `memory_search`, `session_recall`); sub-agent reports, plans, answers and MCP results stay.
 2. **Summarising.** When the estimate comes within `reserve_tokens` of the window, everything except roughly the
-   last `keep_recent_tokens` is replaced by a summary with the headings Goal, Constraints, Progress, Decisions,
-   Files read, Files modified and Next steps. The cut never separates a tool call from its result, and an earlier
-   summary is merged into the new one. The summary is written by the `smol` role, or by the agent's own model
+   last `keep_recent_tokens` is replaced by a summary with the headings Objective, User requirements and constraints,
+   Decisions made and why, Work state, Next step, Relevant files and Errors and exact messages. The cut never separates a tool call from its result, and an earlier
+   summary is updated with what happened since, not summarised again. The summary is written by the `smol` role, or by the agent's own model
    when that role resolves to nothing. The request allows the summary at most 16k tokens (less when the model or
    `reserve_tokens` allows less). After the summary, the contents of the up to five files read or edited last are
    read from disk and attached (newest first, each clipped to about 5k tokens, about 25k in all); files still

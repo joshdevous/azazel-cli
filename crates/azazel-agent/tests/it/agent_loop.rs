@@ -1425,7 +1425,7 @@ async fn full_compaction_summarises_the_old_span_and_keeps_the_recent_tail() {
     // The summary is asked for with an explicit output limit, no more than the reserve.
     assert_eq!(summariser.max_output, Some(500));
     assert!(summariser.tools.is_empty());
-    assert!(summariser.system[0].text.contains("## Files modified"));
+    assert!(summariser.system[0].text.contains("## Work state"));
     assert!(
         summariser.messages[0]
             .text()
@@ -3118,4 +3118,48 @@ new summary",
     // The summariser reads about 3 characters per token of its 2000-token window.
     let sent: usize = requests[0].messages.iter().map(|m| m.text().len()).sum();
     assert!(sent <= 12_288, "{sent} characters sent");
+}
+
+#[tokio::test]
+async fn a_previous_summary_makes_the_summariser_update_it_instead_of_starting_over() {
+    let mut initial = vec![ContextEntry {
+        id: "p0".to_string(),
+        message: azazel_agent::compaction::summary_message(
+            "## Objective
+old checkpoint",
+        ),
+        summary: true,
+    }];
+    initial.extend(bulk(4));
+    let mut session = start(Setup {
+        initial,
+        ..small_window(2000)
+    });
+    session.mock.push(
+        "s",
+        MockStep::text(
+            "## Objective
+new",
+        ),
+    );
+    session.mock.push("a", MockStep::text("ok"));
+    session.run("go").await;
+    let requests = session.mock.requests_for("s");
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].system[0].text.contains("<previous-summary>"));
+    assert!(requests[0].messages[0].text().contains("old checkpoint"));
+
+    let mut fresh = start(small_window(2000));
+    fresh.mock.push(
+        "s",
+        MockStep::text(
+            "## Objective
+new",
+        ),
+    );
+    fresh.mock.push("a", MockStep::text("ok"));
+    fresh.run("go").await;
+    if let Some(request) = fresh.mock.requests_for("s").first() {
+        assert!(!request.system[0].text.contains("<previous-summary>"));
+    }
 }

@@ -1540,11 +1540,13 @@ impl Core {
         // the span's share.
         let fixed_chars = compaction::SUMMARY_SYSTEM.len()
             + compaction::SUMMARY_IDS.len()
+            + compaction::SUMMARY_UPDATE.len()
             + previous.as_ref().map_or(0, |p| p.len())
             + instructions.map_or(0, str::len)
             + 256;
         let max_chars = budget_chars.saturating_sub(fixed_chars).max(1024);
         let mut prompt = String::new();
+        let updating = previous.is_some();
         if let Some(previous) = previous {
             prompt.push_str(&format!(
                 "<previous-summary>\n{previous}\n</previous-summary>\n\n"
@@ -1564,10 +1566,15 @@ impl Core {
         }
         let request = Request {
             system: vec![SystemPart {
-                text: if recall {
-                    format!("{}{}", compaction::SUMMARY_SYSTEM, compaction::SUMMARY_IDS)
-                } else {
-                    compaction::SUMMARY_SYSTEM.to_string()
+                text: {
+                    let mut text = compaction::SUMMARY_SYSTEM.to_string();
+                    if updating {
+                        text.push_str(compaction::SUMMARY_UPDATE);
+                    }
+                    if recall {
+                        text.push_str(compaction::SUMMARY_IDS);
+                    }
+                    text
                 },
                 name: String::new(),
                 cache_boundary: false,

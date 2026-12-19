@@ -822,12 +822,21 @@ brackets. Where the summary leaves out detail that may be needed again (what a f
 the exact text of an error), put the id of the entry that holds it after the fact, like `[1a2b3c4d]`. Copy ids \
 exactly and never invent one.";
 
-pub const SUMMARY_SYSTEM: &str = "You are summarising a coding-agent conversation so the work can continue \
-in a fresh context window. Reply with the summary only, using exactly these headings in this order:\n\
-## Goal\n## Constraints\n## Progress\n## Decisions\n## Files read\n## Files modified\n## Next steps\n\
-Be specific: keep file paths, commands, error messages, identifiers and decisions verbatim, and leave out \
-pleasantries. Under \"Files read\" and \"Files modified\" list paths only. When a previous summary is given, \
-merge it into the new one and keep every fact that still matters.";
+pub const SUMMARY_SYSTEM: &str = "You are summarising a coding-agent conversation so the work can continue in a fresh context window. Reply with the summary only, using exactly these headings in this order:
+## Objective
+## User requirements and constraints
+## Decisions made and why
+## Work state
+## Next step
+## Relevant files
+## Errors and exact messages
+Under \"User requirements and constraints\" quote the user's words verbatim where they are short. Under \"Work state\" use the sub-headings Done, In progress and Blocked, and say what was committed, pushed or merged. Under \"Relevant files\" list at most 15 paths, each with why it matters. Under \"Errors and exact messages\" keep only those still relevant. Keep exact paths, commands, error strings and identifiers. Do not restate instruction files (AGENTS.md, rules, the system prompt) or the environment. Write nothing that was not in the conversation, and leave out pleasantries.";
+
+/// Added to [`SUMMARY_SYSTEM`] when a previous summary is given: the model revises that checkpoint
+/// instead of summarising the summary again, so summaries do not grow with each compaction.
+pub const SUMMARY_UPDATE: &str = "
+
+A previous summary is given in <previous-summary>. Update it with what happened in <conversation> since: move finished items to Done, replace the next step, and drop what no longer matters. Keep what is still true word for word. Do not summarise the summary again, and do not let the result grow beyond what the work needs.";
 
 const MAX_CALL_CHARS: usize = 600;
 const MAX_RESULT_CHARS: usize = 2000;
