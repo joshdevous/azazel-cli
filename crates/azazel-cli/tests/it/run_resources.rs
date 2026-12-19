@@ -613,8 +613,9 @@ mod digest {
         let saved = std::fs::read_dir(sandbox.path("home/projects"))
             .unwrap()
             .flatten()
-            .map(|project| project.path().join("artifacts/digest-t1.txt"))
-            .find(|path| path.is_file())
+            .filter_map(|project| std::fs::read_dir(project.path().join("artifacts")).ok())
+            .flat_map(|dir| dir.flatten().map(|entry| entry.path()))
+            .find(|path| path.to_string_lossy().ends_with("-digest-t1.txt"))
             .expect("the full text is saved");
         assert_eq!(std::fs::read_to_string(saved).unwrap(), big);
     }
@@ -713,8 +714,9 @@ mod digest {
         let saved = std::fs::read_dir(sandbox.path("home/projects"))
             .unwrap()
             .flatten()
-            .map(|project| project.path().join("artifacts/slim-t1.txt"))
-            .find(|path| path.is_file())
+            .filter_map(|project| std::fs::read_dir(project.path().join("artifacts")).ok())
+            .flat_map(|dir| dir.flatten().map(|entry| entry.path()))
+            .find(|path| path.to_string_lossy().ends_with("-slim-t1.txt"))
             .expect("the original is saved");
         assert_eq!(std::fs::read_to_string(saved).unwrap(), text);
         let off = sandbox.run(
