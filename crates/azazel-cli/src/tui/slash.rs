@@ -1193,7 +1193,7 @@ mod help_tests {
             response_id: None,
             duration_ms: 0,
             sources: Vec::new(),
-            phase: None,
+            phases: Vec::new(),
         };
         let message = |message| EntryKind::Message { message };
         let mut prompts = Vec::new();

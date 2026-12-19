@@ -215,7 +215,7 @@ fn replay(
                     response_id: None,
                     duration_ms: 0,
                     sources: Vec::new(),
-                    phase: None,
+                    phases: Vec::new(),
                 };
                 let message = Message::assistant(blocks, meta);
                 ids[index] = Some(store.append_at(EntryKind::Message { message }, now));
@@ -808,7 +808,7 @@ mod tests {
                     response_id: None,
                     duration_ms: 0,
                     sources: Vec::new(),
-                    phase: None,
+                    phases: Vec::new(),
                 },
             ),
         });

@@ -616,7 +616,7 @@ mod tests {
             response_id: Some("resp_1".into()),
             duration_ms: 0,
             sources: Vec::new(),
-            phase: None,
+            phases: Vec::new(),
         };
         AgentEvent::MessageEnd {
             message: Message::assistant(content, meta),

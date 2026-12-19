@@ -1188,7 +1188,7 @@ impl MessagesDecoder {
             response_id: self.response_id.clone(),
             duration_ms: 0,
             sources: self.sources.finish(),
-            phase: None,
+            phases: Vec::new(),
         }
     }
 

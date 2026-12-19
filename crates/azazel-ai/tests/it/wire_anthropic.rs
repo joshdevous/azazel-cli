@@ -56,7 +56,7 @@ fn assistant(content: Vec<Block>) -> Message {
         response_id: None,
         duration_ms: 0,
         sources: Vec::new(),
-        phase: None,
+        phases: Vec::new(),
     };
     Message::assistant(content, meta)
 }

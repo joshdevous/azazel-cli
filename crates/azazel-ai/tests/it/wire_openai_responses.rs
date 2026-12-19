@@ -35,7 +35,7 @@ fn assistant(content: Vec<Block>) -> Message {
             response_id: None,
             duration_ms: 0,
             sources: Vec::new(),
-            phase: None,
+            phases: Vec::new(),
         },
     )
 }
@@ -836,31 +836,47 @@ fn classify_error_recognises_provider_signals_and_defers_the_rest() {
 }
 
 #[test]
-fn the_phase_of_a_message_item_is_stored_and_replayed() {
-    let mut item = message_item(Some("Looking."));
-    item["phase"] = json!("commentary");
+fn the_phase_of_each_message_item_is_stored_and_replayed_per_item() {
+    let mut first = message_item(Some("Looking."));
+    first["phase"] = json!("commentary");
+    let mut second = message_item(Some("Done."));
+    second["phase"] = json!("final_answer");
     let events = decode(&sse(&[
         created(),
         item_added(0, message_item(None)),
-        item_done(0, item),
+        item_done(0, first),
+        item_added(1, message_item(None)),
+        item_done(1, second),
         completed(json!({"input_tokens": 1, "output_tokens": 1})),
     ]));
     let reply = done(&events).clone();
-    assert_eq!(meta(&reply).phase.as_deref(), Some("commentary"));
+    assert_eq!(
+        meta(&reply).phases,
+        vec![Some("commentary".to_string()), Some("final_answer".to_string())]
+    );
 
     let mut req = Request::default();
-    req.messages = vec![
-        Message::user("go"),
-        reply,
-        Message::tool(vec![Block::tool_result("call_1", "ok", false)]),
-    ];
+    req.messages = vec![Message::user("go"), reply.clone()];
     let items = body(&req)["input"].clone();
-    assert_eq!(items[1]["type"], "message");
     assert_eq!(items[1]["phase"], "commentary");
+    assert_eq!(items[1]["content"][0]["text"], "Looking.");
+    assert_eq!(items[2]["phase"], "final_answer");
+    assert_eq!(items[2]["content"][0]["text"], "Done.");
 
-    // A reply without a phase is replayed without one.
-    req.messages[1] = assistant(vec![Block::text("hi")]);
-    assert!(body(&req)["input"][1].get("phase").is_none());
+    // Another provider's server is sent no phase.
+    let mut other = reply.clone();
+    other.meta.as_mut().unwrap().provider = "somewhere-else".into();
+    req.messages[1] = other;
+    let items = body(&req)["input"].clone();
+    assert!(items[1].get("phase").is_none() && items[2].get("phase").is_none());
+
+    // A phase the API did not give is omitted.
+    let mut partial = reply;
+    partial.meta.as_mut().unwrap().phases = vec![None, Some("final_answer".to_string())];
+    req.messages[1] = partial;
+    let items = body(&req)["input"].clone();
+    assert!(items[1].get("phase").is_none());
+    assert_eq!(items[2]["phase"], "final_answer");
 }
 
 #[test]

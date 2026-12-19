@@ -198,7 +198,7 @@ fn reply(text: &str, tool: Option<(&str, Value)>) -> EntryKind {
         response_id: None,
         duration_ms: 0,
         sources: Vec::new(),
-        phase: None,
+        phases: Vec::new(),
     };
     EntryKind::Message {
         message: Message::assistant(content, meta),

@@ -101,7 +101,7 @@ pub fn decoder(provider: &ProviderConfig, model: &ModelInfo) -> Box<dyn Decoder>
         blocks: Vec::new(),
         items: BTreeMap::new(),
         sources: Sources::default(),
-        phase: None,
+        phases: Vec::new(),
     })
 }
 
@@ -174,8 +174,13 @@ fn input_items(provider: &ProviderConfig, req: &Request) -> Vec<Value> {
         match message.role {
             Role::User => push_user(&mut items, content_parts(&message.content)),
             Role::Assistant => {
-                let phase = message.meta.as_ref().and_then(|m| m.phase.as_deref());
-                push_assistant(&mut items, provider, &message.content, phase);
+                // Phases are this provider's own; a strict server may reject them from another.
+                let phases = message
+                    .meta
+                    .as_ref()
+                    .filter(|m| m.provider == provider.id)
+                    .map_or(&[][..], |m| &m.phases[..]);
+                push_assistant(&mut items, provider, &message.content, phases);
             }
             Role::Tool => {
                 for block in &message.content {
@@ -227,25 +232,29 @@ fn push_user(items: &mut Vec<Value>, parts: Vec<Value>) {
 
 /// Items in block order: text as an output message, tool calls as `function_call`, and this
 /// provider's own reasoning items verbatim. Reasoning summaries (`Thinking`) are display-only.
-fn push_assistant(items: &mut Vec<Value>, provider: &ProviderConfig, content: &[Block], phase: Option<&str>) {
-    fn flush(text_parts: &mut Vec<Value>, items: &mut Vec<Value>) {
-        if !text_parts.is_empty() {
-            items.push(json!({
-                "type": "message",
-                "role": "assistant",
-                "content": std::mem::take(text_parts),
-            }));
-        }
-    }
-    let first = items.len();
-    let mut text_parts = Vec::new();
+fn push_assistant(
+    items: &mut Vec<Value>,
+    provider: &ProviderConfig,
+    content: &[Block],
+    phases: &[Option<String>],
+) {
+    let mut texts = 0;
     for block in content {
         match block {
             Block::Text { text } if !text.is_empty() => {
-                text_parts.push(json!({"type": "output_text", "text": text, "annotations": []}));
+                // One message item per text block, as the API produced them.
+                let mut item = json!({
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": text, "annotations": []}],
+                });
+                if let Some(Some(phase)) = phases.get(texts) {
+                    item["phase"] = json!(phase);
+                }
+                texts += 1;
+                items.push(item);
             }
             Block::ToolCall { id, name, input, .. } => {
-                flush(&mut text_parts, items);
                 items.push(json!({
                     "type": "function_call",
                     "call_id": id,
@@ -257,22 +266,9 @@ fn push_assistant(items: &mut Vec<Value>, provider: &ProviderConfig, content: &[
                 provider: source,
                 item,
             } if *source == provider.id && replayable(item) => {
-                flush(&mut text_parts, items);
                 items.push(item.clone());
             }
             _ => {}
-        }
-    }
-    flush(&mut text_parts, items);
-    // The API gave the phase of the last message item; earlier ones were commentary.
-    if let Some(phase) = phase {
-        let last = items[first..].iter().rposition(|i| i["type"] == "message");
-        for (n, item) in items[first..]
-            .iter_mut()
-            .enumerate()
-            .filter(|(_, i)| i["type"] == "message")
-        {
-            item["phase"] = json!(if Some(n) == last { phase } else { "commentary" });
         }
     }
 }
@@ -390,8 +386,8 @@ struct ResponsesDecoder {
     items: BTreeMap<u64, Item>,
     /// The pages a hosted web search cited in the answer.
     sources: Sources,
-    /// `phase` of the last message item seen.
-    phase: Option<String>,
+    /// `phase` of each message item that produced a text block, in order.
+    phases: Vec<Option<String>>,
 }
 
 fn allocate(blocks: &mut Vec<Option<Block>>) -> usize {
@@ -561,7 +557,12 @@ impl ResponsesDecoder {
             response_id: self.response_id.clone(),
             duration_ms: 0,
             sources: self.sources.finish(),
-            phase: self.phase.clone(),
+            // Nothing to replay when the API gave no phase at all.
+            phases: if self.phases.iter().all(Option::is_none) {
+                Vec::new()
+            } else {
+                self.phases.clone()
+            },
         }
     }
 
@@ -705,15 +706,13 @@ impl ResponsesDecoder {
             match item.kind {
                 Kind::Message => {
                     self.note_citations(json);
-                    if let Some(phase) = text_field(json, "phase") {
-                        self.phase = Some(phase.to_string());
-                    }
                     let mut text = message_text(json);
                     if text.is_empty() {
                         text = std::mem::take(&mut item.buffer);
                     }
                     if !text.is_empty() {
                         let index = item.index.unwrap_or_else(|| allocate(&mut self.blocks));
+                        self.phases.push(text_field(json, "phase").map(str::to_string));
                         self.end_block(index, Block::Text { text }, out);
                     }
                 }

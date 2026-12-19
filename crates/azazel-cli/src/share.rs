@@ -198,7 +198,7 @@ mod tests {
             response_id: None,
             duration_ms: 0,
             sources: Vec::new(),
-            phase: None,
+            phases: Vec::new(),
         };
         session.append(EntryKind::Message {
             message: Message::assistant(vec![Block::text("Deployed.")], meta),

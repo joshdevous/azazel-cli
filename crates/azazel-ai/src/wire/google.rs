@@ -750,7 +750,7 @@ impl GoogleDecoder {
                 response_id: self.response_id.take(),
                 duration_ms: 0,
                 sources,
-                phase: None,
+                phases: Vec::new(),
             },
         )
     }
