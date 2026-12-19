@@ -62,7 +62,7 @@ const DEFAULT_CACHE_TTL_SECS: u64 = 300;
 
 /// What one request produced.
 enum Reply {
-    Message(Message),
+    Message(Box<Message>),
     /// A stream rule matched; the note to add before asking again.
     Withdrawn(String),
 }
@@ -936,7 +936,7 @@ impl Actor {
                 }
             };
             let message = match reply {
-                Ok(Reply::Message(message)) => message,
+                Ok(Reply::Message(message)) => *message,
                 Ok(Reply::Withdrawn(note)) => {
                     rule_stops += 1;
                     self.core.emit(AgentEvent::Rule {
@@ -1090,7 +1090,7 @@ impl Actor {
             let (mut text, mut thinking) = (String::new(), String::new());
             let (error, partial) = loop {
                 match self.inbox.drive(stream.next()).await {
-                    Some(StreamEvent::Done { message }) => return Ok(Reply::Message(message)),
+                    Some(StreamEvent::Done { message }) => return Ok(Reply::Message(Box::new(message))),
                     Some(StreamEvent::Error { error, partial }) => break (error, partial),
                     Some(event) => {
                         let note = match &event {
