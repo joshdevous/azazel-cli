@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A sub-agent with a result schema whose report never matched it now returns that report and the validation errors to its caller instead of only "ended without a report"; terminals a sub-agent left running are named in its result.
+
 ## [0.48.1] - 2026-12-19
 
 ### Fixed

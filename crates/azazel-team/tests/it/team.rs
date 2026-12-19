@@ -975,6 +975,30 @@ async fn a_typed_agent_corrects_a_refused_report_and_its_result_is_json() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_typed_agent_whose_report_never_matches_keeps_the_raw_report_in_its_result() {
+    let mut bench = Bench::new(4, false).await;
+    bench.lead_calls(
+        "t1",
+        "task",
+        json!({ "agents": [{ "agent": "counter", "prompt": "count the files", "model": "mock/w" }] }),
+    );
+    bench.mock.push("lead", MockStep::text("done"));
+    bench.mock.push(
+        "w",
+        MockStep::tools("", &[("r1", "report", json!({ "result": { "count": "three" } }))]),
+    );
+    for _ in 0..4 {
+        bench.mock.push("w", MockStep::text("I gave up"));
+    }
+    let calls = bench.run("how many files?").await;
+    let text = &calls[0].2;
+    assert!(text.starts_with("## counter-1 (failed, "), "{text}");
+    assert!(text.contains("did not match the schema"), "{text}");
+    assert!(text.contains("\"count\": \"three\""), "{text}");
+    assert!(text.contains("/count: "), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_typed_agent_that_never_reports_fails_after_three_reminders() {
     let mut bench = Bench::new(4, false).await;
     // `counter` owes a typed result by its definition.

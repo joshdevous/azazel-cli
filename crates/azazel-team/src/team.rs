@@ -766,6 +766,27 @@ impl Inner {
         } else {
             report
         };
+        // Terminals the agent left running are named, not stopped: the caller may want them.
+        if let Some(terminals) = self.deps.services.get::<azazel_tools::Terminals>() {
+            let left: Vec<String> = terminals
+                .all()
+                .iter()
+                .filter(|t| t.agent == id && t.running())
+                .map(|t| format!("- {}: {}", t.id, t.command))
+                .collect();
+            if !left.is_empty() {
+                report = format!(
+                    "{report}
+
+The agent left these terminals running (use or stop them with the pty tool):
+{}",
+                    left.join(
+                        "
+"
+                    )
+                );
+            }
+        }
         let mut patch = None;
         let mut keep_worktree = true;
         if let Some(worktree) = &worktree {
@@ -1107,6 +1128,9 @@ impl Inner {
                             let mut report = format!("The agent {NO_REPORT}.");
                             if !said.trim().is_empty() {
                                 report.push_str(&format!(" Its last message:\n{said}"));
+                            }
+                            if let Some(note) = typed.as_ref().and_then(|typed| typed.rejected_note()) {
+                                report.push_str(&format!("\n\n{note}"));
                             }
                             (MemberState::Failed(NO_REPORT.to_string()), report)
                         }

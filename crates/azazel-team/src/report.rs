@@ -22,6 +22,8 @@ const MAX_VIOLATIONS: usize = 20;
 #[derive(Default)]
 struct State {
     value: Option<Value>,
+    /// The last value that did not match, with why; kept so a failed agent's work is not lost.
+    rejected: Option<(Value, Vec<String>)>,
     reminders: u32,
 }
 
@@ -97,6 +99,7 @@ impl Typed {
             _ => value,
         };
         if !violations.is_empty() {
+            self.state().rejected = Some((value, violations.clone()));
             return Err(violations);
         }
         self.state().value = Some(value);
@@ -112,6 +115,26 @@ impl Typed {
     pub fn json(&self) -> Option<String> {
         self.value()
             .map(|value| serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string()))
+    }
+
+    /// The last report that did not match the schema, as text for the caller: the value as the
+    /// agent sent it and what was wrong with it. `None` when none was refused.
+    pub fn rejected_note(&self) -> Option<String> {
+        let state = self.state();
+        let (value, violations) = state.rejected.as_ref()?;
+        let raw = serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
+        Some(format!(
+            "Its last report did not match the schema:
+- {}
+The report as sent:
+```json
+{raw}
+```",
+            violations.join(
+                "
+- "
+            )
+        ))
     }
 
     /// Starts over for a new piece of work: the agent owes a report again.
@@ -268,6 +291,11 @@ mod tests {
             "{violations:?}"
         );
         assert_eq!(typed.value(), None);
+        let note = typed.rejected_note().unwrap();
+        assert!(
+            note.contains("/count: ") && note.contains("\"extra\": true"),
+            "{note}"
+        );
 
         assert_eq!(typed.submit(json!({ "files": ["a.rs"], "count": 1 })), Ok(()));
         assert_eq!(typed.value(), Some(json!({ "files": ["a.rs"], "count": 1 })));
