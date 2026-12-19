@@ -3533,9 +3533,32 @@ async fn a_failed_summary_drops_the_oldest_turns_when_clearing_is_not_enough() {
     let requests = session.mock.requests_for("a");
     let last = requests.last().unwrap();
     assert!(pairs_intact(last));
-    assert_eq!(last.messages[0].text(), "one");
-    assert!(last.messages.iter().any(|m| m.text() == "two"));
+    // The dropped turns are a recorded summary entry, so the first prompt is not left without its answer.
+    assert!(last.messages[0].text().contains("Earlier turns were dropped"));
+    let compactions = session.recorder.compactions.lock().unwrap();
+    assert_eq!(compactions.len(), 1);
+    assert!(compactions[0].0.contains("Earlier turns were dropped"));
+    drop(compactions);
+    // The newest turn's own messages follow the summary entry.
+    assert!(last.messages.len() > 1);
     assert!(!last.messages.iter().any(|m| m.text() == "first done"));
-    // The first turn's results are gone; the second turn's three stay.
-    assert_eq!(result_texts(last).len(), 3);
+    // The cut is where a summary would cut (keep_recent_tokens), so the newest results stay.
+    assert_eq!(result_texts(last).len(), 2);
+}
+
+#[tokio::test]
+async fn an_aborted_summary_does_not_trim_the_context() {
+    let mut session = start(Setup {
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
+        context_window: 2000,
+        compaction: fallback_settings(1),
+        ..Setup::default()
+    });
+    big_rounds(&session, 4);
+    session.mock.push("a", MockStep::fail(AiError::Aborted));
+    session.mock.push("a", MockStep::text("done"));
+    let events = session.run("go").await;
+    assert_eq!(notices(&events), 0);
+    assert!(session.recorder.edits.lock().unwrap().is_empty());
+    assert!(session.recorder.compactions.lock().unwrap().is_empty());
 }

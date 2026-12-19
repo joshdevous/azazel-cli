@@ -500,6 +500,13 @@ instead, `[result elided: <n> bytes; re-run the tool if needed]`, and a summary 
 The UI reports `context compacted: <before> → <after> tokens`; `/context` shows what the context is made of. If
 a provider rejects a request as too large, azazel summarises and retries once.
 
+When a summary fails, azazel makes room without another model call and says so once per level. First every old
+tool result that may be elided is elided. If a forced summary has failed as well and the context is still at the
+model's window, everything before the point where a summary would have cut is replaced by an entry that holds the
+earlier summary, a line saying the turns were dropped, your last messages and the `session_recall` note. It is
+recorded like a summary, so a resumed session rebuilds the same context; the dropped messages stay in the session.
+A cancelled summary changes nothing.
+
 ```toml
 [compaction]
 enabled = true              # false turns both automatic steps off; /compact still works

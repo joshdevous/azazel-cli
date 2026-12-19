@@ -499,7 +499,7 @@ impl Agent {
                 compact_failures: 0,
                 forced_failed: false,
                 forced_failed_now: false,
-                fallback_told: false,
+                fallback_told: 0,
                 cache_ttl: None,
                 hub: hub.clone(),
                 status: status.clone(),
@@ -653,9 +653,9 @@ struct Core {
     /// The forced compaction of this turn's `maintain_context` failed, so the overflow path
     /// does not run the same failing summary again.
     forced_failed_now: bool,
-    /// The user was told that a failed summary was replaced by clearing old results; set again
-    /// only after a summary succeeds.
-    fallback_told: bool,
+    /// What the user was told about a failed summary: 0 nothing, 1 old results cleared, 2 turns
+    /// dropped as well. Reset when a summary succeeds.
+    fallback_told: u8,
     /// The last cache lifetime a response reported, kept for responses that report none.
     cache_ttl: Option<u64>,
     hub: Arc<EventHub>,
@@ -1448,28 +1448,33 @@ impl Core {
         if estimate > compact_at {
             if self.compact_failures < MAX_COMPACT_FAILURES || (overflowing && !self.forced_failed) {
                 if let Err(error) = self.compact(chain, cancel, overflowing, false, None).await {
+                    if matches!(error, AiError::Aborted) {
+                        return Err(error);
+                    }
                     self.compact_failures += 1;
                     if overflowing {
                         self.forced_failed = true;
                         self.forced_failed_now = true;
                     }
-                    self.trim_without_summary(window, compact_at);
+                    self.trim_without_summary(window, real_window, compact_at, self.forced_failed);
                     return Err(error);
                 }
             } else {
                 // Summaries are suspended after repeated failures; the context still has to shrink.
-                self.trim_without_summary(window, compact_at);
+                self.trim_without_summary(window, real_window, compact_at, self.forced_failed);
             }
         }
         Ok(())
     }
 
     /// What replaces a summary that cannot be had, with no request to a model: every old tool
-    /// result that may be elided goes (the newest `keep_tool_results` stay), and when the context
-    /// is still at the window, whole old turns go after the first message. A turn starts at a user
-    /// message, so a tool call is never parted from its result. What is taken out stays in the
-    /// session for `session_recall`.
-    fn trim_without_summary(&mut self, window: u64, compact_at: u64) {
+    /// result that may be elided goes (the newest `keep_tool_results` stay). When `may_drop` (a
+    /// forced summary failed in this streak) and the context is still at the model's real window,
+    /// everything before the boundary a summary would cut at is replaced by a summary entry made
+    /// without a model: the earlier summary, a line saying the turns were dropped, the user's
+    /// messages and the recall note. It is recorded like a compaction, so a resumed session
+    /// rebuilds the same context. What is taken out stays in the session for `session_recall`.
+    fn trim_without_summary(&mut self, window: u64, real_window: u64, compact_at: u64, may_drop: bool) {
         if self.estimate() <= compact_at {
             return;
         }
@@ -1481,45 +1486,70 @@ impl Core {
                 changed = true;
             }
         }
-        let mut dropped = false;
-        let mut estimate = if changed {
+        if changed {
             self.anchor = None;
-            self.estimate()
-        } else {
-            self.estimate()
-        };
-        if estimate >= window {
-            // The newest turn stays whatever it costs.
-            let starts: Vec<usize> = (1..self.entries.len())
-                .filter(|&i| self.entries[i].message.role == Role::User)
-                .collect();
-            if let Some((&last, earlier)) = starts.split_last() {
-                let mut cut = last;
-                let mut removed = 0;
-                let mut from = 1;
-                for &start in earlier {
-                    removed += self.entries[from..start]
-                        .iter()
-                        .map(|e| compaction::estimate_message(&e.message))
-                        .sum::<u64>();
-                    from = start;
-                    if estimate - removed < window {
-                        cut = start;
-                        break;
-                    }
-                }
-                self.entries.drain(1..cut);
-                self.anchor = None;
-                estimate = self.estimate();
-                dropped = true;
+        }
+        let mut estimate = self.estimate();
+        let mut dropped = false;
+        if may_drop
+            && estimate >= real_window
+            && let Some(cut) = compaction::cut_point(&self.entries, self.compaction.keep_recent_tokens, true)
+        {
+            let tokens_before = estimate;
+            let span = &self.entries[..cut];
+            let (previous_message, rest) = match span.split_first() {
+                Some((first, rest)) if first.summary => (Some(&first.message), rest),
+                _ => (None, span),
+            };
+            let last = span.last().map(|e| e.id.clone()).unwrap_or_default();
+            let mut summary = previous_message.map(compaction::summary_text).unwrap_or_default();
+            if recall {
+                summary.push_str(&format!(
+                    "
+
+[Earlier turns up to entry {last} were dropped because no summary could be made;                      session_recall can read them]"
+                ));
+            } else {
+                summary.push_str(
+                    "
+
+[Earlier turns were dropped because no summary could be made]",
+                );
             }
+            summary.push_str(&compaction::kept_from_span(
+                rest,
+                previous_message,
+                self.compaction.keep_user_messages,
+                compaction::kept_budget(&self.compaction, window),
+                compaction::MAX_NAMES,
+                &self.notes,
+                self.services.get::<crate::OutputRedactor>().as_deref(),
+            ));
+            if recall {
+                summary = format!("{}{}", summary.trim_end(), compaction::recall_note(&last));
+            }
+            let id = self
+                .sink
+                .compaction(&summary, &self.entries[cut].id, tokens_before);
+            let kept = self.entries.split_off(cut);
+            self.entries.clear();
+            self.entries.push(ContextEntry {
+                id,
+                message: compaction::summary_message(&summary),
+                summary: true,
+            });
+            self.entries.extend(kept);
+            self.anchor = None;
+            estimate = self.estimate();
+            dropped = true;
         }
         if !(changed || dropped) {
             return;
         }
         locked(&self.status).context_tokens = estimate;
-        if !self.fallback_told {
-            self.fallback_told = true;
+        let level = if dropped { 2 } else { 1 };
+        if self.fallback_told < level {
+            self.fallback_told = level;
             let what = if dropped {
                 "older results were cleared and the oldest turns dropped from the context"
             } else {
@@ -1760,7 +1790,7 @@ impl Core {
         self.anchor = None;
         self.compact_failures = 0;
         self.forced_failed = false;
-        self.fallback_told = false;
+        self.fallback_told = 0;
         let tokens_after = self.estimate();
         locked(&self.status).context_tokens = tokens_after;
         self.emit(AgentEvent::Compaction {
