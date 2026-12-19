@@ -404,7 +404,9 @@ async fn a_long_result_is_cut_and_kept_whole_as_an_artifact() {
         &text[text.len() - 120..]
     );
     assert_eq!(text.chars().filter(|c| *c == 'x').count(), 1000);
-    let whole = bench.call("read", json!({ "path": "artifact://s1-c1-code" })).await;
+    let whole = bench
+        .call("read", json!({ "path": "artifact://s1-c1-code" }))
+        .await;
     assert_eq!(whole.text_content().len(), 5000);
 }
 
