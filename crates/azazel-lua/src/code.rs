@@ -1243,25 +1243,25 @@ async fn run_pass(run: Arc<Run>, code: String) -> PassEnd {
 
 impl LuauEval {
     /// `text` within the result limit; the whole of a longer one goes to an artifact.
-    fn bounded(&self, ctx: &ToolCtx, mut text: String) -> String {
+    fn bounded(&self, ctx: &ToolCtx, text: String) -> String {
         let max = self.limits.result_bytes;
         if text.len() <= max {
             return text;
         }
+        // Redact before saving and cutting, so no secret is left as a fragment at the edge.
+        let mut text = match ctx.services.get::<OutputRedactor>() {
+            Some(redactor) => (redactor.0)(&text).into_owned(),
+            None => text,
+        };
         let total = text.len();
         let stored = ctx
             .services
             .get::<ArtifactStore>()
             .and_then(|store| {
-                // The agent redacts what it keeps; this copy is made first, so it is redacted here.
-                let saved = match ctx.services.get::<OutputRedactor>() {
-                    Some(redactor) => (redactor.0)(&text).into_owned(),
-                    None => text.clone(),
-                };
                 store
                     .save(
                         &format!("{}-{}-code.txt", ctx.session_id, ctx.call_id),
-                        saved.as_bytes(),
+                        text.as_bytes(),
                     )
                     .ok()
             })
@@ -1588,6 +1588,9 @@ mod tests {
         assert!(cut.contains("artifact://s1-c1-code"), "{cut}");
         let saved = std::fs::read_to_string(dir.path().join("s1-c1-code.txt")).expect("saved");
         assert!(!saved.contains("hunter2") && saved.contains("[redacted:test]"));
+        // A secret straddling the cut leaves no fragment in what is returned.
+        let cut = engine.bounded(&ctx, "1234567hunter2 and a long tail".to_string());
+        assert!(!cut.contains("hunter") && !cut.contains("hunter2"), "{cut}");
     }
 
     struct Shown(String, String, Value);

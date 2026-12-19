@@ -628,7 +628,7 @@ fn save_artifact(url: &Url, body: &[u8], ctx: &ToolCtx) -> Result<PathBuf, Strin
         .filter(|segment| !segment.is_empty())
         .unwrap_or("download");
     store
-        .save(&format!("{}-{file}", ctx.call_id), body)
+        .save(&format!("{}-{}-{file}", ctx.session_id, ctx.call_id), body)
         .map_err(|e| format!("saving it failed: {e}"))
 }
 

@@ -85,6 +85,14 @@ struct Exchange<'a> {
     limit: usize,
 }
 
+/// `text` through the session's output redactor, when there is one.
+fn redacted(ctx: &ToolCtx, text: String) -> String {
+    match ctx.services.get::<azazel_agent::OutputRedactor>() {
+        Some(redactor) => (redactor.0)(&text).into_owned(),
+        None => text,
+    }
+}
+
 fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme()
         && a.host_str() == b.host_str()
@@ -297,7 +305,8 @@ impl HttpTool {
                 let hide = |text: &str| (self.redact)(&services::scrub(text, &secrets)).into_owned();
                 (hide(&head), hide(&text))
             }
-            None => (head, text),
+            // No credential was used, but the body is saved and cut below: redact it once, first.
+            None => (redacted(ctx, head), redacted(ctx, text)),
         };
 
         let mut out = head;
@@ -537,6 +546,32 @@ impl Extension for HttpExt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_is_redacted_without_a_stored_credential() {
+        fn hide(text: &str) -> Cow<'_, str> {
+            Cow::Owned(text.replace("hunter2", "[redacted:test]"))
+        }
+        let services = Arc::new(azazel_agent::Services::new());
+        services.insert(Arc::new(azazel_agent::OutputRedactor(hide)));
+        let ctx = ToolCtx {
+            agent: azazel_agent::AgentInfo {
+                id: "lead".into(),
+                def: "lead".into(),
+                parent: None,
+                depth: 0,
+                session_id: "s1".into(),
+            },
+            agent_id: "lead".into(),
+            session_id: "s1".into(),
+            call_id: "c1".into(),
+            cwd: std::env::temp_dir(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            update: azazel_agent::UpdateSink::new(|_| {}),
+            services,
+        };
+        assert_eq!(redacted(&ctx, "pw hunter2".into()), "pw [redacted:test]");
+    }
 
     #[test]
     fn a_redirect_is_on_the_host_only_with_the_same_scheme_and_port() {

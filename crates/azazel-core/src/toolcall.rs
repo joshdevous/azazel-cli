@@ -248,10 +248,11 @@ impl ToolCaller {
         self.gate
             .after(&ctx.agent, tool.as_ref(), &ctx.call_id, &mut output)
             .await;
-        // Handlers of `after` may add text; nothing else bounds it.
+        // Handlers of `after` may add text; nothing else bounds it. A result cut above carries
+        // its note, a little over the budget, so it gets the slack the agent gives one.
         cut_output(
             &mut output,
-            self.max_result_bytes,
+            self.max_result_bytes + self.max_result_bytes / 4 + 500,
             ctx.services.get::<OutputRedactor>().as_deref(),
         );
         output
@@ -361,6 +362,15 @@ mod tests {
         let mut small = ToolOutput::text("ok");
         cut_output(&mut small, 1000, None);
         assert_eq!(small.text_content(), "ok");
+    }
+
+    #[test]
+    fn a_cut_result_passes_the_second_pass_unchanged() {
+        let mut out = ToolOutput::text((0..2000).map(|i| format!("row {i}\n")).collect::<String>());
+        cut_output(&mut out, 1000, None);
+        let once = out.text_content();
+        cut_output(&mut out, 1000 + 1000 / 4 + 500, None);
+        assert_eq!(out.text_content(), once);
     }
 
     fn hide(text: &str) -> std::borrow::Cow<'_, str> {

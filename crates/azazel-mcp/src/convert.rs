@@ -44,7 +44,12 @@ fn store_binary(ctx: &ToolCtx, index: usize, mime: &str, data: &str) -> String {
         Ok(bytes) => bytes,
         Err(e) => return format!("[{mime} content omitted: not valid base64 ({e})]"),
     };
-    let name = format!("mcp-{}-{index}.{}", ctx.call_id, extension(mime));
+    let name = format!(
+        "{}-mcp-{}-{index}.{}",
+        ctx.session_id,
+        ctx.call_id,
+        extension(mime)
+    );
     match store.save(&name, &bytes) {
         Ok(path) => format!(
             "saved {mime} content ({} bytes) to {}",
@@ -221,11 +226,11 @@ mod tests {
             "{lines}"
         );
         assert_eq!(
-            std::fs::read(dir.path().join("artifacts/mcp-call1-0.mp3")).unwrap(),
+            std::fs::read(dir.path().join("artifacts/s-mcp-call1-0.mp3")).unwrap(),
             b"hello"
         );
         assert_eq!(
-            std::fs::read(dir.path().join("artifacts/mcp-call1-1.zip")).unwrap(),
+            std::fs::read(dir.path().join("artifacts/s-mcp-call1-1.zip")).unwrap(),
             [0, 1, 2]
         );
 
