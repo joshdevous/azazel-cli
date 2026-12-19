@@ -598,6 +598,10 @@ impl Tool for GoalBlockedTool {
 struct GoalTools(Arc<Goals>);
 
 impl ToolSource for GoalTools {
+    fn comes_and_goes(&self) -> bool {
+        true
+    }
+
     fn tools(&self, agent: &AgentInfo) -> Vec<Arc<dyn Tool>> {
         let open = self.0.current().is_some_and(|goal| goal.status.is_open());
         if agent.depth > 0 || !open {

@@ -21,6 +21,7 @@ GitHub are its section here.
 
 ### Fixed
 
+- Opening a goal no longer breaks the prompt cache from the first MCP or script tool on: the goal tools (`goal_done`, `goal_blocked`) are now listed after every other tool, so the tools before them keep their place.
 - A model id the catalogue has no entry for under its provider, such as a reseller's `deepseek-v4.1-flash-1214` (issue #29), now takes the smallest context window and output limit, and the capabilities all listings agree on, of the same model under other providers (a trailing date or build number, `:free` tags and `@region` suffixes are ignored). The overflow-behind-billing check uses that window too. Entries and `[models.*]` settings still win.
 - Context compaction no longer stays off after three failed summaries once the context reaches the model's whole window, and the text sent to the summariser leaves room for its system prompt and previous summary (issue #29).
 - `patch` keeps the file's own text for context lines of a loosely matched hunk by position, so a removed line that reappears later as context no longer shifts them.

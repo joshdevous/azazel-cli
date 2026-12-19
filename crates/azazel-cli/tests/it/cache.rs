@@ -469,3 +469,50 @@ fn requests_of_a_session_with_tool_calls_only_append() {
         assert_eq!(&is[..was.len()], &was[..]);
     }
 }
+
+/// Opening a goal mid-session adds the goal tools after every tool already offered and leaves the
+/// system prompt as it was; the goal's text goes in the tail.
+#[test]
+fn opening_a_goal_leaves_the_cached_prefix_alone() {
+    let script = json!({ "lead": [
+        call("c1", "read", json!({ "path": "a.txt" })),
+        reply("one", json!({})),
+        reply("two", json!({})),
+    ] });
+    let mut client = Client::start(&script, &["--mode", "auto"], |project| {
+        std::fs::write(project.join("a.txt"), "alpha\n").unwrap();
+    });
+    client.prompt("first");
+    client.ok(json!({ "type": "run_command", "name": "goal", "args": "make it so" }));
+    // The run's `idle` may come before the command's response, so wait for the request itself.
+    for _ in 0..600 {
+        if client.requests().len() >= 3 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let requests = client.requests();
+    // The unmet goal makes the stop hook nudge the lead once more; only the first three matter.
+    assert!(requests.len() >= 3);
+    let names = |r: &Value| -> Vec<String> {
+        r["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (before, after) = (names(&requests[1]), names(&requests[2]));
+    assert!(!before.contains(&"goal_done".to_string()), "{before:?}");
+    assert_eq!(&after[..before.len()], &before[..], "{after:?}");
+    assert_eq!(after[before.len()..], ["goal_done", "goal_blocked"]);
+    assert_eq!(
+        requests[1]["system"].to_string(),
+        requests[2]["system"].to_string()
+    );
+    assert!(
+        requests[2]["tail"]
+            .to_string()
+            .contains("<goal>make it so</goal>")
+    );
+}

@@ -223,6 +223,13 @@ pub fn tool_spec(tool: &dyn Tool) -> ToolSpec {
 /// The tools an agent may use, asked again before every request so the set can change mid-session.
 pub trait ToolSource: Send + Sync {
     fn tools(&self, agent: &AgentInfo) -> Vec<Arc<dyn Tool>>;
+
+    /// Whether the tools come and go within a session. The list of tools is part of what a
+    /// provider caches, so such tools are listed after all the others: a tool that appears
+    /// then leaves the cached prefix before it as it was.
+    fn comes_and_goes(&self) -> bool {
+        false
+    }
 }
 
 impl ToolSource for Vec<Arc<dyn Tool>> {

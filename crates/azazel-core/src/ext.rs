@@ -598,7 +598,11 @@ impl ToolRegistry {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        for (owner, source) in sources {
+        // Tools that come and go are listed last, so one appearing leaves the rest in place.
+        let (late, steady): (Vec<_>, Vec<_>) = sources
+            .into_iter()
+            .partition(|(_, source)| source.comes_and_goes());
+        for (owner, source) in steady.into_iter().chain(late) {
             for tool in source.tools(agent) {
                 add(&owner, tool);
             }
