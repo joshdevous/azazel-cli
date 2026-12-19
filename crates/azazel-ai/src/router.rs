@@ -752,10 +752,10 @@ impl Router {
                 .as_ref()
                 .and_then(|accounts| accounts.selected(&model.provider));
             let error = match provider.stream(&info, &req, cancel.clone()).await.map_err(|e| {
-                let window = self
-                    .catalog
-                    .contains(&model.provider, &model.model)
-                    .then_some(info.context_window);
+                // A guessed window is the smallest of the same model's listings, so it may be used.
+                let window = (self.catalog.contains(&model.provider, &model.model)
+                    || self.catalog.guess(&model.provider, &model.model).is_some())
+                .then_some(info.context_window);
                 overflow_behind_billing(e, &req, window, provider.openai_compatible(&info))
             }) {
                 Ok(stream) => return Ok(stream),

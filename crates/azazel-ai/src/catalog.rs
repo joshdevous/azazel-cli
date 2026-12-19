@@ -69,6 +69,23 @@ impl ModelInfo {
     }
 }
 
+/// A model id without what differs between listings of one model: the namespace before the last
+/// `/`, `:free`-style tags, `@region` suffixes and a trailing date or build number (`-1214`,
+/// `-20251214`, `-2025-12-14`), lowercased. The rest is compared whole, so `gpt-5-mini` is not `gpt-5`.
+fn base_id(id: &str) -> String {
+    let id = id.rsplit('/').next().unwrap_or(id).to_lowercase();
+    let id = id.split(['@', ':']).next().unwrap_or("");
+    let digits = |s: &str, n: &[usize]| n.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    let mut parts: Vec<&str> = id.split('-').collect();
+    let n = parts.len();
+    if n >= 4 && digits(parts[n - 3], &[4]) && digits(parts[n - 2], &[2]) && digits(parts[n - 1], &[2]) {
+        parts.truncate(n - 3);
+    } else if n >= 2 && digits(parts[n - 1], &[4, 6, 8]) {
+        parts.truncate(n - 1);
+    }
+    parts.join("-")
+}
+
 /// A `[models."provider/id"]` config table, or one entry of a provider's `models:` list in
 /// `models.yml`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -202,11 +219,43 @@ impl Catalog {
             .collect()
     }
 
+    /// What is known about a model: its entry, else [`Catalog::guess`], else [`ModelInfo::unknown`].
     pub fn get(&self, provider: &str, id: &str) -> ModelInfo {
         self.models
             .get(&format!("{provider}/{id}"))
             .cloned()
+            .or_else(|| self.guess(provider, id))
             .unwrap_or_else(|| ModelInfo::unknown(provider, id))
+    }
+
+    /// For a model with no entry: the most conservative values of the same model under other
+    /// ids (see [`base_id`]), such as another provider's listing. `None` when nothing matches.
+    /// Prices are left out, as they differ per provider. A reseller's `deepseek-v4.1-flash-1214`
+    /// gets the smallest window and output limit of the `deepseek-v4.1-flash` entries.
+    pub fn guess(&self, provider: &str, id: &str) -> Option<ModelInfo> {
+        if self.contains(provider, id) {
+            return None;
+        }
+        let base = base_id(id);
+        if base.is_empty() {
+            return None;
+        }
+        let mut found = self.models.values().filter(|m| base_id(&m.id) == base);
+        let first = found.next()?;
+        let mut info = ModelInfo::unknown(provider, id);
+        info.context_window = first.context_window;
+        info.max_output = first.max_output;
+        info.vision = first.vision;
+        info.reasoning = first.reasoning;
+        info.thinking_levels = first.thinking_levels.clone();
+        for m in found {
+            info.context_window = info.context_window.min(m.context_window);
+            info.max_output = info.max_output.min(m.max_output);
+            info.vision &= m.vision;
+            info.reasoning &= m.reasoning;
+            info.thinking_levels.retain(|l| m.thinking_levels.contains(l));
+        }
+        Some(info)
     }
 
     pub fn contains(&self, provider: &str, id: &str) -> bool {
@@ -317,6 +366,56 @@ mod tests {
         );
         serde_json::from_slice::<CatalogFile>(&json).unwrap();
         assert!(!Catalog::embedded().is_empty());
+    }
+
+    #[test]
+    fn unknown_ids_borrow_the_smallest_values_of_the_same_model() {
+        let mut catalog = Catalog::default();
+        let mut model = |p: &str, id: &str, window: u64, vision: bool| {
+            let mut m = ModelInfo::unknown(p, id);
+            m.context_window = window;
+            m.max_output = (window / 10) as u32;
+            m.vision = vision;
+            m.cost = Some(Cost {
+                input: 1.0,
+                output: 2.0,
+                cache_read: 0.0,
+                cache_write: 0.0,
+            });
+            catalog.merge([m]);
+        };
+        model("a", "deepseek-v4.1-flash", 1_000_000, true);
+        model("b", "vendor/deepseek-v4.1-flash:free", 200_000, false);
+        model("c", "gpt-5", 400_000, true);
+        let guessed = catalog.get("reseller", "deepseek-v4.1-flash-1214");
+        assert_eq!((guessed.context_window, guessed.max_output), (200_000, 20_000));
+        assert!(!guessed.vision && guessed.cost.is_none());
+        assert!(!catalog.contains("reseller", "deepseek-v4.1-flash-1214"));
+        assert_eq!(catalog.get("a", "deepseek-v4.1-flash").context_window, 1_000_000);
+        assert_eq!(
+            catalog
+                .get("reseller", "deepseek-v4.1-flash-2025-12-14")
+                .context_window,
+            200_000
+        );
+        assert_eq!(
+            catalog.get("reseller", "other-model-1214"),
+            ModelInfo::unknown("reseller", "other-model-1214")
+        );
+        assert!(catalog.guess("reseller", "gpt-5-mini-0806").is_none());
+        assert_eq!(catalog.get("reseller", "gpt-5-0806").context_window, 400_000);
+        let overrides = BTreeMap::from([(
+            "reseller/deepseek-v4.1-flash-1214".to_string(),
+            ModelOverride {
+                context_window: Some(64_000),
+                ..Default::default()
+            },
+        )]);
+        catalog.apply_overrides(&overrides);
+        assert_eq!(
+            catalog.get("reseller", "deepseek-v4.1-flash-1214").context_window,
+            64_000
+        );
     }
 
     #[test]

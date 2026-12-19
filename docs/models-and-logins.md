@@ -313,6 +313,13 @@ resolved in this order:
    up](#which-providers-are-listed) and the cloud platforms (all providers when `--api-key` is given).
 4. The single best fuzzy match of `provider/id` among the same models, so `fable` or `haiku:high` work.
 
+A model the catalogue has no entry for under its provider (a reseller's `deepseek-v4.1-flash-1214`) is looked up
+under other providers by its id without the namespace before the last `/`, a trailing date or build number
+(`-1214`, `-20251214`, `-2025-12-14`), a `:free`-style tag and an `@region` suffix. The rest of the id must match
+whole, so `gpt-5-mini-0806` is not `gpt-5`. When listings are found, the model gets the smallest context window and
+output limit among them, vision and reasoning only if all agree, the thinking levels they all share, and no prices.
+Otherwise it gets a 128k window and 8192 output tokens. An entry or a `[models."provider/id"]` table always wins.
+
 When several models match equally well, the run stops with status 2 and names up to five of them. Configuration
 files stay strict: they need `provider/id` or `@role`.
 

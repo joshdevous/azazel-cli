@@ -13,6 +13,7 @@ GitHub are its section here.
 
 ### Fixed
 
+- A model id the catalogue has no entry for under its provider, such as a reseller's `deepseek-v4.1-flash-1214` (issue #29), now takes the smallest context window and output limit, and the capabilities all listings agree on, of the same model under other providers (a trailing date or build number, `:free` tags and `@region` suffixes are ignored). The overflow-behind-billing check uses that window too. Entries and `[models.*]` settings still win.
 - Context compaction no longer stays off after three failed summaries once the context reaches the model's whole window, and the text sent to the summariser leaves room for its system prompt and previous summary (issue #29).
 - `patch` keeps the file's own text for context lines of a loosely matched hunk by position, so a removed line that reappears later as context no longer shifts them.
 - A provider that answers a request larger than the model's context window with a billing error ("Insufficient Balance") no longer ends the turn with that message alone: when the model's window is known and the request (images counted at about 1500 tokens each) is estimated well over it, it is treated as a context overflow, so the agent compacts once and retries. Billing errors from Anthropic, for unlisted models and for requests that fit keep the provider's own message.
