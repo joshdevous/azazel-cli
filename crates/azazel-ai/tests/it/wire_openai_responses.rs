@@ -35,6 +35,7 @@ fn assistant(content: Vec<Block>) -> Message {
             response_id: None,
             duration_ms: 0,
             sources: Vec::new(),
+            phase: None,
         },
     )
 }
@@ -832,4 +833,67 @@ fn classify_error_recognises_provider_signals_and_defers_the_rest() {
             "{status} {body}"
         );
     }
+}
+
+#[test]
+fn the_phase_of_a_message_item_is_stored_and_replayed() {
+    let mut item = message_item(Some("Looking."));
+    item["phase"] = json!("commentary");
+    let events = decode(&sse(&[
+        created(),
+        item_added(0, message_item(None)),
+        item_done(0, item),
+        completed(json!({"input_tokens": 1, "output_tokens": 1})),
+    ]));
+    let reply = done(&events).clone();
+    assert_eq!(meta(&reply).phase.as_deref(), Some("commentary"));
+
+    let mut req = Request::default();
+    req.messages = vec![
+        Message::user("go"),
+        reply,
+        Message::tool(vec![Block::tool_result("call_1", "ok", false)]),
+    ];
+    let items = body(&req)["input"].clone();
+    assert_eq!(items[1]["type"], "message");
+    assert_eq!(items[1]["phase"], "commentary");
+
+    // A reply without a phase is replayed without one.
+    req.messages[1] = assistant(vec![Block::text("hi")]);
+    assert!(body(&req)["input"][1].get("phase").is_none());
+}
+
+#[test]
+fn parallel_call_results_are_one_output_item_each_in_call_order() {
+    let mut req = Request::default();
+    req.messages = vec![
+        Message::user("go"),
+        assistant(vec![
+            tool_call("a", "read", json!({})),
+            tool_call("b", "read", json!({})),
+        ]),
+        Message::tool(vec![
+            Block::tool_result("a", "one", false),
+            Block::tool_result("b", "two", true),
+        ]),
+    ];
+    let items = body(&req)["input"].clone();
+    let kinds: Vec<&str> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "message",
+            "function_call",
+            "function_call",
+            "function_call_output",
+            "function_call_output"
+        ]
+    );
+    assert_eq!(items[3]["call_id"], "a");
+    assert_eq!(items[4]["call_id"], "b");
 }

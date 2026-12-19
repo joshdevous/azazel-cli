@@ -1342,3 +1342,24 @@ async fn windows_keep_the_line_cap_the_bom_and_the_binary_check() {
     let out = bench.call("read", json!({"path": "blob.dat", "offset": 3})).await;
     assert!(out.is_error && out.text_content().contains("binary file"));
 }
+
+#[tokio::test]
+async fn an_edit_still_works_after_the_read_result_was_elided_from_the_context() {
+    use azazel_agent::ContextEntry;
+    let bench = bench();
+    std::fs::write(bench.path("code.rs"), "fn a() {}\n").unwrap();
+    let read = bench.call("read", json!({"path": "code.rs"})).await;
+    let mut entry = ContextEntry {
+        id: "e1".to_string(),
+        message: Message::tool(vec![Block::tool_result("c1", read.text_content(), false)]),
+        summary: false,
+    };
+    assert!(azazel_agent::compaction::elide(&mut entry, false).is_some());
+    assert!(!format!("{:?}", entry.message).contains("fn a()"));
+
+    bench.edit("code.rs", "fn a()", "fn alpha()").await;
+    assert_eq!(
+        std::fs::read_to_string(bench.path("code.rs")).unwrap(),
+        "fn alpha() {}\n"
+    );
+}

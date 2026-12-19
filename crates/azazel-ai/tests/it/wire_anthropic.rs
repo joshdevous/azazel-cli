@@ -56,6 +56,7 @@ fn assistant(content: Vec<Block>) -> Message {
         response_id: None,
         duration_ms: 0,
         sources: Vec::new(),
+        phase: None,
     };
     Message::assistant(content, meta)
 }
@@ -1911,4 +1912,75 @@ fn the_cache_lifetime_is_read_from_the_usage_when_the_api_reports_it() {
         None
     );
     assert_eq!(lifetime(Value::Null), None);
+}
+
+#[test]
+fn a_turn_of_many_parallel_calls_keeps_its_results_in_one_message_and_the_marks_in_reach() {
+    let ids: Vec<String> = (0..25).map(|n| format!("call_{n}")).collect();
+    let calls = |ids: &[String]| assistant(ids.iter().map(|id| call(id, "read", json!({}))).collect());
+    let results = |ids: &[String]| {
+        Message::tool(
+            ids.iter()
+                .map(|id| Block::tool_result(id.as_str(), "ok", false))
+                .collect(),
+        )
+    };
+    let mut req = request(vec![
+        Message::user("go"),
+        calls(&ids[..1]),
+        results(&ids[..1]),
+        calls(&ids),
+        results(&ids),
+        // A steering message that arrived while the tools ran.
+        Message::user("also b.rs"),
+    ]);
+    req.system = vec![SystemPart {
+        text: "rules".to_string(),
+        name: String::new(),
+        cache_boundary: true,
+    }];
+    let body = build(&req);
+    let messages = body["messages"].as_array().unwrap();
+    // The results and the steer share one user message, results first.
+    assert_eq!(messages.len(), 5);
+    let last = messages[4]["content"].as_array().unwrap();
+    assert_eq!(last.len(), 26);
+    assert!(last[..25].iter().all(|b| b["type"] == "tool_result"));
+    assert_eq!(last[25]["type"], "text");
+    let used: Vec<&str> = last[..25]
+        .iter()
+        .map(|b| b["tool_use_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(used, ids.iter().map(String::as_str).collect::<Vec<_>>());
+    // The newest message and the previous request's last one (the first round's results) are
+    // marked, with one assistant message of 25 consecutive tool_use blocks between them.
+    assert_eq!(marked_messages(&body), vec![2, 4]);
+}
+
+#[test]
+fn thinking_blocks_keep_signatures_and_order_next_to_tool_calls() {
+    let req = request(vec![
+        Message::user("go"),
+        assistant(vec![
+            thinking("a", Some("sig-a"), false),
+            thinking("", Some("RED"), true),
+            call("c1", "read", json!({})),
+            call("c2", "read", json!({})),
+        ]),
+        Message::tool(vec![
+            Block::tool_result("c1", "x", false),
+            Block::tool_result("c2", "y", true),
+        ]),
+    ]);
+    let body = build(&req);
+    let types: Vec<&str> = body["messages"][1]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types, ["thinking", "redacted_thinking", "tool_use", "tool_use"]);
+    assert_eq!(body["messages"][1]["content"][0]["signature"], "sig-a");
+    assert_eq!(body["messages"][1]["content"][1]["data"], "RED");
+    assert_eq!(body["messages"][2]["content"].as_array().unwrap().len(), 2);
 }

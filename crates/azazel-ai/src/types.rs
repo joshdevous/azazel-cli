@@ -157,6 +157,10 @@ pub struct AssistantMeta {
     /// ones the answer cites first. Empty for every other response.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<WebSource>,
+    /// The `phase` (`commentary` or `final_answer`) the Responses API gave the last message item
+    /// of this response. It is sent back with that item: dropping it degrades the codex models.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
 }
 
 /// A page found by a provider's own web search.

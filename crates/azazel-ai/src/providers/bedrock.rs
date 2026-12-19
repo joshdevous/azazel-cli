@@ -434,6 +434,7 @@ impl ConverseDecoder {
             response_id: None,
             duration_ms: 0,
             sources: Vec::new(),
+            phase: None,
         }
     }
 
@@ -1033,6 +1034,7 @@ mod tests {
             response_id: None,
             duration_ms: 0,
             sources: Vec::new(),
+            phase: None,
         };
         let thinking_delta = |delta: &str| StreamEvent::ThinkingDelta {
             index: 0,
@@ -1223,6 +1225,7 @@ mod tests {
                         response_id: None,
                         duration_ms: 0,
                         sources: Vec::new(),
+                        phase: None,
                     },
                 ),
                 Message::tool(vec![Block::ToolResult {

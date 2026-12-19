@@ -250,6 +250,7 @@ impl MockStep {
             response_id: None,
             duration_ms: 0,
             sources: reply.sources,
+            phase: None,
         };
         events.push(StreamEvent::Done {
             message: Message::assistant(content, meta),

@@ -1703,6 +1703,7 @@ fn cut_off(text: &str) -> MockStep {
         response_id: None,
         duration_ms: 0,
         sources: Vec::new(),
+        phase: None,
     };
     MockStep {
         events: vec![StreamEvent::Done {
