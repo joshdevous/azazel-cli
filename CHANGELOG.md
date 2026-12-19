@@ -7,7 +7,7 @@ GitHub are its section here.
 
 ### Changed
 
-- A compaction summary now keeps your own messages from the summarised part word for word, newest first, as many as fit a budget taken from the context window (up to 20k tokens, none on small windows) instead of only the last two; `compaction.keep_user_messages` caps the count. One long message (pasted logs) is cut at 8000 characters and marked `[clipped]`, and harness reminders are never kept.
+- A compaction summary now keeps your own messages from the summarised part word for word, newest first, as many as fit a budget taken from the context window (1k to 20k tokens) instead of only the last two; `compaction.keep_user_messages` now defaults to 50 and caps the count. A newest message over the budget is clipped to it. One long message (pasted logs) is cut at 8000 characters and marked `[clipped]`, and harness reminders are never kept.
 - When a summary fails (an error, a reply cut off at the output limit, or summaries suspended after repeated failures) and the context is still over the compaction threshold, azazel now clears every old re-readable tool result outside the newest `keep_tool_results` without asking a model, and, if the context still fills the window, drops the oldest whole turns (the first message stays). It says so once in a notice and the session keeps everything for `session_recall`. The RPC has a new `notice` event with `text`.
 
 ### Fixed

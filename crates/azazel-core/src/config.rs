@@ -273,8 +273,9 @@ config_table!(CompactionConfig {
     /// `reserve_tokens`.
     auto_percent: u8 = 0,
     /// At most this many user messages of a summarised span are kept word for word after the
-    /// summary, newest first and within a token budget taken from the window; 0 keeps none.
-    keep_user_messages: usize = 2,
+    /// summary, newest first and within a token budget taken from the window (the budget is the
+    /// usual bound); 0 keeps none.
+    keep_user_messages: usize = 50,
 });
 config_table!(SkillsConfig {
     /// Offer agents `skill_write`, which creates, patches and archives the skills they made.

@@ -56,7 +56,7 @@ impl Default for CompactionSettings {
             micro_min_savings: 0.1,
             login_max_tokens: 300_000,
             auto_percent: 0,
-            keep_user_messages: 2,
+            keep_user_messages: 50,
         }
     }
 }
@@ -314,19 +314,18 @@ const MAX_KEPT_CHARS: usize = 8000;
 const CLIP_MARK: &str = "… [clipped]";
 /// Most tokens of the user's messages a summary keeps.
 const KEPT_MAX_TOKENS: u64 = 20_000;
+/// Least tokens kept on a small window, where a quarter of the room is next to nothing.
+const KEPT_MIN_TOKENS: u64 = 1_000;
 
 /// Tokens of the user's own messages that may follow a summary in a window of `window` tokens: a
-/// quarter of the room between where compaction starts and what is kept after it, at most
-/// 20k; none when that is small.
+/// quarter of the room between where compaction starts and what is kept after it, at least
+/// 1k (or a sixteenth of a tiny window) and at most 20k.
 pub fn kept_budget(settings: &CompactionSettings, window: u64) -> u64 {
-    let tokens = settings
+    let room = settings
         .compact_at(window)
         .saturating_sub(settings.keep_recent_tokens)
         / 4;
-    if tokens < FILES_MIN_TOKENS {
-        return 0;
-    }
-    tokens.min(KEPT_MAX_TOKENS)
+    room.max(KEPT_MIN_TOKENS.min(window / 16)).min(KEPT_MAX_TOKENS)
 }
 
 /// Extensions that make a bare word a file name (`Cargo.toml`); without one, prose such as
@@ -606,28 +605,38 @@ pub fn kept_from_span(
             ));
         }
     }
-    let mut messages: Vec<String> = previous.map(kept_messages).unwrap_or_default();
-    messages.extend(
+    let mut messages_all: Vec<String> = previous.map(kept_messages).unwrap_or_default();
+    messages_all.extend(
         span.iter()
             .filter(|e| e.message.role == Role::User && !e.summary && !notes.contains(&e.id))
             .map(|e| e.message.text())
             .filter(|text| !text.trim().is_empty() && !is_harness_text(text)),
     );
-    // Newest first until the budget or the count is spent; a message that does not fit ends it.
+    // Newest first until the budget or the count is spent. The newest message is clipped to the
+    // budget when it alone is over; an older one that does not fit ends the list.
     let mut left = budget;
-    let mut messages: Vec<String> = messages
-        .into_iter()
-        .rev()
-        .take(keep_user)
-        .map(|text| match text.char_indices().nth(MAX_KEPT_CHARS) {
+    let mut messages: Vec<String> = Vec::new();
+    for text in messages_all.into_iter().rev().take(keep_user) {
+        let text = match text.char_indices().nth(MAX_KEPT_CHARS) {
             Some((end, _)) if !text.ends_with(CLIP_MARK) => format!("{}{CLIP_MARK}", &text[..end]),
             _ => text,
-        })
-        .map_while(|text| {
-            left = left.checked_sub(estimate_text(&text))?;
-            Some(text)
-        })
-        .collect();
+        };
+        let cost = estimate_text(&text);
+        if cost <= left {
+            left -= cost;
+            messages.push(text);
+        } else {
+            if messages.is_empty() && left > 0 {
+                let keep = (left as usize).saturating_mul(4);
+                if let Some((end, _)) = text.char_indices().nth(keep) {
+                    messages.push(format!("{}{CLIP_MARK}", &text[..end]));
+                } else {
+                    messages.push(text);
+                }
+            }
+            break;
+        }
+    }
     messages.reverse();
     if !messages.is_empty() {
         out.push_str(KEPT_PREFIX);
@@ -1348,9 +1357,35 @@ date
     }
 
     #[test]
-    fn kept_budget_is_zero_on_a_small_window_and_capped_on_a_big_one() {
+    fn the_default_keeps_more_than_two_messages_when_they_fit() {
         let s = CompactionSettings::default();
-        assert_eq!(kept_budget(&s, 32_000), 0);
+        let span: Vec<_> = (0..5).map(|i| user(i, &format!("msg{i}"))).collect();
+        let kept = kept_from_span(
+            &span,
+            None,
+            s.keep_user_messages,
+            kept_budget(&s, 32_000),
+            0,
+            &none(),
+            None,
+        );
+        assert!(kept.contains("msg0") && kept.contains("msg4"), "{kept}");
+    }
+
+    #[test]
+    fn an_over_budget_newest_message_is_clipped_not_dropped() {
+        let big = "b".repeat(4000); // 1000 tokens
+        let span = [user(0, "older"), user(1, &big)];
+        let kept = kept_from_span(&span, None, 10, 100, 0, &none(), None);
+        assert!(kept.contains("bbbb") && kept.contains(CLIP_MARK), "{kept}");
+        assert!(!kept.contains(&big) && !kept.contains("older"), "{kept}");
+    }
+
+    #[test]
+    fn kept_budget_has_a_floor_on_a_small_window_and_a_cap_on_a_big_one() {
+        let s = CompactionSettings::default();
+        assert_eq!(kept_budget(&s, 32_000), KEPT_MIN_TOKENS);
+        assert_eq!(kept_budget(&s, 8_000), 500);
         assert_eq!(kept_budget(&s, 1_000_000), KEPT_MAX_TOKENS);
     }
 
