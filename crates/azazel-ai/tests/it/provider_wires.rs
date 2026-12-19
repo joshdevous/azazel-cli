@@ -380,7 +380,7 @@ async fn a_gemini_model_on_openrouter_gets_no_cache_mark_it_caches_by_itself() {
     config.oauth = None;
     let provider = keyed(config, dir.path(), Some("or-key"));
     let model = ModelInfo::unknown("openrouter", "google/gemini-mock");
-    let req = Request { ..request() };
+    let req = request();
     finish(&provider, &model, &req).await;
     let body = body_of(&server, "/chat/completions").await;
     assert_eq!(body["messages"], json!([{"role": "user", "content": "hi"}]));

@@ -52,6 +52,8 @@ const NAME_FIELDS: [&str; 6] = ["text", "email", "tel", "search", "url", "number
 const LEAVE: Duration = Duration::from_secs(5);
 /// The longest pause before the browser is started once more on a profile still held.
 const RETRY_PAUSE: Duration = Duration::from_secs(4);
+/// How long after this session closed a browser its profile may still be held by it.
+const RECENT_CLOSE: Duration = Duration::from_secs(10);
 /// How long a client that has taken the browser over may go without input before the agents get
 /// it back: a device that went away without closing its connection must not keep them waiting.
 pub const HOLD_LEASE: Duration = Duration::from_secs(600);
@@ -1339,6 +1341,9 @@ fn action_input(name: &str, url: Option<&str>, tab: Option<&str>) -> Input {
 pub struct BrowserSession {
     settings: Settings,
     state: tokio::sync::Mutex<Option<Running>>,
+    /// When this session last closed a browser or found it gone: only then can the profile
+    /// still be held by the process that left.
+    last_close: Mutex<Option<Instant>>,
     /// Where the logins of sites are stored, when the session has any.
     logins: Option<Arc<ServiceStore>>,
     /// The passwords typed into pages so far: no result shows them.
@@ -1392,6 +1397,7 @@ impl BrowserSession {
         BrowserSession {
             settings,
             state: tokio::sync::Mutex::new(None),
+            last_close: Mutex::new(None),
             logins: None,
             typed: Mutex::default(),
             taken: Mutex::default(),
@@ -1493,6 +1499,7 @@ impl BrowserSession {
         // The user closed the window, or the browser crashed: start over.
         if state.as_ref().is_some_and(|running| running.cdp.is_closed()) {
             *state = None;
+            self.closed_now();
             self.settle(None).await;
         }
         if state.is_none() {
@@ -1579,14 +1586,24 @@ impl BrowserSession {
         }
     }
 
+    fn closed_now(&self) {
+        *self.last_close.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+
     /// Starts the browser on the profile another one has just left. The one that left can hold
     /// the profile for a moment yet, and the new one then exits at once: it is started again
     /// after a pause, a few times, each pause twice the last.
     async fn start_again(&self, headless: bool) -> Result<Running, String> {
         let mut pause = Duration::from_millis(250);
+        // A profile held by another session will not be freed by waiting: fail fast then.
+        let ours = self
+            .last_close
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|at| at.elapsed() < RECENT_CLOSE);
         loop {
             match Running::start(&self.settings, headless).await {
-                Err(why) if why.contains(LEFT_AT_ONCE) && pause <= RETRY_PAUSE => {
+                Err(why) if ours && why.contains(LEFT_AT_ONCE) && pause <= RETRY_PAUSE => {
                     tokio::time::sleep(pause).await;
                     pause *= 2;
                 }
@@ -1715,10 +1732,9 @@ impl BrowserSession {
         let running = match state.take().filter(|running| !running.cdp.is_closed()) {
             Some(hidden) if window && hidden.headless => {
                 let (pages, current) = (hidden.pages().await, hidden.current.clone());
-                let mut left = hidden.close(LEAVE).await;
-                // The next browser needs the profile: the whole process tree has to be gone.
-                let _ = tokio::time::timeout(LEAVE, left.wait()).await;
-                drop(left);
+                // `close` waits for the whole process tree, which the next browser's profile needs.
+                drop(hidden.close(LEAVE).await);
+                self.closed_now();
                 let mut shown = self.start_again(headless).await?;
                 shown.reopen(pages, current).await?;
                 shown
@@ -2444,6 +2460,7 @@ impl BrowserSession {
         self.feed.clear();
         if let Some(running) = state.take() {
             running.close(Duration::from_secs(2)).await;
+            self.closed_now();
         }
         drop(state);
         self.settle(None).await;

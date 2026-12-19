@@ -340,6 +340,7 @@ impl Log {
                 };
                 self.push(Item::Note(how.to_string(), Role::Muted));
             }
+            AgentEvent::Notice { text } => self.push(Item::Note(text.clone(), Role::Muted)),
             AgentEvent::Failed { error } => {
                 self.stream.clear();
                 self.thinking.clear();

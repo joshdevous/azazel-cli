@@ -556,6 +556,12 @@ impl Session {
                     self.plan();
                 }
             }
+            AgentEvent::Notice { text: note } => {
+                self.shared
+                    .update(acp::SessionUpdate::AgentMessageChunk(text(&format!(
+                        "\n{note}\n"
+                    ))));
+            }
             _ => {}
         }
     }

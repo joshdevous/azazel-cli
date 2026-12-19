@@ -324,6 +324,7 @@ pub async fn run(app: &App, active: &Active, what: What<'_>, format: OutputForma
             AgentEvent::TierDropped { model, tier } if format == OutputFormat::Text => {
                 eprintln!("{}", crate::routing::tier_dropped_line(&model, tier));
             }
+            AgentEvent::Notice { text } if format == OutputFormat::Text => eprintln!("{text}"),
             // A stall is a long silence: say that the run has not hung.
             AgentEvent::Retry {
                 attempt,

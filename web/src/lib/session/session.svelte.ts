@@ -181,7 +181,13 @@ export class Session {
 		let switched = false;
 		for (const f of this.queue) {
 			m = reduce(m, f);
-			if (f.type === 'idle' || f.type === 'failed' || f.type === 'compaction') sawEnd = true;
+			if (
+				f.type === 'idle' ||
+				f.type === 'failed' ||
+				f.type === 'compaction' ||
+				f.type === 'notice'
+			)
+				sawEnd = true;
 			// Another profile is other models: the state and the role chains are read again.
 			if (f.type === 'profile_changed') switched = true;
 		}

@@ -768,11 +768,12 @@ impl Inner {
         };
         // Terminals the agent left running are named, not stopped: the caller may want them.
         if let Some(terminals) = self.deps.services.get::<azazel_tools::Terminals>() {
+            let redactor = self.deps.services.get::<azazel_agent::OutputRedactor>();
             let left: Vec<String> = terminals
                 .all()
                 .iter()
                 .filter(|t| t.agent == id && t.running())
-                .map(|t| format!("- {}: {}", t.id, t.command))
+                .map(|t| format!("- {}: {}", t.id, terminal_label(&t.command, redactor.as_deref())))
                 .collect();
             if !left.is_empty() {
                 report = format!(
@@ -2363,10 +2364,38 @@ impl Team {
     }
 }
 
+/// The first line of a terminal's command, cut to 120 characters and cleaned of secrets, so a
+/// multi-line or secret-bearing command neither breaks the report's list nor leaks.
+fn terminal_label(command: &str, redactor: Option<&azazel_agent::OutputRedactor>) -> String {
+    let first = command.lines().next().unwrap_or("").trim();
+    let clean = match redactor {
+        Some(redactor) => (redactor.0)(first),
+        None => first.into(),
+    };
+    let mut label: String = clean.chars().take(120).collect();
+    if clean.chars().count() > 120 || command.trim().lines().nth(1).is_some() {
+        label.push('…');
+    }
+    label
+}
+
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
     use azazel_agent::{Access, ToolCtx, ToolOutput};
+
+    #[test]
+    fn terminal_label_keeps_one_short_redacted_line() {
+        let redact = azazel_agent::OutputRedactor(|t| t.replace("sekret", "[redacted:x]").into());
+        let long = format!("run {}\nsecond", "a".repeat(200));
+        let label = super::terminal_label(&long, Some(&redact));
+        assert!(!label.contains('\n') && label.chars().count() <= 121);
+        assert_eq!(
+            super::terminal_label("curl -H sekret\nmore", Some(&redact)),
+            "curl -H [redacted:x]…"
+        );
+        assert_eq!(super::terminal_label("ls", None), "ls");
+    }
     use azazel_core::agents::{DefSource, parse_def};
     use serde_json::json;
 

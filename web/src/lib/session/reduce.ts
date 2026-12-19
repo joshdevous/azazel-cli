@@ -542,6 +542,8 @@ export function reduce(m: Model, frame: AnyFrame): Model {
 				'info',
 				`Context compacted: ${f.tokens_before as number} → ${f.tokens_after as number} tokens`
 			);
+		case 'notice':
+			return addNotice(base, agent, 'info', f.text as string);
 		case 'roster': {
 			// The roster is the last word on an agent that ended without a frame of its own getting here.
 			const members = f.members as Member[];
