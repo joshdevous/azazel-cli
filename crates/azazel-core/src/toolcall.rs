@@ -248,6 +248,12 @@ impl ToolCaller {
         self.gate
             .after(&ctx.agent, tool.as_ref(), &ctx.call_id, &mut output)
             .await;
+        // Handlers of `after` may add text; nothing else bounds it.
+        cut_output(
+            &mut output,
+            self.max_result_bytes,
+            ctx.services.get::<OutputRedactor>().as_deref(),
+        );
         output
     }
 }

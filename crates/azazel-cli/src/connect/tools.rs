@@ -50,6 +50,8 @@ pub struct State {
     shell_timeout: Duration,
     read_guard: azazel_core::config::ReadGuard,
     patch: azazel_core::config::PatchMode,
+    /// The PC's `tools.redact_output`: results lose their secrets here, before they cross the wire.
+    redact_output: bool,
     folders: Vec<PathBuf>,
     allow: Allow,
     /// The PC's own rules for what is protected and what holds secrets, as for a local session.
@@ -175,6 +177,7 @@ impl State {
             shell_timeout: Duration::from_secs(config.tools.shell_timeout_secs),
             read_guard: config.tools.read_guard,
             patch: config.tools.patch,
+            redact_output: config.tools.redact_output,
             folders,
             allow,
             sessions: Mutex::default(),
@@ -198,6 +201,9 @@ impl State {
         let services = Arc::new(Services::new());
         services.insert(self.permissions.clone());
         services.insert(Arc::new(azazel_tools::util::Hidden(canonical(&self.home.home))));
+        if self.redact_output {
+            services.insert(Arc::new(azazel_core::OutputRedactor(azazel_tui::text::redact)));
+        }
         let registry = Arc::new(Registry::new(ExtCtx {
             services,
             cwd: cwd.to_path_buf(),
@@ -622,13 +628,14 @@ impl State {
         println!("{session}: {tool}");
         let mut output = found.call(input, &ctx).await;
         // One WebSocket message holds the whole result, and the server refuses large ones.
-        // Well above the server's own limit, so its `limit_output` makes the real cut and saves the
-        // whole copy; this one only keeps a frame under the 12 MB the server accepts.
+        // Well above the server's own limit, so the server's `limit_output` usually makes the cut
+        // and saves the copy it gets; above this size it only gets what this cut leaves, which
+        // keeps a frame under the 12 MB the server accepts.
         let wire_max = (azazel_agent::Limits::default().max_result_bytes * 4).min(4_000_000);
         azazel_core::toolcall::cut_output(
             &mut output,
             wire_max,
-            registry.services.get::<azazel_agent::OutputRedactor>().as_deref(),
+            registry.services.get::<azazel_core::OutputRedactor>().as_deref(),
         );
         wire(output)
     }
@@ -1043,6 +1050,53 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(text.contains("public") && !text.contains("hunter2"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_routed_result_loses_its_secrets_before_the_wire() {
+        // Built at run time so the source holds nothing a secret scanner takes for a real key.
+        let key = format!("sk-{}{}", "abcdefghijklmnopqrst", "uvwxyz0123456789ABCD");
+        let key = key.as_str();
+        for (redact, hidden) in [(true, true), (false, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = Config::default();
+            config.permissions.mode = azazel_core::PermissionMode::Bypass;
+            config.tools.redact_output = redact;
+            let shared = dir.path().join("shared");
+            std::fs::create_dir_all(&shared).unwrap();
+            let paths = Paths::discover(dir.path(), Some(&dir.path().join("home").display().to_string()));
+            let state = Arc::new(State::new(
+                &paths,
+                &config,
+                folders_of(&[shared.display().to_string()]),
+                Allow::Read,
+            ));
+            let cwd = canonical(&shared);
+            std::fs::write(cwd.join("a.txt"), format!("token {key}\n")).unwrap();
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let out = state
+                .run(
+                    "c1",
+                    "s",
+                    "lead",
+                    "read",
+                    serde_json::json!({ "path": "a.txt" }),
+                    &cwd.display().to_string(),
+                    CancellationToken::new(),
+                    &tx,
+                )
+                .await;
+            let text: String = out
+                .content
+                .iter()
+                .map(|b| match b {
+                    WireBlock::Text { text } => text.clone(),
+                    _ => String::new(),
+                })
+                .collect();
+            assert_eq!(!text.contains(key), hidden, "redact={redact}: {text}");
+            assert!(text.contains("token"), "{text}");
+        }
     }
 
     #[test]
