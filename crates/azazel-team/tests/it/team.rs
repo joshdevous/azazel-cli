@@ -62,6 +62,63 @@ impl Tool for Nap {
     }
 }
 
+/// A barrier the test orders agents with: `{"signal": "x"}` releases one `{"wait": "x"}`, whichever comes first.
+struct Gate(std::sync::Mutex<BTreeMap<String, Arc<tokio::sync::Semaphore>>>);
+
+#[async_trait]
+impl Tool for Gate {
+    fn name(&self) -> &str {
+        "gate"
+    }
+    fn description(&self) -> &str {
+        "orders agents"
+    }
+    fn schema(&self) -> Value {
+        json!({ "type": "object" })
+    }
+    fn access(&self, _: &Value) -> Access {
+        Access::Read
+    }
+    fn subjects(&self, _: &Value) -> Vec<String> {
+        Vec::new()
+    }
+    async fn call(&self, input: Value, ctx: &ToolCtx) -> ToolOutput {
+        let sem = |name: &str| {
+            let mut gates = self.0.lock().unwrap();
+            gates
+                .entry(name.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(0)))
+                .clone()
+        };
+        if let Some(name) = input["signal"].as_str() {
+            sem(name).add_permits(1);
+            return ToolOutput::text("signalled");
+        }
+        let sem = sem(input["wait"].as_str().unwrap_or_default());
+        tokio::select! {
+            permit = sem.acquire() => {
+                if let Ok(permit) = permit {
+                    permit.forget();
+                }
+                ToolOutput::text("open")
+            }
+            _ = ctx.cancel.cancelled() => ToolOutput::error("woken by a cancel"),
+        }
+    }
+}
+
+struct GateExt;
+
+impl Extension for GateExt {
+    fn id(&self) -> &str {
+        "gate"
+    }
+    fn register(&self, r: &mut Registrar) -> Result<(), azazel_core::ExtError> {
+        r.tool(Arc::new(Gate(Default::default())));
+        Ok(())
+    }
+}
+
 struct NapExt(Arc<AtomicBool>);
 
 impl Extension for NapExt {
@@ -205,6 +262,7 @@ impl Bench {
             .unwrap();
         let nap_cancelled = Arc::new(AtomicBool::new(false));
         registry.load(&NapExt(nap_cancelled.clone())).unwrap();
+        registry.load(&GateExt).unwrap();
         let defs = Arc::new(discover(BUILTIN_AGENTS, &[(agents, DefSource::Project)]));
         assert_eq!(defs.invalid(), []);
         registry
@@ -609,6 +667,11 @@ async fn the_second_of_two_agents_editing_a_file_must_read_it_again() {
         "e1",
         MockStep::tools("", &[("r", "read", json!({ "path": "f.txt" }))]),
     );
+    // e1 edits only once e2 has read, and e2 edits only once e1's edit is on disk.
+    bench.mock.push(
+        "e1",
+        MockStep::tools("", &[("w", "gate", json!({ "wait": "e2_read" }))]),
+    );
     bench.mock.push(
         "e1",
         MockStep::tools(
@@ -620,14 +683,23 @@ async fn the_second_of_two_agents_editing_a_file_must_read_it_again() {
             )],
         ),
     );
+    bench.mock.push(
+        "e1",
+        MockStep::tools("", &[("s", "gate", json!({ "signal": "e1_edited" }))]),
+    );
     bench.mock.push("e1", MockStep::text("it is two"));
     bench.mock.push(
         "e2",
         MockStep::tools("", &[("r", "read", json!({ "path": "f.txt" }))]),
     );
-    bench
-        .mock
-        .push("e2", MockStep::tools("", &[("n", "nap", json!({ "ms": 500 }))]));
+    bench.mock.push(
+        "e2",
+        MockStep::tools("", &[("s", "gate", json!({ "signal": "e2_read" }))]),
+    );
+    bench.mock.push(
+        "e2",
+        MockStep::tools("", &[("w", "gate", json!({ "wait": "e1_edited" }))]),
+    );
     bench.mock.push(
         "e2",
         MockStep::tools(
