@@ -241,7 +241,14 @@ pub async fn run(action: &SessionsAction, paths: &Paths) -> u8 {
             }
             match SessionStore::delete(&summary) {
                 Ok(()) => {
-                    azazel_core::artifacts::remove_session(&paths.artifacts_dir(), &summary.id);
+                    // The artifacts sit beside the sessions of the project the session belongs to.
+                    let project = summary
+                        .path
+                        .parent()
+                        .filter(|d| d.file_name().is_some_and(|n| n == "sessions"));
+                    if let Some(project) = project.and_then(Path::parent) {
+                        azazel_core::artifacts::remove_session(&project.join("artifacts"), &summary.id);
+                    }
                     println!("deleted {}", summary.path.display());
                     EXIT_OK
                 }
@@ -487,6 +494,9 @@ pub fn prune_in_background(paths: &Paths, retention_days: u32, keep: String) {
     }
     let dir = paths.sessions_dir();
     let artifacts = paths.artifacts_dir();
+    // The artifacts are shared by every session of the project; a named directory holds only some
+    // of them, so spills could not be told from those of sessions kept elsewhere.
+    let shared_artifacts = paths.sessions_override.is_none();
     std::thread::spawn(move || {
         let cutoff =
             jiff::Timestamp::now() - jiff::SignedDuration::from_hours(i64::from(retention_days) * 24);
@@ -494,8 +504,9 @@ pub fn prune_in_background(paths: &Paths, retention_days: u32, keep: String) {
         for s in &gone {
             azazel_core::artifacts::remove_session(&artifacts, &s.id);
         }
-        let live: Vec<String> = SessionStore::list_all(&dir).into_iter().map(|s| s.id).collect();
-        azazel_core::artifacts::sweep(&artifacts, Duration::from_secs(14 * 24 * 3600), &live);
+        if let Some(live) = live_session_ids(&dir, shared_artifacts) {
+            azazel_core::artifacts::sweep(&artifacts, Duration::from_secs(14 * 24 * 3600), &live);
+        }
         if !gone.is_empty() {
             tracing::info!(
                 "retention: deleted {} session(s) older than {retention_days} days",
@@ -507,6 +518,23 @@ pub fn prune_in_background(paths: &Paths, retention_days: u32, keep: String) {
         }
         let _ = std::fs::write(&stamp, json!({ "date": today }).to_string());
     });
+}
+
+/// The ids of the sessions in `dir`, taken from the file names (`<stamp>_<id>.jsonl`) so that a
+/// file that cannot be parsed still counts. `None` when the sweep must not run: the directory is
+/// not the project's own, or cannot be read.
+fn live_session_ids(dir: &Path, project_store: bool) -> Option<Vec<String>> {
+    if !project_store {
+        return None;
+    }
+    let mut ids = Vec::new();
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(stem) = name.strip_suffix(".jsonl") {
+            ids.push(stem.split_once('_').map_or(stem, |(_, id)| id).to_string());
+        }
+    }
+    Some(ids)
 }
 
 /// With `team.agent_retention_days` set, deletes the transcript files of sub-agents that last
@@ -598,5 +626,18 @@ mod tests {
             1
         );
         assert!(!old.exists() && new.exists());
+    }
+
+    #[test]
+    fn the_spill_sweep_runs_only_over_a_readable_project_store_and_counts_every_session_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("20260101T000000Z_abc-123.jsonl"), "not json").unwrap();
+        std::fs::write(dir.path().join("index.json"), "{}").unwrap();
+        assert_eq!(
+            super::live_session_ids(dir.path(), true),
+            Some(vec!["abc-123".to_string()])
+        );
+        assert_eq!(super::live_session_ids(dir.path(), false), None);
+        assert_eq!(super::live_session_ids(&dir.path().join("missing"), true), None);
     }
 }
