@@ -1357,8 +1357,17 @@ impl Call<'_> {
             }
         };
         let saved = self.ctx.services.get::<ArtifactStore>().and_then(|store| {
+            // Saved before the agent redacts the result, so redacted here.
+            let text = String::from_utf8_lossy(&log);
+            let kept = match self.ctx.services.get::<azazel_agent::OutputRedactor>() {
+                Some(redactor) => (redactor.0)(&text).into_owned(),
+                None => text.into_owned(),
+            };
             store
-                .save(&format!("{}-job-{id}.log", self.ctx.call_id), &log)
+                .save(
+                    &format!("{}-{}-job-{id}.log", self.ctx.session_id, self.ctx.call_id),
+                    kept.as_bytes(),
+                )
                 .ok()
         });
         let log = String::from_utf8_lossy(&log);

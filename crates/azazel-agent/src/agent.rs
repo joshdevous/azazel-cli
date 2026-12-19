@@ -2172,6 +2172,7 @@ impl Core {
                 .map_or(0, |offset| offset.saturating_sub(1) as usize)
         });
         // Call ids repeat across sessions, so the session leads the name.
+        let again = earlier.is_some();
         let uri = match (earlier, source) {
             (Some(uri), _) => uri,
             (None, Some(source)) => Some(source),
@@ -2183,7 +2184,19 @@ impl Core {
         output.content.retain(|b| !matches!(b, Block::Text { .. }));
         output.content.insert(
             0,
-            Block::text(cut_text(&text, max, uri.as_deref(), base.unwrap_or(0))),
+            Block::text(if again {
+                // Its lines are those of the cut text with what was added, not of the artifact.
+                let mut cut = cut_text(&text, max, None, 0);
+                if let Some(uri) = &uri {
+                    cut.push_str(&format!(
+                        "
+[added text cut; earlier full output: {uri}]"
+                    ));
+                }
+                cut
+            } else {
+                cut_text(&text, max, uri.as_deref(), base.unwrap_or(0))
+            }),
         );
         Some(uri)
     }

@@ -309,7 +309,10 @@ impl HttpTool {
                     out.push_str(&text[..cut]);
                     let saved = ctx.services.get::<ArtifactStore>().and_then(|store| {
                         store
-                            .save(&format!("{}-response.txt", ctx.call_id), text.as_bytes())
+                            .save(
+                                &format!("{}-{}-response.txt", ctx.session_id, ctx.call_id),
+                                text.as_bytes(),
+                            )
                             .ok()
                     });
                     let total = text.chars().count();

@@ -9,7 +9,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use azazel_agent::{AgentInfo, Services, Tool, ToolCtx, ToolOutput, ToolSource, UpdateSink};
+use azazel_agent::{AgentInfo, OutputRedactor, Services, Tool, ToolCtx, ToolOutput, ToolSource, UpdateSink};
 use azazel_core::Post;
 use azazel_core::config::CodeFirstListing;
 use azazel_core::hooks::Wake;
@@ -1253,8 +1253,16 @@ impl LuauEval {
             .services
             .get::<ArtifactStore>()
             .and_then(|store| {
+                // The agent redacts what it keeps; this copy is made first, so it is redacted here.
+                let saved = match ctx.services.get::<OutputRedactor>() {
+                    Some(redactor) => (redactor.0)(&text).into_owned(),
+                    None => text.clone(),
+                };
                 store
-                    .save(&format!("{}-code.txt", ctx.call_id), text.as_bytes())
+                    .save(
+                        &format!("{}-{}-code.txt", ctx.session_id, ctx.call_id),
+                        saved.as_bytes(),
+                    )
                     .ok()
             })
             .and_then(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()));
@@ -1542,6 +1550,45 @@ mod tests {
     use azazel_agent::Access;
 
     use super::*;
+
+    #[test]
+    fn a_long_result_is_saved_redacted_and_under_the_session() {
+        fn hide(text: &str) -> std::borrow::Cow<'_, str> {
+            std::borrow::Cow::Owned(text.replace("hunter2", "[redacted:test]"))
+        }
+        let dir = tempfile::tempdir().expect("dir");
+        let services = Arc::new(Services::new());
+        services.insert(Arc::new(azazel_core::ArtifactStore::new(
+            dir.path().to_path_buf(),
+        )));
+        services.insert(Arc::new(OutputRedactor(hide)));
+        let ctx = ToolCtx {
+            agent: AgentInfo {
+                id: "lead".into(),
+                def: "lead".into(),
+                parent: None,
+                depth: 0,
+                session_id: "s1".into(),
+            },
+            agent_id: "lead".into(),
+            session_id: "s1".into(),
+            call_id: "c1".into(),
+            cwd: dir.path().to_path_buf(),
+            cancel: CancellationToken::new(),
+            update: azazel_agent::UpdateSink::new(|_| {}),
+            services,
+        };
+        let engine = LuauEval {
+            limits: CodeLimits {
+                result_bytes: 10,
+                ..CodeLimits::default()
+            },
+        };
+        let cut = engine.bounded(&ctx, "password hunter2 and a long tail".to_string());
+        assert!(cut.contains("artifact://s1-c1-code"), "{cut}");
+        let saved = std::fs::read_to_string(dir.path().join("s1-c1-code.txt")).expect("saved");
+        assert!(!saved.contains("hunter2") && saved.contains("[redacted:test]"));
+    }
 
     struct Shown(String, String, Value);
 

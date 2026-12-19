@@ -81,6 +81,8 @@ impl ResultShaper for Digester {
     fn takes(&self, name: &str, input: &serde_json::Value, bytes: usize) -> bool {
         let large = match source(name, input) {
             Some(Source::Mcp | Source::Web { digest: true }) => bytes > self.0.min_chars,
+            // Its pages are counted on the whole text, so it must not arrive cut.
+            Some(Source::Pdf) => true,
             _ => false,
         };
         self.0.mode != DigestMode::Off && large && bytes <= MAX_DIGEST_CHARS
@@ -103,9 +105,14 @@ impl ResultShaper for Digester {
                 {
                     if slimmed.dropped > 0 {
                         let name = if notes.is_empty() {
-                            format!("slim-{}", request.call_id)
+                            format!("{}-slim-{}", request.agent.session_id, request.call_id)
                         } else {
-                            format!("slim-{}-{}", request.call_id, notes.len() + 1)
+                            format!(
+                                "{}-slim-{}-{}",
+                                request.agent.session_id,
+                                request.call_id,
+                                notes.len() + 1
+                            )
                         };
                         // Without the original saved, nothing is dropped.
                         if store.save(&format!("{name}.txt"), text.as_bytes()).is_err() {
@@ -154,7 +161,7 @@ impl ResultShaper for Digester {
 /// The line that tells the model slimming removed fields, and where the whole result is.
 fn slim_note(dropped: usize, name: &str) -> String {
     format!(
-        "[{dropped} fields or items of little use (empty values, ids, and for GitHub or Linear results          colours, avatars and API links) were removed from this JSON; the full text is artifact://{name}]"
+        "[{dropped} fields or items of little use (empty values, ids, and for GitHub or Linear results, colours, avatars and API links) were removed from this JSON; the full text is artifact://{name}]"
     )
 }
 
@@ -187,7 +194,7 @@ impl Digester {
                 notes
             }
         };
-        let name = format!("digest-{}", request.call_id);
+        let name = format!("{}-digest-{}", request.agent.session_id, request.call_id);
         store.save(&format!("{name}.txt"), full.as_bytes()).ok()?;
         let lines = full.lines().count();
         Some(format!(
@@ -327,6 +334,64 @@ mod tests {
         ] {
             assert_eq!(source(name, &input), None, "{name} {input}");
         }
+    }
+
+    fn settings(mode: DigestMode) -> Digester {
+        Digester(DigestSettings {
+            slim: true,
+            mode,
+            min_chars: 100,
+            min_pages: 2,
+            cache_dir: PathBuf::new(),
+        })
+    }
+
+    #[test]
+    fn a_pdf_reaches_the_digester_whole() {
+        let pdf = json!({ "path": "a.pdf" });
+        let digester = settings(DigestMode::Smol);
+        assert!(digester.takes("read", &pdf, 300_000));
+        assert!(!digester.takes("read", &pdf, MAX_DIGEST_CHARS + 1));
+        assert!(!digester.takes("read", &json!({ "path": "a.rs" }), 300_000));
+    }
+
+    #[tokio::test]
+    async fn the_slimmed_original_is_saved_under_the_session() {
+        let dir = tempfile::tempdir().expect("dir");
+        let services = Arc::new(azazel_agent::Services::new());
+        services.insert(Arc::new(ArtifactStore::new(dir.path().to_path_buf())));
+        let agent = azazel_agent::AgentInfo {
+            id: "lead".into(),
+            def: "lead".into(),
+            parent: None,
+            depth: 0,
+            session_id: "s1".into(),
+        };
+        let items: Vec<_> = (0..60)
+            .map(|n| json!({ "name": format!("item {n}"), "empty": null, "note": "" }))
+            .collect();
+        let mut output = ToolOutput::text(serde_json::to_string(&items).expect("json"));
+        let (input, cancel) = (
+            json!({ "url": "https://x" }),
+            tokio_util::sync::CancellationToken::new(),
+        );
+        settings(DigestMode::Off)
+            .shape(
+                ShapeRequest {
+                    agent: &agent,
+                    call_id: "c1",
+                    name: "web_fetch",
+                    input: &input,
+                    last_user: None,
+                    cwd: dir.path(),
+                    services: &services,
+                    cancel: &cancel,
+                },
+                &mut output,
+            )
+            .await;
+        assert!(output.text_content().contains("artifact://s1-slim-c1"));
+        assert!(dir.path().join("s1-slim-c1.txt").is_file());
     }
 
     #[test]
