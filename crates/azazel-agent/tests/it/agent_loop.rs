@@ -3594,3 +3594,84 @@ async fn an_aborted_summary_does_not_trim_the_context() {
     assert!(session.recorder.edits.lock().unwrap().is_empty());
     assert!(session.recorder.compactions.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn one_long_turn_with_a_failed_summary_is_cut_inside_the_turn() {
+    let mut session = start(Setup {
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
+        context_window: 2000,
+        compaction: fallback_settings(100),
+        ..Setup::default()
+    });
+    // One prompt and no later user message: every round belongs to the same turn.
+    let fail = || MockStep::fail(AiError::InvalidRequest("no summary".into()));
+    let call = |id: &str| MockStep::tools("", &[(id, "shell", json!({}))]);
+    for step in [
+        call("d1"),
+        call("d2"),
+        call("d3"),
+        call("d4"),
+        fail(),
+        call("d5"),
+        fail(),
+    ] {
+        session.mock.push("a", step);
+    }
+    session.mock.push("a", MockStep::text("done"));
+    let events = session.run("the only prompt").await;
+    assert_eq!(notices(&events), 1);
+    let requests = session.mock.requests_for("a");
+    let last = requests.last().unwrap();
+    assert!(pairs_intact(last));
+    assert!(last.messages[0].text().contains("Earlier turns were dropped"));
+    assert!(last.messages[0].text().contains("the only prompt"));
+    assert_eq!(session.recorder.compactions.lock().unwrap().len(), 1);
+    // Cut inside the turn: the newest results stay, the oldest is gone.
+    assert!(last.messages.len() > 1);
+    assert!(result_texts(last).len() < 5);
+    assert!(matches!(
+        events.last(),
+        Some(AgentEvent::Idle {
+            stop: StopReason::Stop
+        })
+    ));
+}
+
+#[tokio::test]
+async fn the_fallback_notice_is_repeated_only_when_it_escalates() {
+    let mut session = start(Setup {
+        tools: vec![slow("shell", Access::Read, 0, 1600)],
+        context_window: 2000,
+        compaction: fallback_settings(1),
+        ..Setup::default()
+    });
+    let fail = || MockStep::fail(AiError::InvalidRequest("no summary".into()));
+    let notice_texts = |events: &[AgentEvent]| -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Notice { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // Level 1: the summary fails and old results are cleared.
+    big_rounds(&session, 4);
+    session.mock.push("a", fail());
+    session.mock.push("a", MockStep::text("one done"));
+    let first = notice_texts(&session.run("go").await);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(!first[0].contains("dropped"), "{first:?}");
+    // Level 2: a prompt that fills the window, so clearing is not enough and turns are dropped.
+    session.mock.push("a", fail());
+    session.mock.push("a", MockStep::text("two done"));
+    let second = notice_texts(&session.run(&"w".repeat(8000)).await);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert!(second[0].contains("dropped"), "{second:?}");
+    // The same level again: dropped again, said nowhere.
+    session.mock.push("a", fail());
+    session.mock.push("a", MockStep::text("three done"));
+    let third = notice_texts(&session.run(&"v".repeat(8000)).await);
+    assert!(third.is_empty(), "{third:?}");
+    assert_eq!(session.recorder.compactions.lock().unwrap().len(), 2);
+}

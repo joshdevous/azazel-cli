@@ -745,3 +745,45 @@ summary 1"), text("ok"),
     assert!(second.matches("NEW w").count() <= 1 && second.matches("OLD w").count() == 0);
     rpc.finish();
 }
+
+#[test]
+fn a_resumed_session_has_the_context_a_failed_summary_left_the_live_run_with() {
+    let sandbox = Sandbox::new();
+    sandbox.configure(
+        "[models.\"mock/lead\"]\ncontext_window = 20000\n\n[compaction]\nkeep_user_messages = 0\n\
+         keep_recent_tokens = 1500\nreserve_tokens = 1000\n",
+    );
+    let fail = json!({ "events": [{ "type": "error", "error": { "kind": "invalid_request", "detail": "no summary" } }] });
+    let mut lead: Vec<Value> = (0..8).map(|i| text(&format!("answer {i}"))).collect();
+    lead.push(fail);
+    lead.push(text("live done"));
+    let mut rpc = Rpc::start(&sandbox, &json!({ "lead": lead }), &[]);
+    for i in 0..8 {
+        rpc.prompt(&format!("DROPPED{i} {}", "w".repeat(6000)));
+    }
+    // This prompt takes the context to the window: the summary asked for fails.
+    rpc.prompt(&format!("the newest prompt {}", "n".repeat(40000)));
+    assert_eq!(rpc.finish(), Some(0));
+    let live = sandbox.requests().pop().unwrap();
+    let first = live["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        first.contains("were dropped because no summary could be made"),
+        "{}",
+        &first[..first.len().min(300)]
+    );
+    assert!(!first.contains("DROPPED0"));
+
+    let mut rpc = Rpc::start(&sandbox, &json!({ "lead": [text("resumed done")] }), &["-c"]);
+    rpc.prompt("after resume");
+    assert_eq!(rpc.finish(), Some(0));
+    let resumed = sandbox.requests().remove(0);
+    let messages = resumed["messages"].as_array().unwrap();
+    let all = resumed["messages"].to_string();
+    assert!(all.contains("were dropped because no summary could be made"));
+    assert!(!all.contains("DROPPED0"), "dropped turn came back");
+    assert_eq!(messages[0], live["messages"][0]);
+    assert_eq!(messages.len(), live["messages"].as_array().unwrap().len() + 2);
+}
