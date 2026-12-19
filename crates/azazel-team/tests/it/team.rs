@@ -1905,7 +1905,10 @@ async fn ending_the_session_keeps_a_dirty_worktree() {
     );
     bench.mock.push("e", MockStep::text("wrote"));
     bench.run("again").await;
-    let kept = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+    // The two parallel agents of the first run may keep a clean worktree when their
+    // `git worktree remove` calls collide, so pick the third agent's by name, not by listing order.
+    let kept = dir.join("editor-3");
+    assert!(kept.join("dirty.txt").exists());
     std::fs::write(
         kept.join("later.txt"),
         "uncommitted
