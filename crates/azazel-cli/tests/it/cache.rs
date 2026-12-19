@@ -434,3 +434,38 @@ fn the_instructions_of_a_directory_come_with_the_first_call_there_and_includes_a
         "{context}"
     );
 }
+
+/// Tool calls of every kind in two prompts: between any two requests of the lead the system
+/// prompt and the tool list are the same bytes, and the messages of one request begin with those
+/// of the one before. Whatever is new (reminders, notes about files, the date) comes after them.
+#[test]
+fn requests_of_a_session_with_tool_calls_only_append() {
+    let script = json!({ "lead": [
+        call("c1", "read", json!({ "path": "a.txt" })),
+        call("c2", "shell", json!({ "command": "echo hi" })),
+        call("c3", "todo", json!({ "items": [{ "text": "step", "status": "done" }] })),
+        call("c4", "read", json!({ "path": "a.txt" })),
+        reply("one", json!({})),
+        call("c5", "todo", json!({ "items": [{ "text": "step", "status": "done" }] })),
+        call("c6", "read", json!({ "path": "b.txt" })),
+        reply("two", json!({})),
+    ] });
+    let mut client = Client::start(&script, &["--mode", "auto"], |project| {
+        std::fs::write(project.join("a.txt"), "alpha\n").unwrap();
+        std::fs::write(project.join("b.txt"), "beta\n").unwrap();
+    });
+    client.prompt("first");
+    client.ok(json!({ "type": "set_mode", "mode": "plan" }));
+    client.prompt("second");
+    let requests = client.requests();
+    assert_eq!(requests.len(), 8);
+    for pair in requests.windows(2) {
+        assert_eq!(pair[0]["system"].to_string(), pair[1]["system"].to_string());
+        let (before, after) = (pair[0]["tools"].to_string(), pair[1]["tools"].to_string());
+        assert_eq!(before, after);
+        let was = pair[0]["messages"].as_array().unwrap();
+        let is = pair[1]["messages"].as_array().unwrap();
+        assert!(is.len() > was.len());
+        assert_eq!(&is[..was.len()], &was[..]);
+    }
+}
