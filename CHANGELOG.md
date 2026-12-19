@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Added
+
+- An agent that tries to stop with items on its todo list that are not done is sent back once per prompt with a note listing them; `guards.todo_reminder = false` turns it off.
+
 ### Changed
 
 - After a pause longer than the provider's prompt cache lives (5 minutes unless the provider reports otherwise), old re-readable tool results are elided at the next request even below `micro_threshold` and `micro_min_savings`, since the cache was lost anyway (with `cache.warming`, after `warm_minutes` plus that lifetime).

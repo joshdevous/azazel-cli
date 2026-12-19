@@ -70,6 +70,7 @@ fn bench(setup: Setup) -> Bench {
             read_guard: Default::default(),
             patch: Default::default(),
             routed: Vec::new(),
+            todo_reminder: true,
         })
         .unwrap();
     let fixture = format!("\"{}\"", FIXTURE.display());

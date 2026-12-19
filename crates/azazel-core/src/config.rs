@@ -513,6 +513,8 @@ config_table!(GuardsConfig {
     /// In a run nobody watches (`-p`, `azazel goal`, `mcp serve`, a schedule or trigger run), end
     /// the run as failed when the loop guard refuses a repeated failure or a cycle.
     stop_unattended: bool = true,
+    /// Send an agent back once per prompt when it stops with items on its todo list not done.
+    todo_reminder: bool = true,
     /// Stop a reply that repeats one block of text three times in a row, and ask again.
     runaway: bool = true,
 });

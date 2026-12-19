@@ -170,6 +170,47 @@ impl EventHandler for PlanReminder {
     }
 }
 
+/// Sends an agent back once per prompt when it tries to stop with work left on its todo list.
+/// The lead's prompt starts a new round; a sub-agent's id is new for each task it is given.
+#[derive(Default)]
+pub(crate) struct TodoNudge {
+    nudged: Mutex<std::collections::HashSet<String>>,
+}
+
+#[async_trait]
+impl EventHandler for TodoNudge {
+    async fn handle(&self, event: &mut Event, ctx: &ExtCtx) -> Outcome {
+        let mut nudged = self.nudged.lock().unwrap_or_else(PoisonError::into_inner);
+        match event {
+            Event::UserPrompt { .. } => nudged.clear(),
+            Event::Stop { agent, .. } => {
+                let Some(store) = ctx.services.get::<TodoStore>() else {
+                    return Outcome::Continue;
+                };
+                let open: Vec<String> = store
+                    .get(&agent.id)
+                    .iter()
+                    .filter(|item| item.status != TodoStatus::Done)
+                    .map(|item| format!("- {}", item.text))
+                    .collect();
+                if !open.is_empty() && nudged.insert(agent.id.clone()) {
+                    return Outcome::Block {
+                        reason: format!(
+                            "<system-note>Your todo list still has items that are not done:
+{}
+Finish them. If one is already finished or no longer applies, mark it done or drop it with `todo`; if it must stay open, say why in your reply.</system-note>",
+                            open.join("
+")
+                        ),
+                    };
+                }
+            }
+            _ => {}
+        }
+        Outcome::Continue
+    }
+}
+
 pub struct TodoTool {
     store: Arc<TodoStore>,
 }

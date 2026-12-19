@@ -881,6 +881,7 @@ impl App {
             read_guard: config.tools.read_guard,
             patch: config.tools.patch,
             routed,
+            todo_reminder: config.guards.todo_reminder,
         })?;
         #[cfg(feature = "test-support")]
         if std::env::var_os("AZAZEL_MOCK_TOOLS").is_some() {

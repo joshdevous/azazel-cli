@@ -73,6 +73,7 @@ fn bench_with(setup: Setup) -> Bench {
             read_guard: Default::default(),
             patch: Default::default(),
             routed: Vec::new(),
+            todo_reminder: true,
         })
         .unwrap();
     let server = |command: &str, extension: &str| LspServerConfig {

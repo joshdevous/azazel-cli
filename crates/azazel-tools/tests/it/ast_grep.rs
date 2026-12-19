@@ -69,6 +69,7 @@ fn bench(read_guard: ReadGuard) -> Bench {
             read_guard,
             patch: Default::default(),
             routed: Vec::new(),
+            todo_reminder: true,
         })
         .unwrap();
     let checker = format!(

@@ -73,6 +73,8 @@ pub struct CoreToolsExt {
     pub patch: PatchMode,
     /// Tool names that run somewhere else (on a connected machine) and so are not registered here.
     pub routed: Vec<&'static str>,
+    /// `guards.todo_reminder`: send an agent back once per prompt when it stops with todo items open.
+    pub todo_reminder: bool,
 }
 
 /// `/allow-edit <path>`: lets the next edit of one file through the read guard.
@@ -207,6 +209,11 @@ impl Extension for CoreToolsExt {
         routed_tool!(self, r, Arc::new(PtyTool::new(terminals)));
         routed_tool!(self, r, Arc::new(TodoTool::new(todos)));
         r.on(EventKind::BeforeRequest, Arc::new(misc::PlanReminder));
+        if self.todo_reminder {
+            let nudge = Arc::new(misc::TodoNudge::default());
+            r.on(EventKind::UserPrompt, nudge.clone());
+            r.on_stop_bounded(nudge);
+        }
         routed_tool!(self, r, Arc::new(AskUserTool));
         routed_tool!(self, r, Arc::new(SessionRecallTool));
         if let Some(program) = ast_grep::program() {

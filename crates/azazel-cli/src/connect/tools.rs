@@ -219,6 +219,7 @@ impl State {
                 read_guard: self.read_guard,
                 patch: self.patch,
                 routed: Vec::new(),
+                todo_reminder: true,
             })
             .map_err(|e| e.to_string())?;
         sessions.insert(session.to_string(), registry.clone());

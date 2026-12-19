@@ -42,6 +42,7 @@ fn bench_with(read_guard: ReadGuard) -> Bench {
             read_guard,
             patch: Default::default(),
             routed: Vec::new(),
+            todo_reminder: true,
         })
         .unwrap();
     Bench { dir, registry }

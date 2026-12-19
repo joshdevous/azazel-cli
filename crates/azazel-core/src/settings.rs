@@ -360,6 +360,8 @@ settings! {
     Permissions / "Guards" {
         "guards.done_check": Switch, "Check before done",
             "Send the lead back once when it stops on changed code and ran no build or test since.";
+        "guards.todo_reminder": Switch, "Todo reminder",
+            "Send an agent back once per prompt when it stops with items on its todo list that are not done.";
         "guards.stuck_after": Number, "Stuck after",
             "Add a note to a tool call that failed this many times in a row in a prompt, and refuse the same call after it; 0 is off.";
         "guards.tool_fail_after": Number, "Tool failing after",

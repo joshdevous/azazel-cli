@@ -253,6 +253,7 @@ thinking = "low"
 | | `max_web_per_turn` | `50` | Most `web_search`, `web_fetch` and `web_grep` calls in one prompt; `0` is no limit |
 | | `max_spawns_per_turn` | `50` | Most sub-agents (`task`) started in one prompt; `0` is no limit |
 | | `stop_unattended` | `true` | In a run nobody watches (`-p`, `azazel goal`, `azazel mcp serve`, schedule and trigger runs), a call the loop guard refuses for a repeated failure or a cycle ends the run as failed; the first refusal only warns; interactive clients (TUI, ACP, RPC, the remote page) and any session with a client attached are never stopped |
+| | `todo_reminder` | `true` | Send an agent back once per prompt when it stops with items on its [todo list](tools.md#the-task-list) that are not done, asking it to finish them, mark them done or drop them, or say why they stay open |
 | | `runaway` | `true` | Stop a reply that repeats a block of 200 characters or more three times in a row, and ask again |
 | `[review]` | `enabled` | `false` | After a prompt that made `min_tool_calls` calls, ask the `review` role what is worth keeping; never in a run nobody watches. See [memory](memory.md#review-after-each-turn) |
 | | `memory` | `true` | The review saves memories; while it does, the session-end extraction skips the session |

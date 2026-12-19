@@ -205,6 +205,53 @@ fn a_check_run_after_the_change_prose_and_the_setting_keep_the_done_check_away()
     assert_eq!(sandbox.requests().len(), 2);
 }
 
+fn todo(id: &str, status: &str) -> Value {
+    call(
+        id,
+        "todo",
+        json!({ "items": [{ "text": "ship it", "status": status }] }),
+    )
+}
+
+/// How many times the lead was told its todo list has open items, by the last request.
+fn todo_notes(requests: &[Value]) -> usize {
+    sent(requests.last().unwrap(), "text")
+        .iter()
+        .filter(|text| text.contains("todo list still has items"))
+        .count()
+}
+
+#[test]
+fn stopping_with_an_open_todo_item_is_answered_once_and_then_allowed() {
+    let sandbox = Sandbox::new();
+    let steps = json!([
+        todo("c1", "in_progress"),
+        text("done"),
+        text("still open, on purpose")
+    ]);
+    let output = sandbox.run(&steps, &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "still open, on purpose");
+    let requests = sandbox.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(todo_notes(&requests), 1);
+    assert!(sent(&requests[2], "text").iter().any(|t| t.contains("- ship it")));
+}
+
+#[test]
+fn a_finished_todo_list_or_the_setting_off_gives_no_reminder() {
+    let sandbox = Sandbox::new();
+    let output = sandbox.run(&json!([todo("c1", "done"), text("done")]), &[]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(sandbox.requests().len(), 2);
+
+    let sandbox = Sandbox::new();
+    let steps = json!([todo("c1", "pending"), text("done")]);
+    let output = sandbox.run(&steps, &["--set", "guards.todo_reminder=false"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(sandbox.requests().len(), 2);
+}
+
 #[test]
 fn the_third_failure_of_one_command_tells_the_agent_to_think_again() {
     let sandbox = Sandbox::new();
