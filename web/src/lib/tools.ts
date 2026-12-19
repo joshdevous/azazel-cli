@@ -43,7 +43,8 @@ export function previewDiff(name: string, input: unknown): string | undefined {
 	}
 	if (name === 'edit' && Array.isArray(i.edits)) {
 		const out = [`--- a/${String(i.path ?? '')}`, `+++ b/${String(i.path ?? '')}`];
-		for (const e of i.edits as { old?: string; new?: string }[]) {
+		for (const e of i.edits as ({ old?: string; new?: string } | null)[]) {
+			if (e === null || typeof e !== 'object') continue;
 			out.push('@@ @@');
 			for (const l of String(e.old ?? '')
 				.replace(/\n$/, '')
@@ -60,7 +61,8 @@ export function previewDiff(name: string, input: unknown): string | undefined {
 }
 
 export function prettyInput(input: unknown, max = 1600): string {
-	const s = typeof input === 'string' ? input : JSON.stringify(input, null, 2);
+	// JSON.stringify gives undefined for a call whose input has not arrived yet (or is a function).
+	const s = typeof input === 'string' ? input : (JSON.stringify(input, null, 2) ?? '');
 	return s.length > max ? `${s.slice(0, max)}\n… ${s.length - max} more characters` : s;
 }
 

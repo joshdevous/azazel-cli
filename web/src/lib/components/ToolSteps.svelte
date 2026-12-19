@@ -113,7 +113,15 @@
 		{#if made}
 			<div class="grid grid-cols-1 gap-2 pt-1.5 pb-1" data-tool-cards>
 				{#each tools as t (t.id)}
-					<ToolDetail tool={t} />
+					<!-- A card that cannot be drawn must not take the page down with it. -->
+					<svelte:boundary>
+						<ToolDetail tool={t} />
+						{#snippet failed()}
+							<p class="rounded-md border px-2.5 py-2 text-xs text-destructive" data-tool-failed>
+								This call ({t.name}) could not be shown.
+							</p>
+						{/snippet}
+					</svelte:boundary>
 				{/each}
 			</div>
 		{/if}
