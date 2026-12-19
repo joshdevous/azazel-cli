@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use azazel_agent::agent::ABORTED_TEXT;
-use azazel_agent::{AgentInfo, Gate, GateDecision, Services, Tool, ToolCtx, ToolOutput, ToolSource};
+use azazel_agent::{
+    AgentInfo, Gate, GateDecision, OutputRedactor, Services, Tool, ToolCtx, ToolOutput, ToolSource,
+};
 use serde_json::Value;
 
 use crate::ext::ToolRegistry;
@@ -238,7 +240,11 @@ impl ToolCaller {
                 return ToolOutput::error(ABORTED_TEXT);
             }
         };
-        cut_output(&mut output, self.max_result_bytes);
+        cut_output(
+            &mut output,
+            self.max_result_bytes,
+            ctx.services.get::<OutputRedactor>().as_deref(),
+        );
         self.gate
             .after(&ctx.agent, tool.as_ref(), &ctx.call_id, &mut output)
             .await;
@@ -246,9 +252,13 @@ impl ToolCaller {
     }
 }
 
-/// Cuts the text of `output` to about `max` bytes, keeping head and tail. Nothing is saved: a
-/// script or another machine gets a result that fits, and the note says what was left out.
-pub fn cut_output(output: &mut ToolOutput, max: usize) {
+/// Takes the secrets out of the text of `output`, then cuts it to about `max` bytes, keeping head
+/// and tail. Redacting first means no secret is left half-cut across the edge. Nothing is saved:
+/// a script or another machine gets a result that fits, and the note says what was left out.
+pub fn cut_output(output: &mut ToolOutput, max: usize, redactor: Option<&OutputRedactor>) {
+    if let Some(redactor) = redactor {
+        azazel_agent::tool::redact_output(output, redactor);
+    }
     let size: usize = output
         .content
         .iter()
@@ -260,7 +270,7 @@ pub fn cut_output(output: &mut ToolOutput, max: usize) {
     if size <= max {
         return;
     }
-    let text = azazel_agent::cut_text(&output.text_content(), max, None);
+    let text = azazel_agent::cut_text(&output.text_content(), max, None, 0);
     output
         .content
         .retain(|b| !matches!(b, azazel_ai::Block::Text { .. }));
@@ -336,15 +346,30 @@ mod tests {
     #[test]
     fn a_result_over_the_budget_is_cut_with_a_note_and_a_small_one_is_untouched() {
         let mut big = ToolOutput::text((0..2000).map(|i| format!("row {i}\n")).collect::<String>());
-        cut_output(&mut big, 1000);
+        cut_output(&mut big, 1000, None);
         let text = big.text_content();
         assert!(
             text.len() < 1500 && text.contains("cut") && text.starts_with("row 0"),
             "{text}"
         );
         let mut small = ToolOutput::text("ok");
-        cut_output(&mut small, 1000);
+        cut_output(&mut small, 1000, None);
         assert_eq!(small.text_content(), "ok");
+    }
+
+    fn hide(text: &str) -> std::borrow::Cow<'_, str> {
+        std::borrow::Cow::Owned(text.replace("hunter2hunter2", "[redacted:password]"))
+    }
+
+    #[test]
+    fn a_secret_on_the_edge_of_the_cut_is_redacted_first() {
+        // The secret would straddle the cut at 400 bytes of head; it must not survive in part.
+        let text = format!("{}hunter2hunter2{}", "a".repeat(396), "b".repeat(5000));
+        let mut out = ToolOutput::text(text);
+        cut_output(&mut out, 1000, Some(&OutputRedactor(hide)));
+        let shown = out.text_content();
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert_eq!(out.details.unwrap()["redacted"], 1);
     }
 
     fn ctx(agent: &str, call_id: &str) -> ToolCtx {

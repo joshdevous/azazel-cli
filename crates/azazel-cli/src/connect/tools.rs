@@ -622,7 +622,14 @@ impl State {
         println!("{session}: {tool}");
         let mut output = found.call(input, &ctx).await;
         // One WebSocket message holds the whole result, and the server refuses large ones.
-        azazel_core::toolcall::cut_output(&mut output, azazel_agent::Limits::default().max_result_bytes);
+        // Well above the server's own limit, so its `limit_output` makes the real cut and saves the
+        // whole copy; this one only keeps a frame under the 12 MB the server accepts.
+        let wire_max = (azazel_agent::Limits::default().max_result_bytes * 4).min(4_000_000);
+        azazel_core::toolcall::cut_output(
+            &mut output,
+            wire_max,
+            registry.services.get::<azazel_agent::OutputRedactor>().as_deref(),
+        );
         wire(output)
     }
 

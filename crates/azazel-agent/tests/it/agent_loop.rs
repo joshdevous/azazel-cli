@@ -305,6 +305,9 @@ struct Setup {
     deferral: Option<(Deferral, bool)>,
     /// `cache.warming` keeps the prompt cache alive while the session idles.
     warmed: bool,
+    /// Results lose "hunter2hunter2" (a `[tools] redact_output` stand-in).
+    redact: bool,
+    shaper: Option<Arc<dyn azazel_agent::ResultShaper>>,
 }
 
 impl Default for Setup {
@@ -322,6 +325,8 @@ impl Default for Setup {
             login: false,
             deferral: None,
             warmed: false,
+            redact: false,
+            shaper: None,
         }
     }
 }
@@ -361,6 +366,14 @@ fn start(setup: Setup) -> Session {
     let services = Arc::new(Services::new());
     if let Some(settings) = setup.settings {
         services.insert(Arc::new(settings));
+    }
+    if setup.redact {
+        services.insert(Arc::new(azazel_agent::OutputRedactor(|text| {
+            std::borrow::Cow::Owned(text.replace("hunter2hunter2", "[redacted:password]"))
+        })));
+    }
+    if let Some(shaper) = setup.shaper {
+        services.insert(Arc::new(azazel_agent::Shaper(shaper)));
     }
     if setup.warmed {
         services.insert(Arc::new(azazel_agent::CacheKeptWarm(Duration::from_secs(1800))));
@@ -3257,4 +3270,176 @@ async fn a_huge_error_is_cut_like_any_result() {
         "{}",
         shown.len()
     );
+}
+
+/// Runs one call of the tool `name` returning `text`, and gives the setup's session back with the
+/// result the model saw.
+async fn run_fixed(setup: Setup, name: &'static str, text: String) -> (Session, String) {
+    struct Named(&'static str, String);
+    #[async_trait]
+    impl Tool for Named {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            "fixed"
+        }
+        fn schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+        fn access(&self, _: &Value) -> Access {
+            Access::Read
+        }
+        fn subjects(&self, _: &Value) -> Vec<String> {
+            Vec::new()
+        }
+        async fn call(&self, _: Value, _: &ToolCtx) -> ToolOutput {
+            ToolOutput::text(self.1.clone())
+        }
+    }
+    let mut session = start(Setup {
+        tools: vec![Arc::new(Named(name, text))],
+        ..setup
+    });
+    session
+        .mock
+        .push("a", MockStep::tools("", &[("c1", name, json!({}))]));
+    session.mock.push("a", MockStep::text("done"));
+    session.run("go").await;
+    let shown = result_texts(&session.mock.requests_for("a")[1]).remove(0);
+    (session, shown)
+}
+
+fn small_limits() -> Limits {
+    Limits {
+        max_turns: None,
+        max_result_bytes: 2000,
+        stop_hook_retries: 3,
+    }
+}
+
+#[tokio::test]
+async fn a_secret_on_a_long_line_is_hidden_in_the_cut_and_in_the_saved_copy() {
+    // The secret sits across the point where the head is cut (40% of 2000 = 800).
+    let text = format!("{}hunter2hunter2{}", "a".repeat(795), "b".repeat(5000));
+    let (session, shown) = run_fixed(
+        Setup {
+            limits: small_limits(),
+            redact: true,
+            ..Setup::default()
+        },
+        "shell",
+        text,
+    )
+    .await;
+    assert!(!shown.contains("hunter2") && shown.contains("cut"), "{shown}");
+    let spills = session.recorder.spills.lock().unwrap().clone();
+    assert_eq!(spills.len(), 1);
+    // The copy is the redacted text: shorter than the original by the secret's difference.
+    assert_eq!(spills[0].1, 795 + "[redacted:password]".len() + 5000);
+}
+
+/// A digester stand-in: wants every result of `mcp_big` and records what it was given.
+struct Wants(Mutex<Vec<String>>);
+
+#[async_trait]
+impl azazel_agent::ResultShaper for Wants {
+    async fn shape(&self, request: azazel_agent::ShapeRequest<'_>, output: &mut ToolOutput) {
+        self.0.lock().unwrap().push(output.text_content());
+        let _ = request;
+        output.content = vec![Block::text("digest")];
+    }
+    fn takes(&self, name: &str, _: &Value, _: usize) -> bool {
+        name == "mcp_big"
+    }
+}
+
+#[tokio::test]
+async fn the_digester_gets_the_whole_redacted_text_of_a_large_result() {
+    let wants = Arc::new(Wants(Mutex::new(Vec::new())));
+    let text = format!("{}hunter2hunter2{}", "a".repeat(50_000), "b".repeat(50_000));
+    let (session, shown) = run_fixed(
+        Setup {
+            limits: small_limits(),
+            redact: true,
+            shaper: Some(wants.clone()),
+            ..Setup::default()
+        },
+        "mcp_big",
+        text,
+    )
+    .await;
+    assert_eq!(shown, "digest");
+    let seen = wants.0.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    assert!(
+        seen[0].len() > 100_000 && !seen[0].contains("hunter2"),
+        "{}",
+        seen[0].len()
+    );
+    assert!(session.recorder.spills.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn what_a_shaper_adds_after_the_cut_is_bounded_without_a_second_copy() {
+    struct Adds;
+    #[async_trait]
+    impl azazel_agent::ResultShaper for Adds {
+        async fn shape(&self, _: azazel_agent::ShapeRequest<'_>, output: &mut ToolOutput) {
+            output.content.push(Block::text("z".repeat(30_000)));
+        }
+    }
+    let (session, shown) = run_fixed(
+        Setup {
+            limits: small_limits(),
+            shaper: Some(Arc::new(Adds)),
+            ..Setup::default()
+        },
+        "shell",
+        "y".repeat(10_000),
+    )
+    .await;
+    assert!(shown.len() < 3500, "{}", shown.len());
+    assert_eq!(session.recorder.spills.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_hinted_page_of_the_cut_part_comes_back_uncut() {
+    let text: String = (1..=5000)
+        .map(|i| {
+            format!(
+                "line {i} {}
+",
+                "w".repeat(i % 40)
+            )
+        })
+        .collect();
+    let max = 2000;
+    let cut = azazel_agent::cut_text(&text, max, Some("artifact://a"), 0);
+    let hint = &cut[cut.find("offset=").unwrap()..];
+    let num = |key: &str| -> usize {
+        let at = hint.find(key).unwrap() + key.len();
+        hint[at..]
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let (offset, limit) = (num("offset="), num("limit="));
+    let page: String = text
+        .lines()
+        .skip(offset - 1)
+        .take(limit)
+        .map(|l| {
+            format!(
+                "{l}
+"
+            )
+        })
+        .collect();
+    assert!(limit > 1 && page.len() <= max, "{limit} {}", page.len());
+    // Read through an artifact, the page keeps the artifact's numbering.
+    let again = azazel_agent::cut_text(&text, max, Some("artifact://a"), 99);
+    assert!(again.contains(&format!("offset={}", 99 + offset)), "{again}");
 }

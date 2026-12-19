@@ -78,6 +78,14 @@ fn source(name: &str, input: &serde_json::Value) -> Option<Source> {
 
 #[async_trait]
 impl ResultShaper for Digester {
+    fn takes(&self, name: &str, input: &serde_json::Value, bytes: usize) -> bool {
+        let large = match source(name, input) {
+            Some(Source::Mcp | Source::Web { digest: true }) => bytes > self.0.min_chars,
+            _ => false,
+        };
+        self.0.mode != DigestMode::Off && large && bytes <= MAX_DIGEST_CHARS
+    }
+
     async fn shape(&self, request: ShapeRequest<'_>, output: &mut ToolOutput) {
         let Some(source) = source(request.name, request.input) else {
             return;

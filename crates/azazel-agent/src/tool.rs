@@ -357,6 +357,12 @@ pub struct ShapeRequest<'a> {
 #[async_trait]
 pub trait ResultShaper: Send + Sync {
     async fn shape(&self, request: ShapeRequest<'_>, output: &mut ToolOutput);
+
+    /// Whether this shaper wants the whole of a result of `bytes` bytes from `name`, so the agent
+    /// does not cut it first.
+    fn takes(&self, _name: &str, _input: &Value, _bytes: usize) -> bool {
+        false
+    }
 }
 
 /// The [`ResultShaper`] of the application, as a service.
@@ -375,6 +381,44 @@ pub struct OutputRedactor(pub for<'a> fn(&'a str) -> Cow<'a, str>);
 
 /// The mark [`OutputRedactor`] leaves for each secret it hides.
 pub const REDACTED: &str = "[redacted:";
+
+/// Takes the secrets out of the text of a result, and of the diff that goes with it, and notes
+/// how many there were in `details.redacted`, for the interface to say.
+pub fn redact_output(output: &mut ToolOutput, redactor: &OutputRedactor) {
+    let mut hidden = 0;
+    let mut clean = |text: &mut String| {
+        if let Cow::Owned(clean) = (redactor.0)(text) {
+            hidden += clean
+                .matches(REDACTED)
+                .count()
+                .saturating_sub(text.matches(REDACTED).count());
+            *text = clean;
+        }
+    };
+    for block in &mut output.content {
+        if let Block::Text { text } = block {
+            clean(text);
+        }
+    }
+    if let Some(Value::String(diff)) = output
+        .details
+        .as_mut()
+        .and_then(|details| details.get_mut("diff"))
+    {
+        clean(diff);
+    }
+    if hidden == 0 {
+        return;
+    }
+    // Details of another shape belong to the tool; the text says what was hidden.
+    if let Value::Object(details) = output
+        .details
+        .get_or_insert_with(|| Value::Object(serde_json::Map::new()))
+    {
+        let before = details.get("redacted").and_then(Value::as_u64).unwrap_or(0);
+        details.insert("redacted".to_string(), (before + hidden as u64).into());
+    }
+}
 
 /// Application services keyed by type, so tools can reach them without this crate knowing them.
 /// Trait-object services are registered behind a concrete wrapper type.

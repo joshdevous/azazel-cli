@@ -1,7 +1,6 @@
 //! The gate every tool call passes: rules, the push guard, extension handlers, the mode, the user.
 //! On the way back a tool's result passes it too, where secrets are taken out when that is on.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -15,7 +14,7 @@ use crate::ext::{Event, EventBus, Outcome};
 use crate::ui::{ApprovalDecision, ApprovalRequest, Ui};
 
 pub use azazel_agent::OutputRedactor;
-use azazel_agent::tool::REDACTED;
+use azazel_agent::tool::redact_output;
 
 pub struct PermissionGate {
     state: Arc<PermissionState>,
@@ -339,6 +338,10 @@ impl Gate for PermissionGate {
     }
 
     async fn after(&self, agent: &AgentInfo, tool: &dyn Tool, call_id: &str, output: &mut ToolOutput) {
+        // Hooks and scripts get the text with its secrets already out.
+        if let Some(redactor) = self.services.get::<OutputRedactor>() {
+            redact_output(output, &redactor);
+        }
         let mut event = Event::ToolResult {
             agent: agent.clone(),
             call_id: call_id.to_string(),
@@ -352,8 +355,9 @@ impl Gate for PermissionGate {
         if let Outcome::Block { reason } = outcome {
             output.content.push(Block::text(reason));
         }
+        // What a handler added is cleaned too.
         if let Some(redactor) = self.services.get::<OutputRedactor>() {
-            redact(output, &redactor);
+            redact_output(output, &redactor);
         }
         // The file tools report the paths they changed, relative to the agent's directory:
         // `write` and `edit` one `path`, `patch` its `files` (a deleted one is no longer there).
@@ -382,42 +386,5 @@ impl Gate for PermissionGate {
                 })
                 .await;
         }
-    }
-}
-
-/// Takes the secrets out of the text of a result, and of the diff that goes with it, and notes
-/// how many there were in `details.redacted`, for the interface to say.
-fn redact(output: &mut ToolOutput, redactor: &OutputRedactor) {
-    let mut hidden = 0;
-    let mut clean = |text: &mut String| {
-        if let Cow::Owned(clean) = (redactor.0)(text) {
-            hidden += clean
-                .matches(REDACTED)
-                .count()
-                .saturating_sub(text.matches(REDACTED).count());
-            *text = clean;
-        }
-    };
-    for block in &mut output.content {
-        if let Block::Text { text } = block {
-            clean(text);
-        }
-    }
-    if let Some(Value::String(diff)) = output
-        .details
-        .as_mut()
-        .and_then(|details| details.get_mut("diff"))
-    {
-        clean(diff);
-    }
-    if hidden == 0 {
-        return;
-    }
-    // Details of another shape belong to the tool; the text says what was hidden.
-    if let Value::Object(details) = output
-        .details
-        .get_or_insert_with(|| Value::Object(serde_json::Map::new()))
-    {
-        details.insert("redacted".to_string(), hidden.into());
     }
 }
