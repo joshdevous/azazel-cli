@@ -1691,6 +1691,38 @@ async fn context_overflow_forces_one_compaction_then_fails_if_it_overflows_again
     }
 }
 
+#[tokio::test]
+async fn an_overflow_whose_summary_fails_drops_turns_and_retries_once() {
+    let mut session = start(Setup {
+        initial: history(),
+        compaction: CompactionSettings {
+            keep_recent_tokens: 1,
+            ..CompactionSettings::default()
+        },
+        ..Setup::default()
+    });
+    session.mock.push("a", MockStep::fail(AiError::ContextOverflow));
+    session
+        .mock
+        .push("a", MockStep::fail(AiError::InvalidRequest("no summary".into())));
+    session.mock.push("a", MockStep::text("third done"));
+    let events = session.run("third task").await;
+    assert!(matches!(
+        events.last(),
+        Some(AgentEvent::Idle {
+            stop: StopReason::Stop
+        })
+    ));
+    let retried = &session.mock.requests_for("a")[2];
+    let first = retried.messages[0].text();
+    assert!(
+        first.contains("were dropped because no summary could be made"),
+        "{first}"
+    );
+    assert!(!first.contains("  "), "{first}");
+    assert_eq!(last_user_text(retried), "third task");
+}
+
 fn cut_off(text: &str) -> MockStep {
     let meta = azazel_ai::AssistantMeta {
         provider: "mock".into(),

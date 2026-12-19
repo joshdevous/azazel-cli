@@ -239,6 +239,13 @@ fn push_assistant(
     phases: &[Option<String>],
 ) {
     let mut texts = 0;
+    // Phases belong to the items the API produced; when the counts differ (a block was edited or
+    // dropped) they cannot be matched by position, so none are sent.
+    let nonempty = content
+        .iter()
+        .filter(|b| matches!(b, Block::Text { text } if !text.is_empty()))
+        .count();
+    let phases = if phases.len() == nonempty { phases } else { &[] };
     for block in content {
         match block {
             Block::Text { text } if !text.is_empty() => {

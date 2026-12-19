@@ -871,12 +871,20 @@ fn the_phase_of_each_message_item_is_stored_and_replayed_per_item() {
     assert!(items[1].get("phase").is_none() && items[2].get("phase").is_none());
 
     // A phase the API did not give is omitted.
+    let reply_again = reply.clone();
     let mut partial = reply;
     partial.meta.as_mut().unwrap().phases = vec![None, Some("final_answer".to_string())];
     req.messages[1] = partial;
     let items = body(&req)["input"].clone();
     assert!(items[1].get("phase").is_none());
     assert_eq!(items[2]["phase"], "final_answer");
+
+    // Phases that do not match the text blocks one to one are not sent at all.
+    let mut short = reply_again;
+    short.meta.as_mut().unwrap().phases = vec![Some("final_answer".to_string())];
+    req.messages[1] = short;
+    let items = body(&req)["input"].clone();
+    assert!(items[1].get("phase").is_none() && items[2].get("phase").is_none());
 }
 
 #[test]

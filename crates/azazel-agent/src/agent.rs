@@ -969,6 +969,16 @@ impl Actor {
                             return Err(format!("{}; nothing left to compact", AiError::ContextOverflow));
                         }
                         Err(error) => {
+                            // The provider said the request is too large, so the window check is
+                            // met by definition: drop turns without a summary and retry once.
+                            self.core.forced_failed = true;
+                            let dropped = match self.core.own_window(&chain) {
+                                Some(window) => self.core.trim_without_summary(window, 0, 0, true),
+                                None => false,
+                            };
+                            if dropped && !matches!(error, AiError::Aborted) && !cancel.is_cancelled() {
+                                continue;
+                            }
                             return Err(format!(
                                 "{}; compaction failed: {error}",
                                 AiError::ContextOverflow
@@ -1448,7 +1458,7 @@ impl Core {
         if estimate > compact_at {
             if self.compact_failures < MAX_COMPACT_FAILURES || (overflowing && !self.forced_failed) {
                 if let Err(error) = self.compact(chain, cancel, overflowing, false, None).await {
-                    if matches!(error, AiError::Aborted) {
+                    if matches!(error, AiError::Aborted) || cancel.is_cancelled() {
                         return Err(error);
                     }
                     self.compact_failures += 1;
@@ -1474,9 +1484,15 @@ impl Core {
     /// without a model: the earlier summary, a line saying the turns were dropped, the user's
     /// messages and the recall note. It is recorded like a compaction, so a resumed session
     /// rebuilds the same context. What is taken out stays in the session for `session_recall`.
-    fn trim_without_summary(&mut self, window: u64, real_window: u64, compact_at: u64, may_drop: bool) {
+    fn trim_without_summary(
+        &mut self,
+        window: u64,
+        real_window: u64,
+        compact_at: u64,
+        may_drop: bool,
+    ) -> bool {
         if self.estimate() <= compact_at {
-            return;
+            return false;
         }
         let recall = self.recall_offered();
         let mut changed = false;
@@ -1507,7 +1523,7 @@ impl Core {
                 summary.push_str(&format!(
                     "
 
-[Earlier turns up to entry {last} were dropped because no summary could be made;                      session_recall can read them]"
+[Earlier turns up to entry {last} were dropped because no summary could be made; session_recall can read them]"
                 ));
             } else {
                 summary.push_str(
@@ -1544,7 +1560,7 @@ impl Core {
             dropped = true;
         }
         if !(changed || dropped) {
-            return;
+            return false;
         }
         locked(&self.status).context_tokens = estimate;
         let level = if dropped { 2 } else { 1 };
@@ -1559,6 +1575,7 @@ impl Core {
                 text: format!("The summary failed, so {what} instead; the session still holds them."),
             });
         }
+        dropped
     }
 
     /// A login pays for every request by its size out of a usage window, so its context is

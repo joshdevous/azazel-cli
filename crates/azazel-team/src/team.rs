@@ -2367,7 +2367,7 @@ impl Team {
 /// The first line of a terminal's command, cut to 120 characters and cleaned of secrets, so a
 /// multi-line or secret-bearing command neither breaks the report's list nor leaks.
 fn terminal_label(command: &str, redactor: Option<&azazel_agent::OutputRedactor>) -> String {
-    let first = command.lines().next().unwrap_or("").trim();
+    let first = command.trim().lines().next().unwrap_or("").trim();
     let clean = match redactor {
         Some(redactor) => (redactor.0)(first),
         None => first.into(),
@@ -2395,6 +2395,7 @@ mod tests {
             "curl -H [redacted:x]…"
         );
         assert_eq!(super::terminal_label("ls", None), "ls");
+        assert_eq!(super::terminal_label("\n  ls -la\n", None), "ls -la");
     }
     use azazel_core::agents::{DefSource, parse_def};
     use serde_json::json;
