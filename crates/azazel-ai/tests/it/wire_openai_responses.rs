@@ -855,8 +855,10 @@ fn the_phase_of_each_message_item_is_stored_and_replayed_per_item() {
         vec![Some("commentary".to_string()), Some("final_answer".to_string())]
     );
 
-    let mut req = Request::default();
-    req.messages = vec![Message::user("go"), reply.clone()];
+    let mut req = Request {
+        messages: vec![Message::user("go"), reply.clone()],
+        ..Default::default()
+    };
     let items = body(&req)["input"].clone();
     assert_eq!(items[1]["phase"], "commentary");
     assert_eq!(items[1]["content"][0]["text"], "Looking.");
@@ -889,18 +891,20 @@ fn the_phase_of_each_message_item_is_stored_and_replayed_per_item() {
 
 #[test]
 fn parallel_call_results_are_one_output_item_each_in_call_order() {
-    let mut req = Request::default();
-    req.messages = vec![
-        Message::user("go"),
-        assistant(vec![
-            tool_call("a", "read", json!({})),
-            tool_call("b", "read", json!({})),
-        ]),
-        Message::tool(vec![
-            Block::tool_result("a", "one", false),
-            Block::tool_result("b", "two", true),
-        ]),
-    ];
+    let req = Request {
+        messages: vec![
+            Message::user("go"),
+            assistant(vec![
+                tool_call("a", "read", json!({})),
+                tool_call("b", "read", json!({})),
+            ]),
+            Message::tool(vec![
+                Block::tool_result("a", "one", false),
+                Block::tool_result("b", "two", true),
+            ]),
+        ],
+        ..Default::default()
+    };
     let items = body(&req)["input"].clone();
     let kinds: Vec<&str> = items
         .as_array()
