@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-19
+
 ### Changed
 
 - A compaction summary now keeps your own messages from the summarised part word for word, newest first, as many as fit a budget taken from the context window (1k to 20k tokens) instead of only the last two; `compaction.keep_user_messages` now defaults to 50 and caps the count. A newest message over the budget is clipped to it. One long message (pasted logs) is cut at 8000 characters and marked `[clipped]`, and harness reminders are never kept.
@@ -12,6 +14,8 @@ GitHub are its section here.
 
 ### Fixed
 
+- OpenAI Responses models keep the `phase` of each message (commentary or final answer) and get it back on the next request, as the Codex models expect; it is sent only to the provider that gave it.
+- A sub-agent that leaves terminals running now names them in its result, so the lead can use or stop them.
 - A sub-agent with a result schema whose report never matched it now returns that report and the validation errors to its caller instead of only "ended without a report"; terminals a sub-agent left running are named in its result.
 
 ## [0.48.1] - 2026-12-19
