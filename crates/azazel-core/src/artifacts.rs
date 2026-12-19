@@ -58,10 +58,45 @@ fn file_name(id: &str) -> String {
     }
 }
 
+/// Deletes the spilled output of session `session` from `dir` (files named `<session>-<call>.txt`).
+pub fn remove_session(dir: &Path, session: &str) {
+    let prefix = format!("{}-", file_name(session));
+    for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if file.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
+/// Deletes the files of `dir` not written for `age`; returns how many.
+pub fn sweep(dir: &Path, age: std::time::Duration) -> usize {
+    let mut gone = 0;
+    for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = file
+            .metadata()
+            .ok()
+            .filter(|meta| meta.is_file())
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|elapsed| elapsed > age);
+        if old && std::fs::remove_file(file.path()).is_ok() {
+            gone += 1;
+        }
+    }
+    gone
+}
+
 impl ArtifactSink for ArtifactStore {
     fn spill(&self, call_id: &str, text: &str) -> Option<String> {
         let name = file_name(call_id);
-        match self.save(&format!("{name}.txt"), text.as_bytes()) {
+        // Written on a blocking thread when there is a runtime, so a large result does not stall it.
+        let saved = match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| self.save(&format!("{name}.txt"), text.as_bytes()))
+            }
+            _ => self.save(&format!("{name}.txt"), text.as_bytes()),
+        };
+        match saved {
             Ok(_) => Some(format!("artifact://{name}")),
             Err(e) => {
                 tracing::warn!("could not store artifact {name}: {e}");
@@ -73,19 +108,40 @@ impl ArtifactSink for ArtifactStore {
 
 /// The lines of `text` that `lines` asks for (1-based offset), joined by newlines; all of it when
 /// it asks for none in particular.
-fn pick_lines(text: &str, lines: Lines) -> String {
+fn pick_lines(text: &str, lines: Lines) -> Result<String, String> {
     if lines == Lines::default() {
-        return text.to_string();
+        return Ok(text.to_string());
     }
     let first = lines.offset.unwrap_or(1).max(1);
     let body = text.strip_suffix('\n').unwrap_or(text);
+    let total = body.split('\n').count();
+    if first > total {
+        return Err(format!(
+            "offset {first} is past the end of the artifact ({total} lines)"
+        ));
+    }
+    let limit = lines.limit.unwrap_or(MAX_READ_LINES);
+    if limit == 0 {
+        return Err("limit must be at least 1".to_string());
+    }
     let picked: Vec<&str> = body
         .split('\n')
         .skip(first - 1)
-        .take(lines.limit.unwrap_or(usize::MAX))
+        .take(limit.min(MAX_READ_LINES))
         .collect();
-    picked.join("\n")
+    let last = first + picked.len() - 1;
+    let mut out = picked.join("\n");
+    if last < total {
+        out.push_str(&format!(
+            "\n[lines {first}-{last} of {total}; continue with offset={}]",
+            last + 1
+        ));
+    }
+    Ok(out)
 }
+
+/// The most lines one read of an artifact returns, as for a file.
+const MAX_READ_LINES: usize = 2000;
 
 /// `artifact://<id>` for the `read` tool.
 pub struct ArtifactScheme(pub std::sync::Arc<ArtifactStore>);
@@ -109,7 +165,7 @@ impl Scheme for ArtifactScheme {
         let text = tokio::fs::read_to_string(&path)
             .await
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(vec![Block::text(pick_lines(&text, lines))])
+        Ok(vec![Block::text(pick_lines(&text, lines)?)])
     }
 }
 
@@ -140,13 +196,45 @@ mod tests {
     }
 
     #[test]
+    fn a_session_prune_removes_only_its_artifacts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ArtifactStore::new(dir.path().to_path_buf());
+        store.spill("s1-c1", "a");
+        store.spill("s2-c1", "b");
+        remove_session(dir.path(), "s1");
+        assert!(store.resolve("s1-c1").is_none() && store.resolve("s2-c1").is_some());
+        assert_eq!(sweep(dir.path(), std::time::Duration::from_secs(3600)), 0);
+        assert_eq!(sweep(dir.path(), std::time::Duration::ZERO), 1);
+    }
+
+    #[test]
     fn offset_and_limit_pick_exactly_those_lines() {
         let text: String = (1..=5000).map(|i| format!("line {i}\n")).collect();
         let lines = Lines {
             offset: Some(101),
             limit: Some(3),
         };
-        assert_eq!(pick_lines(&text, lines), "line 101\nline 102\nline 103");
-        assert_eq!(pick_lines(&text, Lines::default()), text);
+        let want = "line 101\nline 102\nline 103\n[lines 101-103 of 5000; continue with offset=104]";
+        assert_eq!(pick_lines(&text, lines).unwrap(), want);
+        assert_eq!(pick_lines(&text, Lines::default()).unwrap(), text);
+        let past = Lines {
+            offset: Some(6000),
+            limit: None,
+        };
+        assert!(pick_lines(&text, past).is_err());
+        let none = Lines {
+            offset: None,
+            limit: Some(0),
+        };
+        assert!(pick_lines(&text, none).is_err());
+        let big = Lines {
+            offset: Some(1),
+            limit: Some(100_000),
+        };
+        assert!(
+            pick_lines(&text, big)
+                .unwrap()
+                .contains("[lines 1-2000 of 5000; continue with offset=2001]")
+        );
     }
 }

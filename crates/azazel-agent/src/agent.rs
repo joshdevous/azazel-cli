@@ -23,8 +23,8 @@ use crate::hooks::{AgentHooks, Recovery, TranscriptSink};
 use crate::inspect::RequestRecord;
 use crate::repair::{self, Prepared};
 use crate::tool::{
-    ArtifactSink, CodeFirst, Deferral, Offer, Services, ShapeCtx, ShapeRequest, Shaper, Timeout, Tool,
-    ToolCtx, ToolOutput, ToolSettings, ToolSource, UpdateSink, tool_spec,
+    ArtifactSink, CodeFirst, Deferral, Offer, OutputRedactor, Services, ShapeCtx, ShapeRequest, Shaper,
+    Timeout, Tool, ToolCtx, ToolOutput, ToolSettings, ToolSource, UpdateSink, tool_spec,
 };
 
 pub const TURN_LIMIT_TEXT: &str = "Turn limit reached. Reply with your final report now.";
@@ -1994,6 +1994,9 @@ impl Core {
                 _ = tokio::time::sleep(wait) => {}
             }
         };
+        // Cut before hooks and handlers see it, so they never hold megabytes; the redactor runs
+        // first on what is saved, so no secret is written in clear.
+        self.limit_output(call_id, name, &input, &mut output);
         self.gate
             .after(&self.info, tool.as_ref(), call_id, &mut output)
             .await;
@@ -2030,7 +2033,6 @@ impl Core {
                 )
                 .await;
         }
-        self.limit_output(call_id, &mut output);
         if settings.cache_reads && tool.repeatable(&input) {
             self.answer_repeat(call_id, name, &input, &mut output);
         }
@@ -2120,8 +2122,9 @@ impl Core {
         })
     }
 
-    /// Cuts text beyond `max_result_bytes`, storing the full text as an artifact.
-    fn limit_output(&self, call_id: &str, output: &mut ToolOutput) {
+    /// Cuts text beyond `max_result_bytes`, storing the full text as an artifact. A result read
+    /// from an artifact is cut again but not saved again: the artifact is already its source.
+    fn limit_output(&self, call_id: &str, name: &str, input: &Value, output: &mut ToolOutput) {
         let max = self.limits.max_result_bytes;
         let total: usize = output
             .content
@@ -2134,40 +2137,86 @@ impl Core {
         if total <= max {
             return;
         }
-        let text = output.text_content();
-        let uri = self.artifacts.as_ref().and_then(|a| a.spill(call_id, &text));
-        // Build and test output ends with the errors, so keep the end as well as the start.
-        let (head, tail) = split_head_tail(&text, max);
-        let start = text.len() - tail.len();
-        let at_line_start = |at: usize| at == 0 || at == text.len() || text.as_bytes()[at - 1] == b'\n';
-        let saved = |hint: &str| match &uri {
-            Some(uri) => format!("; full output saved to {uri}{hint}"),
-            None => String::new(),
-        };
-        // One note names what was cut: lines when the cut falls between lines, bytes when it
-        // does not (one very long line), so the model can fetch just that part.
-        let note = if at_line_start(head.len()) && at_line_start(start) {
-            let first = head.matches('\n').count() + 1;
-            let last = text[..start].matches('\n').count();
-            let total = text.matches('\n').count() + usize::from(!text.ends_with('\n'));
-            let hint = saved(&format!(
-                " (`read` it with offset={first} and limit={})",
-                last + 1 - first
-            ));
-            format!(
-                "[lines {first}-{last} of {total} cut ({} bytes){hint}]",
-                start - head.len()
-            )
-        } else {
-            let hint = saved(" (one long line; `read` returns it whole)");
-            format!("[bytes {}-{start} of {total} cut{hint}]", head.len() + 1)
-        };
+        let mut text = output.text_content();
+        if let Some(redactor) = self.services.get::<OutputRedactor>()
+            && let std::borrow::Cow::Owned(clean) = (redactor.0)(&text)
+        {
+            text = clean;
+        }
+        let source = (name == "read")
+            .then(|| input.get("path").and_then(Value::as_str))
+            .flatten()
+            .filter(|path| path.starts_with("artifact://"))
+            .map(str::to_string);
+        // Call ids repeat across sessions, so the session leads the name.
+        let uri = source.or_else(|| {
+            self.artifacts
+                .as_ref()
+                .and_then(|a| a.spill(&format!("{}-{call_id}", self.info.session_id), &text))
+        });
         output.content.retain(|b| !matches!(b, Block::Text { .. }));
-        let gap = if head.ends_with('\n') { "" } else { "\n" };
         output
             .content
-            .insert(0, Block::text(format!("{head}{gap}{note}\n{tail}")));
+            .insert(0, Block::text(cut_text(&text, max, uri.as_deref())));
     }
+}
+
+/// The most lines one `read` of an artifact returns, as for a file.
+const READ_LINES: usize = 2000;
+
+/// `text` cut to about `max` bytes, head and tail with a note between that says what was left out
+/// and, with `uri`, where the whole text is.
+pub fn cut_text(text: &str, max: usize, uri: Option<&str>) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    // Build and test output ends with the errors, so keep the end as well as the start.
+    let (head, tail) = split_head_tail(text, max);
+    let start = text.len() - tail.len();
+    let at_line_start = |at: usize| at == 0 || at == text.len() || text.as_bytes()[at - 1] == b'\n';
+    let saved = |hint: &str| match uri {
+        Some(uri) => format!("; full output saved to {uri}{hint}"),
+        None => String::new(),
+    };
+    // One note names what was cut: lines when the cut falls between lines, bytes when it
+    // does not (one very long line), so the model can fetch just that part.
+    let note = if at_line_start(head.len()) && at_line_start(start) {
+        let first = head.matches('\n').count() + 1;
+        let last = text[..start].matches('\n').count();
+        let cut_lines = last + 1 - first;
+        let total = text.matches('\n').count() + usize::from(!text.ends_with('\n'));
+        // A page that fits the budget, so the model reads the cut part in pieces.
+        let per_line = ((start - head.len()) / cut_lines.max(1)).max(1);
+        let page = cut_lines.min(READ_LINES).min((max / per_line).max(1));
+        let more = if page < cut_lines {
+            format!(", then on from offset={}", first + page)
+        } else {
+            String::new()
+        };
+        let hint = saved(&format!(
+            " (`read` it with offset={first} and limit={page}{more})"
+        ));
+        format!(
+            "[lines {first}-{last} of {total} cut ({} bytes){hint}]",
+            start - head.len()
+        )
+    } else {
+        let hint = if !text.contains('\n') {
+            saved(" (one long line; `read` returns it whole)")
+        } else {
+            let line = text[..head.len()].matches('\n').count() + 1;
+            saved(&format!(
+                " (the cut falls inside line {line}, so it is not reachable by line; search the saved file instead)"
+            ))
+        };
+        format!("[bytes {}-{start} of {} cut{hint}]", head.len() + 1, text.len())
+    };
+    let gap = if head.is_empty() || head.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    format!("{head}{gap}{note}\n{tail}")
 }
 
 /// How many concurrency-safe tool calls of one message run at a time.
@@ -2219,6 +2268,28 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn the_note_pages_the_cut_part_and_names_long_lines_by_bytes() {
+        let text: String = (0..20_000).map(|i| format!("line {i}\n")).collect();
+        let cut = cut_text(&text, 10_000, Some("artifact://s-c1"));
+        assert!(
+            cut.contains("`read` it with offset=")
+                && cut.contains("limit=")
+                && cut.contains(", then on from offset="),
+            "{cut}"
+        );
+        assert!(cut.len() < 11_000);
+        let one = "x".repeat(50_000);
+        assert!(cut_text(&one, 1000, Some("artifact://a")).contains("one long line"));
+        let mixed = format!("a\n{}\nb\n", "x".repeat(50_000));
+        let cut = cut_text(&mixed, 1000, Some("artifact://a"));
+        assert!(
+            cut.contains("not reachable by line") && !cut.contains("one long line"),
+            "{cut}"
+        );
+        assert!(!cut_text(&one, 1000, None).starts_with('\n'));
+    }
 
     #[test]
     fn a_long_last_line_does_not_swallow_the_tail() {

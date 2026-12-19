@@ -420,7 +420,8 @@ impl Tool for EvalTool {
         options.timeout = Some(timeout);
         // The agent cuts the result once and saves the whole text; see `shell`.
         options.keep = (50_000, 50_000);
-        options.line_chars = 8 * 1024 * 1024;
+        options.keep_bytes = azazel_core::process::SPILL_KEEP_BYTES;
+        options.line_chars = azazel_core::process::SPILL_LINE_CHARS;
         options.cancel = ctx.cancel.clone();
         options.stdin = Some(input.code.into_bytes());
         options.on_live = Some(Arc::new(move |tail| update.replace(tail)));

@@ -514,9 +514,10 @@ impl Tool for ShellTool {
         options.timeout = Some(timeout);
         // The agent cuts the result once, to its size limit, and saves the whole text; cutting
         // here too would lose lines that the saved copy is meant to hold.
-        // shortcut: past 100000 lines the middle is dropped here, unsaved; upgrade when that is seen
+        // shortcut: output past the byte budgets is dropped here, so the saved copy lacks it too; upgrade when output is spooled to the artifact file as it arrives
         options.keep = (50_000, 50_000);
-        options.line_chars = 8 * 1024 * 1024;
+        options.keep_bytes = azazel_core::process::SPILL_KEEP_BYTES;
+        options.line_chars = azazel_core::process::SPILL_LINE_CHARS;
         options.cancel = ctx.cancel.clone();
         options.on_live = Some(Arc::new(move |tail| update.replace(tail)));
         options.detach = Some(self.foreground.begin(&ctx.call_id, &input.command));

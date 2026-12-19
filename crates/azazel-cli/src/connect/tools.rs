@@ -620,7 +620,10 @@ impl State {
             services: registry.services.clone(),
         };
         println!("{session}: {tool}");
-        wire(found.call(input, &ctx).await)
+        let mut output = found.call(input, &ctx).await;
+        // One WebSocket message holds the whole result, and the server refuses large ones.
+        azazel_core::toolcall::cut_output(&mut output, azazel_agent::Limits::default().max_result_bytes);
+        wire(output)
     }
 
     /// `path` resolved through links, when it is inside a shared folder.

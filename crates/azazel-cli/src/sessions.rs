@@ -265,8 +265,12 @@ pub async fn run(action: &SessionsAction, paths: &Paths) -> u8 {
             let cutoff = jiff::Timestamp::now() - age;
             let mut count = 0;
             for dir in session_dirs(paths, *all_projects) {
+                let artifacts = dir.parent().map(|project| project.join("artifacts"));
                 for s in SessionStore::prune(&dir, cutoff, None, *dry_run) {
                     count += 1;
+                    if let (false, Some(artifacts)) = (*dry_run, &artifacts) {
+                        azazel_core::artifacts::remove_session(artifacts, &s.id);
+                    }
                     println!(
                         "{} {} {}  {}",
                         if *dry_run { "would delete" } else { "deleted" },
@@ -480,6 +484,12 @@ pub fn prune_in_background(paths: &Paths, retention_days: u32, keep: String) {
         let cutoff =
             jiff::Timestamp::now() - jiff::SignedDuration::from_hours(i64::from(retention_days) * 24);
         let gone = SessionStore::prune(&dir, cutoff, Some(&keep), false);
+        if let Some(artifacts) = dir.parent().map(|project| project.join("artifacts")) {
+            for s in &gone {
+                azazel_core::artifacts::remove_session(&artifacts, &s.id);
+            }
+            azazel_core::artifacts::sweep(&artifacts, Duration::from_secs(14 * 24 * 3600));
+        }
         if !gone.is_empty() {
             tracing::info!(
                 "retention: deleted {} session(s) older than {retention_days} days",

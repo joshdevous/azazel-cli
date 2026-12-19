@@ -177,9 +177,21 @@ pub struct OutputBuffer {
     tail: VecDeque<String>,
     lines: usize,
     line_chars: usize,
+    /// Byte budgets of the head and the tail; a line count alone does not bound memory.
+    head_bytes: usize,
+    tail_bytes: usize,
+    head_used: usize,
+    tail_used: usize,
+    head_closed: bool,
 }
 
 const MAX_LINE_CHARS: usize = 4000;
+/// What a tool that leaves cutting to the agent keeps in memory: bytes of head and of tail, and
+/// characters of one line. The agent saves what is kept, so past this the saved copy is short too.
+pub const SPILL_KEEP_BYTES: (usize, usize) = (2 * 1024 * 1024, 6 * 1024 * 1024);
+pub const SPILL_LINE_CHARS: usize = 1024 * 1024;
+/// The most bytes of one line [`pump`] holds; the rest of it is dropped as it arrives.
+const PUMP_LINE_BYTES: usize = 4 * 1024 * 1024;
 
 impl OutputBuffer {
     pub fn new(head: usize, tail: usize) -> Self {
@@ -190,7 +202,25 @@ impl OutputBuffer {
             tail: VecDeque::new(),
             lines: 0,
             line_chars: MAX_LINE_CHARS,
+            head_bytes: usize::MAX,
+            tail_bytes: usize::MAX,
+            head_used: 0,
+            tail_used: 0,
+            head_closed: false,
         }
+    }
+
+    /// Keeps about this many bytes in the head and in the tail (the first line of the head and
+    /// the last of the tail are kept even when they alone are over it).
+    pub fn with_byte_budget(mut self, head: usize, tail: usize) -> Self {
+        self.head_bytes = head;
+        self.tail_bytes = tail;
+        self
+    }
+
+    /// Bytes held in memory.
+    pub fn kept_bytes(&self) -> usize {
+        self.head_used + self.tail_used
     }
 
     /// Keeps up to `chars` characters of a line instead of 4000.
@@ -205,17 +235,30 @@ impl OutputBuffer {
             None => line.to_string(),
         };
         self.lines += 1;
-        if self.head.len() < self.head_limit {
-            self.head.push(line);
-            return;
+        let size = line.len();
+        if !self.head_closed && self.head.len() < self.head_limit {
+            if self.head.is_empty() || self.head_used + size <= self.head_bytes {
+                self.head_used += size;
+                self.head.push(line);
+                return;
+            }
+            self.head_closed = true;
         }
         if self.tail_limit == 0 {
             return;
         }
-        if self.tail.len() == self.tail_limit {
-            self.tail.pop_front();
+        if self.tail.len() == self.tail_limit
+            && let Some(old) = self.tail.pop_front()
+        {
+            self.tail_used -= old.len();
         }
+        self.tail_used += size;
         self.tail.push_back(line);
+        while self.tail_used > self.tail_bytes && self.tail.len() > 1 {
+            if let Some(old) = self.tail.pop_front() {
+                self.tail_used -= old.len();
+            }
+        }
     }
 
     pub fn lines(&self) -> usize {
@@ -226,7 +269,10 @@ impl OutputBuffer {
         let mut out = self.head.join("\n");
         let omitted = self.lines - self.head.len() - self.tail.len();
         if omitted > 0 {
-            out.push_str(&format!("\n[… {omitted} lines omitted …]"));
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&format!("[… {omitted} lines omitted …]"));
         }
         for line in &self.tail {
             if !out.is_empty() {
@@ -587,6 +633,8 @@ pub struct RunOptions {
     pub keep: (usize, usize),
     /// The most characters kept of one line; the rest is cut.
     pub line_chars: usize,
+    /// Bytes to keep of the start and of the end of the output, besides the line counts of `keep`.
+    pub keep_bytes: (usize, usize),
     /// Cancelling this lets go of the command instead of ending it: [`run`] returns at once and
     /// hands the running process over in [`RunOutput::detached`].
     pub detach: Option<CancellationToken>,
@@ -606,6 +654,7 @@ impl RunOptions {
             on_live: None,
             keep: (100, 300),
             line_chars: MAX_LINE_CHARS,
+            keep_bytes: (usize::MAX, usize::MAX),
             detach: None,
             priority: ProcessPriority::Normal,
         }
@@ -783,12 +832,18 @@ fn pump(
         let mut buf = [0u8; 8192];
         let mut line = Vec::new();
         let mut split = Vec::new();
-        let send = |raw: &[u8]| {
+        let mut clipped = false;
+        let send = |raw: &[u8], clipped: bool| {
             let text = String::from_utf8_lossy(raw);
             let line = text.trim_end_matches(['\n', '\r']);
             // A carriage return redraws a progress line; keep its final state.
             let line = line.rsplit('\r').next().unwrap_or(line);
-            tx.send(line.to_string()).is_ok()
+            let line = if clipped {
+                format!("{line}… [line truncated]")
+            } else {
+                line.to_string()
+            };
+            tx.send(line).is_ok()
         };
         loop {
             let n = match pipe.read(&mut buf).await {
@@ -805,17 +860,24 @@ fn pump(
                 }
             }
             for piece in chunk.split_inclusive(|byte| *byte == b'\n') {
-                line.extend_from_slice(piece);
+                // A line is held only up to a limit: `grep` over a minified bundle prints one of
+                // megabytes, and a stream without newlines would otherwise fill memory.
+                let room = PUMP_LINE_BYTES.saturating_sub(line.len());
+                if piece.len() > room {
+                    clipped = true;
+                }
+                line.extend_from_slice(&piece[..piece.len().min(room)]);
                 if piece.ends_with(b"\n") {
-                    if !send(&line) {
+                    if !send(&line, clipped) {
                         return;
                     }
                     line.clear();
+                    clipped = false;
                 }
             }
         }
         if !line.is_empty() {
-            send(&line);
+            send(&line, clipped);
         }
     });
 }
@@ -875,7 +937,9 @@ pub async fn run_program(program: &Path, args: &[String], options: RunOptions) -
     let mut clock = tokio::time::interval(LIVE_INTERVAL);
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    let mut output = OutputBuffer::new(options.keep.0, options.keep.1).with_line_chars(options.line_chars);
+    let mut output = OutputBuffer::new(options.keep.0, options.keep.1)
+        .with_line_chars(options.line_chars)
+        .with_byte_budget(options.keep_bytes.0, options.keep_bytes.1);
     let take = |line: String, output: &mut OutputBuffer| {
         if let Some(on_line) = &options.on_line {
             on_line(&line);
@@ -1067,6 +1131,41 @@ mod tests {
         let mut long = OutputBuffer::new(1, 0);
         long.push(&"x".repeat(5000));
         assert!(long.render().ends_with("… [line truncated]"));
+    }
+
+    #[test]
+    fn output_buffer_byte_budget_bounds_memory_and_omitted_note_has_no_leading_blank() {
+        let mut buffer = OutputBuffer::new(50_000, 50_000).with_byte_budget(1000, 3000);
+        for i in 0..300_000 {
+            buffer.push(&format!("line {i}"));
+        }
+        assert!(buffer.kept_bytes() < 5000, "{}", buffer.kept_bytes());
+        assert_eq!(buffer.lines(), 300_000);
+        assert!(buffer.render().contains("lines omitted"));
+        assert!(buffer.render().ends_with("line 299999"));
+        let mut none = OutputBuffer::new(0, 0);
+        none.push("x");
+        assert_eq!(none.render(), "[… 1 lines omitted …]");
+    }
+
+    #[tokio::test]
+    async fn a_huge_single_line_is_clipped_while_it_is_read() {
+        let shell = Shell::resolve("");
+        let script = if shell.is_posix() {
+            "yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | head -c 20000000 | tr -d '\n'"
+        } else {
+            "[Console]::Out.Write(('x' * 20000000))"
+        };
+        let mut options = RunOptions::new(std::env::temp_dir());
+        options.keep_bytes = SPILL_KEEP_BYTES;
+        options.line_chars = SPILL_LINE_CHARS;
+        let out = run(&shell, script, options).await.unwrap();
+        assert!(
+            out.output.kept_bytes() <= 5 * 1024 * 1024,
+            "{}",
+            out.output.kept_bytes()
+        );
+        assert!(out.output.render().ends_with("[line truncated]"));
     }
 
     #[tokio::test]

@@ -1243,7 +1243,7 @@ impl App {
         // Last, so that it sees only the stops no other extension turned into another round.
         registry.load(&SkillGrantsExt)?;
         // Calls a script makes for an agent pass the same gate as the agent's own.
-        services.insert(Arc::new(ToolCaller::new(
+        let mut caller = ToolCaller::new(
             registry.tools.clone(),
             Arc::new(PermissionGate::new(
                 permissions.clone(),
@@ -1251,7 +1251,9 @@ impl App {
                 services.clone(),
                 shell.is_posix(),
             )),
-        )));
+        );
+        caller.max_result_bytes = config.tools.max_result_bytes;
+        services.insert(Arc::new(caller));
         if config.tools.format_on_write {
             services.insert(Arc::new(azazel_tools::format::Formatters::new(
                 config.tools.format.clone(),

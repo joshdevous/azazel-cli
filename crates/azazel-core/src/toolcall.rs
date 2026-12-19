@@ -153,6 +153,8 @@ pub struct ToolCaller {
     pub gate: Arc<dyn Gate>,
     /// The tools of agents that are offered fewer than the registry holds, by agent id.
     scopes: RwLock<HashMap<String, Arc<dyn ToolSource>>>,
+    /// Text of a result beyond this many bytes is cut before hooks and the caller see it.
+    pub max_result_bytes: usize,
 }
 
 impl ToolCaller {
@@ -161,6 +163,7 @@ impl ToolCaller {
             tools,
             gate,
             scopes: RwLock::default(),
+            max_result_bytes: azazel_agent::Limits::default().max_result_bytes,
         }
     }
 
@@ -235,11 +238,33 @@ impl ToolCaller {
                 return ToolOutput::error(ABORTED_TEXT);
             }
         };
+        cut_output(&mut output, self.max_result_bytes);
         self.gate
             .after(&ctx.agent, tool.as_ref(), &ctx.call_id, &mut output)
             .await;
         output
     }
+}
+
+/// Cuts the text of `output` to about `max` bytes, keeping head and tail. Nothing is saved: a
+/// script or another machine gets a result that fits, and the note says what was left out.
+pub fn cut_output(output: &mut ToolOutput, max: usize) {
+    let size: usize = output
+        .content
+        .iter()
+        .map(|b| match b {
+            azazel_ai::Block::Text { text } => text.len(),
+            _ => 0,
+        })
+        .sum();
+    if size <= max {
+        return;
+    }
+    let text = azazel_agent::cut_text(&output.text_content(), max, None);
+    output
+        .content
+        .retain(|b| !matches!(b, azazel_ai::Block::Text { .. }));
+    output.content.insert(0, azazel_ai::Block::text(text));
 }
 
 #[cfg(test)]
@@ -306,6 +331,20 @@ mod tests {
             self.0.lock().unwrap().push(format!("after {}", tool.name()));
             output.content.push(azazel_ai::Block::text("[seen]"));
         }
+    }
+
+    #[test]
+    fn a_result_over_the_budget_is_cut_with_a_note_and_a_small_one_is_untouched() {
+        let mut big = ToolOutput::text((0..2000).map(|i| format!("row {i}\n")).collect::<String>());
+        cut_output(&mut big, 1000);
+        let text = big.text_content();
+        assert!(
+            text.len() < 1500 && text.contains("cut") && text.starts_with("row 0"),
+            "{text}"
+        );
+        let mut small = ToolOutput::text("ok");
+        cut_output(&mut small, 1000);
+        assert_eq!(small.text_content(), "ok");
     }
 
     fn ctx(agent: &str, call_id: &str) -> ToolCtx {

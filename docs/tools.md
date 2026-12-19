@@ -1302,15 +1302,15 @@ once, during a retry wait too.
 A tool result whose text exceeds `max_result_bytes` (default 50000) is cut to that size, keeping the first 40% and the
 last 60% (build and test output ends with the errors) with a note between them. Each cut moves to a line boundary
 unless that would cost more than half of the end part, as with one very long last line. The full text is saved
-under `~/.azazel/projects/<slug>/artifacts/` and the note reads:
+under `~/.azazel/projects/<slug>/artifacts/<session id>-<call id>.txt` and the note reads:
 
 ```text
-[lines 101-4880 of 5000 cut (46901 bytes); full output saved to artifact://<call id> (`read` it with offset=101 and limit=4780)]
+[lines 101-4880 of 5000 cut (46901 bytes); full output saved to artifact://<session id>-<call id> (`read` it with offset=101 and limit=1500, then on from offset=1601)]
 ```
 
-Text without line breaks to cut at (one very long line) gets `[bytes 801-48800 of 50000 cut; full output saved to artifact://<call id> ...]`
-instead. The note is the only one: `shell` does not cut its output first. An error result is cut the same way.
-`read artifact://<call id>` with `offset` and `limit` returns exactly the lines the note names. The same directory holds other files tools produce:
+Text without line breaks to cut at (one very long line) gets `[bytes 801-48800 of 50000 cut; full output saved to artifact://<session id>-<call id> ...]`
+instead; when only part of the text is one long line, the note says the cut is not reachable by line. The `limit` in the hint is a page that fits the budget. Secrets are redacted before the text is saved, and hooks and `ToolResult` handlers get the cut text. `shell` and `eval` keep at most 2 MB of the start and 6 MB of the end of the output in memory (a line is cut at 1 MB), so past that the saved copy is short too. An error result is cut the same way. A script's tool call, and a tool run for a connected PC, get the cut text as well.
+`read artifact://<id>` with `offset` and `limit` returns those lines, at most 2000 per call; an offset past the end or a `limit` of 0 is an error. Reading an artifact never saves a new one. `azazel sessions prune` deletes the artifacts of the sessions it removes, and artifacts older than 14 days are removed at startup. The same directory holds other files tools produce:
 screenshots, recordings, downloads that are not text, worktree patches.
 
 ## Slimmer and digested results
