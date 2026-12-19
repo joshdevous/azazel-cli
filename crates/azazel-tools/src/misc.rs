@@ -192,7 +192,9 @@ impl EventHandler for TodoNudge {
                 nudged.clear();
                 touched.clear();
             }
-            Event::ToolResult { agent, tool, .. } if tool == "todo" => {
+            Event::ToolResult {
+                agent, tool, output, ..
+            } if tool == "todo" && !output.is_error => {
                 touched.insert(agent.id.clone());
             }
             Event::Stop { agent, .. } => {

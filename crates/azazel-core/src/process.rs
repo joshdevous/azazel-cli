@@ -261,6 +261,11 @@ impl OutputBuffer {
         }
     }
 
+    /// Lines seen that are in neither the head nor the tail.
+    pub fn omitted(&self) -> usize {
+        self.lines - self.head.len() - self.tail.len()
+    }
+
     pub fn lines(&self) -> usize {
         self.lines
     }
@@ -863,7 +868,16 @@ fn pump(
                 // A line is held only up to a limit: `grep` over a minified bundle prints one of
                 // megabytes, and a stream without newlines would otherwise fill memory.
                 let room = PUMP_LINE_BYTES.saturating_sub(line.len());
-                if piece.len() > room {
+                // The newline ends the line and is not part of what is held.
+                if piece
+                    .strip_suffix(
+                        b"
+",
+                    )
+                    .unwrap_or(piece)
+                    .len()
+                    > room
+                {
                     clipped = true;
                 }
                 line.extend_from_slice(&piece[..piece.len().min(room)]);
@@ -1166,6 +1180,31 @@ mod tests {
             out.output.kept_bytes()
         );
         assert!(out.output.render().ends_with("[line truncated]"));
+    }
+
+    #[tokio::test]
+    async fn a_line_of_exactly_the_limit_is_not_marked_truncated() {
+        for (extra, marked) in [(0, false), (1, true)] {
+            let (mut writer, reader) = tokio::io::duplex(64 * 1024);
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            pump_lines(reader, tx);
+            tokio::spawn(async move {
+                let mut data = vec![b'x'; PUMP_LINE_BYTES + extra];
+                data.push(10);
+                let _ = tokio::io::AsyncWriteExt::write_all(&mut writer, &data).await;
+            });
+            let line = rx.recv().await.unwrap();
+            assert_eq!(line.ends_with("[line truncated]"), marked);
+        }
+    }
+
+    #[test]
+    fn omitted_counts_lines_in_neither_head_nor_tail() {
+        let mut buffer = OutputBuffer::new(1, 1);
+        for i in 0..5 {
+            buffer.push(&format!("l{i}"));
+        }
+        assert_eq!(buffer.omitted(), 3);
     }
 
     #[tokio::test]

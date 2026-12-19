@@ -1,6 +1,6 @@
 //! Model metadata: context window, output limit, capabilities and prices.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::path::Path;
 
@@ -41,6 +41,10 @@ pub struct ModelInfo {
     pub thinking_levels: Vec<ThinkingLevel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<Cost>,
+    /// True while `context_window` and `max_output` are the placeholders of [`ModelInfo::unknown`]:
+    /// a listing that names no limits keeps it, and the router then takes a guess instead.
+    #[serde(skip)]
+    pub limits_unknown: bool,
 }
 
 impl ModelInfo {
@@ -56,6 +60,7 @@ impl ModelInfo {
             reasoning: false,
             thinking_levels: Vec::new(),
             cost: None,
+            limits_unknown: true,
         }
     }
 
@@ -66,6 +71,33 @@ impl ModelInfo {
     /// The level a request for `wanted` is made at (see [`ThinkingLevel::nearest`]).
     pub fn thinking_level(&self, wanted: ThinkingLevel) -> ThinkingLevel {
         wanted.nearest(&self.thinking_levels)
+    }
+}
+
+fn override_model(model: &mut ModelInfo, o: &ModelOverride) {
+    if let Some(v) = &o.name {
+        model.name = Some(v.clone());
+    }
+    if let Some(v) = o.context_window {
+        model.context_window = v;
+        model.limits_unknown = false;
+    }
+    if let Some(v) = o.max_output {
+        model.max_output = v;
+        model.limits_unknown = false;
+    }
+    if let Some(v) = o.vision {
+        model.vision = v;
+    }
+    if let Some(levels) = &o.thinking_levels {
+        model.thinking_levels = levels.clone();
+        model.reasoning = levels.iter().any(|level| *level != ThinkingLevel::Off);
+    }
+    if let Some(v) = o.reasoning {
+        model.reasoning = v;
+    }
+    if let Some(v) = o.cost {
+        model.cost = Some(v);
     }
 }
 
@@ -182,39 +214,32 @@ impl Catalog {
         }
     }
 
-    /// Keys are `provider/id`; an override for an unknown model starts from [`ModelInfo::unknown`].
+    /// Keys are `provider/id`; an override for an unknown model starts from [`Catalog::guess`]
+    /// (taken once every override that names a window is in, so those count), else from
+    /// [`ModelInfo::unknown`].
     pub fn apply_overrides(&mut self, overrides: &BTreeMap<String, ModelOverride>) {
+        let mut pending = BTreeSet::new();
         for (key, o) in overrides {
             let Some((provider, id)) = key.split_once('/') else {
                 tracing::warn!("ignoring model override `{key}`: expected `provider/id`");
                 continue;
             };
-            let start = self.guess(provider, id);
-            let model = self
-                .models
-                .entry(key.clone())
-                .or_insert_with(|| start.unwrap_or_else(|| ModelInfo::unknown(provider, id)));
-            if let Some(v) = &o.name {
-                model.name = Some(v.clone());
-            }
-            if let Some(v) = o.context_window {
-                model.context_window = v;
-            }
-            if let Some(v) = o.max_output {
-                model.max_output = v;
-            }
-            if let Some(v) = o.vision {
-                model.vision = v;
-            }
-            if let Some(levels) = &o.thinking_levels {
-                model.thinking_levels = levels.clone();
-                model.reasoning = levels.iter().any(|level| *level != ThinkingLevel::Off);
-            }
-            if let Some(v) = o.reasoning {
-                model.reasoning = v;
-            }
-            if let Some(v) = o.cost {
-                model.cost = Some(v);
+            let model = self.models.entry(key.clone()).or_insert_with(|| {
+                if o.context_window.is_none() || o.max_output.is_none() {
+                    pending.insert(key.clone());
+                }
+                ModelInfo::unknown(provider, id)
+            });
+            override_model(model, o);
+        }
+        self.reindex();
+        for key in &pending {
+            let Some((provider, id)) = key.split_once('/') else {
+                continue;
+            };
+            if let Some(mut model) = self.derive(provider, id, &pending) {
+                override_model(&mut model, &overrides[key]);
+                self.models.insert(key.clone(), model);
             }
         }
         self.reindex();
@@ -248,6 +273,13 @@ impl Catalog {
         if self.contains(provider, id) {
             return None;
         }
+        self.derive(provider, id, &BTreeSet::new())
+    }
+
+    /// [`Catalog::guess`] without the check for an entry of its own, ignoring the keys in `skip`
+    /// and the entry's own key.
+    fn derive(&self, provider: &str, id: &str, skip: &BTreeSet<String>) -> Option<ModelInfo> {
+        let own = format!("{provider}/{id}");
         let base = base_id(id);
         if base.is_empty() {
             return None;
@@ -256,6 +288,7 @@ impl Catalog {
             .by_base
             .get(&base)?
             .iter()
+            .filter(|key| **key != own && !skip.contains(*key))
             .filter_map(|key| self.models.get(key))
             .filter(|m| m.context_window > 0 && m.max_output > 0);
         let first = found.next()?;
@@ -265,12 +298,26 @@ impl Catalog {
         info.vision = first.vision;
         info.reasoning = first.reasoning;
         info.thinking_levels = first.thinking_levels.clone();
+        let mut restricted = !info.thinking_levels.is_empty();
+        info.limits_unknown = false;
         for m in found {
             info.context_window = info.context_window.min(m.context_window);
             info.max_output = info.max_output.min(m.max_output);
             info.vision &= m.vision;
             info.reasoning &= m.reasoning;
-            info.thinking_levels.retain(|l| m.thinking_levels.contains(l));
+            // An empty list means every level: it narrows nothing.
+            if !m.thinking_levels.is_empty() {
+                if restricted {
+                    info.thinking_levels.retain(|l| m.thinking_levels.contains(l));
+                } else {
+                    info.thinking_levels = m.thinking_levels.clone();
+                    restricted = true;
+                }
+            }
+        }
+        // Levels with nothing in common must not read as "every level".
+        if restricted && info.thinking_levels.is_empty() {
+            info.thinking_levels.push(ThinkingLevel::Off);
         }
         Some(info)
     }
@@ -535,6 +582,51 @@ mod tests {
         assert_eq!((a.context_window, a.max_output, a.vision), (1000, 77, true));
         let new = catalog.get("mock", "new");
         assert_eq!((new.context_window, new.reasoning), (128_000, true));
+    }
+
+    #[test]
+    fn a_guess_sees_models_made_by_other_overrides() {
+        let overrides = BTreeMap::from([
+            (
+                "a/base-model".to_string(),
+                ModelOverride {
+                    context_window: Some(50_000),
+                    max_output: Some(5_000),
+                    ..Default::default()
+                },
+            ),
+            (
+                "b/base-model-1214".to_string(),
+                ModelOverride {
+                    vision: Some(true),
+                    ..Default::default()
+                },
+            ),
+        ]);
+        let catalog = Catalog::load(None, &overrides);
+        let b = catalog.get("b", "base-model-1214");
+        assert_eq!((b.context_window, b.max_output, b.vision), (50_000, 5_000, true));
+    }
+
+    #[test]
+    fn a_guess_does_not_widen_thinking_levels() {
+        use ThinkingLevel::{High, Low, Medium};
+        let mut restricted = ModelInfo::unknown("a", "think-model");
+        restricted.thinking_levels = vec![Low, High];
+        let any = ModelInfo::unknown("b", "think-model");
+        let mut other = ModelInfo::unknown("c", "think-model");
+        other.thinking_levels = vec![Low, Medium];
+        let mut catalog = Catalog::default();
+        catalog.merge([restricted, any]);
+        assert_eq!(
+            catalog.guess("d", "think-model").unwrap().thinking_levels,
+            vec![Low, High]
+        );
+        catalog.merge([other]);
+        assert_eq!(
+            catalog.guess("d", "think-model").unwrap().thinking_levels,
+            vec![Low]
+        );
     }
 
     #[test]

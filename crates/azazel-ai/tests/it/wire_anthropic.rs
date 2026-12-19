@@ -1601,11 +1601,13 @@ fn parse_models_reads_limits_and_capabilities_and_defaults_the_rest() {
         max_output: 128_000,
         vision: true,
         reasoning: true,
+        limits_unknown: false,
         ..ModelInfo::unknown("mock", "mock-large")
     };
     let text = ModelInfo {
         context_window: 200_000,
         max_output: 16_000,
+        limits_unknown: false,
         ..ModelInfo::unknown("mock", "mock-text")
     };
     // Unknown limits and capabilities keep the conservative defaults; retired models are left out.

@@ -812,6 +812,7 @@ fn parse_models_fills_reported_fields_and_defaults_the_rest() {
                 cache_read: 0.3,
                 cache_write: 3.75,
             }),
+            limits_unknown: false,
             ..ModelInfo::unknown("mock", "vendor/mock-rich")
         }
     );

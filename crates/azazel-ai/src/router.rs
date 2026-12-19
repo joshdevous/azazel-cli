@@ -491,12 +491,12 @@ impl Router {
             return self.catalog.get(&model.provider, &model.model);
         };
         // A listing without limits (a reseller's) reads as the defaults: take the guess instead.
-        let none = ModelInfo::unknown(&model.provider, &model.model);
-        if (info.context_window, info.max_output) == (none.context_window, none.max_output)
+        if info.limits_unknown
             && let Some(guess) = self.catalog.guess(&model.provider, &model.model)
         {
             info.context_window = guess.context_window;
             info.max_output = guess.max_output;
+            info.limits_unknown = false;
             if !info.vision && !info.reasoning && info.thinking_levels.is_empty() {
                 info.vision = guess.vision;
                 info.reasoning = guess.reasoning;
@@ -768,13 +768,14 @@ impl Router {
                 .as_ref()
                 .and_then(|accounts| accounts.selected(&model.provider));
             let error = match provider.stream(&info, &req, cancel.clone()).await.map_err(|e| {
-                // A guessed window is the smallest of the same model's listings, so it may be used.
-                let window = if self.catalog.contains(&model.provider, &model.model) {
-                    Some(self.catalog.get(&model.provider, &model.model).context_window)
-                } else {
+                // The window the provider listed counts; a guess (the smallest window of the same
+                // model's listings) only stands in when no limits are known.
+                let window = if info.limits_unknown {
                     self.catalog
                         .guess(&model.provider, &model.model)
                         .map(|g| g.context_window)
+                } else {
+                    Some(info.context_window)
                 };
                 overflow_behind_billing(e, &req, window, provider.openai_compatible(&info))
             }) {
@@ -1750,6 +1751,41 @@ mod tests {
             (info.context_window, info.max_output, info.vision),
             (200_000, 20_000, true)
         );
+    }
+
+    #[tokio::test]
+    async fn a_listing_with_limits_is_not_replaced_by_the_guess() {
+        struct Small;
+        #[async_trait::async_trait]
+        impl Provider for Small {
+            fn id(&self) -> &str {
+                "reseller"
+            }
+            async fn stream(
+                &self,
+                _: &ModelInfo,
+                _: &Request,
+                _: CancellationToken,
+            ) -> Result<EventStream, AiError> {
+                Err(AiError::ContextOverflow)
+            }
+            async fn list_models(&self) -> Result<Vec<ModelInfo>, AiError> {
+                let mut info = ModelInfo::unknown("reseller", "reseller-model-1214");
+                info.context_window = 128_000;
+                info.max_output = 8192;
+                info.limits_unknown = false;
+                Ok(vec![info])
+            }
+        }
+        let mut catalog = Catalog::default();
+        let mut known = ModelInfo::unknown("other", "reseller-model");
+        known.context_window = 200_000;
+        known.max_output = 20_000;
+        catalog.merge([known]);
+        let router = Router::new(vec![Arc::new(Small)], catalog, BTreeMap::new(), policy());
+        let model = ModelRef::new("reseller", "reseller-model-1214");
+        let info = router.model_info_discovered(&model).await;
+        assert_eq!((info.context_window, info.max_output), (128_000, 8192));
     }
 
     fn quota() -> AiError {

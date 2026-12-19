@@ -555,6 +555,12 @@ impl Tool for ShellTool {
                 None => ("killed by a signal".to_string(), true),
             }
         };
+        let dropped = result.output.omitted();
+        let status = if dropped > 0 {
+            format!("{status}; {dropped} lines were dropped and are not saved")
+        } else {
+            status
+        };
         ToolOutput {
             content: vec![azazel_ai::Block::text(format!("{text}\n{status}"))],
             is_error: failed,

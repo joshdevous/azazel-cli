@@ -489,9 +489,11 @@ fn model_info(provider: &ProviderConfig, entry: &Value) -> Option<ModelInfo> {
     let limit = |key: &str| entry.get(key).and_then(Value::as_u64).filter(|n| *n > 0);
     if let Some(tokens) = limit("max_input_tokens") {
         info.context_window = tokens;
+        info.limits_unknown = false;
     }
     if let Some(tokens) = limit("max_tokens") {
         info.max_output = u32::try_from(tokens).unwrap_or(u32::MAX);
+        info.limits_unknown = false;
     }
     let supported = |capability: &str| {
         entry

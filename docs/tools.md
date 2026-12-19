@@ -944,7 +944,7 @@ agent on its plan:
 - **The agent is reminded of it.** While the list has an item that is not `done`, every request ends with a note
   such as `[Plan] 1/3 done`, followed by the list as `[x]`, `[~]` and `[ ]` lines. It stops when every item is
   done or the list is cleared.
-- **It cannot stop and forget it.** When an agent (a sub-agent too) ends its turn with an item not `done`, it is sent back once per prompt with a note that lists the open items and asks it to finish them, mark them done or drop them, or say why they stay open. It does not count toward `limits.stop_hook_retries`. `guards.todo_reminder = false` turns it off.
+- **It cannot stop and forget it.** When the lead ends its turn with an item not `done` in a list it changed during this prompt (not in plan mode, and never a sub-agent), it is sent back once per prompt with a note that lists the open items and asks it to finish them, mark them done or drop them, or say why they stay open. It does not count toward `limits.stop_hook_retries`. `guards.todo_reminder = false` turns it off.
 
 The note is added to what is sent, after the conversation and beside the date and the mode. It is not part of the
 session, so it costs no context later and leaves the [cached part](models-and-logins.md#prompt-cache) of the

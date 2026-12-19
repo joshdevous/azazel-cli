@@ -859,6 +859,7 @@ fn parse_models_keeps_generative_models_and_fills_reported_limits() {
                 context_window: 1_048_576,
                 max_output: 65_536,
                 reasoning: true,
+                limits_unknown: false,
                 ..ModelInfo::unknown("mock", "mock-pro")
             },
             ModelInfo::unknown("mock", "mock-lite"),

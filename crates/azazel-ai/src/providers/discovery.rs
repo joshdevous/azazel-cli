@@ -162,6 +162,7 @@ pub(super) fn ollama_model(
             })
         })
         .filter(|tokens| *tokens > 0);
+    info.limits_unknown = false;
     info.context_window = configured
         .or(context_override)
         .or(trained)
@@ -222,6 +223,7 @@ pub(super) fn lm_studio_models(provider: &str, body: &Value) -> Vec<ModelInfo> {
                 .or_else(|| tokens("max_model_len"));
             if let Some(window) = window {
                 info.context_window = window;
+                info.limits_unknown = false;
                 info.max_output = info.max_output.min(u32::try_from(window).unwrap_or(u32::MAX));
             }
             let sees = entry

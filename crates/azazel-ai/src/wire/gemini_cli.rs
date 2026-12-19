@@ -91,6 +91,7 @@ pub fn parse_models(provider: &ProviderConfig, body: &Value) -> Vec<ModelInfo> {
                 max_output: MAX_OUTPUT,
                 vision: true,
                 reasoning: true,
+                limits_unknown: false,
                 ..ModelInfo::unknown(&provider.id, id)
             });
         }

@@ -7,11 +7,11 @@ GitHub are its section here.
 
 ### Added
 
-- An agent that tries to stop with items on its todo list that are not done is sent back once per prompt with a note listing them; `guards.todo_reminder = false` turns it off.
+- The lead, when it tries to stop with items not done on a todo list it changed during this prompt (not in plan mode; sub-agents are not sent back), is sent back once per prompt with a note listing them; `guards.todo_reminder = false` turns it off.
 
 ### Changed
 
-- Prompt tweaks: the rules ask for independent reads and searches in one message and no re-reading of what is already known, the compaction summary ends by telling the model to carry on with the next step, and the `todo` tool says to skip it for one-step tasks and to finish every item.
+- Prompt tweaks: the rules ask for independent reads and searches in one message and no re-reading of what is already known, the compaction summary ends with "If you were in the middle of a task, continue it; a newer user message takes precedence.", and the `todo` tool says to skip it for one-step tasks and to finish every item.
 - After a pause longer than the provider's prompt cache lives (5 minutes unless the provider reports otherwise), old re-readable tool results are elided at the next request even below `micro_threshold` and `micro_min_savings`, since the cache was lost anyway (with `cache.warming`, after `warm_minutes` plus that lifetime).
 - The compaction summary now has fixed sections (objective, user requirements, decisions and why, work state with what was committed or pushed, next step, relevant files, errors still relevant), skips instruction files and the environment, and when an earlier summary exists the summariser updates it instead of summarising it again, so summaries stay short across compactions.
 - Long tool output is cut once, with one note that names the lines (or bytes, for one very long line) left out and the `artifact://` copy that holds everything; `read` of that artifact now takes `offset` and `limit`. `shell` and `eval` no longer cut output to 100 + 300 lines before that; they keep up to 2 MB of the start and 6 MB of the end in memory, so huge output (a 20 MB line) cannot fill it. Hooks, scripts and connected PCs get the cut text, secrets are redacted before it is saved, the note pages the cut part, `read` of an artifact returns at most 2000 lines, artifacts are named by session; they are deleted with their session (`azazel sessions delete`, `azazel sessions prune`, `retention_days`), and the daily retention sweep removes `.txt` ones older than 14 days that belong to no session, leaving patches, screenshots and downloads alone. A huge error message is cut the same way.

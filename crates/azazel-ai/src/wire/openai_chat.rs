@@ -507,6 +507,7 @@ fn model_info(provider: &ProviderConfig, entry: &Value) -> Option<ModelInfo> {
     ]);
     if let Some(window) = window {
         info.context_window = window;
+        info.limits_unknown = false;
     }
     let limit = first(&[
         "/max_completion_tokens",
@@ -518,6 +519,9 @@ fn model_info(provider: &ProviderConfig, entry: &Value) -> Option<ModelInfo> {
         "/capabilities/limits/max_output_tokens",
         "/model_spec/maxCompletionTokens",
     ]);
+    if limit.is_some() {
+        info.limits_unknown = false;
+    }
     if let Some(limit) = limit {
         // A model cannot write more than its window holds, whatever its list says.
         let limit = limit.min(info.context_window);
