@@ -1442,9 +1442,12 @@ async fn full_compaction_summarises_the_old_span_and_keeps_the_recent_tail() {
         )]
     );
     let resumed = &requests[5];
-    assert_eq!(
-        resumed.messages[0].text(),
-        "Summary of the conversation so far:\n\n## Goal\nship it\n\nYour last messages from the summarised part, word for word:\n<user-message>\ngo\n</user-message>"
+    assert!(
+        resumed.messages[0].text().starts_with(
+            "Summary of the conversation so far:\n\n## Goal\nship it\n\nYour last messages from the summarised part, word for word:\n<user-message>\ngo\n</user-message>"
+        ),
+        "{}",
+        resumed.messages[0].text()
     );
     assert_eq!(
         resumed.messages.iter().map(|m| m.role).collect::<Vec<_>>(),
@@ -1554,9 +1557,12 @@ async fn with_the_recall_tool_elided_results_and_summaries_name_the_entries_that
         note.contains("up to entry m5") && note.contains("session_recall"),
         "{note}"
     );
-    assert_eq!(
-        requests[5].messages[0].text(),
-        format!("Summary of the conversation so far:\n\n{summary}")
+    assert!(
+        requests[5].messages[0]
+            .text()
+            .starts_with(&format!("Summary of the conversation so far:\n\n{summary}")),
+        "{}",
+        requests[5].messages[0].text()
     );
 }
 

@@ -73,6 +73,10 @@ pub struct ContextEntry {
 pub(crate) const IMAGE_TOKENS: u64 = 1500;
 const ELIDED_PREFIX: &str = "[result elided: ";
 const SUMMARY_PREFIX: &str = "Summary of the conversation so far:\n\n";
+/// The closing line of a summary message: what to do on resuming.
+const CONTINUE_NOTE: &str = "
+
+[The conversation continues from this summary. Carry on with the next step without restarting or asking again, or stop and ask if the next step is unclear.]";
 /// How the note under a summary starts that says where the summarised messages can be read again.
 const RECALL_NOTE_PREFIX: &str = "\n\n[The messages summarised above are kept in the session";
 
@@ -531,6 +535,7 @@ fn kept_messages(summary: &Message) -> Vec<String> {
         return Vec::new();
     };
     let rest = &text[start + KEPT_PREFIX.len()..];
+    let rest = rest.strip_suffix(CONTINUE_NOTE).unwrap_or(rest);
     let end = [rest.find(FILES_PREFIX), rest.find(RECALL_NOTE_PREFIX)]
         .into_iter()
         .flatten()
@@ -785,7 +790,7 @@ pub fn without_attached_files(summary: &str) -> &str {
 }
 
 pub fn summary_message(summary: &str) -> Message {
-    Message::user(format!("{SUMMARY_PREFIX}{summary}"))
+    Message::user(format!("{SUMMARY_PREFIX}{summary}{CONTINUE_NOTE}"))
 }
 
 /// The summary text of a summary entry, without the names and messages kept after it and the note
@@ -793,6 +798,7 @@ pub fn summary_message(summary: &str) -> Message {
 pub fn summary_text(message: &Message) -> String {
     let text = message.text();
     let text = text.strip_prefix(SUMMARY_PREFIX).unwrap_or(&text);
+    let text = text.strip_suffix(CONTINUE_NOTE).unwrap_or(text);
     let end = [
         text.rfind(RECALL_NOTE_PREFIX),
         text.find(NAMES_PREFIX),

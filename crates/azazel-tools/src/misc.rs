@@ -253,7 +253,8 @@ impl Tool for TodoTool {
     fn description(&self) -> &str {
         "Replace your task list. Send the full list every time, each item with `text` and `status` \
          (`pending`, `in_progress` or `done`); at most one item may be `in_progress`. Use it for work \
-         with three or more steps and keep it current as you go."
+         with several steps and skip it for a one-step task; keep it current as you go, and before \
+         you finish make every item `done` or remove it."
     }
 
     fn schema(&self) -> Value {

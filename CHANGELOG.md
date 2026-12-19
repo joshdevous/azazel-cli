@@ -11,6 +11,7 @@ GitHub are its section here.
 
 ### Changed
 
+- Prompt tweaks: the rules ask for independent reads and searches in one message and no re-reading of what is already known, the compaction summary ends by telling the model to carry on with the next step, and the `todo` tool says to skip it for one-step tasks and to finish every item.
 - After a pause longer than the provider's prompt cache lives (5 minutes unless the provider reports otherwise), old re-readable tool results are elided at the next request even below `micro_threshold` and `micro_min_savings`, since the cache was lost anyway (with `cache.warming`, after `warm_minutes` plus that lifetime).
 - The compaction summary now has fixed sections (objective, user requirements, decisions and why, work state with what was committed or pushed, next step, relevant files, errors still relevant), skips instruction files and the environment, and when an earlier summary exists the summariser updates it instead of summarising it again, so summaries stay short across compactions.
 - Long tool output is cut once, with one note that names the lines (or bytes, for one very long line) left out and the `artifact://` copy that holds everything; `read` of that artifact now takes `offset` and `limit`. `shell` no longer cuts output to 100 + 300 lines before that, and a huge error message is cut the same way.

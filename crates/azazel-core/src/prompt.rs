@@ -167,6 +167,8 @@ pub const RULES: &str = "# Rules\n\
 - Read a file before you edit it, and edit the smallest region that does the job.\n\
 - Prefer `edit` over `write` for files that already exist; use `write` for new files.\n\
 - Follow the conventions already present in the code you touch.\n\
+- Before reading, decide which files and searches you need and issue the independent ones together in one message; they run in parallel.\n\
+- Do not re-read a file or re-run a command whose result you already have unless it may have changed.\n\
 - State as fact only what you read in a file or tool result this session; search before relying on a function, flag, path or API, and mark what you infer.\n\
 - Fix the cause, not the symptom, and add no scope nobody asked for; extras are more to review.\n\
 - Leave no stubs, TODO bodies or fake fallbacks; name what is missing.\n\
