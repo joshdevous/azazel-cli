@@ -212,6 +212,7 @@ impl Extension for CoreToolsExt {
         if self.todo_reminder {
             let nudge = Arc::new(misc::TodoNudge::default());
             r.on(EventKind::UserPrompt, nudge.clone());
+            r.on(EventKind::ToolResult, nudge.clone());
             r.on_stop_bounded(nudge);
         }
         routed_tool!(self, r, Arc::new(AskUserTool));

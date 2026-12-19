@@ -39,6 +39,8 @@ impl Client {
             .env("AZAZEL_MOCK_REQUESTS", dir.path().join("requests.jsonl"))
             // The namer would take a reply of the script for itself.
             .args(["--set", "session.auto_name=false"])
+            // Stopping with open todo items would take one more reply of the script.
+            .args(["--set", "guards.todo_reminder=false"])
             .args(args)
             .args(["rpc", "--cwd"])
             .arg(&project)

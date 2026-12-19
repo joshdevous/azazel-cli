@@ -45,7 +45,11 @@ impl Sandbox {
             .args(["--set", "memory.auto_index=false"])
             .args(["--set", "session.auto_name=false"])
             .args(["--set", "tools.check_on_write=false"])
-            .args(["--mode", "auto"])
+            .args(if args.contains(&"--mode") {
+                &[][..]
+            } else {
+                &["--mode", "auto"][..]
+            })
             .args(args)
             .args(["-p", "go"])
             .write_stdin("")
@@ -236,6 +240,24 @@ fn stopping_with_an_open_todo_item_is_answered_once_and_then_allowed() {
     assert_eq!(requests.len(), 3);
     assert_eq!(todo_notes(&requests), 1);
     assert!(sent(&requests[2], "text").iter().any(|t| t.contains("- ship it")));
+}
+
+#[test]
+fn a_list_from_an_earlier_prompt_and_plan_mode_get_no_reminder() {
+    // The second prompt never touches the list left open by the first.
+    let sandbox = Sandbox::new();
+    let steps = json!([todo("c1", "pending"), text("a"), text("b"), text("c")]);
+    let output = sandbox.run_queued(&steps, &[], "again");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let requests = sandbox.requests();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(todo_notes(&requests), 1);
+
+    let sandbox = Sandbox::new();
+    let steps = json!([todo("c1", "pending"), text("done")]);
+    let output = sandbox.run(&steps, &["--mode", "plan"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(sandbox.requests().len(), 2);
 }
 
 #[test]

@@ -239,7 +239,13 @@ fn a_reopened_session_comes_back_on_its_model_and_thinking_level() {
 #[test]
 fn the_task_list_is_back_when_a_session_is_continued_and_the_agent_is_reminded_of_it() {
     let sandbox = Sandbox::new();
-    let quiet = ["--no-memory", "--set", "session.auto_name=false"];
+    let quiet = [
+        "--no-memory",
+        "--set",
+        "session.auto_name=false",
+        "--set",
+        "guards.todo_reminder=false",
+    ];
     let run = |script: &Value, args: &[&str]| {
         let args: Vec<&str> = quiet.iter().chain(args).copied().collect();
         let output = sandbox.azazel(script, &args);

@@ -88,7 +88,9 @@ async fn with_agent<R>(
         .env("AZAZEL_MOCK_SCRIPT", &script_path)
         .env("AZAZEL_MOCK_REQUESTS", dir.join("requests.jsonl"))
         // The session's name comes from a queue of its own, so it takes no reply of the lead's.
-        .args(["--set", "roles.smol=[\"mock/smol\"]", "acp"])
+        .args(["--set", "roles.smol=[\"mock/smol\"]"])
+        // Stopping with open todo items would take one more reply of the script.
+        .args(["--set", "guards.todo_reminder=false", "acp"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())

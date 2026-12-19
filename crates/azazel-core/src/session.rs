@@ -2340,18 +2340,14 @@ mod tests {
         let compaction = store.compaction("what happened before", &kept, 9000);
         store.message(&Message::user("next"));
 
+        let summary = summary_message("what happened before").text();
         for context in [
             store.build_context(None),
             SessionStore::open(&store.path()).unwrap().build_context(None),
         ] {
             assert_eq!(
                 texts(&context),
-                [
-                    "Summary of the conversation so far:\n\nwhat happened before",
-                    "recent question",
-                    "recent answer",
-                    "next"
-                ]
+                [summary.as_str(), "recent question", "recent answer", "next"]
             );
             assert!(context[0].summary);
             assert_eq!(context[0].id, compaction);

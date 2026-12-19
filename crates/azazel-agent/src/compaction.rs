@@ -76,7 +76,7 @@ const SUMMARY_PREFIX: &str = "Summary of the conversation so far:\n\n";
 /// The closing line of a summary message: what to do on resuming.
 const CONTINUE_NOTE: &str = "
 
-[The conversation continues from this summary. Carry on with the next step without restarting or asking again, or stop and ask if the next step is unclear.]";
+[The conversation continues from this summary. If you were in the middle of a task, continue it; a newer user message takes precedence.]";
 /// How the note under a summary starts that says where the summarised messages can be read again.
 const RECALL_NOTE_PREFIX: &str = "\n\n[The messages summarised above are kept in the session";
 

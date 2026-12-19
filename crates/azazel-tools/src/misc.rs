@@ -9,7 +9,8 @@ use azazel_ai::{Block, Message, Role, SystemPart};
 use azazel_core::hooks::Wake;
 use azazel_core::session::{Entry, EntryKind};
 use azazel_core::{
-    AskKind, Event, EventHandler, Excerpt, ExtCtx, Level, Outcome, Post, Question, Ui, UiBridge, UiError,
+    AskKind, Event, EventHandler, Excerpt, ExtCtx, Level, Outcome, PermissionMode, PermissionState, Post,
+    Question, Ui, UiBridge, UiError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -170,10 +171,14 @@ impl EventHandler for PlanReminder {
     }
 }
 
-/// Sends an agent back once per prompt when it tries to stop with work left on its todo list.
-/// The lead's prompt starts a new round; a sub-agent's id is new for each task it is given.
+/// Sends the lead back once per prompt when it tries to stop with work left on a todo list it
+/// wrote during that prompt. Sub-agents are not nudged: their last message is their report, and
+/// the nudge would replace it. A list left from an earlier prompt is not nagged about, and plan
+/// mode has no work to finish.
 #[derive(Default)]
 pub(crate) struct TodoNudge {
+    /// Agents that called `todo` since the last prompt.
+    touched: Mutex<std::collections::HashSet<String>>,
     nudged: Mutex<std::collections::HashSet<String>>,
 }
 
@@ -181,9 +186,26 @@ pub(crate) struct TodoNudge {
 impl EventHandler for TodoNudge {
     async fn handle(&self, event: &mut Event, ctx: &ExtCtx) -> Outcome {
         let mut nudged = self.nudged.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut touched = self.touched.lock().unwrap_or_else(PoisonError::into_inner);
         match event {
-            Event::UserPrompt { .. } => nudged.clear(),
+            Event::UserPrompt { .. } => {
+                nudged.clear();
+                touched.clear();
+            }
+            Event::ToolResult { agent, tool, .. } if tool == "todo" => {
+                touched.insert(agent.id.clone());
+            }
             Event::Stop { agent, .. } => {
+                if agent.parent.is_some() || !touched.contains(&agent.id) {
+                    return Outcome::Continue;
+                }
+                if ctx
+                    .services
+                    .get::<PermissionState>()
+                    .is_some_and(|p| p.mode_for(agent) == PermissionMode::Plan)
+                {
+                    return Outcome::Continue;
+                }
                 let Some(store) = ctx.services.get::<TodoStore>() else {
                     return Outcome::Continue;
                 };
