@@ -390,6 +390,31 @@ fn sessions_are_listed_searched_exported_pruned_and_deleted_from_the_shell() {
     assert!(stdout(&list).trim().is_empty());
 }
 
+/// `sessions delete` takes any file path; a file outside the azazel home has no artifacts to remove,
+/// whatever id its header claims.
+#[test]
+fn deleting_a_session_file_outside_the_home_removes_no_artifacts() {
+    let sandbox = Sandbox::new();
+    let script = json!({ "lead": [{ "reply": { "text": "hi" } }] });
+    let output = sandbox.azazel(&script, &["-p", "hello", "--no-memory", "--name", "n"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = std::fs::read_to_string(sandbox.session_file()).unwrap();
+    let (header, rest) = text.split_once('\n').unwrap();
+    let mut header: Value = serde_json::from_str(header).unwrap();
+    header["id"] = json!("build");
+    let outside = sandbox.project().join("sessions");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("x.jsonl"), format!("{header}\n{rest}")).unwrap();
+    let artifacts = sandbox.project().join("artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    std::fs::write(artifacts.join("build-1.txt"), "keep me").unwrap();
+
+    let deleted = sandbox.azazel(&script, &["sessions", "delete", "sessions/x.jsonl", "--yes"]);
+    assert!(deleted.status.success(), "{}", stderr(&deleted));
+    assert!(!outside.join("x.jsonl").exists());
+    assert!(artifacts.join("build-1.txt").exists());
+}
+
 /// With `--session-dir`, the folder beside the sessions is the user's: pruning never touches it.
 #[test]
 fn pruning_sessions_in_a_named_directory_leaves_the_folder_beside_them_alone() {

@@ -57,8 +57,21 @@ fn file_name(id: &str) -> String {
     }
 }
 
+/// Whether `id` can be a session id: not empty, only `[A-Za-z0-9_-]`. Ids come from file headers,
+/// so anything else (`..`, separators) must never reach a path or a prefix match.
+pub fn is_plain_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
 /// Deletes the spilled output of session `session` from `dir` (files named `<session>-<call>.txt`).
+/// Does nothing for an id that is not a plain session id.
 pub fn remove_session(dir: &Path, session: &str) {
+    if !is_plain_id(session) {
+        return;
+    }
     let prefix = format!("{}-", file_name(session));
     for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if file.file_name().to_string_lossy().starts_with(&prefix) {
@@ -180,6 +193,19 @@ impl Scheme for ArtifactScheme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remove_session_refuses_ids_that_are_not_plain() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a-1.txt"), "x").unwrap();
+        std::fs::write(dir.path().join("..-1.txt"), "x").unwrap();
+        for id in ["", "..", "a/b", "a.b"] {
+            remove_session(dir.path(), id);
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        remove_session(dir.path(), "a");
+        assert!(!dir.path().join("a-1.txt").exists());
+    }
 
     #[test]
     fn spill_then_resolve_round_trips_and_ids_cannot_escape_the_directory() {

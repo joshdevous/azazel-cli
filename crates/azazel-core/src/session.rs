@@ -226,7 +226,7 @@ fn snippet_around(text: &str, word: &str) -> (String, u32, u32) {
     (snippet, start as u32, (start + needle.len()) as u32)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionSummary {
     #[serde(skip)]
     pub path: PathBuf,
@@ -1341,6 +1341,12 @@ impl SessionStore {
 
     /// Deletes a session: its file and the folder of its sub-agents' transcripts.
     pub fn delete(summary: &SessionSummary) -> io::Result<()> {
+        if !crate::artifacts::is_plain_id(&summary.id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("refusing to delete a session with the id {:?}", summary.id),
+            ));
+        }
         std::fs::remove_file(&summary.path)?;
         if let Some(dir) = summary.path.parent() {
             let folder = dir.join(&summary.id);
@@ -1715,6 +1721,12 @@ fn read_file(path: &Path) -> io::Result<(Header, Vec<Entry>)> {
                 format!("{}: not a session file", path.display()),
             )
         })?;
+    if !crate::artifacts::is_plain_id(&header.id) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: not a valid session id", path.display()),
+        ));
+    }
     let mut entries = Vec::new();
     for (n, line) in lines.enumerate() {
         if line.trim().is_empty() {
@@ -1816,6 +1828,36 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_header_id_that_is_a_path_is_never_deleted_or_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::create_dir_all(victim.join("sub")).unwrap();
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        for id in ["..", "a/b"] {
+            let file = sessions.join("x.jsonl");
+            let header =
+                json!({"type":"session","version":1,"id":id,"timestamp":"2026-01-01T00:00:00Z","cwd":"."});
+            std::fs::write(
+                &file,
+                format!(
+                    "{header}
+"
+                ),
+            )
+            .unwrap();
+            assert!(read_file(&file).is_err());
+            let summary = SessionSummary {
+                id: id.to_string(),
+                path: file.clone(),
+                ..Default::default()
+            };
+            assert!(SessionStore::delete(&summary).is_err());
+            assert!(file.exists() && victim.join("sub").exists());
+        }
+    }
 
     fn assistant(text: &str) -> Message {
         let mut message = Message::user(text);
