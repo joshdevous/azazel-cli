@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.48.1] - 2026-12-19
+
 ### Fixed
 
 - The remote page no longer shows its reload screen when a tool call is opened before its input has arrived (#30); a card that cannot be drawn now fails alone.
