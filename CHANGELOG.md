@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.49.1] - 2026-12-20
+
 ### Added
 
 - Images attached to the draft (pasted or dropped) now show as a row of cards above the input, each with its label, format, pixel size and file size, so you can see what will be sent. Too many for the width become `+N more`.
