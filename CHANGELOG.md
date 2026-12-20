@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- A folded paste (`[paste #1 +49 lines]`) is now drawn in the accent colour in the input, like an image label, and stays accented in the transcript when a message queued with alt+enter is finally sent.
+
 ## [0.49.1] - 2026-12-20
 
 ### Added

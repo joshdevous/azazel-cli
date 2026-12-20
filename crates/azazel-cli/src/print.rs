@@ -278,7 +278,7 @@ pub async fn run(app: &App, active: &Active, what: What<'_>, format: OutputForma
                 let unread = *active.lead.steering().borrow() > 0;
                 if !pending && !scripts && !unread {
                     #[cfg(feature = "test-support")]
-                    if let Some((text, images)) = queued.next(app.config.tui.queue_mode) {
+                    if let Some((text, images, _)) = queued.next(app.config.tui.queue_mode) {
                         match app.submit(active, text, images).await {
                             Ok(()) => continue,
                             Err(reason) => {

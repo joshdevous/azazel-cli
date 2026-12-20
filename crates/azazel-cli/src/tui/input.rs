@@ -41,23 +41,29 @@ pub(super) const NO_EDITOR: &str = "no editor found: set $VISUAL or $EDITOR, or 
 /// and can still be taken back.
 #[derive(Default)]
 pub(crate) struct Queue {
-    /// Id (what `queue_edit` and the others name it by), text and images of each message.
-    waiting: VecDeque<(String, String, Vec<Block>)>,
+    /// Id (what `queue_edit` and the others name it by), text, images and folded-paste tokens of
+    /// each message; the tokens keep their accent in the echo when it is finally sent.
+    waiting: VecDeque<(String, String, Vec<Block>, Vec<String>)>,
 }
 
 impl Queue {
     pub(crate) fn push(&mut self, text: String, images: Vec<Block>) {
-        self.push_named(uuid::Uuid::now_v7().to_string(), text, images);
+        self.push_marked(text, images, Vec::new());
+    }
+
+    pub(crate) fn push_marked(&mut self, text: String, images: Vec<Block>, tokens: Vec<String>) {
+        self.waiting
+            .push_back((uuid::Uuid::now_v7().to_string(), text, images, tokens));
     }
 
     /// Queues a message under the id a browser sent it with.
     pub(crate) fn push_named(&mut self, id: String, text: String, images: Vec<Block>) {
-        self.waiting.push_back((id, text, images));
+        self.waiting.push_back((id, text, images, Vec::new()));
     }
 
     /// Takes back the message queued last.
     pub(crate) fn pop_last(&mut self) -> Option<(String, Vec<Block>)> {
-        self.waiting.pop_back().map(|(_, text, images)| (text, images))
+        self.waiting.pop_back().map(|(_, text, images, _)| (text, images))
     }
 
     #[cfg(feature = "remote")]
@@ -96,7 +102,7 @@ impl Queue {
     #[cfg(feature = "remote")]
     pub(crate) fn take(&mut self, id: &str) -> Result<(String, Vec<Block>), String> {
         let at = self.at(id)?;
-        let (_, text, images) = self.waiting.remove(at).ok_or("no such message")?;
+        let (_, text, images, _) = self.waiting.remove(at).ok_or("no such message")?;
         Ok((text, images))
     }
 
@@ -105,7 +111,7 @@ impl Queue {
     pub(crate) fn rows(&self) -> Vec<azazel_protocol::Queued> {
         self.waiting
             .iter()
-            .map(|(id, text, _)| azazel_protocol::Queued {
+            .map(|(id, text, ..)| azazel_protocol::Queued {
                 id: id.clone(),
                 kind: "follow_up".to_string(),
                 text: text.clone(),
@@ -122,22 +128,23 @@ impl Queue {
     }
 
     fn texts(&self) -> impl Iterator<Item = &str> {
-        self.waiting.iter().map(|(_, text, _)| text.as_str())
+        self.waiting.iter().map(|(_, text, ..)| text.as_str())
     }
 
     /// Takes what goes out as the next prompt: the oldest message, or with [`QueueMode::All`]
     /// every message as one prompt, a blank line between them. The images of the later messages
     /// are numbered on from those of the earlier ones, so that each label still names one image.
-    pub(crate) fn next(&mut self, mode: QueueMode) -> Option<(String, Vec<Block>)> {
-        let (_, mut text, mut images) = self.waiting.pop_front()?;
+    pub(crate) fn next(&mut self, mode: QueueMode) -> Option<(String, Vec<Block>, Vec<String>)> {
+        let (_, mut text, mut images, mut tokens) = self.waiting.pop_front()?;
         if mode == QueueMode::All {
-            for (_, more, pictures) in self.waiting.drain(..) {
+            for (_, more, pictures, marks) in self.waiting.drain(..) {
+                tokens.extend(marks);
                 text.push_str("\n\n");
                 text.push_str(&renumbered(&more, pictures.len(), images.len()));
                 images.extend(pictures);
             }
         }
-        Some((text, images))
+        Some((text, images, tokens))
     }
 }
 
@@ -711,8 +718,8 @@ impl Tui {
     // ------------------------------------------------------------ queue and stash
 
     /// Holds a message typed while the agent works until it finishes.
-    pub(super) fn queue_message(&mut self, text: String, images: Vec<Block>) {
-        self.queued.push(text, images);
+    pub(super) fn queue_message(&mut self, text: String, images: Vec<Block>, tokens: Vec<String>) {
+        self.queued.push_marked(text, images, tokens);
         #[cfg(feature = "remote")]
         self.share_queue();
         self.notice = Some(format!(
@@ -728,12 +735,13 @@ impl Tui {
         if !std::mem::take(&mut self.run_ended) || self.busy {
             return;
         }
-        let Some((text, images)) = self.queued.next(self.env.config.tui.queue_mode) else {
+        let Some((text, images, tokens)) = self.queued.next(self.env.config.tui.queue_mode) else {
             return;
         };
         #[cfg(feature = "remote")]
         self.share_queue();
-        let marks = view::image_marks(images.len());
+        let mut marks = view::image_marks(images.len());
+        marks.extend(tokens);
         let sent = self.backend.prompt(text.clone(), images).await;
         self.notice = None;
         self.prompts.push(text.clone());
@@ -1570,7 +1578,7 @@ mod tests {
         let mut one = queue();
         assert_eq!(
             one.next(QueueMode::One),
-            Some(("look at [Image #1]".to_string(), vec![image("one")]))
+            Some(("look at [Image #1]".to_string(), vec![image("one")], Vec::new()))
         );
         assert_eq!(one.len(), 2);
 
@@ -1580,11 +1588,29 @@ mod tests {
             all.next(QueueMode::All),
             Some((
                 "look at [Image #1]\n\nthen run the tests\n\ncompare [Image #3] with [Image #2]".to_string(),
-                vec![image("one"), image("two"), image("three")]
+                vec![image("one"), image("two"), image("three")],
+                Vec::new()
             ))
         );
         assert!(all.is_empty());
         assert_eq!(all.next(QueueMode::All), None);
+    }
+
+    #[test]
+    fn a_queued_message_keeps_its_paste_tokens_until_it_is_sent() {
+        let mut queue = Queue::default();
+        queue.push_marked(
+            "a [paste #1 +9 lines]".to_string(),
+            Vec::new(),
+            vec!["[paste #1 +9 lines]".to_string()],
+        );
+        queue.push_marked(
+            "b [paste #1 +5 lines]".to_string(),
+            Vec::new(),
+            vec!["[paste #1 +5 lines]".to_string()],
+        );
+        let (_, _, tokens) = queue.next(QueueMode::All).unwrap();
+        assert_eq!(tokens, ["[paste #1 +9 lines]", "[paste #1 +5 lines]"]);
     }
 
     #[test]

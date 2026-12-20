@@ -570,6 +570,7 @@ impl Editor {
         let mut rows: Vec<Row> = Vec::new();
         let mut cursor = (0usize, 0usize);
         let mut offset = 0usize;
+        let tokens = self.token_spans();
         for line in self.text.split('\n') {
             let mut row = Row::default();
             let mut col = 0usize;
@@ -591,7 +592,17 @@ impl Editor {
                         row.chips.push((row.text.len(), row.text.len() + label.len()));
                         row.text.push_str(&label);
                     }
-                    None => row.text.push_str(grapheme),
+                    None => {
+                        // A paste token is drawn like an atom, also where it wraps over rows.
+                        if tokens.iter().any(|&(s, e, _)| s <= offset + i && offset + i < e) {
+                            let at = row.text.len();
+                            match row.chips.last_mut() {
+                                Some(last) if last.1 == at => last.1 += grapheme.len(),
+                                _ => row.chips.push((at, at + grapheme.len())),
+                            }
+                        }
+                        row.text.push_str(grapheme);
+                    }
                 }
                 col += w;
             }
@@ -1860,6 +1871,31 @@ mod tests {
         assert_eq!(other.text(), "xy");
         other.set_text(&forged);
         assert!(other.is_empty());
+    }
+
+    #[test]
+    fn a_paste_token_is_drawn_in_the_accent_also_where_it_wraps() {
+        let theme = Theme::dark();
+        let long: String = (1..=41)
+            .map(|i| {
+                format!(
+                    "line {i}
+"
+                )
+            })
+            .collect();
+        let mut editor = Editor::new();
+        editor.insert_paste(&long, 10);
+        let (lines, _) = editor.render(40, &theme, "> ");
+        assert!(lines[0].contains(&theme.paint(Role::Accent, "[paste #1 +41 lines]")));
+
+        // Cut over two rows, each part is painted.
+        let mut editor = with_text("ab ");
+        editor.insert_paste(&long, 10);
+        let (lines, _) = editor.render(14, &theme, "");
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains(&theme.paint(Role::Accent, "[paste #1 +")));
+        assert!(lines[1].contains(&theme.paint(Role::Accent, "41 lines]")));
     }
 
     #[test]

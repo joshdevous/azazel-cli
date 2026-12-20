@@ -2225,8 +2225,9 @@ impl Tui {
         // attached image is its label, `[Image #1]`, in both.
         let shown = self.editor.shown();
         let images = self.claim_images();
+        let tokens = self.editor.paste_tokens();
         let mut marks = view::image_marks(images.len());
-        marks.extend(self.editor.paste_tokens());
+        marks.extend(tokens.iter().cloned());
         let entered = self.take_input();
         self.completion = None;
         let trimmed = entered.trim();
@@ -2278,7 +2279,7 @@ impl Tui {
         }
         if self.busy && follow_up {
             // Held here, not by the agent, so that it is sent like any typed prompt.
-            return self.queue_message(entered, images);
+            return self.queue_message(entered, images, tokens);
         }
         self.prompts.push(entered.clone());
         self.remember(&entered);
