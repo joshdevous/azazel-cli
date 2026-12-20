@@ -1284,6 +1284,7 @@ impl Tui {
             bottom.extend(self.strip_line(width));
             bottom.extend(self.waiting_lines(width));
             bottom.extend(self.terminal_lines(width));
+            bottom.extend(self.image_cards(width));
             let rule = self.rule_role();
             let mut prompt_role = if rule == Role::Border { Role::Accent } else { rule };
             // The rules take the colour of the primary agent the lead is, unless a `!` command

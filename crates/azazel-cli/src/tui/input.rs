@@ -10,8 +10,8 @@ use azazel_ai::{Block, ThinkingLevel};
 use azazel_core::commands::split_args;
 use azazel_core::config::{EditorMode, QueueMode};
 use azazel_tools::Foreground;
-use azazel_tui::components::chips;
 use azazel_tui::components::editor::atom_label;
+use azazel_tui::components::{chips, image_cards};
 use azazel_tui::{Atom, Editor, Glyph, GlyphLevel, Line, Role, Vim};
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -586,6 +586,52 @@ pub(super) fn favourites_changed(mut list: Vec<String>, spec: &str, change: Favo
     list
 }
 
+/// The cards of the images whose chips are in the draft, numbered in the order of the chips.
+fn cards_for(chips: &[Atom], images: &[(Atom, Block)]) -> Vec<image_cards::Card> {
+    chips
+        .iter()
+        .enumerate()
+        .filter_map(|(at, chip)| {
+            let (_, block) = images.iter().find(|(owner, _)| owner == chip)?;
+            Some(image_card(at + 1, block))
+        })
+        .collect()
+}
+
+/// The card of the `number`th image: `PNG 640x480 12 KB`, each part left out when unknown.
+fn image_card(number: usize, block: &Block) -> image_cards::Card {
+    let label = format!("{IMAGE} #{number}");
+    let Block::Image { mime, data } = block else {
+        return image_cards::Card {
+            label,
+            detail: String::new(),
+        };
+    };
+    use base64::Engine as _;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let format = mime.strip_prefix("image/").unwrap_or(mime).to_uppercase();
+    let bytes =
+        (data.len() / 4 * 3).saturating_sub(data.bytes().rev().take(2).filter(|b| *b == b'=').count());
+    // shortcut: the size is read from the first 256 KB of the picture; a header further in
+    // shows no pixel size. Upgrade when a format puts it later.
+    let head = &data[..data.len().min(256 * 1024) / 4 * 4];
+    let size = engine
+        .decode(head)
+        .ok()
+        .and_then(|head| azazel_core::media::image_size(&head))
+        .map(|(w, h)| format!("{w}x{h}"));
+    let file = if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / 1048576.0)
+    } else {
+        format!("{} KB", bytes.div_ceil(1024))
+    };
+    let parts: Vec<String> = [Some(format), size, Some(file)].into_iter().flatten().collect();
+    image_cards::Card {
+        label,
+        detail: parts.join(" "),
+    }
+}
+
 /// The images of `attached` whose chips are among `chips`, in the order of the chips.
 fn claim(chips: &[Atom], mut attached: Vec<(Atom, Block)>) -> Vec<Block> {
     let mut images = Vec::with_capacity(chips.len());
@@ -741,6 +787,13 @@ impl Tui {
         let chip = self.editor.insert_atom(IMAGE);
         self.editor.insert_str(" ");
         self.images.push((chip, block));
+    }
+
+    /// One row of cards above the input for the images in the draft: label, format, pixel
+    /// size and file size. A chip whose image is gone has no card.
+    pub(super) fn image_cards(&self, width: usize) -> Option<Line> {
+        let cards = cards_for(&self.editor.atoms(), &self.images);
+        image_cards::render(&cards, width, &self.theme)
     }
 
     /// Takes the images whose chips are in the draft, in the order of the chips, which is the
@@ -1428,6 +1481,30 @@ mod tests {
         for other in ["/home/me/a.png", "C:", "C:relative.png", "notes.txt", "1:\\a", ""] {
             assert_eq!(wsl_path(other), None, "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_card_shows_format_size_and_file_size_and_goes_with_its_chip() {
+        use base64::Engine as _;
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgb8(40, 10)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let block = Block::Image {
+            mime: "image/png".into(),
+            data: base64::engine::general_purpose::STANDARD.encode(&png),
+        };
+        let mut editor = Editor::new();
+        let first = editor.insert_atom(IMAGE);
+        let second = editor.insert_atom(IMAGE);
+        let attached = vec![(first, block.clone()), (second, block)];
+        let cards = cards_for(&editor.atoms(), &attached);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[1].label, "Image #2");
+        assert_eq!(cards[0].detail, "PNG 40x10 1 KB");
+        // Deleting the first chip removes its card and renumbers the other.
+        let cards = cards_for(&[second], &attached);
+        assert_eq!((cards.len(), cards[0].label.as_str()), (1, "Image #1"));
     }
 
     fn image(name: &str) -> Block {

@@ -6,6 +6,7 @@ pub mod code;
 pub mod composer;
 pub mod diff;
 pub mod editor;
+pub mod image_cards;
 pub mod markdown;
 pub mod overlay;
 pub mod pager;

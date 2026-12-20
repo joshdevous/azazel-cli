@@ -840,6 +840,11 @@ to the keys: the cursor steps over it, and `Backspace` or `Delete` removes it an
 numbers always run from 1 without gaps in the order the chips stand in the draft, so deleting `[Image #1]`
 turns `[Image #2]` into `[Image #1]`, and `Ctrl+Z` brings a deleted image back.
 
+While the draft has images, one row of cards stands above the input, one per image: its label, format, pixel
+size and file size (`Image #1 PNG 640x480 12 KB`). When the row is too narrow for every card, the rest is
+counted as `+N more`. A card goes when its chip is deleted or the message is sent. The cards are text; no
+thumbnails are drawn.
+
 Text can go before, between and after the chips ("compare [Image #1] with [Image #2]"). When the prompt is
 sent, the agent gets the text with
 the labels in it and the images in the same order; the transcript shows the labels. A chip that is in the draft
