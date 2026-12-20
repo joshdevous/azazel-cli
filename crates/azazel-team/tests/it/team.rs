@@ -137,7 +137,7 @@ impl Extension for NapExt {
 const WORKER: &str =
     "---\nname: worker\ndescription: Naps on request.\ntools: nap\n---\nYou nap when told to.\n";
 const EDITOR: &str =
-    "---\nname: editor\ndescription: Edits files.\ntools: read, edit, write, nap\n---\nYou edit.\n";
+    "---\nname: editor\ndescription: Edits files.\ntools: read, edit, write, nap, gate\n---\nYou edit.\n";
 /// Its result is typed by the definition itself.
 const COUNTER: &str = "---\nname: counter\ndescription: Counts things.\ntools: nap\noutput-schema:\n  type: object\n  \
                        properties:\n    count:\n      type: integer\n  required: [count]\n---\nYou count.\n";
