@@ -47,6 +47,7 @@ pub(crate) struct Queue {
 }
 
 impl Queue {
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn push(&mut self, text: String, images: Vec<Block>) {
         self.push_marked(text, images, Vec::new());
     }
@@ -57,6 +58,7 @@ impl Queue {
     }
 
     /// Queues a message under the id a browser sent it with.
+    #[cfg(feature = "remote")]
     pub(crate) fn push_named(&mut self, id: String, text: String, images: Vec<Block>) {
         self.waiting.push_back((id, text, images, Vec::new()));
     }
