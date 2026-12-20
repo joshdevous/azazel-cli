@@ -747,9 +747,97 @@ pub fn redact(text: &str) -> Cow<'_, str> {
     out
 }
 
+/// Byte ranges of the issue references (`#123`, `owner/repo#123`) and `@` mentions (`@path`,
+/// `@"a path"`) in `s`, in order. Text between backticks is skipped; shortcut: an unpaired
+/// backtick silences the rest of the text; upgrade when that is seen to matter.
+pub fn reference_spans(s: &str) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut in_code = false;
+    let boundary = |i: usize| s[..i].chars().next_back().is_none_or(|c| c.is_whitespace());
+    for (i, c) in s.char_indices() {
+        if out.last().is_some_and(|&(_, e)| i < e) {
+            continue;
+        }
+        match c {
+            '`' => in_code = !in_code,
+            _ if in_code => {}
+            '#' => {
+                let digits = s[i + 1..].bytes().take_while(u8::is_ascii_digit).count();
+                let end = i + 1 + digits;
+                if digits == 0 || s[end..].chars().next().is_some_and(char::is_alphanumeric) {
+                    continue;
+                }
+                let before = &s[..i];
+                let word = before
+                    .rfind(|c: char| c.is_whitespace() || c == '(')
+                    .map_or(0, |p| p + 1);
+                let owner = &before[word..];
+                let name_char = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_');
+                let repo = owner.split_once('/').is_some_and(|(a, b)| {
+                    !a.is_empty() && !b.is_empty() && a.chars().all(name_char) && b.chars().all(name_char)
+                });
+                if owner.is_empty() || repo {
+                    out.push((word, end));
+                }
+            }
+            '@' if boundary(i) => {
+                let rest = &s[i + 1..];
+                let end = if let Some(quoted) = rest.strip_prefix('"') {
+                    match quoted.find(['"', '\n']) {
+                        Some(q) if quoted[q..].starts_with('"') && q > 0 => i + 2 + q + 1,
+                        _ => continue,
+                    }
+                } else {
+                    let run = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                    let kept = rest[..run].trim_end_matches([',', '.', ';', ':', ')', '!', '?', '\'', '"']);
+                    if kept.is_empty() {
+                        continue;
+                    }
+                    i + 1 + kept.len()
+                };
+                out.push((i, end));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn found(s: &str) -> Vec<&str> {
+        reference_spans(s).into_iter().map(|(a, b)| &s[a..b]).collect()
+    }
+
+    #[test]
+    fn references_and_mentions_are_found_and_lookalikes_are_not() {
+        assert_eq!(found("fix #12, see (#34) and #5."), ["#12", "#34", "#5"]);
+        assert_eq!(found("see rust-lang/rust#99 now"), ["rust-lang/rust#99"]);
+        assert_eq!(found("#7"), ["#7"]);
+        for none in [
+            "#123abc",
+            "color #ff0000",
+            "a#1",
+            "# title",
+            "## 12",
+            "a/b/c#1",
+            "x.y#3",
+        ] {
+            assert!(found(none).is_empty(), "{none}");
+        }
+        assert_eq!(
+            found("look at @src/main.rs, and @agent."),
+            ["@src/main.rs", "@agent"]
+        );
+        assert_eq!(found(r#"open @"my dir/a b.txt" ok"#), [r#"@"my dir/a b.txt""#]);
+        assert_eq!(found(r"@C:\dir\file.rs"), [r"@C:\dir\file.rs"]);
+        for none in ["me@x.com", "a @ b", "@", "@, x", "@\"a b"] {
+            assert!(found(none).is_empty(), "{none}");
+        }
+        assert_eq!(found("run `#1 @x` then #2"), ["#2"]);
+    }
 
     #[test]
     fn the_line_of_a_program_keeps_its_colours_and_nothing_else_that_moves_the_terminal() {

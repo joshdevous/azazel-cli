@@ -137,12 +137,30 @@ pub fn image_marks(count: usize) -> Vec<String> {
 pub fn user_prompt_marked(prompt: &str, width: usize, theme: &Theme, marks: &[String]) -> Vec<Line> {
     let mut lines = vec![String::new()];
     let inner = width.saturating_sub(2).max(1);
-    let mut body = text::sanitize(prompt);
-    // The band's colours are put back after a mark, not reset, so the band stays whole.
+    let body = text::sanitize(prompt);
+    // Spans of the marks and of references and mentions, coloured once each, so repeated or
+    // overlapping text is safe. The band's colours are put back after a span, not reset.
+    let mut spans = text::reference_spans(&body);
     for mark in marks.iter().filter(|m| !m.is_empty()) {
-        let styled = format!("{}{mark}{}", theme.fg(Role::Accent), theme.fg(Role::UserText));
-        body = body.replace(mark.as_str(), &styled);
+        spans.extend(body.match_indices(mark.as_str()).map(|(i, m)| (i, i + m.len())));
     }
+    spans.sort_unstable();
+    let (mut styled, mut at) = (String::new(), 0);
+    for (start, end) in spans {
+        if start < at {
+            continue;
+        }
+        styled.push_str(&body[at..start]);
+        styled.push_str(&format!(
+            "{}{}{}",
+            theme.fg(Role::Accent),
+            &body[start..end],
+            theme.fg(Role::UserText)
+        ));
+        at = end;
+    }
+    styled.push_str(&body[at..]);
+    let body = styled;
     for raw in body.lines() {
         for row in text::wrap(raw, inner) {
             lines.push(theme.band(Role::UserBg, Role::UserText, &format!(" {row}"), width));
@@ -1226,6 +1244,27 @@ mod tests {
             assert_eq!(plain(&lines)[1].trim_end(), format!(" {text}"));
             // An image the message does not carry is only text.
             assert_eq!(fg_at(&lines, 47), plain_fg, "[Image #2] has no image");
+        }
+    }
+
+    #[test]
+    fn references_and_mentions_of_a_sent_message_are_accented_and_wrap_whole() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let accent = fg_at(&[String::new(), theme.paint(Role::Accent, "x")], 0);
+            let plain_fg = fg_at(&[String::new(), theme.paint(Role::UserText, "x")], 0);
+            let text = r#"fix #12 @src/a.rs @"a b.rs" me@x.com"#;
+            let lines = user_prompt(text, 60, &theme);
+            assert_eq!(plain(&lines)[1].trim_end(), format!(" {text}"));
+            assert_eq!(fg_at(&lines, 1), plain_fg);
+            assert_eq!(fg_at(&lines, 5), accent, "reference");
+            assert_eq!(fg_at(&lines, 8), plain_fg, "space after");
+            assert_eq!(fg_at(&lines, 12), accent, "mention");
+            assert_eq!(fg_at(&lines, 22), accent, "quoted mention");
+            assert_eq!(fg_at(&lines, 33), plain_fg, "email");
+            let narrow = user_prompt(text, 20, &theme);
+            for line in &narrow[1..] {
+                assert_eq!(azazel_tui::text::width(line), 20, "{line:?}");
+            }
         }
     }
 

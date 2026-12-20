@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Changed
+
+- Issue and pull request references (`#123`, `owner/repo#123`) and `@` mentions are now drawn in the accent colour, like image labels, in the input and in sent messages.
+
 ### Fixed
 
 - A folded paste (`[paste #1 +49 lines]`) is now drawn in the accent colour in the input, like an image label, and stays accented in the transcript when a message queued with alt+enter is finally sent.

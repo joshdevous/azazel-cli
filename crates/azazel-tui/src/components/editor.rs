@@ -570,7 +570,13 @@ impl Editor {
         let mut rows: Vec<Row> = Vec::new();
         let mut cursor = (0usize, 0usize);
         let mut offset = 0usize;
-        let tokens = self.token_spans();
+        let mut tokens = self.token_spans();
+        // References and mentions are only coloured; they stay ordinary text.
+        tokens.extend(
+            text::reference_spans(&self.text)
+                .into_iter()
+                .map(|(s, e)| (s, e, 0)),
+        );
         for line in self.text.split('\n') {
             let mut row = Row::default();
             let mut col = 0usize;
@@ -1896,6 +1902,26 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[0].contains(&theme.paint(Role::Accent, "[paste #1 +")));
         assert!(lines[1].contains(&theme.paint(Role::Accent, "41 lines]")));
+    }
+
+    #[test]
+    fn references_and_mentions_are_accented_but_stay_plain_text() {
+        let theme = Theme::dark();
+        let mut editor = with_text("fix #12 and @src/a.rs");
+        let (lines, _) = editor.render(40, &theme, "> ");
+        assert!(lines[0].contains(&theme.paint(Role::Accent, "#12")), "{lines:?}");
+        assert!(
+            lines[0].contains(&theme.paint(Role::Accent, "@src/a.rs")),
+            "{lines:?}"
+        );
+        assert!(!lines[0].contains(&theme.paint(Role::Accent, "fix")));
+        editor.handle_key(&key(KeyCode::Backspace));
+        assert_eq!(editor.text(), "fix #12 and @src/a.r");
+        let (lines, _) = editor.render(40, &theme, "> ");
+        assert!(
+            lines[0].contains(&theme.paint(Role::Accent, "@src/a.r")),
+            "{lines:?}"
+        );
     }
 
     #[test]
