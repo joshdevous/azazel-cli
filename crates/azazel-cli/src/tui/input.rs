@@ -47,7 +47,7 @@ pub(crate) struct Queue {
 }
 
 impl Queue {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", feature = "detach", feature = "remote"))]
     pub(crate) fn push(&mut self, text: String, images: Vec<Block>) {
         self.push_marked(text, images, Vec::new());
     }
