@@ -5,6 +5,8 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+## [0.49.2] - 2026-12-20
+
 ### Changed
 
 - Issue and pull request references (`#123`, `owner/repo#123`) and `@` mentions are now drawn in the accent colour, like image labels, in the input and in sent messages.
