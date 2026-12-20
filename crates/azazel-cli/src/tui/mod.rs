@@ -2224,6 +2224,8 @@ impl Tui {
         // attached image is its label, `[Image #1]`, in both.
         let shown = self.editor.shown();
         let images = self.claim_images();
+        let mut marks = view::image_marks(images.len());
+        marks.extend(self.editor.paste_tokens());
         let entered = self.take_input();
         self.completion = None;
         let trimmed = entered.trim();
@@ -2279,7 +2281,7 @@ impl Tui {
         }
         self.prompts.push(entered.clone());
         self.remember(&entered);
-        let lines = view::user_prompt(&shown, self.width(), &self.theme);
+        let lines = view::user_prompt_marked(&shown, self.width(), &self.theme, &marks);
         self.say(lines);
         #[cfg(feature = "remote")]
         self.share_input(if self.busy { "steer" } else { "prompt" }, &entered);

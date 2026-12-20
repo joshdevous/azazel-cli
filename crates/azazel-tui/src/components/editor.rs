@@ -755,6 +755,15 @@ impl Editor {
         });
     }
 
+    /// The folded-paste tokens that are in the text, as the editor draws them.
+    pub fn paste_tokens(&self) -> Vec<String> {
+        let spans = self.token_spans();
+        spans
+            .into_iter()
+            .map(|(_, _, i)| self.pastes[i].token.clone())
+            .collect()
+    }
+
     /// Byte ranges of the paste tokens in the text, in order, each with the index of its paste.
     fn token_spans(&self) -> Vec<(usize, usize, usize)> {
         let mut spans: Vec<(usize, usize, usize)> = Vec::new();

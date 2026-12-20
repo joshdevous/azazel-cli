@@ -23,7 +23,7 @@ const MAX_DROPPED_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// More paths than this in one paste is text about files, not a drop.
 const MAX_DROPPED_FILES: usize = 32;
 /// What an image attached to the draft is called in it: `[Image #1]`.
-const IMAGE: &str = "Image";
+pub(super) const IMAGE: &str = "Image";
 /// How long the models the cycling keys step through stay in view after a step.
 const STRIP_SHOWN: Duration = Duration::from_secs(2);
 
@@ -687,11 +687,12 @@ impl Tui {
         };
         #[cfg(feature = "remote")]
         self.share_queue();
+        let marks = view::image_marks(images.len());
         let sent = self.backend.prompt(text.clone(), images).await;
         self.notice = None;
         self.prompts.push(text.clone());
         self.remember(&text);
-        let lines = view::user_prompt(&text, self.width(), &self.theme);
+        let lines = view::user_prompt_marked(&text, self.width(), &self.theme, &marks);
         self.say(lines);
         if let Err(reason) = sent {
             self.fail(&format!("prompt rejected: {reason}"));

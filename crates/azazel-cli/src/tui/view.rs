@@ -121,9 +121,29 @@ fn two_tone(row: &str, theme: &Theme) -> String {
 
 /// A user prompt: a blank row, then the text on a band that spans the whole width.
 pub fn user_prompt(prompt: &str, width: usize, theme: &Theme) -> Vec<Line> {
+    user_prompt_marked(prompt, width, theme, &[])
+}
+
+/// The labels of the first `count` attached images (`[Image #1]`, ...), as the editor shows them.
+pub fn image_marks(count: usize) -> Vec<String> {
+    (1..=count)
+        .map(|n| azazel_tui::components::editor::atom_label(super::input::IMAGE, n))
+        .collect()
+}
+
+/// [`user_prompt`] with every occurrence of `marks` (image labels and paste tokens of the
+/// message) in the accent the editor draws them in. Only what the message really carries is
+/// passed, so the same words typed without an attachment stay plain.
+pub fn user_prompt_marked(prompt: &str, width: usize, theme: &Theme, marks: &[String]) -> Vec<Line> {
     let mut lines = vec![String::new()];
     let inner = width.saturating_sub(2).max(1);
-    for raw in text::sanitize(prompt).lines() {
+    let mut body = text::sanitize(prompt);
+    // The band's colours are put back after a mark, not reset, so the band stays whole.
+    for mark in marks.iter().filter(|m| !m.is_empty()) {
+        let styled = format!("{}{mark}{}", theme.fg(Role::Accent), theme.fg(Role::UserText));
+        body = body.replace(mark.as_str(), &styled);
+    }
+    for raw in body.lines() {
         for row in text::wrap(raw, inner) {
             lines.push(theme.band(Role::UserBg, Role::UserText, &format!(" {row}"), width));
         }
@@ -977,7 +997,14 @@ pub fn recap(message: &Message, width: usize, theme: &Theme) -> Vec<Line> {
         return Vec::new();
     }
     match message.role {
-        MessageRole::User => user_prompt(&body, width, theme),
+        MessageRole::User => {
+            let images = message
+                .content
+                .iter()
+                .filter(|b| matches!(b, Block::Image { .. }))
+                .count();
+            user_prompt_marked(&body, width, theme, &image_marks(images))
+        }
         MessageRole::Assistant => markdown::render(&body, width, theme),
         MessageRole::Tool => Vec::new(),
     }
@@ -1157,6 +1184,62 @@ mod tests {
         for line in &lines[1..] {
             assert!(line.starts_with(&theme.bg(Role::UserBg)), "{line:?}");
         }
+    }
+
+    /// The colour of the cell at `col` of the first text row, as a vt100 screen shows it.
+    fn fg_at(lines: &[Line], col: u16) -> vt100::Color {
+        let mut parser = vt100::Parser::new(
+            std::num::NonZero::new(8).unwrap(),
+            std::num::NonZero::new(60).unwrap(),
+            0,
+        );
+        parser.process(
+            lines
+                .join(
+                    "
+",
+                )
+                .as_bytes(),
+        );
+        parser
+            .screen()
+            .cell(1, col)
+            .map(|c| c.fgcolor())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn marks_of_a_sent_message_keep_the_editor_accent_in_the_transcript() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let accent = fg_at(&[String::new(), theme.paint(Role::Accent, "x")], 0);
+            let plain_fg = fg_at(&[String::new(), theme.paint(Role::UserText, "x")], 0);
+            assert_ne!(accent, plain_fg);
+            let mut marks = image_marks(1);
+            marks.push("[paste #1 +41 lines]".to_string());
+            let text = "see [Image #1] and [paste #1 +41 lines] ok [Image #2]";
+            let lines = user_prompt_marked(text, 60, &theme, &marks);
+            // Column 0 is the band's space; the text starts at 1.
+            assert_eq!(fg_at(&lines, 1), plain_fg);
+            assert_eq!(fg_at(&lines, 5), accent, "image label");
+            assert_eq!(fg_at(&lines, 18), plain_fg, "text after the label");
+            assert_eq!(fg_at(&lines, 24), accent, "paste token");
+            assert_eq!(plain(&lines)[1].trim_end(), format!(" {text}"));
+            // An image the message does not carry is only text.
+            assert_eq!(fg_at(&lines, 47), plain_fg, "[Image #2] has no image");
+        }
+    }
+
+    #[test]
+    fn literal_placeholder_text_without_an_attachment_is_not_highlighted() {
+        let theme = Theme::dark();
+        let lines = user_prompt_marked("see [Image #1] and [paste #1 +41 lines]", 60, &theme, &[]);
+        let plain_fg = fg_at(&[String::new(), theme.paint(Role::UserText, "x")], 0);
+        assert_eq!(fg_at(&lines, 6), plain_fg);
+        assert_eq!(fg_at(&lines, 24), plain_fg);
+        assert_eq!(
+            lines,
+            user_prompt("see [Image #1] and [paste #1 +41 lines]", 60, &theme)
+        );
     }
 
     #[test]

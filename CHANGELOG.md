@@ -5,6 +5,10 @@ GitHub are its section here.
 
 ## [Unreleased]
 
+### Changed
+
+- A sent message in the transcript now draws its `[Image #N]` labels and folded-paste tokens (`[paste #N +41 lines]`) in the same accent as the input editor, also after a resize redraw and for image labels of a resumed session. The same words typed without an attachment stay plain.
+
 ## [0.49.0] - 2026-12-19
 
 ### Changed
