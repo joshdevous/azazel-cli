@@ -713,23 +713,29 @@ async fn the_second_of_two_agents_editing_a_file_must_read_it_again() {
     );
     bench.mock.push("e2", MockStep::text("could not"));
     bench.run("go").await;
-    assert_eq!(
-        std::fs::read_to_string(bench.project().join("f.txt")).unwrap(),
-        "two\n"
-    );
 
-    let mut edits = Vec::new();
+    let mut results = Vec::new();
     while let Ok(event) = team_events.try_recv() {
         if let TeamEvent::Agent { id, event } = event
             && let AgentEvent::ToolEnd { call_id, output, .. } = *event
-            && call_id == "e"
         {
-            edits.push((id, output.is_error, output.text_content()));
+            results.push((id, call_id, output.is_error, output.text_content()));
         }
     }
+    let log = format!("{results:#?}");
+    assert_eq!(
+        std::fs::read_to_string(bench.project().join("f.txt")).unwrap(),
+        "two\n",
+        "tool results in arrival order: {log}"
+    );
+    let mut edits: Vec<_> = results
+        .iter()
+        .filter(|r| r.1 == "e")
+        .map(|r| (r.0.clone(), r.2, r.3.clone()))
+        .collect();
     edits.sort();
     assert_eq!(edits[0].0, "first");
-    assert!(!edits[0].1, "{}", edits[0].2);
+    assert!(!edits[0].1, "first's edit failed: {}\n{log}", edits[0].2);
     assert_eq!((edits[1].0.as_str(), edits[1].1), ("second", true));
     assert_eq!(edits[1].2, "file changed since you last read it; read it again");
 
