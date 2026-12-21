@@ -579,7 +579,7 @@ A bad flag value exits with status 2: an unknown tool, a model name that matches
 | `azazel bug` | | Write a bug report as a zip; see [bug reports](sessions-and-checkpoints.md#bug-reports) |
 | `azazel login` | | Sign in to a provider or store its API key, or with `--status` list the stored sign-ins; see [models and logins](models-and-logins.md) |
 | `azazel logout` | | Forget the stored key or login of a provider |
-| `azazel auth` | `status` | Where each provider's credential comes from |
+| `azazel auth` | `status`, `refresh` | `status`: where each provider's credential comes from. `refresh`: renew stored sign-ins whose access token is about to run out, without a model request; see [models and logins](models-and-logins.md) |
 | `azazel models` | | List the models of the providers you have a credential for, with the roles that use them; see [choosing the model](models-and-logins.md#choosing-the-model) |
 | `azazel roles` | `set`, `clear`, `preset` | List the model roles with their models, thinking levels and sources, and change them in the home or project config; see [`azazel roles`](models-and-logins.md#azazel-roles) |
 | `azazel roles preset` | `save`, `load` | Save every role as a profile, or write a profile's roles into a config file |

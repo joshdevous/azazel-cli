@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use azazel_ai::credentials::now_ms;
+use azazel_ai::oauth::refresh::{Renewal, refresh_login};
 use azazel_ai::oauth::{Refusal, begin, device, finish, login, pkce};
 use azazel_ai::{
     AiError, Auth, Credential, Credentials, LoginUi, OAuthError, OAuthFlow, OAuthSettings, ProviderConfig,
@@ -432,6 +433,117 @@ async fn requests_that_find_the_token_expiring_share_one_refresh() {
     };
     assert_eq!(refresh, "rt-2");
     assert_eq!(extra["account"], "me");
+}
+
+#[tokio::test]
+async fn two_processes_that_find_the_token_due_at_once_send_the_refresh_token_once() {
+    // The provider rotates the refresh token, so a second exchange of `rt-1` would be refused and
+    // would take the login with it. Each `Credentials` stands for a process: the lock they share is
+    // the file's, and the one that waits must read the new login instead of sending the old token.
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(granted("at-2", "rt-2").set_delay(Duration::from_millis(200)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let first = store(dir.path(), Duration::from_secs(60));
+    let second = Credentials::with_env(dir.path().join("auth.json"), Arc::new(|_| None));
+    let provider = provider(Some(settings(&server, OAuthFlow::Pkce)));
+
+    let (a, b) = tokio::join!(
+        refresh_login(&first, &provider, "gateway", Duration::from_secs(300)),
+        refresh_login(&second, &provider, "gateway", Duration::from_secs(300)),
+    );
+    let renewed = [a.unwrap(), b.unwrap()]
+        .iter()
+        .filter(|renewal| matches!(renewal, Renewal::Renewed { .. }))
+        .count();
+    assert_eq!(renewed, 1, "one of them renewed, the other found it done");
+    let Some(Credential::OAuth { refresh, .. }) = first.load().remove("gateway") else {
+        panic!("the login is kept");
+    };
+    assert_eq!(refresh, "rt-2");
+}
+
+#[tokio::test]
+async fn refreshing_early_renews_only_a_token_inside_the_window() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(granted("at-2", "rt-2"))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = store(dir.path(), Duration::from_secs(2 * 3600));
+    let provider = provider(Some(settings(&server, OAuthFlow::Pkce)));
+
+    let outside = refresh_login(&credentials, &provider, "gateway", Duration::from_secs(30 * 60))
+        .await
+        .unwrap();
+    assert!(matches!(outside, Renewal::NotDue { .. }));
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    let inside = refresh_login(&credentials, &provider, "gateway", Duration::from_secs(3 * 3600))
+        .await
+        .unwrap();
+    let Renewal::Renewed { expires } = inside else {
+        panic!("{inside:?}");
+    };
+    assert!(
+        expires > now_ms() + 3000 * 1000,
+        "the new token's end is reported"
+    );
+    assert_eq!(token_forms(&server).await.len(), 1);
+    let Some(Credential::OAuth {
+        access,
+        refresh,
+        extra,
+        ..
+    }) = credentials.load().remove("gateway")
+    else {
+        panic!("the login is kept");
+    };
+    assert_eq!((access.as_str(), refresh.as_str()), ("at-2", "rt-2"));
+    assert_eq!(extra["last_refresh"]["ok"], true);
+}
+
+#[tokio::test]
+async fn refreshing_early_reports_a_refusal_even_while_the_token_in_hand_works() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_grant",
+            "error_description": "Refresh token not found or invalid"
+        })))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = store(dir.path(), Duration::from_secs(2 * 3600));
+    let provider = provider(Some(settings(&server, OAuthFlow::Pkce)));
+    let within = Duration::from_secs(3 * 3600);
+
+    // A request would carry on with the token it has; asking early must say the refresh token is dead.
+    let AiError::Auth(said) = refresh_login(&credentials, &provider, "gateway", within)
+        .await
+        .unwrap_err()
+    else {
+        panic!("a refusal is an auth error");
+    };
+    assert!(
+        said.contains("HTTP 400 invalid_grant (Refresh token not found or invalid)"),
+        "{said}"
+    );
+    assert_eq!(access(credentials.resolve(&provider).await), "at-1");
+    // The refusal stands, so it is reported again and nothing more is sent.
+    assert!(
+        refresh_login(&credentials, &provider, "gateway", within)
+            .await
+            .is_err()
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
 #[tokio::test]

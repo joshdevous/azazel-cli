@@ -231,11 +231,27 @@ pub enum ScheduleAction {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum AuthAction {
     /// Where each provider's credential comes from, without printing it
     Status {
         /// One JSON object per provider
+        #[arg(long)]
+        json: bool,
+    },
+    /// Renew stored sign-ins whose access token is about to run out, with no request to a model.
+    /// A renewal that fails or is refused exits 1 and says why, even when the token in hand still
+    /// works: that is the point of asking early. Safe to run beside any other azazel process
+    Refresh {
+        /// Only this provider's sign-ins; every stored sign-in when left out
+        provider: Option<String>,
+        /// Only this account of the provider (`azazel login --as`); every account when left out
+        #[arg(long, value_name = "LABEL", requires = "provider")]
+        account: Option<String>,
+        /// Renew a token that has this many minutes left or fewer
+        #[arg(long, value_name = "MINUTES", default_value_t = 30)]
+        within: u64,
+        /// One JSON array, an object per sign-in
         #[arg(long)]
         json: bool,
     },

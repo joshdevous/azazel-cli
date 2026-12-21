@@ -83,6 +83,16 @@ pub(crate) fn stored_login(
     }
 }
 
+/// What `refresh_login` found or did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Renewal {
+    /// The access token had more than the asked time left and was left alone. `expires` is when it
+    /// runs out, in Unix milliseconds (as stored, less the skew).
+    NotDue { expires: u64 },
+    /// The refresh token was exchanged and the new login written. `expires` is the new token's end.
+    Renewed { expires: u64 },
+}
+
 /// The access token of the login stored under `key` (an account of `provider`) and the account
 /// fields kept with it, refreshed first when the token is about to expire.
 pub(crate) async fn fresh_login(
@@ -90,6 +100,37 @@ pub(crate) async fn fresh_login(
     provider: &ProviderConfig,
     key: &str,
 ) -> Result<(String, BTreeMap<String, String>), AiError> {
+    renew(credentials, provider, key, REFRESH_MARGIN, false)
+        .await
+        .map(|(access, fields, _)| (access, fields))
+}
+
+/// Renews the login stored under `key` when its access token has `within` or less left, with no
+/// request to a model: what `azazel auth refresh` does. Unlike a request's renewal it never
+/// answers from a token that still works: a refused or failed renewal is an error, because the
+/// point of asking early is to learn that the refresh token is still good while there is time to
+/// sign in again. It takes the same lock as every other renewal and reads the file again once it
+/// holds it, so it cannot race a request in this or another process.
+pub async fn refresh_login(
+    credentials: &Credentials,
+    provider: &ProviderConfig,
+    key: &str,
+    within: Duration,
+) -> Result<Renewal, AiError> {
+    renew(credentials, provider, key, within, true)
+        .await
+        .map(|(_, _, renewal)| renewal)
+}
+
+/// `fresh_login` and `refresh_login`: `strict` is the second's refusal to fall back on a token that
+/// still works.
+async fn renew(
+    credentials: &Credentials,
+    provider: &ProviderConfig,
+    key: &str,
+    within: Duration,
+    strict: bool,
+) -> Result<(String, BTreeMap<String, String>, Renewal), AiError> {
     let id = &provider.id;
     // `cause` is what the provider said when it refused the refresh token, which the person is
     // told so that a dead sign-in names its reason.
@@ -111,19 +152,24 @@ pub(crate) async fn fresh_login(
             },
         )
     };
-    // The stored login when its access token is good for at least `margin` more milliseconds.
+    // The stored login when its access token is good for at least `margin` more milliseconds, and
+    // when it runs out.
     let usable = |entry: Option<&Credential>, margin: u64| match entry {
         Some(Credential::OAuth {
             access,
             expires,
             extra,
             ..
-        }) if *expires > now_ms() + margin => Some((access.clone(), fields(extra))),
+        }) if *expires > now_ms() + margin => Some((access.clone(), fields(extra), *expires)),
         _ => None,
     };
-    let margin = REFRESH_MARGIN.as_millis() as u64;
+    // A token that works but is not due is answered as it is; `still_good` is the same with no margin.
+    let as_is = |(access, fields, expires): (String, BTreeMap<String, String>, u64)| {
+        (access, fields, Renewal::NotDue { expires })
+    };
+    let margin = within.as_millis() as u64;
     if let Some(login) = usable(credentials.load().get(key), margin) {
-        return Ok(login);
+        return Ok(as_is(login));
     }
 
     // One refresh at a time in this process, and the file lock keeps other processes out. Whoever
@@ -138,21 +184,22 @@ pub(crate) async fn fresh_login(
     let mut entries = credentials.load();
     let stored = entries.get(key);
     if let Some(login) = usable(stored, margin) {
-        return Ok(login);
+        return Ok(as_is(login));
     }
-    let still_good = usable(stored, 0);
+    // What a failed renewal may fall back on: nothing when the caller asked to know.
+    let still_good = usable(stored, 0).filter(|_| !strict);
     let (Some(Credential::OAuth { refresh, .. }), Some(settings)) = (stored, &provider.oauth) else {
-        return still_good.ok_or_else(|| expired(None));
+        return still_good.map(as_is).ok_or_else(|| expired(None));
     };
     if refresh.is_empty() {
-        return still_good.ok_or_else(|| expired(None));
+        return still_good.map(as_is).ok_or_else(|| expired(None));
     }
     // A refresh token the provider has refused is not sent again: every try is another failed
     // request against the provider's limits, and the answer cannot change. The note says why.
     if let Some(Credential::OAuth { extra, .. }) = stored
         && let Some(refusal) = standing_refusal(extra)
     {
-        return still_good.ok_or_else(|| expired(Some(&refusal)));
+        return still_good.map(as_is).ok_or_else(|| expired(Some(&refusal)));
     }
     let refresh = refresh.clone();
     let (client_id, client_secret) = settings
@@ -223,8 +270,21 @@ pub(crate) async fn fresh_login(
                 extra.insert(LAST_REFRESH.to_string(), refresh_note(true, None));
             }
             let login = match &renewed {
-                Credential::OAuth { access, extra, .. } => (access.clone(), fields(extra)),
-                Credential::ApiKey { key } => (key.clone(), BTreeMap::new()),
+                Credential::OAuth {
+                    access,
+                    extra,
+                    expires,
+                    ..
+                } => (
+                    access.clone(),
+                    fields(extra),
+                    Renewal::Renewed { expires: *expires },
+                ),
+                Credential::ApiKey { key } => (
+                    key.clone(),
+                    BTreeMap::new(),
+                    Renewal::Renewed { expires: u64::MAX },
+                ),
             };
             entries.insert(key.to_string(), renewed);
             credentials.write_entries(&entries).map_err(|e| {
@@ -251,7 +311,7 @@ pub(crate) async fn fresh_login(
                 tracing::warn!("the refresh token of {key} was refused: {refusal}");
             }
             note_failed(credentials, &mut entries, key, refusal.as_ref());
-            still_good.ok_or_else(|| match (&refusal, why) {
+            still_good.map(as_is).ok_or_else(|| match (&refusal, why) {
                 (Some(_), _) => expired(refusal.as_ref()),
                 (None, other) => AiError::Network(format!("could not refresh the login for {id}: {other}")),
             })
