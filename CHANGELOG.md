@@ -4,6 +4,7 @@ Every release of azazel, newest first. `azazel changelog` shows this file, and e
 GitHub are its section here.
 
 ## [Unreleased]
+- `azazel auth refresh [provider] [--account label] [--within minutes] [--json]` renews the stored sign-ins whose access token has that long left or less, with no model request, through the same renewal and lock every request uses. A refusal or a failed renewal exits 1 with the provider's words even while the token in hand still works, which a request's renewal would hide.
 - A refresh token the provider refuses now says why. `last_refresh` of `login --status --output json` and of `get_logins` carries `error` (`status`, `code`, `description`) beside `at` and `ok`, `login --status` prints it, the refusal is logged as a warning, and the error a request ends with names it, where all of that was thrown away before. A refresh token refused with a 4xx answer (not a timeout or a rate limit) is not sent again: the stored refusal is answered until a new sign-in replaces the login.
 - A `todo` frame carries the lead's whole task list, in the shape `get_state` gives, whenever the list changes and once when a session opens with one. It is logged, so a replay holds the latest.
 - The lead's `message_end` frame carries `context_tokens` and `context_window`, the figures `get_state` reports, so a client reading frames (or a replay of them) has the context size at the reply that made it.
