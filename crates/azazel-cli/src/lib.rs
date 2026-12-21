@@ -524,6 +524,25 @@ async fn run(cli: Cli, extensions: Vec<Box<dyn Extension>>) -> u8 {
             };
             return models::run_auth_status(&providers, &credentials, *json);
         }
+        Some(Sub::Auth {
+            action:
+                cli::AuthAction::Refresh {
+                    provider,
+                    account,
+                    within,
+                    json,
+                },
+        }) => {
+            let Some((_, providers, credentials)) = provider_setup(&cli, &paths, trusted) else {
+                return print::EXIT_FAILED;
+            };
+            let target = login::RefreshTarget {
+                provider: provider.as_deref(),
+                account: account.as_deref(),
+                within: std::time::Duration::from_secs(within.saturating_mul(60)),
+            };
+            return login::refresh(&providers, &credentials, &target, *json).await;
+        }
         Some(Sub::Usage { json }) => {
             let Some((config, _, credentials)) = provider_setup(&cli, &paths, trusted) else {
                 return print::EXIT_FAILED;

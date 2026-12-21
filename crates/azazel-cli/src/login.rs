@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use azazel_ai::credentials::{account_key, check_label};
 use azazel_ai::oauth::Begun;
+use azazel_ai::oauth::refresh::Renewal;
 use azazel_ai::providers::http::http_client;
 use azazel_ai::providers::presets;
 use azazel_ai::{Credential, Credentials, DEFAULT_ACCOUNT, LoginUi, OAuthSettings, ProviderConfig};
@@ -241,6 +242,110 @@ pub fn status(paths: &Paths, json: bool) -> u8 {
         println!("{}", status_line(row, now));
     }
     EXIT_OK
+}
+
+/// Which stored sign-ins `azazel auth refresh` looks at, and how close to its end a token must be.
+pub struct RefreshTarget<'a> {
+    pub provider: Option<&'a str>,
+    pub account: Option<&'a str>,
+    pub within: std::time::Duration,
+}
+
+/// What `azazel auth refresh` reports for one sign-in.
+#[derive(serde::Serialize)]
+struct Renewed {
+    provider: String,
+    label: String,
+    /// `renewed`, `not_due` or `failed`.
+    state: &'static str,
+    /// When the access token runs out now, in Unix seconds; left out when it is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<u64>,
+    /// Why a renewal failed, in the provider's words when it gave them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+/// `azazel auth refresh [provider] [--account label] [--within minutes]`: renews each stored sign-in
+/// whose access token has that long left or less, through the one renewal every request uses (same
+/// lock, same re-read), and exits 1 when any renewal fails. No model is asked.
+pub async fn refresh(
+    providers: &[ProviderConfig],
+    credentials: &Credentials,
+    target: &RefreshTarget<'_>,
+    json: bool,
+) -> u8 {
+    let account = match target.account.map(|label| account_label(Some(label))).transpose() {
+        Ok(account) => account,
+        Err(e) => {
+            eprintln!("azazel: {e}");
+            return EXIT_USAGE;
+        }
+    };
+    let logins: Vec<_> = credentials
+        .logins()
+        .into_iter()
+        .filter(|login| target.provider.is_none_or(|id| login.provider == id))
+        .filter(|login| account.is_none_or(|label| login.label == label))
+        .collect();
+    if logins.is_empty() {
+        eprintln!("azazel: no stored sign-in matches: run `azazel login <provider>`");
+        return EXIT_FAILED;
+    }
+    let now = azazel_ai::credentials::now_ms();
+    let mut rows = Vec::new();
+    for login in logins {
+        let key = account_key(&login.provider, &login.label);
+        let outcome = match providers.iter().find(|provider| provider.id == login.provider) {
+            Some(provider) => {
+                azazel_ai::oauth::refresh::refresh_login(credentials, provider, &key, target.within)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
+            None => Err(format!("`{}` is not a provider azazel knows", login.provider)),
+        };
+        let (state, expires, error) = match outcome {
+            Ok(Renewal::Renewed { expires }) => ("renewed", Some(expires), None),
+            Ok(Renewal::NotDue { expires }) => ("not_due", Some(expires), None),
+            Err(why) => ("failed", None, Some(why)),
+        };
+        rows.push(Renewed {
+            provider: login.provider,
+            label: login.label,
+            state,
+            expires_at: expires.filter(|at| *at < u64::MAX / 2).map(|at| at / 1000),
+            error,
+        });
+    }
+    let failed = rows.iter().any(|row| row.state == "failed");
+    if json {
+        match serde_json::to_string(&rows) {
+            Ok(text) => println!("{text}"),
+            Err(e) => {
+                eprintln!("azazel: {e}");
+                return EXIT_FAILED;
+            }
+        }
+    } else {
+        for row in &rows {
+            let left = row.expires_at.map_or_else(String::new, |at| {
+                format!(
+                    "; access token runs out in {}",
+                    crate::models::human((at * 1000).saturating_sub(now) / 1000)
+                )
+            });
+            match &row.error {
+                Some(why) => eprintln!("{} {}: renewal failed: {why}", row.provider, row.label),
+                None => println!(
+                    "{:<20} {:<10} {}{left}",
+                    row.provider,
+                    row.label,
+                    row.state.replace('_', " ")
+                ),
+            }
+        }
+    }
+    if failed { EXIT_FAILED } else { EXIT_OK }
 }
 
 /// How long `login_begin` leaves a sign-in open: as long as `azazel login` waits for the browser.

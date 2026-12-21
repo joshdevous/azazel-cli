@@ -374,3 +374,95 @@ async fn the_status_of_a_sign_in_says_when_it_was_made_and_how_its_last_renewal_
     let mixed = sandbox.azazel(&["login", "gateway", "--status"]).await;
     assert_eq!(mixed.status.code(), Some(2));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auth_refresh_renews_a_token_inside_the_window_asks_no_model_and_exits_1_on_a_refusal() {
+    let server = MockServer::start().await;
+    let sandbox = Sandbox {
+        dir: tempfile::tempdir().unwrap(),
+    };
+    std::fs::create_dir_all(sandbox.home()).unwrap();
+    let uri = server.uri();
+    std::fs::write(
+        sandbox.home().join("config.toml"),
+        format!(
+            "[providers.gateway]\napi = \"openai-chat\"\nbase_url = \"{uri}/v1\"\n\n\
+             [providers.gateway.oauth]\nflow = \"device\"\nclient_id = \"app-1\"\n\
+             device_url = \"{uri}/device\"\ntoken_url = \"{uri}/token\"\n"
+        ),
+    )
+    .unwrap();
+    // A sign-in whose token has two hours left.
+    std::fs::write(
+        sandbox.home().join("auth.json"),
+        json!({"gateway": {
+            "type": "oauth", "access": "at-1", "refresh": "rt-1",
+            "expires": (unix_seconds() + 2 * 3600) * 1000
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "at-2",
+            "refresh_token": "rt-2",
+            "expires_in": 28800
+        })))
+        .mount(&server)
+        .await;
+
+    // Outside the window (the default is 30 minutes): left alone, and the provider hears nothing.
+    let idle = sandbox.azazel(&["auth", "refresh"]).await;
+    assert_eq!(idle.status.code(), Some(0), "{}", trimmed(&idle.stderr));
+    assert!(
+        trimmed(&idle.stdout).contains("not due"),
+        "{}",
+        trimmed(&idle.stdout)
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // Inside it: renewed now, with the new end printed and no token anywhere.
+    let before = unix_seconds();
+    let done = sandbox
+        .azazel(&["auth", "refresh", "gateway", "--within", "180", "--json"])
+        .await;
+    assert_eq!(done.status.code(), Some(0), "{}", trimmed(&done.stderr));
+    let shown = trimmed(&done.stdout);
+    assert!(!shown.contains("at-") && !shown.contains("rt-"), "{shown}");
+    let rows: Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(rows[0]["state"], "renewed");
+    assert!(rows[0]["expires_at"].as_u64().unwrap() >= before + 28800 - 400);
+    let seen = server.received_requests().await.unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(
+        seen.iter().all(|request| request.url.path() == "/token"),
+        "no model is asked"
+    );
+    let stored = &sign_ins(&sandbox).await[0];
+    assert_eq!(stored["last_refresh"]["ok"], true);
+
+    // The provider now refuses: exit 1 and its words, although the token in hand still works.
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "error": "invalid_grant",
+            "error_description": "Refresh token not found or invalid"
+        })))
+        .mount(&server)
+        .await;
+    let refused = sandbox
+        .azazel(&["auth", "refresh", "gateway", "--within", "600"])
+        .await;
+    assert_eq!(refused.status.code(), Some(1));
+    let said = trimmed(&refused.stderr);
+    assert!(
+        said.contains("HTTP 400 invalid_grant") && said.contains("Refresh token not found or invalid"),
+        "{said}"
+    );
+
+    // A provider nobody is signed in to is an error, not a silent success.
+    let nobody = sandbox.azazel(&["auth", "refresh", "other"]).await;
+    assert_eq!(nobody.status.code(), Some(1));
+}

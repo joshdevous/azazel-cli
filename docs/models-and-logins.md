@@ -1379,6 +1379,16 @@ environment variable, a `.env` file, `api_key_command`, the configuration, or `a
 account and when the token expires. A provider with several stored accounts lists their labels, and its source
 names the one in use (`auth.json (login, account work)`). Keys and tokens are never printed.
 
+`azazel auth refresh [provider] [--account label] [--within minutes] [--json]` renews each stored sign-in whose
+access token has that many minutes left or fewer (`--within` defaults to 30) and prints `renewed`, `not due` or
+the failure, one line each; `--json` prints an array of `{provider, label, state, expires_at, error}`. A request
+renews a token only when it has five minutes or less left, so a machine that no one uses for hours leaves its
+refresh token unused until the first request after that. Run this from a timer to keep that from being the
+first test. It asks no model, takes the same `auth.json.lock` as every request and reads the file again once it
+holds it, so it cannot race one. Unlike a request, it never carries on with a token that still works: a refusal
+or a failed renewal exits 1 with the provider's words, so a dead refresh token is found while there is time to
+sign in again.
+
 ## Bedrock, Vertex and Azure
 
 ```toml
